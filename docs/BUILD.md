@@ -193,6 +193,56 @@ app/src/main/java/com/sh1roko/sdjupocket/
 - 多账号（accountId）仅预留 key，未实现切换。
 - 课表 / 宿舍电量 / 校园卡仅占位卡片（接口待接）。
 
+## 9. M2 追加：课表页 + 概览今日课表
+
+### 数据链路（jwgl EAMS）
+
+1. CAS 登录，service 换成
+   `https://jwgl.sdju.edu.cn/eams-door/jwt/cas/login?redirect_uri=https://jwgl.sdju.edu.cn/uniapp/index.html`
+2. `GET <service>&ticket=<ST>` **不跟随 302**（ServiceLocator 里用 `httpClient.newBuilder().followRedirects(false)`），
+   从 `Location` 正则取 `idToken=<JWT>`；JWT payload 的 `exp` 即过期时间（≈8.3h）。
+3. API：`GET https://jwgl.sdju.edu.cn/eams-door/api/v1/protal-schedule/getSchedules?date=yyyy-MM`
+   头：`X-Id-Token` / `X-FORWARD-ID-TOKEN` / `Authorization: "JWTToken  " + token`（**两个空格**）/ `Accept: application/json`。
+4. 响应是 **顶层 map**：`{"yyyy-MM-dd": [item, ...]}`（一次返回整学期，date 传当前月份即可；实测 2026-07-01..2027-01-31 共 215 天）。
+   item 里 `type=1` 才是课：`context` 课程名、`place` 地点、`startTime/endTime`(HH:mm)、`weekIndex` 教学周；`type=0` 是日期占位（context/startTime 为 null），解析时过滤。
+5. 教学周：第 1 周周一 = **2026-09-14**，18 教学周；每日 5 时段见 `ScheduleEntry.TIME_SLOTS`。
+   节次由 startTime 匹配，跨节次用 endTime 推算 span（渲染时占多行）。
+
+### 新增代码
+
+```
+data/model/ScheduleModels.kt        # ScheduleEntry + Semester（周次换算）
+data/remote/jwgl/JwglClient.kt      # CAS -> idToken、getSchedules
+data/remote/jwgl/ScheduleParser.kt  # map -> List<ScheduleEntry>
+data/local/JwglCacheStore.kt        # idToken(exp) + 课表原始 JSON（按账号，6h）
+data/repository/ScheduleRepository.kt  # 内存/本地/网络三级缓存
+ui/viewmodel/ScheduleViewModel.kt   # 一次拉全学期，按 weekIndex 分组
+ui/screen/ScheduleScreen.kt         # 周选择 + HorizontalPager + 7 列网格
+ui/viewmodel/OverviewViewModel.kt   # 今日课表：上课中进度 / 下一节倒计时（30s tick）
+ui/screen/OverviewScreen.kt         # 今日课表卡片可点击跳课表
+```
+
+设计取舍：
+- idToken 在**登录时预热**（`AuthRepository.login` 里 best-effort 调 `warmUpToken`）；因为密码不落盘，过期后无法静默续期，
+  课表页会显示「教务登录已过期，请退出后重新登录」。后续可用 Keystore 存密码做静默重登。
+- 课表一次拉整学期，翻周只是切页不发请求；缓存 6h，刷新按钮强制绕过缓存。
+- 网格高度用 `BoxWithConstraints` 自适应（5 节尽量撑满可视区，56~110dp/节）。
+- 点周标题回到本周。
+
+### M2 验证
+
+- [x] 登录后自动预热 jwgl idToken，课表页显示第 6 周（10/19-10/25）真实课程
+- [x] 左滑/HorizontalPager 切到第 7 周（10/26-11/1）
+- [x] 概览今日课表卡片：「今天的课已结束 / 共 2 节课」+ 课程列表，点击跳课表页
+- [x] 截图：07-schedule-week.png、08-schedule-next-week.png、09-overview-today.png
+
+### M2 未完成 / TODO
+
+- 跨节次课程已支持 span 占多行，但当前数据都是单节，未实测多节场景。
+- 课表无「当前节次高亮」；接口没给教师名/空教室信息。
+- 非教学周（假期）没有单独标记。
+- idToken 过期需重新登录（密码未持久化）。
+
 ### 已知限制 / 未决
 
 - compileSdk 被迫为 37（需求原为 36），根因是 Miuix 0.9.x 的 aar-metadata。

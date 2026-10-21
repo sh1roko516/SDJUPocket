@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,12 +26,13 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 概览页（M1）：学生姓名 + 三张卡片骨架（今日课表 / 宿舍电量 / 校园卡），右上角刷新。
- * TODO(课表/电费/校园卡)：等对应接口接入后填充真实数据。
+ * 概览页（M2）：姓名/学号 + 今日课表卡片（真实数据，含上课中进度/下一节倒计时）+ 两张占位卡。
+ * 今日课表卡片点击 -> 跳课表页。
  */
 @Composable
 fun OverviewScreen(
     modifier: Modifier = Modifier,
+    onOpenSchedule: () -> Unit = {},
     viewModel: OverviewViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -76,7 +78,65 @@ fun OverviewScreen(
         }
 
         Spacer(modifier = Modifier.height(18.dp))
-        OverviewCard(title = "今日课表", subtitle = "TODO：接入教务接口（jwgl idToken）后展示")
+
+        // 今日课表（真实数据，点击进课表页）
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenSchedule),
+            insideMargin = PaddingValues(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "今日课表",
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "查看全部 ›",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = state.todayTitle,
+                style = MiuixTheme.textStyles.title3,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = state.todayDetail,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            state.scheduleError?.let { scheduleError ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = scheduleError,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.error,
+                )
+            }
+            if (state.todayCourses.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                state.todayCourses.forEach { course ->
+                    Text(
+                        text = course.startTime + "  " + course.name +
+                            (if (course.place.isNotBlank()) "  " + course.place.split(" ").last() else ""),
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
         OverviewCard(title = "宿舍电量", subtitle = "TODO：接入后勤/电费接口后展示")
         OverviewCard(title = "校园卡", subtitle = "TODO：接入一卡通接口后展示余额")
     }

@@ -96,12 +96,9 @@ private fun HomeScreen(
             contentAlignment = Alignment.Center,
         ) {
             when (selectedTab) {
-                0 -> OverviewScreen()
+                0 -> OverviewScreen(onOpenSchedule = { selectedTab = 2 })
                 1 -> DadaCodeScreen()
-                2 -> PlaceholderPage(
-                    title = "课表",
-                    subtitle = "TODO：接入教务（jwgl idToken）后展示本周课表",
-                )
+                2 -> ScheduleScreen()
                 else -> MoreScreen(onLogout = onLogout)
             }
         }

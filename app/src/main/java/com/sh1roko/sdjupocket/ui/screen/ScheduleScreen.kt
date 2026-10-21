@@ -1,14 +1,365 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
-/** 课表 tab（占位） */
+private val TIME_COLUMN_WIDTH = 44.dp
+private val MIN_CELL_HEIGHT = 56.dp
+private val HEADER_HEIGHT = 44.dp
+private val WEEK_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+private val DAY_FORMAT = DateTimeFormatter.ofPattern("M/d")
+
+/**
+ * 课表页（M2）：
+ * - 顶部周选择（第 N 周 + 该周日期区间 + 刷新），点标题回到本周
+ * - HorizontalPager 左右滑动切周（默认 18 教学周）
+ * - 7 列网格（周一~周日）+ 左侧 5 个节次时间列，格内「课程名 - 教室」
+ * - 跨节次课程按 span 占多行
+ */
 @Composable
-fun ScheduleScreen(modifier: Modifier = Modifier) {
-    PlaceholderPage(
-        title = "课表",
-        subtitle = "M0 占位页 · 后续接入课程表",
-        modifier = modifier,
+fun ScheduleScreen(
+    modifier: Modifier = Modifier,
+    viewModel: ScheduleViewModel = viewModel(),
+) {
+    val state by viewModel.uiState.collectAsState()
+    val totalWeeks = state.totalWeeks.coerceAtLeast(1)
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
+    ) { totalWeeks }
+
+    // pager -> VM（用户滑动翻周）
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            viewModel.onWeekSelected(page + 1)
+        }
+    }
+    // VM 周变化 -> pager
+    LaunchedEffect(state.currentWeek, totalWeeks) {
+        val target = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1)
+        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        WeekHeader(
+            state = state,
+            onPrevPage = {
+                scope.launch {
+                    pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceIn(0, totalWeeks - 1))
+                }
+            },
+            onNextPage = {
+                scope.launch {
+                    pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceIn(0, totalWeeks - 1))
+                }
+            },
+            onBackToToday = {
+                scope.launch {
+                    pagerState.animateScrollToPage(
+                        (Semester.weekOf(LocalDate.now()) - 1).coerceIn(0, totalWeeks - 1),
+                    )
+                }
+            },
+            onRefresh = { viewModel.load(true) },
+        )
+
+        state.error?.let { error ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = error,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "重试",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable { viewModel.load(true) }
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                )
+            }
+        }
+
+        when {
+            state.loaded -> {
+                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                    WeekGrid(week = page + 1, entries = state.weeks[page + 1].orEmpty())
+                }
+            }
+
+            state.loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "课表加载中…",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+
+            else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "暂无课表数据",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekHeader(
+    state: ScheduleUiState,
+    onPrevPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onBackToToday: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val monday = Semester.mondayOf(state.currentWeek)
+    val sunday = monday.plusDays(6)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "‹",
+            fontSize = 26.sp,
+            color = if (state.currentWeek > 1) MiuixTheme.colorScheme.onBackground else MiuixTheme.colorScheme.disabledOnSurface,
+            modifier = Modifier
+                .clickable(enabled = state.currentWeek > 1, onClick = onPrevPage)
+                .padding(horizontal = 10.dp),
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onBackToToday),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "第 " + state.currentWeek + " 周",
+                style = MiuixTheme.textStyles.title4,
+                color = MiuixTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = monday.format(DAY_FORMAT) + " - " + sunday.format(DAY_FORMAT),
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Text(
+            text = "›",
+            fontSize = 26.sp,
+            color = if (state.currentWeek < state.totalWeeks) MiuixTheme.colorScheme.onBackground else MiuixTheme.colorScheme.disabledOnSurface,
+            modifier = Modifier
+                .clickable(enabled = state.currentWeek < state.totalWeeks, onClick = onNextPage)
+                .padding(horizontal = 10.dp),
+        )
+        Button(
+            onClick = onRefresh,
+            enabled = !state.refreshing && !state.loading,
+        ) {
+            Text(if (state.refreshing) "刷新中" else "刷新")
+        }
+    }
+}
+
+@Composable
+private fun WeekGrid(week: Int, entries: List<ScheduleEntry>) {
+    val monday = Semester.mondayOf(week)
+    val today = LocalDate.now()
+    val byDate = remember(entries) { entries.groupBy { it.date } }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 6.dp),
+    ) {
+        // 让网格尽量撑满可视高度（5 节）
+        val available = maxHeight - HEADER_HEIGHT
+        val cellHeight = (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
+                for (dayIndex in 0 until 7) {
+                    val date = monday.plusDays(dayIndex.toLong())
+                    val isToday = date == today
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = WEEK_LABELS[dayIndex],
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = if (isToday) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            text = date.format(DAY_FORMAT),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = if (isToday) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.width(TIME_COLUMN_WIDTH)) {
+                    ScheduleEntry.TIME_SLOTS.forEachIndexed { index, slot ->
+                        Column(
+                            modifier = Modifier.height(cellHeight),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = "第" + (index + 1) + "节",
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Text(
+                                text = slot.first,
+                                fontSize = 9.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                            Text(
+                                text = slot.second,
+                                fontSize = 9.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        }
+                    }
+                }
+
+                for (dayIndex in 0 until 7) {
+                    val date = monday.plusDays(dayIndex.toLong())
+                    val dayEntries = byDate[date.toString()].orEmpty()
+                    val bySlot = dayEntries.groupBy { it.slot }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    ) {
+                        var slot = 1
+                        while (slot <= ScheduleEntry.TIME_SLOTS.size) {
+                            val entry = bySlot[slot]?.firstOrNull()
+                            if (entry != null) {
+                                val span = entry.span.coerceIn(1, ScheduleEntry.TIME_SLOTS.size - slot + 1)
+                                CourseCell(
+                                    entry = entry,
+                                    cellHeight = cellHeight,
+                                    span = span,
+                                )
+                                slot += span
+                            } else {
+                                EmptyCell(cellHeight)
+                                slot++
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCell(cellHeight: Dp) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(cellHeight)
+            .padding(1.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .border(0.5.dp, MiuixTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
     )
+}
+
+@Composable
+private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(cellHeight * span)
+            .padding(1.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MiuixTheme.colorScheme.tertiaryContainer)
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = entry.name,
+            fontSize = 10.sp,
+            color = MiuixTheme.colorScheme.onTertiaryContainer,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (entry.place.isNotEmpty()) {
+            Text(
+                text = shortPlace(entry.place),
+                fontSize = 8.sp,
+                color = MiuixTheme.colorScheme.onTertiaryContainer,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 地点通常形如「临港校区 D教 D教102」，格子里只留最后一段 */
+private fun shortPlace(place: String): String {
+    val parts = place.split(" ")
+    return parts.lastOrNull()?.takeIf { it.isNotBlank() } ?: place
 }

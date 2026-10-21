@@ -1,0 +1,107 @@
+package com.sh1roko.sdjupocket.data.remote.jwgl
+
+import com.sh1roko.sdjupocket.data.model.JwglException
+import com.sh1roko.sdjupocket.data.remote.USER_AGENT
+import com.sh1roko.sdjupocket.data.remote.cas.CasClient
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/**
+ * 正方教务 EAMS（jwgl）客户端。
+ *
+ * 1) CAS 登录，service = eams-door jwt cas login（带 redirect_uri）；
+ * 2) GET 该 service + ticket，**不跟随 302**，从 Location 里取 idToken=<JWT>；
+ * 3) API 请求带 X-Id-Token / X-FORWARD-ID-TOKEN / Authorization: "JWTToken  " + token。
+ *
+ * 契约见 task-4 / docs/API-NOTES.md 第 3 节。
+ */
+class JwglClient(
+    private val casClient: CasClient,
+    /** 不跟随重定向的 client（用来抓 302 Location） */
+    private val noRedirectHttp: OkHttpClient,
+) {
+
+    /** 用学号密码换 idToken（JWT，TTL 约 8.3h，exp 在 payload 里） */
+    @Throws(JwglException::class)
+    fun fetchIdToken(username: String, password: String): String {
+        val ticket = casClient.login(username, password, CAS_SERVICE).ticket
+        val url = CAS_SERVICE + "&ticket=" + URLEncoder.encode(ticket, "UTF-8")
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        noRedirectHttp.newCall(request).execute().use { response ->
+            val location = response.header("Location")
+                ?: throw JwglException("教务未返回 idToken（HTTP " + response.code + "）")
+            val match = ID_TOKEN_REGEX.find(location)
+                ?: throw JwglException("教务 idToken 解析失败：" + location.take(120))
+            val token = match.groupValues[1]
+            if (token.isBlank()) throw JwglException("教务 idToken 为空")
+            return token
+        }
+    }
+
+    /** 拉取整学期课表原始 JSON（date 参数传当前月份即可返回整学期） */
+    @Throws(JwglException::class)
+    fun fetchSchedulesRaw(idToken: String): String {
+        val month = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
+        val url = SCHEDULE_URL + "?date=" + month
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("X-Id-Token", idToken)
+            .header("X-FORWARD-ID-TOKEN", idToken)
+            .header(AUTHORIZATION, AUTH_SCHEME_PREFIX + idToken)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        noRedirectHttp.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw JwglException("课表接口失败（HTTP " + response.code + "）：" + body.take(120))
+            }
+            if (body.isBlank()) throw JwglException("课表接口返回空响应")
+            if (body.trimStart().startsWith("{")) {
+                val head = body.take(40)
+                if (head.contains("\"error\"") || head.contains("\"msg\"")) {
+                    // 保留原始串，交给上层展示
+                    throw JwglException("课表接口异常：" + body.take(160))
+                }
+            }
+            return body
+        }
+    }
+
+    /** 从 JWT 的 exp 字段取过期时间（毫秒）；解析失败时按 7h 兜底 */
+    fun expiresAtMillis(idToken: String): Long {
+        val parts = idToken.split(".")
+        if (parts.size >= 2) {
+            val payload = runCatching {
+                val decoded = android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+                String(decoded, Charsets.UTF_8)
+            }.getOrNull()
+            if (!payload.isNullOrBlank()) {
+                val exp = runCatching { org.json.JSONObject(payload).optLong("exp", 0L) }.getOrDefault(0L)
+                if (exp > 0L) return exp * 1000L
+            }
+        }
+        return System.currentTimeMillis() + DEFAULT_TTL_MILLIS
+    }
+
+    companion object {
+        const val CAS_SERVICE =
+            "https://jwgl.sdju.edu.cn/eams-door/jwt/cas/login?redirect_uri=https://jwgl.sdju.edu.cn/uniapp/index.html"
+        private const val API_BASE = "https://jwgl.sdju.edu.cn/eams-door"
+        private const val SCHEDULE_URL = API_BASE + "/api/v1/protal-schedule/getSchedules"
+
+        /** 注意：JWTToken 后面是**两个空格** */
+        private const val AUTHORIZATION = "Authorization"
+        private const val AUTH_SCHEME_PREFIX = "JWTToken  "
+        private const val DEFAULT_TTL_MILLIS = 7L * 60L * 60L * 1000L
+        private val ID_TOKEN_REGEX = Regex("idToken=([^&]+)")
+    }
+}

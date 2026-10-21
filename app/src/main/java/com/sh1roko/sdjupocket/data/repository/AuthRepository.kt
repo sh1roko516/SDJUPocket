@@ -16,6 +16,7 @@ class AuthRepository(
     private val mportalClient: MportalClient,
     private val sessionStore: SessionStore,
     private val cookieJar: PersistentCookieJar,
+    private val scheduleRepository: ScheduleRepository,
 ) {
 
     val userName: String get() = sessionStore.userName
@@ -33,6 +34,8 @@ class AuthRepository(
             loginName = user.loginName.ifEmpty { username },
             userName = user.userName,
         )
+        // 顺手预热教务 idToken（课表用）；失败不阻塞登录
+        scheduleRepository.warmUpToken(username, password)
         user
     }
 
@@ -42,5 +45,6 @@ class AuthRepository(
     fun logout() {
         sessionStore.clear()
         cookieJar.clear()
+        scheduleRepository.clear()
     }
 }
