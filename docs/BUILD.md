@@ -153,6 +153,46 @@ SDJUPocket/
 - [x] 截图：01-main.png、02-tab-schedule.png、
       03-tab-more.png、04-tab-dada.png
 
+## 8. M1 追加：真实登录 + 达达码
+
+新增依赖（version catalog）：OkHttp 4.12.0、ZXing core 3.5.4、lifecycle-viewmodel-compose 2.11.0、JUnit 4.13.2（单测）。
+
+分层（严格 MVVM，Composable 不发请求）：
+
+```
+app/src/main/java/com/sh1roko/sdjupocket/
+├── PocketMotorApp.kt                 # Application，初始化 ServiceLocator
+├── data/
+│   ├── model/Models.kt               # CasTicket / MportalUser / DadaCode / 异常
+│   ├── remote/Http.kt                # OkHttpClient + UA
+│   ├── remote/cas/JsbnRsa.kt         # 非标 jsbn RSA（textbook RSA，16bit 小端分块）
+│   ├── remote/cas/CasClient.kt       # CAS 表单登录（反重放头 loginUserToken）
+│   ├── remote/mportal/PersistentCookieJar.kt  # SESSION cookie 持久化
+│   ├── remote/mportal/MportalClient.kt        # ticket 换会话 / getMobileCasUser / getDadaQrcode
+│   ├── local/SessionStore.kt         # SharedPreferences 会话
+│   └── repository/{AuthRepository,DadaRepository}.kt
+├── di/ServiceLocator.kt              # 手动 DI（无 Hilt）
+├── ui/viewmodel/{Login,Dada,Overview}ViewModel.kt   # StateFlow
+└── ui/screen/{LoginScreen,DadaCodeScreen,OverviewScreen,MoreScreen,MainScreen}.kt
+```
+
+单测：`app/src/test/.../JsbnRsaTest.kt`（5 个用例，含 Python 参考实现算出的明文→密文向量；`./gradlew :app:testDebugUnitTest` 全绿）。
+
+实测注意（与 API-NOTES 有出入）：
+- mportal 响应实测是 **UTF-8**（`Content-Type: application/json`），不是 GBK；代码先按 Content-Type charset → UTF-8 → GBK 兜底。
+- `dada/getDadaQrcode` 用 **空表单 POST** 即可（`FormBody` 空体）。
+- 登录失败返回 `{"data":{"code":"PASSERROR"|"NOUSER",...}}`，UI 直接展示错误码文案。
+- Miuix `TextField` 使用 `TextFieldValue` 时必须保留 `selection`，否则光标每次回到 0，字符会**逆序**插入（已修）。
+
+构建/安装命令同上；新增截图 05-dada.png、06-login.png。
+
+### M1 未完成 / TODO
+
+- 图形验证码（失败 3 次后）未做 UI，仅提示稍后重试。
+- 密码未持久化（安全考虑），服务端会话过期后需重新登录；计划用 Keystore 加密保存。
+- 多账号（accountId）仅预留 key，未实现切换。
+- 课表 / 宿舍电量 / 校园卡仅占位卡片（接口待接）。
+
 ### 已知限制 / 未决
 
 - compileSdk 被迫为 37（需求原为 36），根因是 Miuix 0.9.x 的 aar-metadata。

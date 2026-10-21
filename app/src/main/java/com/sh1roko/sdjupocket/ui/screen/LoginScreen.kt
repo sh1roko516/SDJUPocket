@@ -1,0 +1,132 @@
+package com.sh1roko.sdjupocket.ui.screen
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.LoginViewModel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 统一身份认证登录页（M1）：学号 + 密码 -> CAS 登录 -> mportal 会话。
+ * 失败（密码错误 / 网络异常）会显示错误文案。
+ */
+@Composable
+fun LoginScreen(
+    onLoggedIn: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: LoginViewModel = viewModel(),
+) {
+    val state by viewModel.uiState.collectAsState()
+
+    // 注意：TextFieldValue 必须保留 selection，否则每次输入后光标回到 0，字符会逆序插入
+    var usernameField by remember { mutableStateOf(TextFieldValue(state.username)) }
+    var passwordField by remember { mutableStateOf(TextFieldValue(state.password)) }
+
+    LaunchedEffect(state.success) {
+        if (state.success) onLoggedIn()
+    }
+
+    Scaffold(
+        modifier = modifier,
+        topBar = { SmallTopAppBar(title = "口袋电机") },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "统一身份认证",
+                style = MiuixTheme.textStyles.title2,
+                color = MiuixTheme.colorScheme.onBackground,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "使用学校统一身份认证账号登录",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(modifier = Modifier.height(28.dp))
+
+            TextField(
+                value = usernameField,
+                onValueChange = {
+                    usernameField = it
+                    viewModel.onUsernameChange(it.text)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = "学号",
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                enabled = !state.loading,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            TextField(
+                value = passwordField,
+                onValueChange = {
+                    passwordField = it
+                    viewModel.onPasswordChange(it.text)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = "密码",
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                enabled = !state.loading,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+
+            state.error?.let { error ->
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = error,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(26.dp))
+            Button(
+                onClick = { viewModel.login() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.loading,
+            ) {
+                Text(if (state.loading) "登录中…" else "登录")
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = "账号密码仅用于登录，暂不落盘",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}

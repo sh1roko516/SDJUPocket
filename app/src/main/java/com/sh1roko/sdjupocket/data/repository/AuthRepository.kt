@@ -1,0 +1,46 @@
+package com.sh1roko.sdjupocket.data.repository
+
+import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.model.MportalUser
+import com.sh1roko.sdjupocket.data.remote.cas.CasClient
+import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
+import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * 登录与会话仓库：CAS 登录 → 换取 mportal 会话 → 拉取学生信息 → 落盘。
+ */
+class AuthRepository(
+    private val casClient: CasClient,
+    private val mportalClient: MportalClient,
+    private val sessionStore: SessionStore,
+    private val cookieJar: PersistentCookieJar,
+) {
+
+    val userName: String get() = sessionStore.userName
+    val loginName: String get() = sessionStore.loginName
+
+    fun isLoggedIn(): Boolean = sessionStore.isLoggedIn
+
+    /** 登录并建立 mportal 会话（会抛出 CasException / MportalException / IOException） */
+    suspend fun login(username: String, password: String): MportalUser = withContext(Dispatchers.IO) {
+        val ticket = casClient.login(username, password, MportalClient.CAS_SERVICE)
+        mportalClient.exchangeTicket(ticket.ticket)
+        val user = mportalClient.getUser()
+        sessionStore.saveSession(
+            username = username,
+            loginName = user.loginName.ifEmpty { username },
+            userName = user.userName,
+        )
+        user
+    }
+
+    /** 刷新学生信息（会话失效会抛异常） */
+    suspend fun refreshUser(): MportalUser = withContext(Dispatchers.IO) { mportalClient.getUser() }
+
+    fun logout() {
+        sessionStore.clear()
+        cookieJar.clear()
+    }
+}

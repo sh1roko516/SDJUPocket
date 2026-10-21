@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.sh1roko.sdjupocket.R
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabMoreIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
@@ -37,11 +39,36 @@ private val MainTabs = listOf(
 )
 
 /**
- * M0 主界面：Miuix Scaffold + 固定标题栏 + 底部 NavigationBar。
- * 目前用 rememberSaveable 的 Int 状态切 tab；接入 Navigation 时替换这段即可。
+ * 应用根界面（M1）：
+ * - 未登录 -> 登录页
+ * - 已登录 -> 主界面（顶部标题 + 底部 4 tab）
+ * tab 切换目前用 rememberSaveable 的 Int 状态，后续换 Navigation 时替换 [HomeScreen] 里的 when 即可。
  */
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
+    var loggedIn by rememberSaveable { mutableStateOf(ServiceLocator.authRepository.isLoggedIn()) }
+
+    if (!loggedIn) {
+        LoginScreen(
+            onLoggedIn = { loggedIn = true },
+            modifier = modifier,
+        )
+    } else {
+        HomeScreen(
+            modifier = modifier,
+            onLogout = {
+                ServiceLocator.authRepository.logout()
+                loggedIn = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    modifier: Modifier = Modifier,
+    onLogout: () -> Unit,
+) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
@@ -71,8 +98,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
             when (selectedTab) {
                 0 -> OverviewScreen()
                 1 -> DadaCodeScreen()
-                2 -> ScheduleScreen()
-                else -> MoreScreen()
+                2 -> PlaceholderPage(
+                    title = "课表",
+                    subtitle = "TODO：接入教务（jwgl idToken）后展示本周课表",
+                )
+                else -> MoreScreen(onLogout = onLogout)
             }
         }
     }

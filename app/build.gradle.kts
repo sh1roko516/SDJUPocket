@@ -64,4 +64,15 @@ dependencies {
 
     // Miuix：Compose Multiplatform 组件库；Android 变体会解析到 androidx.compose 1.12.0
     implementation(libs.miuix.ui)
+
+    // MVVM
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+
+    // 网络：CAS 登录 + mportal 会话
+    implementation(libs.okhttp)
+
+    // 二维码
+    implementation(libs.zxing.core)
+
+    testImplementation(libs.junit)
 }
