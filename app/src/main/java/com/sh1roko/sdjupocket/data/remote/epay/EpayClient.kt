@@ -46,9 +46,11 @@ class EpayClient(
             .get()
             .build()
         executeFollowingWebVpn(primeRequest).use { response ->
+            val body = runCatching { response.peekBody(PEEK_LIMIT).string() }.getOrDefault("")
             if (response.code >= 500) {
                 throw EpayException("card 站点访问失败（HTTP " + response.code + "）")
             }
+            requireRealCardPage("预热 card 根域", response, body)
         }
         // 2) epay 的 Spring CAS SSO
         val ticket = casClient.login(username, password, EPAY_CAS).ticket
@@ -63,9 +65,25 @@ class EpayClient(
             .get()
             .build()
         executeFollowingWebVpn(request).use { response ->
+            val body = runCatching { response.peekBody(PEEK_LIMIT).string() }.getOrDefault("")
             if (!response.isSuccessful) {
                 throw EpayException("epay CAS 落地失败（HTTP " + response.code + "）")
             }
+            requireRealCardPage("epay CAS 落地", response, body)
+        }
+    }
+
+    /**
+     * 校验最终确实落在 card 域的页面上，而不是 aTrust 的 200+JS 挑战页。
+     * 之前只看 HTTP 200 会把挑战页误判成「epay ok」。
+     */
+    private fun requireRealCardPage(step: String, response: okhttp3.Response, body: String) {
+        val challenge = body.contains(VERIFY_PATH) || body.contains("locationUrl")
+        if (challenge) {
+            throw EpayException(step + " 命中 aTrust 挑战页（sdp_app_session 未建立）")
+        }
+        if (response.request.url.host != CARD_HOST) {
+            throw EpayException(step + " 未落到 card 域，最终 URL=" + response.request.url)
         }
     }
 
@@ -184,12 +202,13 @@ class EpayClient(
     companion object {
         private const val PEEK_LIMIT = 8192L
         private const val VERIFY_PATH = "controller/v1/public/verify"
-        private const val MAX_VERIFY_FOLLOWS = 2
+        private const val MAX_VERIFY_FOLLOWS = 3
 
         /** aTrust 拦截页里的 JS 跳转地址：locationUrl = "https://..." */
         private val VERIFY_JS_REGEX = Regex("locationUrl\\s*=\\s*\"([^\"]+)\"")
 
         const val CARD_BASE = "https://card.sdju.edu.cn"
+        private const val CARD_HOST = "card.sdju.edu.cn"
 
         /** 注意：**不能带 :443**，否则 CAS 返回 NOREGISTER */
         const val EPAY_CAS = CARD_BASE + "/epay/j_spring_cas_security_check"

@@ -19,7 +19,22 @@ class EpaySession(
     private val cookieStore: ManualCookieStore,
 ) {
 
-    fun isReady(): Boolean = store.loggedIn
+    /**
+     * 就绪判定 = 标记已登录 **且** 手写表里确实有 card 域会话 cookie。
+     * 只用标记会误判：旧版本（CookieJar 时代）标记过 loggedIn，但新表里没有 sdp_app_session，
+     * 这时页面会一直报「未找到余额字段」，不如明确要求重新登录。
+     */
+    fun isReady(): Boolean {
+        if (!store.loggedIn) return false
+        val hasCardSession = cookieStore.summary().any {
+            it.startsWith(CARD_HOST + ":") && (it.contains("sdp_app_session") || it.contains("JSESSIONID"))
+        }
+        if (!hasCardSession) {
+            android.util.Log.w(TAG, "isReady=false: no card-domain session cookie, need re-login")
+            store.loggedIn = false
+        }
+        return hasCardSession
+    }
 
     val roomNo: String get() = store.roomNo
 
@@ -45,6 +60,7 @@ class EpaySession(
 
     private companion object {
         const val TAG = "EpaySession"
+        const val CARD_HOST = "card.sdju.edu.cn"
     }
 
     fun clearSession() {

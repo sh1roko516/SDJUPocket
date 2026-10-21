@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote.atrust
 
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
+import com.sh1roko.sdjupocket.data.local.SessionStore
 
 /**
  * 手写 cookie 表：host -> (name -> value)，**只在 aTrust + epay 链路上使用**。
@@ -12,12 +13,46 @@ import com.sh1roko.sdjupocket.data.local.EpaySessionStore
  * 保存规则：有 Domain 属性就存到该 host（去掉前导点），否则存到响应请求的 host。
  * 发送规则：按请求 host **精确匹配**拼 Cookie 头。
  */
-class ManualCookieStore(private val store: EpaySessionStore) {
+class ManualCookieStore(
+    private val store: EpaySessionStore,
+    /** 旧版（OkHttp CookieJar）会话，用于一次性迁移 aTrust/card cookie，避免用户重新登录 */
+    private val legacyStore: SessionStore? = null,
+) {
 
     private val hostCookies = LinkedHashMap<String, LinkedHashMap<String, String>>()
 
     init {
         load()
+        migrateLegacyCookies()
+    }
+
+    /**
+     * 旧版本把 cookie 存在 mportal 的 CookieJar 快照里，格式是 host + TAB + cookie 属性串。
+     * 只迁移 aTrust / card 两个域，迁移完立即 persist。
+     */
+    private fun migrateLegacyCookies() {
+        if (hostCookies.isNotEmpty()) return
+        val legacy = legacyStore?.cookieSnapshot ?: return
+        if (legacy.isBlank()) return
+        var imported = 0
+        legacy.split("\n").forEach { line ->
+            val tab = line.indexOf('\t')
+            if (tab <= 0) return@forEach
+            val host = line.substring(0, tab).trim().removePrefix(".")
+            if (host != "atrust.sdju.edu.cn" && host != "card.sdju.edu.cn") return@forEach
+            val firstPair = line.substring(tab + 1).substringBefore(';')
+            val eq = firstPair.indexOf('=')
+            if (eq <= 0) return@forEach
+            val name = firstPair.substring(0, eq).trim()
+            val value = firstPair.substring(eq + 1).trim()
+            if (name.isEmpty() || value.isEmpty()) return@forEach
+            hostCookies.getOrPut(host) { LinkedHashMap() }[name] = value
+            imported++
+        }
+        if (imported > 0) {
+            android.util.Log.i("EpayHttp", "migrated " + imported + " legacy cookies: " + summary())
+            persist()
+        }
     }
 
     @Synchronized

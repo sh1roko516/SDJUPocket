@@ -88,13 +88,17 @@ object ServiceLocator {
      * aTrust/epay 专用 cookie 表（手写，不走 OkHttp CookieJar）：
      * 这条链路的 cookie 是 host-only，OkHttp 持久化会丢 domain；手写表与 node/requests 行为一致。
      */
-    private val manualCookieStore by lazy { ManualCookieStore(epaySessionStore) }
+    private val manualCookieStore by lazy { ManualCookieStore(epaySessionStore, sessionStore) }
 
-    /** aTrust/epay 专用 OkHttp：关掉 CookieJar，改用 [ManualCookieInterceptor] 维护 cookie 表并逐跳打日志 */
+    /**
+     * aTrust/epay 专用 OkHttp：关掉 CookieJar，改用 [ManualCookieInterceptor] 维护 cookie 表并逐跳打日志。
+     * 必须用 **network interceptor**：应用拦截器只能看到重定向链的最终响应，
+     * 而 sdp_app_session-443 恰恰是 verify 302 那一跳的 Set-Cookie。
+     */
     private val atrustHttpClient by lazy {
         httpClient.newBuilder()
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
-            .addInterceptor(ManualCookieInterceptor(manualCookieStore))
+            .addNetworkInterceptor(ManualCookieInterceptor(manualCookieStore))
             .build()
     }
 
