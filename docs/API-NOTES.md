@@ -1,0 +1,120 @@
+# SDJU 接口探测记录（口袋电机）
+
+> 本文档由实际请求验证得出，凭据不入库。脚本见 `tools/recon/`。
+> 记录时间：2026-10-21
+
+## 0. 结论速览
+
+| 功能 | 数据源 | 状态 |
+|---|---|---|
+| 统一登录 | authserver.sdju.edu.cn (lyuapServer CAS) | ✅ 已验证（含验证码处理） |
+| 达达码 60s | mportal `/application/mobile/dada/getDadaQrcode` | ✅ 已验证（返回 qrcode 密文串） |
+| 学生信息 | mportal `/application/mobile/getMobileCasUser` | ✅ 已验证 |
+| 课表 | jwgl.sdju.edu.cn（EAMS uniapp） | 🔄 已打通 CAS→JWT idToken，接口待确认 |
+| 校园卡余额/消费 | i电机 `/openservice/miniprogram/*` 或 epay（aTrust 后） | ⏳ 待 token |
+| 宿舍用电 | i电机 elecQuery（aTrust 后） / zhhq | ⏳ 待 token |
+
+## 1. 统一认证 CAS（lyuapServer）
+
+### 1.1 登录
+
+```
+POST https://authserver.sdju.edu.cn/lyuapServer/v1/tickets
+Content-Type: application/x-www-form-urlencoded          # 必须是 form，JSON 会 500
+Origin: https://authserver.sdju.edu.cn
+Referer: https://authserver.sdju.edu.cn/lyuapServer/login
+loginUserToken: <jsbn_rsa("lyasp" + 毫秒时间戳)>        # 反重放
+loginToken: loginToken
+
+username=学号&password=<jsbn_rsa(密码)>&service=<回调地址>&loginType=0&id=&code=&otpcode=
+```
+
+- 成功：`{"tgt":"TGT-...","ticket":"ST-..."}`（ticket 已绑定 service）
+- 失败：`{"data":{"code":"PASSERROR","data":"<错误次数>"}}`
+- 失败计数：`GET /lyuapServer/login/passError?loginAccount=<学号>` → `{"data":N}`；登录成功归零
+- 失败次数达到阈值（约 3 次）后 **强制图形验证码**，错误格式返回 500「请求操作失败!」
+
+### 1.2 图形验证码（仅失败次数达阈值时）
+
+```
+GET https://authserver.sdju.edu.cn/lyuapServer/kaptcha
+→ {"kaptchaType":"1","uid":"<uid>","content":"data:image/png;base64,...","timeout":300}
+```
+
+- 内容为**算术题**图片（100x25），如 `3+8=`，需把计算结果作为 `code`，`id` 用返回的 `uid`。
+- 登录请求带上 `id=<uid>&code=<结果>` 即可。
+- 建议 App 内做「失败后弹验证码」的降级 UI；正常密码正确时不会触发。
+
+### 1.3 非标 RSA（jsbn，无 PKCS#1 填充）
+
+- 公钥硬编码在 `app.js`：`public_exponent=010001`，`modulus=00b5eeb1...1e7b1`（1024-bit）
+- 加密算法（`rsa_jsbn.py` 已实现）：
+  1. 文本按 UTF-16 码元取数组，**每 chunkSize = 2*h(m) = 126 个码元** 分块，末尾补 0 到整块；
+  2. 每块内 16bit 小端拼成大整数：`val += (u[2r] | u[2r+1]<<8) << 16r`；
+  3. `c = pow(val, e, n)`（**textbook RSA，无填充**）；
+  4. 输出小写 hex（每 digit 4 位十六进制，定宽），多块用**空格**连接。
+- 注意：不是 base64、不是 PKCS#1；用错格式服务端返回 PASSERROR 或 500。
+
+## 2. 融合门户 mportal（电机一卡通后端）
+
+服务：`https://mportal.sdju.edu.cn/application/mobile/casLogin`
+
+1) CAS 登录时 service 用 `https://mportal.sdju.edu.cn/application/mobile/casLogin`；
+2) `GET https://mportal.sdju.edu.cn/application/mobile/casLogin?ticket=ST-...` → 302 到 `/mobile/portal/?id=...`，设 `SESSION` cookie；
+3) 之后所有 `/application/mobile/*` 接口带该 cookie 即可。
+
+### 2.1 接口（全部 GBK 编码，需 `content.decode('gbk')`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/application/mobile/getMobileCasUser` | 学生信息（userName/loginName 等） |
+| POST | `/application/mobile/dada/getDadaQrcode` | 达达码：`data.qrcode` 字符串 + `data.code` |
+| POST | `/application/mobile/all/functionList` | 应用列表（含教务系统/我的课表/达达码/电机一卡通） |
+| POST | `/application/mobile/schedule/list` | 课表（参数未知，当前 500） |
+| POST | `/application/mobile/schedule/listCount` | 课表数量 |
+| POST | `/application/mobile/getCardDataByInfo?id=0` | 门户卡片数据（需页面 id） |
+| POST | `/application/mobile/getCardHeadInfo?id=0` | 卡头配置 |
+
+达达码返回示例：
+```json
+{"msg":"操作成功","code":0,"data":{"code":"0","qrcode":"SWO5_rPDw6ipvZxMt4lqg0hRV6I4flUZG7DS/cG3mQEY2SrrIM1rSZae7cbtXdSvL9raAIGXUw0Vb3i0HgIVtCEMaF7IFlHBFwNVh/W7TbJM="}}
+```
+
+## 3. 教务 EAMS（课表）
+
+- 域名 `https://jwgl.sdju.edu.cn`（**校外可直连**，非 aTrust），uniapp 入口 `/uniapp/index.html`（200）
+- CAS service：
+```
+https://jwgl.sdju.edu.cn/eams-door/jwt/cas/login?redirect_uri=https://jwgl.sdju.edu.cn/uniapp/index.html
+```
+- 换取 JWT：
+```
+GET https://jwgl.sdju.edu.cn/eams-door/jwt/cas/login?ticket=ST-...&redirect_uri=https://jwgl.sdju.edu.cn/uniapp/index.html
+→ 302 https://jwgl.sdju.edu.cn/uniapp/index.html?state=null&idToken=eyJhbGciOiJIUzI1NiJ9...
+idToken payload: {"iss":"supwisdom","exp":...,"username":"<学号>"}
+```
+- 待确认：uniapp 业务接口（课表）的 base 与鉴权头（大概率 `Authorization: Bearer <idToken>` 或先调登录换取业务 token）。
+
+## 4. 一卡通 xncard（i电机）
+
+- API base：`https://xncard.sdju.edu.cn/openservice`（公网可达）
+- CAS 入口：`/openservice/sso/login` → 302 到 CAS，service=`https://xncard.sdju.edu.cn/openservice/sso/auth`
+  - 用 ticket 回调 `/openservice/sso/auth?ticket=ST-...` → 设 `JSESSIONID`，302 到 `/openservice/`（404）
+- 小程序鉴权：所有 `/miniprogram/*` 需要 header `sw-Authorization: <token>`（否则 403）
+  - token 由 `POST /wechatauth/token {code:<wx.login code>}` 获取（微信 openid 绑定）
+  - 绑定账号：`POST /wechatauth/bindaccount {custname, stuempno, paypwd, code, model}`，字段为自定义加密（见小程序 JS `encrypted()`）
+- 已知接口（供后续补全）：`/miniprogram/offline`（达达码）、`accountinfo`、`getbilldata`、`queryelecresult`、`queryrooms`、`queryfloors`、`querybuilds`、`querydistricts`、`queryarea` 等
+
+## 5. aTrust 零信任（校园卡门户 / 后勤 / 办事大厅）
+
+- `card.sdju.edu.cn/epay`、`zhhq.sdju.edu.cn`、`ehall.sdju.edu.cn`、`xjwgl.sdju.edu.cn` 校外均 302 到 `https://atrust.sdju.edu.cn:443/controller/v1/public/verify?t=<JWT>`
+- aTrust 认证配置：`GET https://atrust.sdju.edu.cn/passport/v1/public/authConfig` → 首认证为 CAS（`/passport/v1/public/casLogin?sfDomain=cas`）
+- 详见 `docs/API-NOTES-atrust.md`
+
+## 6. 对 App 的实现含义
+
+1. **登录**：CAS 表单登录（jsbn RSA + 反重放头），保存 TGT/ticket；失败次数达阈值时再弹图形验证码（算术题）。
+2. **达达码**：mportal 会话调用 → 60s 重新拉取；qrcode 字符串即二维码内容（待确认是否为最终展示形态）。
+3. **课表**：jwgl uniapp idToken。
+4. **校园卡/电费**：优先 i电机 token；若必须微信则改用 aTrust WebVPN 走 epay/zhhq。
+5. 所有 mportal 响应按 **GBK** 解码；xncard 响应为 UTF-8 JSON。
