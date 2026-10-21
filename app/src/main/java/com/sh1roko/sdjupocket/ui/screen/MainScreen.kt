@@ -63,7 +63,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
             modifier = modifier,
         )
     } else {
-        // 二级页面路由（本轮先挂概览入口；「更多」入口由 more-settings 后续接）
+        // tab 状态上提到这里：进入二级页面再返回时不会丢失当前 tab
+        var selectedTab by rememberSaveable { mutableIntStateOf(0) }
         var route by rememberSaveable { mutableStateOf("") }
         if (route.isNotEmpty()) {
             BackHandler { route = "" }
@@ -74,6 +75,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
         } else {
             HomeScreen(
                 modifier = modifier,
+                selectedTab = selectedTab,
+                onSelectedTabChange = { selectedTab = it },
                 onLogout = {
                     ServiceLocator.authRepository.logout()
                     loggedIn = false
@@ -91,11 +94,12 @@ private const val CardRoute = "card"
 @Composable
 private fun HomeScreen(
     modifier: Modifier = Modifier,
+    selectedTab: Int,
+    onSelectedTabChange: (Int) -> Unit,
     onLogout: () -> Unit,
     onOpenElectricity: () -> Unit,
     onOpenCard: () -> Unit,
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
 
@@ -116,7 +120,7 @@ private fun HomeScreen(
                     MainTabs.forEachIndexed { index, tab ->
                         FloatingBottomBarItem(
                             selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            onClick = { onSelectedTabChange(index) },
                             icon = tab.icon,
                             label = stringResource(tab.labelRes),
                         )
@@ -127,7 +131,7 @@ private fun HomeScreen(
                     MainTabs.forEachIndexed { index, tab ->
                         FloatingBottomBarItem(
                             selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            onClick = { onSelectedTabChange(index) },
                             icon = tab.icon,
                             label = stringResource(tab.labelRes),
                         )
@@ -138,7 +142,7 @@ private fun HomeScreen(
                     MainTabs.forEachIndexed { index, tab ->
                         NavigationBarItem(
                             selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            onClick = { onSelectedTabChange(index) },
                             icon = tab.icon,
                             label = stringResource(tab.labelRes),
                         )
@@ -155,7 +159,7 @@ private fun HomeScreen(
         ) {
             when (selectedTab) {
                 0 -> OverviewScreen(
-                    onOpenSchedule = { selectedTab = 2 },
+                    onOpenSchedule = { onSelectedTabChange(2) },
                     onOpenElectricity = onOpenElectricity,
                     onOpenCard = onOpenCard,
                 )
