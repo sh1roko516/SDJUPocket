@@ -67,7 +67,7 @@ def jsbn_encrypt(text):
 
 if __name__ == "__main__":
     print("chunk", CHUNK, "digits", DIGITS_LEN, "modbits", N.bit_length())
-    t = jsbn_encrypt("REDACTED")
+    t = jsbn_encrypt("dummy_password_for_demo")   # 不要用真实密码做样例
     print("pwd ct len", len(t), t[:40])
     tk = jsbn_encrypt(TAG + str(int(time.time()*1000)))
     print("tok len", len(tk), tk[:40])

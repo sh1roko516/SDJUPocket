@@ -1,35 +1,25 @@
-"""Probe: can a CAS login give an aTrust session that unlocks card/ehall/zhhq?"""
-import json, os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import requests
-from cas_login import login, UA
+"""Probe: CAS -> aTrust 完整登录（reportEnv + authCheck）并打印在线信息。
 
-ATRUST_CB = "https://atrust.sdju.edu.cn:443/passport/v1/auth/cas?sfDomain=cas"
-acc, pwd = os.environ["SDJU_USER"], os.environ["SDJU_PASS"]
-s = requests.Session(); s.verify = False
-s.headers.update({"User-Agent": UA})
-out = login(acc, pwd, ATRUST_CB, session=s)
-print("CAS ok ticket:", out["ticket"])
-print("cookies before:", s.cookies.get_dict())
-r = s.get(ATRUST_CB, params={"ticket": out["ticket"]}, allow_redirects=False, timeout=30)
-print("atrust cb:", r.status_code, "loc:", r.headers.get("Location", "")[:200])
-print("set-cookie:", r.headers.get("Set-Cookie"))
-print("cookies:", s.cookies.get_dict())
-print("body:", r.text[:300])
-# follow a couple of hops
-url = r.headers.get("Location")
-for i in range(3):
-    if not url: break
-    if url.startswith("/"):
-        url = "https://atrust.sdju.edu.cn" + url
-    rr = s.get(url, allow_redirects=False, timeout=30)
-    print("hop%d:" % i, rr.status_code, url[:120], "->", rr.headers.get("Location", "")[:160])
-    url = rr.headers.get("Location")
-print("cookies after:", s.cookies.get_dict())
-# now try the gated sites with this session (cookies are per-domain, so also try bare)
-for host in ["card.sdju.edu.cn", "ehall.sdju.edu.cn", "zhhq.sdju.edu.cn", "xjwgl.sdju.edu.cn"]:
-    try:
-        rr = s.get("https://%s/" % host, allow_redirects=False, timeout=20)
-        print(host, "->", rr.status_code, (rr.headers.get("Location") or "")[:130])
-    except Exception as e:
-        print(host, "ERR", e)
+历史：上一轮此脚本只做到 CAS 回调就断言「需要二次认证」，是误判。
+现在直接复用 atrust_client.ATrustClient 走完整流程。
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from atrust_client import ATrustClient
+
+c = ATrustClient()
+info = c.login(os.environ["SDJU_USER"], os.environ["SDJU_PASS"])
+print("logged_in:", c.logged_in, "nextService:", repr(c.next_service))
+print("onlineInfo:", json.dumps(
+    {k: info.get(k) for k in ("username", "displayName", "domain", "authType",
+                              "clientIp", "loginTime", "alwaysOnline", "userId")},
+    ensure_ascii=False, indent=1))
+print("userInfo:", json.dumps(info.get("userInfo") or {}, ensure_ascii=False))
+print("sidTicket:", c.session_ticket)
+print("cookies:", sorted(c.cookies()))
+# 受保护站点
+r = c.webvpn("https://card.sdju.edu.cn/")
+print("card root ->", r.status_code, r.url[:120])

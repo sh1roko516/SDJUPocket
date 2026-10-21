@@ -1,9 +1,10 @@
 # SDJU 校外访问链路逆向笔记（CAS / aTrust / jwgl EAMS 课表）
 
-> 实测时间：2026-10-21 晚（校外网络，客户端公网 IP 139.227.130.64）
-> 结论：**课表不需要 aTrust**。用统一认证 CAS 拿 `idToken` 直接调 jwgl 金智 EAMS 的 uniapp 接口即可。
-> aTrust 是 ehall/card/zhhq/正方 等站点的网关，CAS 可登入但账号被要求二次认证，纯脚本暂不可用。
-> 脚本：`tools/recon/atrust/`（可重复运行）；本文所有请求/响应均已脱敏。
+> 实测时间：2026-10-21 晚（校外网络 + IPv6 出口）
+> 结论 1：**课表不需要 aTrust**。CAS 换 `idToken` 直接调 jwgl 金智 EAMS 的 uniapp 接口。
+> 结论 2：**aTrust 已完全打通（无二次认证）**。CAS -> `reportEnv` -> `authCheck` 三步登录，
+> 之后 WebVPN 透明代理放行 card/ehall 等内网站点；校园卡余额/流水、宿舍电费查询均可纯 HTTP 拿到。
+> 脚本：`tools/recon/atrust/`（可重复运行，`atrust_client.py` + `card_epay.py`）；本文所有请求/响应均已脱敏。
 
 ---
 
@@ -14,9 +15,12 @@
 | 统一认证 CAS 自动登录 | ✅ 可用 | `POST https://authserver.sdju.edu.cn/lyuapServer/v1/tickets`，密码用**非标 jsbn RSA** 加密 |
 | jwgl 金智 EAMS 课表 | ✅ 可用 | CAS -> eams-door -> `idToken` JWT -> `GET /eams-door/api/v1/protal-schedule/getSchedules` |
 | 教学周起始日 / 节次时间 | ✅ 已推导 | 第1周 2026-09-14 起，18 周；5 个时段（见 §4.4） |
-| aTrust 登录（CAS 通道） | ⚠️ 半通 | CAS ticket 被接受、发 sid cookie，但 `sdp_limit_auth_tag=secondary_auth`，需二次认证 |
-| aTrust 后站点（ehall/card/zhhq/xjwgl 正方） | ❌ 未通 | 全部 302 到 aTrust verify；无二次认证会死循环 |
-| 正方教务 xjwgl.sdju.edu.cn/jwglxt | ❌ 未通 | 校外被 aTrust 拦截（302 verify）；本次未继续 |
+| aTrust 登录（CAS 通道） | ✅ 可用 | CAS ticket + `reportEnv` + `authCheck`；**没有二次认证**（§2.5） |
+| aTrust 后站点（card/ehall/cwcx/...） | ✅ 可用 | verify -> `?sdpAppCode=` -> `sdp_app_session-443` cookie（§2.7） |
+| 校园卡 card.sdju.edu.cn/epay | ✅ 可用 | 余额 18.20 元、交易流水 20 条/页、电费查询（§5） |
+| 宿舍电费 | ⚠️ 接口就绪 | `POST /epay/electric_simple/queryelectricbill`，需用户房间号（§5.3） |
+| zhhq.sdju.edu.cn | ❌ 无授权 | aTrust appList（162 个应用）不含 zhhq；宿舍用电在 epay 内 |
+| 正方教务 xjwgl.sdju.edu.cn/jwglxt | ⚠️ 未验证 | 在 appList（`/sso/jziotlogin`），按 §2.7 应可访问；本轮未抓 |
 | mportal 移动门户 | ✅ CAS 直连 | `https://mportal.sdju.edu.cn/` 302 到 CAS（不经过 aTrust），CAS ticket 即可换会话 |
 
 ---
@@ -35,7 +39,7 @@ epay.sdju.edu.cn / my.sdju.edu.cn                    DNS/TLS 无响应（校外�
 
 ---
 
-## 2. aTrust 2.0（atrust.sdju.edu.cn）——认证链已摸清，卡在二次认证
+## 2. aTrust 2.0（atrust.sdju.edu.cn）——已完全打通（CAS + reportEnv + authCheck）
 
 ### 2.1 拦截 -> verify（带签名 JWT）
 
@@ -125,27 +129,55 @@ GET https://atrust.sdju.edu.cn:443/passport/v1/auth/cas?sfDomain=cas&ticket=ST-x
   同时 **Set-Cookie：`sid`、`sid.sig`、`straceid`、`sdp_limit_auth_tag=secondary_auth`**。
   JSON body 里 `"nextService":"auth/authCheck"`、`"skipSecondaryAuthStatus":0`、`"skipSecondaryAuthTimeout":30`。
 
-### 2.5 为什么 aTrust 这条路纯脚本走不通（当前账号）
+### 2.5 二次认证真相：本账号**没有**二次认证（重要修正 ✅）
 
-拿到 sid 后再访问受保护接口/站点：
+> 上一轮结论「需要二次认证」是**误判**。`sdp_limit_auth_tag=secondary_auth` 只表示
+> 「首认证已完成、网关会话尚未最终绑定」，**不是**账号策略要求第二因子。
+> 补齐浏览器门户自动做的两步后，`authCheck.nextService` 为空，登录直接完成。
 
-```http
-GET /controller/v1/user/appList
--> 403 {"code":10000004,"message":"ERR_PERMISSION_DENIED: not logged in"}
-GET /passport/v1/user/totpInfo
--> 200 {"code":75500000,"message":"会话已过期，请刷新后重试"}
-GET https://card.sdju.edu.cn/
--> 302 /controller/v1/public/verify?t=<新JWT> -> /portal/shortcut.html?dest=#!%2Flogin&appUrl=https%3A%2F%2Fcard.sdju.edu.cn%2F ...
+证据（`tools/recon/atrust/probe_secondary.py`，纯 requests）：
+
+1. CAS 回调 302 的 `data` 参数是 `{"ticket":"<sid>_<ticket>","env":{"need":true,"timing":"pre-login"}}`。
+   此时 sid cookie 已下发，但 `/controller/v1/user/appList` 仍 403、`totpInfo` 报「会话已过期」——**半登录态**。
+2. 浏览器门户（`/portal/shortcut.html` + `shortcut_main.js`）在 `nextService=auth/authCheck` 时会自动：
+   - `POST /controller/v1/public/reportEnv`：上报设备环境，**必须带 callback 的 data.ticket**
+   - `GET  /passport/v1/auth/authCheck`：询问下一步认证方式
+3. `authCheck` 返回（实测）：
+
+```json
+{"code":0,"data":{
+  "sidTicket":"<sid>_<uuid>",
+  "onlineInfo":{"username":"0000000000","displayName":"...","isOnline":true,"domain":"cas",
+                "authType":"other","userId":"...","clientIp":"<ipv6>","loginTime":"2026-10-21 21:33:01",
+                "alwaysOnline":false,"userInfo":{"phone":"189****7056","email":""}},
+  "currentService":"auth/authCheck","nextService":"","userName":"0000000000","displayName":"..."}}
 ```
 
-原因：`sdp_limit_auth_tag=secondary_auth` + `nextService=auth/authCheck` 表示**需要二次认证**（短信/OTP/受信设备等）。
-在完成二次认证前，网关不会给受保护站点放行，verify 会重新回到登录页（死循环）。
-二次认证入口在旧门户 JS 里可见：`/passport/v1/auth/enhancedSms`、`/passport/v1/auth/sms?action=sendsms`、`/passport/v1/auth/smsCheckCode`、`/passport/v1/auth/bindAuthDevice`。
+   **`nextService` 为空 ⇒ 没有二次认证，登录完成**。此时 `sdp_limit_auth_tag=secondary_auth`
+   cookie 仍留在 jar 里（网关不清），但已不再拦截任何请求。
+4. 随后 `appList` 200、card/ehall 正常放行。
 
-**结论**：aTrust 通道不是“密码加密难”，而是“账号策略要求二次认证”。若后续要打通校园卡/ehall，需要：
-1) 二次认证走短信（需要手机在手/能读短信，纯脚本不现实），或
-2) 首次手动完成受信设备绑定后复用 cookie（cookie 有 httponly+签名，且会轮换 sid），或
-3) 走 mportal 的 CAS 直连会话（不经过 aTrust）。
+**调用这些接口的硬性要求**（缺任一项，服务端直接回 400 空页，无错误信息）：
+
+| 项 | 值 |
+| --- | --- |
+| query | `clientType=SDPBrowserClient&platform=Windows&lang=zh-CN`（所有 passport/controller 接口都要） |
+| header `x-csrf-token` | `GET /passport/v1/public/authConfig?mod=1&clientType=...` 返回的 `data.security.csrfToken` |
+| header `x-sdp-traceid` | 8 位随机 hex，**每次请求重新生成** |
+| header `x-sdp-rid` | `base64("atrust.sdju.edu.cn")`（authConfig / reportEnv 必须；authCheck 可省） |
+| header `Referer` | `https://atrust.sdju.edu.cn/portal/shortcut.html` |
+
+> 排查提示：只拿 CAS ticket 直接 GET `/passport/v1/auth/authCheck` 会 **400**（请求校验失败），
+> 这正是上一轮误判的根因——不是「需要短信」，是「少了两步 + 少了头」。
+
+如果**将来别的账号**真的要求二次认证，`authCheck` 会返回 `nextService=auth/sms` 等，
+对应接口（旧门户 `/portal/old/jssdk/shortcut_api.js` 已确认）：
+`GET|POST /passport/v1/auth/enhancedSms?action=checkcode`（短信）、`/passport/v1/auth/sms`、
+`/passport/v1/auth/smsCheckCode`、`/passport/v1/auth/totp`、`/passport/v1/auth/bindAuthDevice`
+（信任设备）、`/passport/v1/auth/accessCheck`。那种情况下短信码必须用户输入，App 需要弹框；
+**本账号不需要**。
+
+**结论**：aTrust 可以纯 HTTP 自动登录，无需短信/人脸/设备指纹，也无需手动互操作。
 
 ### 2.6 备用：本地密码 API（`auth/psw`，未启用/未验证）
 
@@ -161,11 +193,58 @@ fields:  username, password=<RSA(pwd + "_" + antiReplayRand)>, domain 等
 密码加密 = jsbn `RSAKey.setPublic(pubKey, parseInt(pubKeyExp,10).toString(16))` 后按 **245 字符分段** RSA（PKCS#1 v1.5，jsbn rsa.js 风格）。
 本账号 firstAuth 是 CAS，因此该接口未做登录实测。
 
-### 2.7 WebVPN / Web 代理形态
+### 2.7 WebVPN 访问规则（已验证 ✅）
 
-- 网关拦截是**透明反代**：原始 URL（如 `https://card.sdju.edu.cn/`）不变，由 Sangine 网关决定放行/挑战，不存在必须手拼的 `/https/<base64>/` 前缀（本次未观测到路径映射式 URL）。
-- 被代理页面会被注入 `/sf-webproxy/api/vpn-config` 与 `/sf-webproxy/resource/web_proxy.js`（aTrust 的 web 代理资源）。注意：**jwgl 的 uniapp 页面也引用了这两个路径**，即使不经 aTrust 也能直连（说明该页面模板面向“被代理”场景，但直连可用）。
-- 结论：aTrust 放行后直接访问原始内网 URL 即可；不需要构造特殊前缀。当前受阻点是二次认证而非 URL 形式。
+网关是**透明反代 + 应用会话 cookie**，不需要 `/https/<base64>/` 之类路径重写，也不做域名映射：
+
+1. 登录后直接请求原始内网 URL（如 `https://card.sdju.edu.cn/`）。
+2. 网关 302 -> `https://atrust.sdju.edu.cn:443/controller/v1/public/verify?t=<JWT>`
+   （JWT 的 `returnURI` 即原始 URL，`xid` 与 client_ip 绑定，600s 有效）。
+3. 持 sid cookie 请求 verify -> 302 回 `https://<host>/?sdpAppCode=<uuid>&unitId=<sid 前半段>`。
+4. 该响应下发
+   `Set-Cookie: sdp_app_session-443=<加密串>; Path=/; Secure; HttpOnly`
+   —— 这是**应用级** WebVPN 会话（每个站点一套），此后该站点请求直接透传。
+   同时下发 `sdp_app_session-legacy-443`。
+5. 业务系统自身的跳转照常跟随（例如 card 根域 301 -> `/epay/`）。
+
+**要点**
+
+- 不同站点各自一套 `sdp_app_session-*` cookie，互不通用；换站点会再走一次 verify。
+- `sdpAppCode` 一次性，verify 后立刻被消费；重复使用会被重新挑战。
+- 全链路一个 `requests.Session` 即可（cookie 按域名隔离，requests 自动处理）。
+- 被代理页面会注入 `/sf-webproxy/api/vpn-config` + `/sf-webproxy/resource/web_proxy.js`；调 API 不需要它们。
+- 原始 URL 不变，**不存在路径前缀/域名映射**；`epay.sdju.edu.cn` 这类内网域名不需要 DNS。
+
+已验证站点：
+
+| URL | 结果 |
+| --- | --- |
+| `https://card.sdju.edu.cn/` | 301 -> `http://card.sdju.edu.cn/epay/` -> 302 `https://card.sdju.edu.cn:443/epay/`（Spring CAS） |
+| `https://card.sdju.edu.cn/epay/` | 200 一卡通电子平台 frameset（persontop / welcome / bottom） |
+| `https://ehall.sdju.edu.cn/` | CAS 换票后 200「智慧校园融合门户」（wisedu 门户） |
+| `https://zhhq.sdju.edu.cn/` | ❌ 不在本账号 aTrust 授权应用列表（appList 无 zhhq）；宿舍用电实际在 epay 内 |
+
+### 2.8 授权应用列表（appList）
+
+```http
+GET /controller/v1/user/appList?clientType=SDPBrowserClient&platform=Windows&lang=zh-CN
+headers: x-csrf-token / x-sdp-traceid / x-sdp-rid
+```
+
+返回 `data.appInfo[].apps[]`，字段 `name` / `accessModel`（`WEB` | `L3VPN`）/ `accessAddress` / `status`。
+本账号共 **162** 个应用。校园相关入口：
+
+| 应用 | 类型 | 地址 |
+| --- | --- | --- |
+| 校园一卡通系统 | WEB | `https://card.sdju.edu.cn` |
+| 一站式办事大厅（融合门户） | WEB | `https://ehall.sdju.edu.cn` |
+| 财务查询系统 | WEB | `https://cwcx.sdju.edu.cn:8088/ExternalLogin.aspx` |
+| 教务管理系统 | WEB | `https://jwgl.sdju.edu.cn` |
+| 教学综合管理信息服务平台 | WEB | `https://xjwgl.sdju.edu.cn/sso/jziotlogin` |
+| 学生综合服务系统 | WEB | `https://xsfwpt.sdju.edu.cn` |
+
+`accessModel=L3VPN` 的四层资源需要 Sangfor 客户端隧道，纯 HTTP 访问不了；
+**`WEB` 类型全部可走 §2.7 的 WebVPN**。
 
 ---
 
@@ -337,12 +416,69 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 
 ---
 
-## 5. 其它站点与备选（给后续校园卡/电费）
+## 5. 校园卡 / 宿舍电费（card.sdju.edu.cn/epay，已打通 ✅）
 
-- `ehall / card / zhhq / xjwgl`：**全部 aTrust 网关站点**（Server: Sangine，302 verify）。没有 aTrust 完整会话（需二次认证）就无法访问。
-- `mportal.sdju.edu.cn`：CAS 直连（不经过 aTrust）。CAS ticket 换会话后可调用门户接口（团队已验证 `/application/mobile/dada/getDadaQrcode`、`/application/mobile/getMobileCasUser`）。校园卡/电费优先走 mportal 自己的接口。
-- **jwgl 的 idToken 不能跨站使用**：它是 eams-door 后端 JWT（iss=supwisdom，仅 jwgl 网关认），card/ehall 属于 aTrust 体系，二者互不认。实测用 jwgl idToken 调 personalData/ecard 接口均 404（该校未部署），故“校园卡走 jwgl idToken”不可行。
-- 电费/充值类域名 `epay.sdju.edu.cn` / `my.sdju.edu.cn` **校外 DNS 解析超时（NAT 内网域名）**，curl 报 `Could not resolve host`；必须经 aTrust 或校内 DNS/网络，纯校外脚本无解。
+### 5.1 登录链路
+
+1. aTrust 登录（§2.5）后 `GET https://card.sdju.edu.cn/`：
+   `302 verify` -> `302 /?sdpAppCode=<uuid>&unitId=<sid>`（下发 `sdp_app_session-443`）
+   -> `302 /` -> `301 http://card.sdju.edu.cn/epay/` -> `302 https://card.sdju.edu.cn:443/epay/`
+   -> `302 authserver CAS 登录页`。
+2. **epay 走自己的 Spring CAS**：CAS 登录 service 填
+   `https://card.sdju.edu.cn/epay/j_spring_cas_security_check`
+   ⚠️ **不能带 `:443`**，否则 CAS 返回 `data.code=NOREGISTER`。
+3. `GET <service>?ticket=ST-...` -> 200 frameset「一卡通电子平台」，登录完成。
+
+> 全程复用同一个 `requests.Session`：aTrust sid + `sdp_app_session-443` + epay `JSESSIONID` + CAS cookie 共存。
+
+### 5.2 页面与接口（Spring MVC + JSP，UTF-8）
+
+| 路径 | 方法 | 说明 |
+| --- | --- | --- |
+| `/epay/index/persontop.jsp` | GET | 顶栏：姓名、`账号：0000000000 余额：18.2元` |
+| `/epay/myepay/index` | GET | 我的首页：余额、我的应用（电费转账入口）、最近流水 |
+| `/epay/consume/query?pageNo=1&tabNo=1` | GET | 交易记录 HTML，单页 20 条；tabNo 1..4 = 全部/未付款/成功/失败 |
+| `/epay/consume/tradedetail?billno=<20位>` | GET | 单笔明细 |
+| `/epay/myepay/loadnewnum` | POST | `{"waitpay":0,"waitdo":0,"warnnum":0}` |
+| `/epay/electric_simple/load4electricindex` | GET | 电费转账页（账户余额 + 房间号输入） |
+| `/epay/electric_simple/queryelectricbill` | POST | 查宿舍剩余电量（§5.3） |
+| `/epay/electric_simple/load4paidelectricbill` | POST | 电费转账（**会扣钱，未调用**） |
+| `/epay/j_spring_security_logout` | GET | 退出 |
+
+**交易记录行字段**（HTML 表格，正则见 `card_epay.py:transactions`）：
+`date`（YYYY.MM.DD）、`time`（HHMMSS）、`type`（POS消费/微信充值/…）、`billno`（交易号）、
+`peer`（商户/对方）、`amount`（元）、`payway`（现金/…）、`status`（交易成功/…）。
+
+实测 2026-10-21：余额 **18.20 元**，最近 20 笔（POS 消费 15~18 元、微信充值 20 元）。
+脱敏样例：`tools/recon/atrust/samples/card_epay_sample.json`。
+
+### 5.3 宿舍电费
+
+```http
+POST https://card.sdju.edu.cn/epay/electric_simple/queryelectricbill
+Content-Type: application/x-www-form-urlencoded
+
+sysid=1&roomNo=<房间号>
+```
+
+```json
+{"retcode":0,"multiflag":false,
+ "elecRoomData":[{"name":"<房间/表名>","elecode":"<电表编号>","restElecDegree":"<剩余电量>"}]}
+```
+
+- `retcode=0` 成功；`{"retcode":99,"retmsg":"查询电费系统失败"}` = 房间号不存在/格式不对。
+- **房间号格式未确认**：页面由用户手填（页面无房间列表接口），本轮无有效房间号可测。
+  拿到真实房间号后直接 `CardEpay(at).query_electric("xxx")` 即可，成功结构已按 JS 源码还原。
+- 转账（未实现，避免误扣款）：`POST /epay/electric_simple/load4paidelectricbill`，
+  表单 `elcsysid / roomNo / paidMoney / route`。
+
+### 5.4 其它站点
+
+- `zhhq.sdju.edu.cn` **不在**本账号 aTrust 授权应用列表（162 个应用里没有），宿舍用电统一在 epay 的电费转账里。
+- `ehall.sdju.edu.cn`：CAS 换票（service=`https://ehall.sdju.edu.cn/`）后 200「智慧校园融合门户」（wisedu）。
+- `epay.sdju.edu.cn` / `my.sdju.edu.cn` 是内网域名；校外不用直连，全部从 `card.sdju.edu.cn` 域走。
+- **jwgl 的 idToken 不能跨站**（iss=supwisdom，仅 eams-door 认）；card/ehall 属 aTrust 体系，互不认。
+- 流水没有独立 JSON API（服务端渲染 HTML），App 端需要 HTML 解析或自建后端代理。
 
 ---
 
@@ -362,6 +498,39 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 8. **错误码**：aTrust 侧 `code:0` 成功、`10000004` 未登录、`75500000` 会话失效/关键信息失败；jwgl 侧 `result:0` 成功。
 9. **并发**：CAS 登录串行即可（单账号），避免并发刷新 idToken 导致闪断。
 
+### 6.1 aTrust + 校园卡/电费（Kotlin 追加）
+
+10. **登录顺序（必须）**：
+    `CAS ticket -> GET /passport/v1/auth/cas -> 取 302 Location 的 data.ticket
+     -> POST /controller/v1/public/reportEnv -> GET /passport/v1/auth/authCheck`
+    缺 `reportEnv` 会一直是半登录态（appList 403），**这不是二次认证**。
+11. **固定 query/header**（所有 passport/controller 接口）：
+    `clientType=SDPBrowserClient&platform=Windows&lang=zh-CN`；
+    `x-csrf-token`（authConfig `data.security.csrfToken`）、`x-sdp-traceid`（8 hex 随机）、
+    `x-sdp-rid`（`Base64.encodeToString("atrust.sdju.edu.cn".toByteArray(), NO_WRAP)`）。
+    少任一项服务端回 400 空页（无 JSON 错误，容易误判）。
+12. **CookieJar**：OkHttp 默认 `CookieJar` 即可，但**必须按域名**保存：
+    `atrust.sdju.edu.cn`（sid/sid.sig/sdp_limit_auth_tag）、
+    `card.sdju.edu.cn`（sdp_app_session-443 / JSESSIONID）。
+    别用全局 cookie 字符串，否则跨域串味。
+13. **WebVPN**：登录后直接请求原始 URL（`https://card.sdju.edu.cn/`），
+    开启 `followRedirects(true)` 让它自己跑 verify -> sdpAppCode -> 站点；
+    **不要手拼 URL 前缀**，也没有域名映射。
+    换站点会重新 verify，不需要额外状态。
+14. **epay 登录**：CAS service 固定
+    `https://card.sdju.edu.cn/epay/j_spring_cas_security_check`（无 `:443`！），
+    拿 ticket 后 GET 该 URL（跟随重定向）即完成；然后再 GET `/epay/index/persontop.jsp` 取余额。
+15. **解析**：epay 是 JSP 服务端渲染，**没有 JSON 流水接口**。
+    - 余额：正则 `余额[：:]\\s*([\\d.]+)\\s*元`（persontop.jsp）
+    - 流水：HTML 表格解析（每条 `<tr>` 内有 billno 链接 + 日期/商户/金额/状态），见 `card_epay.py` 的
+      `_RE_*` 常量，可直接照搬成 Kotlin Regex。
+    - 电费：`POST /epay/electric_simple/queryelectricbill` form `sysid=1&roomNo=xxx` -> JSON（可直接用 kotlinx.serialization）。
+16. **会话复用/刷新**：aTrust sid 大约 30 分钟无操作会失效（`totpInfo` 报「会话已过期」）；
+    失效时重跑整条登录链即可（CAS 密码只在内存用，不落盘）。
+    `sdp_app_session-*` 与 sid 生命周期独立，sid 失效后需重新 verify。
+17. **不能做的事**：`accessModel=L3VPN` 的资源（知网/实验平台等）走四层隧道，纯 HTTP 无法访问；
+    `WEB` 类型才可以。
+
 ---
 
 ## 7. 安全 / 隐私
@@ -378,11 +547,20 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 ```bash
 export SDJU_USER=学号 SDJU_PASS=密码
 cd tools/recon/atrust
-python jwgl_schedule.py            # 主流程：CAS -> idToken -> 课表 -> 归一化
+python jwgl_schedule.py            # 课表：CAS -> idToken -> 归一化 JSON
 python jwgl_cas_probe.py           # 只看 CAS -> eams-door 重定向链
-python probe_hosts.sh              # 站点是否 aTrust 网关
-# aTrust 实验（可选）：
-python probe_atrust_session.py     # CAS ticket 换 aTrust sid，观察 secondary_auth
+python probe_hosts.sh              # 判断站点是直连/CAS 还是 aTrust 网关
+
+# aTrust（已打通，无二次认证）
+python atrust_client.py            # 登录 + 打印 onlineInfo；可带 URL 参数访问内网站点
+python probe_secondary.py          # 打印 authCheck.nextService（应为空）自证无二次认证
+python probe_atrust_session.py     # 同 atrust_client，打印完整在线信息
+python probe_atrust_chain.py       # 打印 verify -> sdpAppCode -> sdp_app_session 链路
+python card_epay.py                # 校园卡：余额 + 最近流水
+python card_epay.py 6-101          # 再查房间 6-101 的剩余电量（房间号自填）
+
+# 浏览器抓包排障（无头 Edge + CDP，node 运行）
+node cdp_capture.mjs "https://atrust.sdju.edu.cn:443/passport/v1/auth/cas?sfDomain=cas&ticket=ST-..."
 ```
 
 脚本清单与依赖见 `tools/recon/atrust/README.md`。
