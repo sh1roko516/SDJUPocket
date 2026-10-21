@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
 
@@ -17,7 +18,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SdjupocketTheme {
-                MainScreen()
+                // 启动解锁：开启 PIN / 生物识别后先验证再进主界面
+                AppLockGate {
+                    MainScreen()
+                }
             }
         }
     }

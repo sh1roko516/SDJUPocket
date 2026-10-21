@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,8 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
+import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
+import com.sh1roko.sdjupocket.ui.component.GlassTopBar
+import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
@@ -90,21 +96,53 @@ private fun HomeScreen(
     onOpenCard: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val settingsViewModel: SettingsViewModel = viewModel()
+    val settings by settingsViewModel.settings.collectAsState()
 
     Scaffold(
         modifier = modifier,
         topBar = {
-            SmallTopAppBar(title = stringResource(R.string.app_name))
+            if (settings.blurTopBar) {
+                GlassTopBar(title = stringResource(R.string.app_name), blurred = true)
+            } else {
+                SmallTopAppBar(title = stringResource(R.string.app_name))
+            }
         },
         bottomBar = {
-            NavigationBar {
-                MainTabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        icon = tab.icon,
-                        label = stringResource(tab.labelRes),
-                    )
+            val floating = settings.floatingBottomBar
+            val glass = settings.liquidGlass
+            when {
+                floating -> FloatingBottomBar(floating = true, glass = glass) {
+                    MainTabs.forEachIndexed { index, tab ->
+                        FloatingBottomBarItem(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            icon = tab.icon,
+                            label = stringResource(tab.labelRes),
+                        )
+                    }
+                }
+
+                settings.blurBottomBar -> FloatingBottomBar(floating = false, glass = true) {
+                    MainTabs.forEachIndexed { index, tab ->
+                        FloatingBottomBarItem(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            icon = tab.icon,
+                            label = stringResource(tab.labelRes),
+                        )
+                    }
+                }
+
+                else -> NavigationBar {
+                    MainTabs.forEachIndexed { index, tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            icon = tab.icon,
+                            label = stringResource(tab.labelRes),
+                        )
+                    }
                 }
             }
         },
