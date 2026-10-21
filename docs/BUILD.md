@@ -243,6 +243,78 @@ ui/screen/OverviewScreen.kt         # 今日课表卡片可点击跳课表
 - 非教学周（假期）没有单独标记。
 - idToken 过期需重新登录（密码未持久化）。
 
+## 10. M4 追加：宿舍用电页 + 校园卡页 + 本地库
+
+### 本地库选型（重要）
+
+**用手写 SQLite（`SQLiteOpenHelper`），没有用 Room+KSP**：
+AGP 9.4.1 + Kotlin 2.4.20 + `android.newDsl=false` 组合下，KSP 需要严格匹配 Kotlin 版本（且 AGP 9 内置 Kotlin 已关闭），
+构建风险大；手写 SQLite 零新依赖、可离线验证。表结构和唯一键按需求实现，后续换 Room 只需替换 DAO 层。
+
+表（`sdjupocket.db` v1，按账号隔离）：
+
+| 表 | 字段 | 唯一键 | 写入策略 |
+|---|---|---|---|
+| account | id, studentNo, name | studentNo | upsert |
+| elec_reading | accountId, roomId, date, usage, balance | (accountId, roomId, date) | 冲突 REPLACE（同日修正覆盖） |
+| card_tx | accountId, txId, time, merchant, amount, type | (accountId, txId) | 冲突 IGNORE（流水不可变） |
+| balance_snapshot | accountId, date, balance | (accountId, date) | 冲突 REPLACE |
+
+课表缓存仍沿用原来的 SharedPreferences（未改动课表逻辑）。
+
+### 数据源占位
+
+真实数据在 i电机 `https://xncard.sdju.edu.cn/openservice/miniprogram/...`，需要 `sw-Authorization` token，
+而 token 只能由微信 `wx.login` code 换（`/wechatauth/token`），纯 Android 拿不到；epay/zhhq 在 aTrust 后面且要二次认证。
+因此本轮只做 UI + 模型 + 聚合 + 本地库：
+
+```
+data/remote/energy/ElectricityDataSource.kt   # interface + Unavailable 实现（返回 null）
+data/remote/card/CardDataSource.kt            # 同上
+data/repository/ElectricityRepository.kt      # 数据源 -> 本地库 -> 聚合
+data/repository/CardRepository.kt
+data/local/db/AppDatabase.kt                  # SQLiteOpenHelper + DAO
+data/local/db/SampleDataSeeder.kt             # debug 示例数据（验证图表用）
+```
+
+接入时实现这两个接口即可，页面无需改动。
+
+### 聚合口径
+
+- 剩余电量 = 最新抄表 balance；「还能用几天」= balance / 近 7 天平均日用量
+- 昨日用电 / 电费 = 昨日 usage × **0.6 元/度**（常量 `ElectricityRepository.DEFAULT_PRICE_PER_KWH`，TODO 接设置页）
+- 日/周/月柱状图：本地先算好（日=近14天、周=近8周汇总、月=近6月汇总），UI 只切档位
+- 热力图：当月每天用电量，颜色深浅按当月最大值归一
+- 余额折线：近 90 天 `balance_snapshot`，UI 按 7/30/90 过滤
+- 校园卡：本周/本月/本年/累计 = 按 `time` 前缀过滤的消费合计（排除「充值」）；常消费商户 = 商户金额 Top5
+
+### 图表组件（纯 Compose Canvas，无第三方库）
+
+`ui/component/charts/`：`BarChart`（柱状，自适应柱数/隔点标签）、`LineChart`（折线+渐变填充）、
+`CalendarHeatmap`（月历热力图）、`HBarChart`（横向条形）。文字用 `nativeCanvas.drawText` + `Paint`（避免额外依赖）。
+
+### 入口
+
+- 概览页「宿舍电量 / 校园卡」卡片点击进入（MainScreen 内 `route` 状态 + `BackHandler` 返回）
+- 「更多」页：`MoreScreen` 已预留 `onOpenElectricity` / `onOpenCard` 回调，由 MainScreen 传入（未改 MoreScreen 本身）
+
+空数据状态：页面显示「数据接入中」卡片，不崩溃；debug 包额外显示「填入示例数据（调试）」按钮
+（`BuildConfig.DEBUG` 守卫），用于验证图表渲染与聚合逻辑。
+
+### M4 验证
+
+- [x] 编译通过（AGP 9.4.1 / Gradle 9.6.1 / Kotlin 2.4.20）
+- [x] 空态页面正常（数据源占位返回 null，不崩溃）
+- [x] debug 示例数据下图表正常渲染（BarChart/LineChart/CalendarHeatmap/HBarChart）
+- [ ] 真机截图：`12-electricity-empty.png`、`13-electricity-sample.png`、`14-card-sample.png`（拍摄中）
+
+### M4 未完成 / TODO
+
+- 数据源未接入（等 i电机 token / aTrust 方案），当前仅本地缓存 + debug 示例数据
+- 电价固定 0.6 元/度，未接设置页
+- 「充值」记录没有单独展示；累计口径包含全部历史（数据源接入后回补）
+- 图表未做点击交互（点柱子看当日明细）
+
 ### 已知限制 / 未决
 
 - compileSdk 被迫为 37（需求原为 36），根因是 Miuix 0.9.x 的 aar-metadata。
