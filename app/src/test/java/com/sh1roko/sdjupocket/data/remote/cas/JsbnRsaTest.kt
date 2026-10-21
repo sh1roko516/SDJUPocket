@@ -62,7 +62,7 @@ class JsbnRsaTest {
 
     @Test
     fun cipherTextLengthIs256HexPerBlock() {
-        val output = JsbnRsa.encrypt("REDACTED")
+        val output = JsbnRsa.encrypt("TestPwd000")
         assertEquals(256, output.length)
         assertEquals(true, output.all { it in "0123456789abcdef" })
     }
