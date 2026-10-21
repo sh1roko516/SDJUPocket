@@ -26,14 +26,12 @@ class EpaySession(
      */
     fun isReady(): Boolean {
         if (!store.loggedIn) return false
-        val hasCardSession = cookieStore.summary().any {
-            it.startsWith(CARD_HOST + ":") && (it.contains("sdp_app_session") || it.contains("JSESSIONID"))
-        }
-        if (!hasCardSession) {
-            android.util.Log.w(TAG, "isReady=false: no card-domain session cookie, need re-login")
+        if (!cookieStore.hasCardSession()) {
+            android.util.Log.w(TAG, "isReady=false: no valid card-domain session cookie, need re-login")
             store.loggedIn = false
+            return false
         }
-        return hasCardSession
+        return true
     }
 
     val roomNo: String get() = store.roomNo

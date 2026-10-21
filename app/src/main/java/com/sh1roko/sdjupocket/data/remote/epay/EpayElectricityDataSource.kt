@@ -28,6 +28,10 @@ class EpayElectricityDataSource(
         val roomNo = session.roomNo
         if (roomNo.isBlank()) return null
         val bill = epayClient.queryElectric(roomNo)
+        val degree = bill.restDegree
+            ?: throw DataSourceUnavailableException(
+                "未查询到该房间的用电数据（接口已连接，该房间可能未接入电控系统）",
+            )
         val today = LocalDate.now().toString()
         return ElectricityPayload(
             roomId = roomNo,
@@ -36,10 +40,10 @@ class EpayElectricityDataSource(
                     roomId = roomNo,
                     date = today,
                     usage = -1.0,
-                    balance = bill.restDegree,
+                    balance = degree,
                 ),
             ),
-            balance = bill.restDegree,
+            balance = degree,
             snapshotDate = today,
         )
     }

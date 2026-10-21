@@ -109,7 +109,9 @@ fun ElectricityScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "电费查询需要房间号；填好后点「保存并查询」",
+                    text = "6 位数字：首位 1，第 2-3 位为公寓号，第 4-6 位为房间号" +
+                        "（如 131602 = 31 号公寓 602 室）；留学生公寓前三位为 236" +
+                        "（如 236428 = 留学生公寓 428 室）",
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
@@ -122,11 +124,11 @@ fun ElectricityScreen(
                             viewModel.onRoomNoChange(value.text)
                         },
                         modifier = Modifier.weight(1f),
-                        label = "如 1-302",
+                        label = "如 131602",
                         useLabelAsPlaceholder = true,
                         singleLine = true,
                         enabled = !state.loading,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Button(
@@ -138,6 +140,24 @@ fun ElectricityScreen(
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
+
+            // 房间号为空：只给引导，不发起查询、不报错
+            if (state.roomNo.isBlank()) {
+                SectionCard {
+                    Text(
+                        text = "还没有填写宿舍房间号",
+                        style = MiuixTheme.textStyles.title3,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "在上面输入房间号并点「保存并查询」，即可显示宿舍剩余电量、用电趋势与余额变化。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                return@Column
+            }
 
             if (!data.available) {
                 // debug 入口：连点「数据接入中」卡片 5 次才解锁（避免误触污染真实数据）
@@ -171,6 +191,13 @@ fun ElectricityScreen(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
+                // 三张图表保留空态（有房间号但接口没给电量时，页面结构不突变）
+                Spacer(modifier = Modifier.height(12.dp))
+                EmptyChartCard("用电趋势")
+                Spacer(modifier = Modifier.height(12.dp))
+                EmptyChartCard("当月用电")
+                Spacer(modifier = Modifier.height(12.dp))
+                EmptyChartCard("余额变化")
                 return@Column
             }
 
@@ -340,6 +367,23 @@ private fun InfoCard(
 private fun SectionCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(14.dp)) {
         content()
+    }
+}
+
+@Composable
+private fun EmptyChartCard(title: String) {
+    SectionCard {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.title4,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "暂无数据",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
     }
 }
 

@@ -89,15 +89,16 @@ object EpayHtmlParser {
             val message = root.optString("retmsg").ifEmpty { "retcode=" + retCode }
             throw EpayException("电费查询失败：" + message)
         }
+        // retcode=0：房间号格式通过。但接口可能不返回 elecRoomData/restElecDegree
+        // （实测 122214 / 236428 就是 retcode=0 + retmsg=成功，但没有电量字段），
+        // 这种情况返回 restDegree=null，由数据源转成「查不到数据」的友好提示。
         val room = root.optJSONArray("elecRoomData")
-        if (room == null || room.length() == 0) {
-            throw EpayException("电费接口没有返回房间数据（房间号可能有误）")
-        }
-        val first = room.optJSONObject(0) ?: throw EpayException("电费房间数据为空")
-        val degree = first.optString("restElecDegree").toDoubleOrNull() ?: 0.0
+        val first = if (room != null && room.length() > 0) room.optJSONObject(0) else null
+        val degreeText = first?.optString("restElecDegree").orEmpty()
+        val degree = degreeText.takeIf { it.isNotBlank() }?.toDoubleOrNull()
         return com.sh1roko.sdjupocket.data.model.ElectricBill(
-            roomName = first.optString("name"),
-            meterCode = first.optString("elecode"),
+            roomName = first?.optString("name").orEmpty(),
+            meterCode = first?.optString("elecode").orEmpty(),
             restDegree = degree,
             rawJson = json,
         )

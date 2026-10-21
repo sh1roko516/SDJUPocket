@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,23 +22,37 @@ data class OverviewUiState(
     val loginName: String = "",
     val loading: Boolean = false,
     val error: String? = null,
-    /** 今日课表卡片主标题（上课中 / 下一节 / 没课…） */
+    // ---- 今日课表 ----
     val todayTitle: String = "课表加载中…",
-    /** 进度或倒计时等副标题 */
     val todayDetail: String = "",
     val todayCourses: List<ScheduleEntry> = emptyList(),
     val scheduleError: String? = null,
+    // ---- 宿舍电量 ----
+    val roomNo: String = "",
+    val electricityAvailable: Boolean = false,
+    val remainingKwh: Double = 0.0,
+    val estimatedDays: Double? = null,
+    val electricityError: String? = null,
+    // ---- 校园卡 ----
+    val cardAvailable: Boolean = false,
+    val cardBalance: Double = 0.0,
+    val todaySpend: Double = 0.0,
+    val cardError: String? = null,
 )
 
 /**
- * 概览 MVVM：
- * - 姓名学号（mportal）
- * - 今日课表卡片：上课中显示进度，否则显示下一节倒计时（30s 刷新一次时间）
+ * 概览 MVVM（M6）：
+ * - 今日课表：上课中进度 / 下一节倒计时（30s tick）
+ * - 宿舍电量：有房间号显示剩余电量 + 可用天数；无房间号显示引导
+ * - 校园卡：余额 + 今日消费
+ * 刷新时课表 / 电费 / 校园卡 **并行** 拉取，任一失败只影响自己那张卡的错误提示。
  */
 class OverviewViewModel : ViewModel() {
 
     private val authRepository = ServiceLocator.authRepository
     private val scheduleRepository = ServiceLocator.scheduleRepository
+    private val cardRepository = ServiceLocator.cardRepository
+    private val electricityRepository = ServiceLocator.electricityRepository
 
     private var schedule: List<ScheduleEntry> = emptyList()
 
@@ -45,32 +60,48 @@ class OverviewViewModel : ViewModel() {
         OverviewUiState(
             userName = authRepository.userName,
             loginName = authRepository.loginName,
+            roomNo = electricityRepository.roomNo,
         ),
     )
     val uiState: StateFlow<OverviewUiState> = _uiState.asStateFlow()
 
     init {
-        loadSchedule()
+        loadAll(force = false)
         startTicker()
     }
 
-    fun refresh() {
+    /**
+     * 每次回到概览页时同步房间号：电费页保存房间号后，概览要立刻从「点击填写」变成用电状态。
+     */
+    fun onScreenShown() {
         viewModelScope.launch {
-            _uiState.update { it.copy(loading = true, error = null) }
-            runCatching { authRepository.refreshUser() }
-                .onSuccess { user ->
-                    _uiState.update {
-                        it.copy(loading = false, userName = user.userName, loginName = user.loginName)
-                    }
-                }
-                .onFailure { error ->
-                    _uiState.update { it.copy(loading = false, error = error.message ?: "刷新失败") }
-                }
+            val room = electricityRepository.roomNo
+            if (room != _uiState.value.roomNo) {
+                _uiState.update { it.copy(roomNo = room) }
+                loadElectricity(force = false)
+            }
         }
-        loadSchedule(force = true)
     }
 
-    private fun loadSchedule(force: Boolean = false) {
+    /** 右上角刷新：课表 + 电费 + 校园卡 + 用户信息 并行刷新 */
+    fun refresh() {
+        loadAll(force = true, refreshUser = true)
+    }
+
+    private fun loadAll(force: Boolean, refreshUser: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, error = null) }
+            coroutineScope {
+                launch { loadSchedule(force) }
+                launch { loadElectricity(force) }
+                launch { loadCard(force) }
+                if (refreshUser) launch { refreshUser() }
+            }
+            _uiState.update { it.copy(loading = false) }
+        }
+    }
+
+    private fun loadSchedule(force: Boolean) {
         viewModelScope.launch {
             runCatching { scheduleRepository.loadSchedule(force) }
                 .onSuccess { entries ->
@@ -83,9 +114,69 @@ class OverviewViewModel : ViewModel() {
                         it.copy(
                             scheduleError = error.message ?: "课表加载失败",
                             todayTitle = "今日课表",
-                            todayDetail = "课表加载失败，可下拉重试",
+                            todayDetail = "课表加载失败，点右上角刷新重试",
                         )
                     }
+                }
+        }
+    }
+
+    private fun loadElectricity(force: Boolean) {
+        viewModelScope.launch {
+            val room = electricityRepository.roomNo
+            runCatching { electricityRepository.load(force) }
+                .onSuccess { data ->
+                    _uiState.update {
+                        it.copy(
+                            roomNo = room,
+                            electricityAvailable = data.available,
+                            remainingKwh = data.remainingKwh,
+                            estimatedDays = data.estimatedDays,
+                            electricityError = if (data.available) null else data.message,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            roomNo = room,
+                            electricityAvailable = false,
+                            electricityError = error.message ?: "用电数据加载失败",
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun loadCard(force: Boolean) {
+        viewModelScope.launch {
+            runCatching { cardRepository.load(force) }
+                .onSuccess { data ->
+                    _uiState.update {
+                        it.copy(
+                            cardAvailable = data.available,
+                            cardBalance = data.balance,
+                            todaySpend = data.todaySpend,
+                            cardError = if (data.available) data.message else data.message,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(cardAvailable = false, cardError = error.message ?: "校园卡加载失败")
+                    }
+                }
+        }
+    }
+
+    private fun refreshUser() {
+        viewModelScope.launch {
+            runCatching { authRepository.refreshUser() }
+                .onSuccess { user ->
+                    _uiState.update { it.copy(userName = user.userName, loginName = user.loginName) }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(error = error.message ?: "用户信息刷新失败") }
                 }
         }
     }

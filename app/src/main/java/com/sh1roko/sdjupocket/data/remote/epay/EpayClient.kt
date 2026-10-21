@@ -127,6 +127,9 @@ class EpayClient(
             if (!response.isSuccessful) {
                 throw EpayException("电费接口失败（HTTP " + response.code + "）")
             }
+            if (body.contains(ATRUST_PORTAL_MARKER)) {
+                throw EpayException("校园卡会话已过期，请退出登录后重新登录")
+            }
             EpayHtmlParser.parseElectric(body)
         }
     }
@@ -148,6 +151,9 @@ class EpayClient(
                 throw EpayException("epay 请求失败（HTTP " + response.code + "）：" + path)
             }
             val bytes = response.body?.bytes() ?: ByteArray(0)
+            if (String(bytes, Charsets.UTF_8).contains(ATRUST_PORTAL_MARKER)) {
+                throw EpayException("校园卡会话已过期，请退出登录后重新登录")
+            }
             val charset = response.header("Content-Type")
                 ?.substringAfter("charset=", "")
                 ?.trim()
@@ -201,6 +207,9 @@ class EpayClient(
 
     companion object {
         private const val PEEK_LIMIT = 8192L
+
+        /** aTrust 会话失效时会把请求 307 到门户 login 页，正文里带这个路径 */
+        private const val ATRUST_PORTAL_MARKER = "portal/shortcut.html"
         private const val VERIFY_PATH = "controller/v1/public/verify"
         private const val MAX_VERIFY_FOLLOWS = 3
 

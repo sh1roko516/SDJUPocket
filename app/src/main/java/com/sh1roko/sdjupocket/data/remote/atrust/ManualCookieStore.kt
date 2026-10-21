@@ -67,7 +67,13 @@ class ManualCookieStore(
             if (name.isEmpty()) return@forEach
             val domainAttr = DOMAIN_REGEX.find(raw)?.groupValues?.get(1)?.trim()?.removePrefix(".")
             val targetHost = domainAttr?.takeIf { it.isNotEmpty() } ?: requestHost
-            hostCookies.getOrPut(targetHost) { LinkedHashMap() }[name] = value
+            val bucket = hostCookies.getOrPut(targetHost) { LinkedHashMap() }
+            val deleting = value.isEmpty() || MAX_AGE_ZERO_REGEX.containsMatchIn(raw)
+            if (deleting) {
+                bucket.remove(name)
+            } else {
+                bucket[name] = value
+            }
         }
         persist()
     }
@@ -77,6 +83,15 @@ class ManualCookieStore(
         val bucket = hostCookies[host] ?: return null
         if (bucket.isEmpty()) return null
         return bucket.entries.joinToString("; ") { it.key + "=" + it.value }
+    }
+
+    /** card 域会话是否仍然有效（sdp_app_session-443 或 JSESSIONID 非空） */
+    @Synchronized
+    fun hasCardSession(): Boolean {
+        val bucket = hostCookies["card.sdju.edu.cn"] ?: return false
+        val sdp = bucket["sdp_app_session-443"]
+        val jsession = bucket["JSESSIONID"]
+        return !sdp.isNullOrEmpty() || !jsession.isNullOrEmpty()
     }
 
     /** 调试用：[(host, names)] */
@@ -110,5 +125,6 @@ class ManualCookieStore(
 
     private companion object {
         private val DOMAIN_REGEX = Regex("(?i)domain=([^;]+)")
+        private val MAX_AGE_ZERO_REGEX = Regex("(?i)max-age=0(?:[^0-9]|$)")
     }
 }

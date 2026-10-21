@@ -12,7 +12,12 @@ import okhttp3.Response
  */
 class ManualCookieInterceptor(private val store: ManualCookieStore) : Interceptor {
 
+    private val debug = com.sh1roko.sdjupocket.BuildConfig.DEBUG
+
     override fun intercept(chain: Interceptor.Chain): Response {
+        // 注意：network interceptor 里不能改 host/port（OkHttp 会抛
+        // "must retain the same host and port"）。aTrust 那一跳 http://card.sdju.edu.cn/
+        // 的明文重定向由 res/xml/network_security_config.xml 只对该域名放开 cleartext 来解决。
         val original = chain.request()
         val host = original.url.host
         val manual = store.cookieHeader(host)
@@ -21,20 +26,24 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
         } else {
             original
         }
-        android.util.Log.i(
-            "EpayHttp",
-            "-> " + request.method + " " + request.url + "  Cookie=" + (request.header("Cookie") ?: "<none>"),
-        )
+        if (debug) {
+            android.util.Log.i(
+                "EpayHttp",
+                "-> " + request.method + " " + request.url + "  Cookie=" + (request.header("Cookie") ?: "<none>"),
+            )
+        }
         val response = chain.proceed(request)
         val setCookies = response.headers("Set-Cookie")
         if (setCookies.isNotEmpty()) {
             store.save(host, setCookies)
-            android.util.Log.i(
-                "EpayHttp",
-                "<- " + response.code + " " + original.url + "  Set-Cookie=" +
-                    setCookies.joinToString(" | ") { it.substringBefore(";") },
-            )
-        } else {
+            if (debug) {
+                android.util.Log.i(
+                    "EpayHttp",
+                    "<- " + response.code + " " + original.url + "  Set-Cookie=" +
+                        setCookies.joinToString(" | ") { it.substringBefore(";") },
+                )
+            }
+        } else if (debug) {
             android.util.Log.i("EpayHttp", "<- " + response.code + " " + original.url + "  (no Set-Cookie)")
         }
         return response

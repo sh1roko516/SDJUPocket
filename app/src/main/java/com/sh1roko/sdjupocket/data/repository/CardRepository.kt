@@ -27,6 +27,8 @@ class CardRepository(
         val balance: Double = 0.0,
         val updatedAt: String = "",
         val weekSpend: Double = 0.0,
+        /** 今日消费（概览卡片用） */
+        val todaySpend: Double = 0.0,
         val monthSpend: Double = 0.0,
         val yearSpend: Double = 0.0,
         val totalSpend: Double = 0.0,
@@ -86,6 +88,10 @@ class CardRepository(
             balance = latestSnapshot?.balance ?: 0.0,
             updatedAt = latestSnapshot?.date.orEmpty(),
             weekSpend = sumFrom(weekStart),
+            todaySpend = all
+                .filter { it.type != "充值" && it.amount > 0 }
+                .filter { it.time.startsWith(today.toString()) }
+                .sumOf { it.amount },
             monthSpend = sumFrom(monthStart),
             yearSpend = sumFrom(yearStart),
             totalSpend = sumFrom(LocalDate.of(2000, 1, 1)),

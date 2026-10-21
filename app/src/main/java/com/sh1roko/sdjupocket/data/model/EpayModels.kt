@@ -29,6 +29,7 @@ data class EpayTransaction(
 data class ElectricBill(
     val roomName: String,
     val meterCode: String,
-    val restDegree: Double,
+    /** 为空表示接口返回 retcode=0 但没有电量字段（房间未接入电控系统等） */
+    val restDegree: Double?,
     val rawJson: String,
 )

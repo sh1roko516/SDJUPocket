@@ -374,13 +374,41 @@ data/local/EpaySessionStore.kt          # logged_in + 房间号（设置项）
 房间号：宿舍用电页顶部输入框 + 「保存并查询」，空时提示先填写。
 debug 示例数据入口：连点「数据接入中」卡片 5 次才显示（`BuildConfig.DEBUG` 守卫），避免误触污染真实数据。
 
-### M5 当前状态
+### M5 最终状态（真机已验证）
 
-- [x] aTrust 登录链路打通（真机 logcat：`warmUp: aTrust ok` / `warmUp: epay ok`）
-- [x] epay CAS 落地成功
-- [ ] **校园卡真实余额/流水**：请求 persontop.jsp 时仍收到 aTrust 的 200+JS 挑战页（不是最终 JSP），
-      已按「桌面 UA + cookie 域持久化」修复但尚未在真机复验（登录态在调试中被清掉，需重新登录验证）
-- [ ] 电费真实查询：等真实房间号（房间号输入 UI 已就绪，未知房间返回明确错误）
+- [x] aTrust 登录链路（`warmUp: aTrust ok` / `warmUp: epay ok`），cookie 实测：
+      atrust 域 `sid/sid.sig/straceid/...`、card 域 `sdp_app_session-443 / sdp_app_session-legacy-443 / JSESSIONID`，与 Python 完全一致
+- [x] **校园卡真实余额/流水**：¥18.20 + 20 条真实流水写入 `card_tx`（txId=交易号，商户「一食堂一楼-6～15号」等）
+- [x] 概览三卡真实数据（课表 / 宿舍电量 / 校园卡）
+- [ ] 宿舍电费：epay `queryelectricbill`（sysid=1）对合法房间号（122214/236428）返回 `retcode=0` 但**无 restElecDegree**；
+      未知格式返回 99。用户反馈电量可能在「电机一卡通」小程序内且需绑定房间号 → 数据源待确认（见 task-9）
+
+### 最后 3 个关键坑（校园卡打通的决定性修复）
+
+1. **重定向中途 Set-Cookie 必须用 network interceptor**：application interceptor 只包住整条 call，
+   拿不到 verify 302 那一跳下发的 `sdp_app_session-443` → 必须 `addNetworkInterceptor`。
+2. **aTrust 会 301 到明文 `http://card.sdju.edu.cn/`** 再 302 回 https，App 默认禁明文会抛
+   `UnknownServiceException`。解法：`res/xml/network_security_config.xml` **仅对 card 域放开 cleartext**。
+   注意 network interceptor 内不能改 host/port（OkHttp 抛 "must retain the same host and port"）。
+3. **epay 登录成功判定**：不能只看 200，必须校验「最终 URL 在 card 域且正文不是 aTrust 挑战页」，否则 200 挑战页会误判成功。
+
+## 12. M6：概览真实数据 + 房间号体验
+
+- 概览第三卡：校园卡真实余额（大字）+「今日消费 ¥xx」，点击进校园卡页（`CardData.todaySpend` 由本地流水按当天累加）。
+- 概览第二卡：有房间号且有读数 → 剩余电量 +「按 7 天均量还能用 x 天」；无房间号 →「点击填写宿舍房间号」；
+  有房间号但查不到 →「暂无用电数据」+ 原因小字。
+- 概览刷新：课表 / 电费 / 校园卡 / 用户信息 **并行** 拉取（`coroutineScope + launch`），任一失败只影响自己那张卡。
+- 宿舍用电页：房间号为空时只显示引导（不发请求、不报错）；提示文案按用户要求写明 6 位规则
+  （首位 1，第 2-3 位公寓号，第 4-6 位房间号，如 131602；留学生公寓前缀 236，如 236428），输入记忆在 `EpaySessionStore`。
+- 查询无数据（`retcode=0` 无 `restElecDegree`）→ 友好空态「未查询到该房间的用电数据（接口已连接，该房间可能未接入电控系统）」，
+  三张图表显示「暂无数据」，不崩溃。
+- 电费读数存在时写 `elec_reading`（唯一键 accountId+roomId+date 去重），日用量用相邻两天余额差增量累积。
+- `EpayHttp` 逐跳日志改为仅 debug 包打印（`BuildConfig.DEBUG`）。
+- 截图：21-overview-m6.png、22-overview-electric-nodata.png、
+  19-electricity-no-room.png、20-electricity-no-data.png
+
+
+### 已知限制 / 未决
 
 ### 已知限制 / 未决
 
