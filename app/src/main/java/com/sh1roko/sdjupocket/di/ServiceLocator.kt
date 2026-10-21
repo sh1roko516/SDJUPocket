@@ -6,6 +6,8 @@ import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
+import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieInterceptor
+import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
 import com.sh1roko.sdjupocket.data.remote.buildHttpClient
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
@@ -82,16 +84,34 @@ object ServiceLocator {
 
     private val epaySessionStore by lazy { EpaySessionStore(appContext) }
 
-    /** CAS 回调要抓 Location，不能跟随 302；与主 client 共用按域名的 CookieJar */
-    private val casCallbackHttpClient by lazy {
-        httpClient.newBuilder().followRedirects(false).build()
+    /**
+     * aTrust/epay 专用 cookie 表（手写，不走 OkHttp CookieJar）：
+     * 这条链路的 cookie 是 host-only，OkHttp 持久化会丢 domain；手写表与 node/requests 行为一致。
+     */
+    private val manualCookieStore by lazy { ManualCookieStore(epaySessionStore) }
+
+    /** aTrust/epay 专用 OkHttp：关掉 CookieJar，改用 [ManualCookieInterceptor] 维护 cookie 表并逐跳打日志 */
+    private val atrustHttpClient by lazy {
+        httpClient.newBuilder()
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .addInterceptor(ManualCookieInterceptor(manualCookieStore))
+            .build()
     }
 
-    private val atrustClient by lazy { ATrustClient(httpClient, casCallbackHttpClient, casClient) }
+    /** CAS 回调要抓 Location，不能跟随 302 */
+    private val atrustNoRedirectHttpClient by lazy {
+        atrustHttpClient.newBuilder().followRedirects(false).build()
+    }
 
-    private val epayClient by lazy { EpayClient(httpClient, casClient) }
+    private val atrustClient by lazy {
+        ATrustClient(atrustHttpClient, atrustNoRedirectHttpClient, casClient)
+    }
 
-    val epaySession: EpaySession by lazy { EpaySession(atrustClient, epayClient, epaySessionStore) }
+    private val epayClient by lazy { EpayClient(atrustHttpClient, casClient) }
+
+    val epaySession: EpaySession by lazy {
+        EpaySession(atrustClient, epayClient, epaySessionStore, manualCookieStore)
+    }
 
     private val electricityDataSource: ElectricityDataSource by lazy {
         EpayElectricityDataSource(epayClient, epaySession)

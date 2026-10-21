@@ -5,9 +5,8 @@ import android.content.Context
 /**
  * aTrust / epay 会话状态。
  *
- * Cookie（sid / sdp_app_session-443 / JSESSIONID / CASTGC）统一存在 mportal 的
- * [com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar]（按域名分键），
- * 这里只记「是否已走过完整登录链」和上次登录时间，避免每次进页面都重跑 CAS。
+ * Cookie 不再走 OkHttp CookieJar，而是由 [com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore]
+ * 手写表（host -> name -> value）管理；这里只存它的序列化快照 + 是否已登录 + 房间号。
  */
 class EpaySessionStore(context: Context) {
 
@@ -22,6 +21,11 @@ class EpaySessionStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_LOGIN_AT, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_LOGIN_AT, value).apply()
 
+    /** 手写 cookie 表快照：每行 host<TAB>name<TAB>value */
+    var cookieSnapshot: String
+        get() = prefs.getString(KEY_COOKIE_SNAPSHOT, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_COOKIE_SNAPSHOT, value).apply()
+
     /** 宿舍房间号（电费查询用），空串表示未填写 */
     var roomNo: String
         get() = prefs.getString(KEY_ROOM_NO, "").orEmpty()
@@ -35,5 +39,6 @@ class EpaySessionStore(context: Context) {
         const val KEY_LOGGED_IN = "logged_in"
         const val KEY_LAST_LOGIN_AT = "last_login_at"
         const val KEY_ROOM_NO = "room_no"
+        const val KEY_COOKIE_SNAPSHOT = "cookie_snapshot"
     }
 }

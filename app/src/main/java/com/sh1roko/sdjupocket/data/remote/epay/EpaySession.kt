@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.remote.epay
 
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
+import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -15,6 +16,7 @@ class EpaySession(
     private val atrustClient: ATrustClient,
     private val epayClient: EpayClient,
     private val store: EpaySessionStore,
+    private val cookieStore: ManualCookieStore,
 ) {
 
     fun isReady(): Boolean = store.loggedIn
@@ -33,6 +35,7 @@ class EpaySession(
             android.util.Log.i(TAG, "warmUp: aTrust ok")
             epayClient.login(username, password)
             android.util.Log.i(TAG, "warmUp: epay ok")
+            android.util.Log.i(TAG, "cookies after login = " + cookieStore.summary())
             store.loggedIn = true
             store.lastLoginAt = System.currentTimeMillis()
         }.onFailure { error ->
@@ -46,5 +49,6 @@ class EpaySession(
 
     fun clearSession() {
         store.loggedIn = false
+        cookieStore.clear()
     }
 }
