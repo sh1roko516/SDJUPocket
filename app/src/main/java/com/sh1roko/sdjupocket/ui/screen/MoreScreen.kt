@@ -63,6 +63,10 @@ private fun ThemeMode.labelText(): String = when (this) {
 fun MoreScreen(
     modifier: Modifier = Modifier,
     onLogout: () -> Unit = {},
+    /** 宿舍用电真实页面入口（由 MainScreen 传入；为 null 时退化为本页占位骨架）。 */
+    onOpenElectricity: (() -> Unit)? = null,
+    /** 校园卡真实页面入口（同上）。 */
+    onOpenCard: (() -> Unit)? = null,
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by settingsViewModel.settings.collectAsState()
@@ -91,14 +95,28 @@ fun MoreScreen(
             SettingsSection(title = "生活服务") {
                 SettingNavRow(
                     title = "宿舍用电",
-                    subtitle = "电费余额与充值记录 · 数据接入中",
-                    onClick = { pageName = MorePage.DormitoryPower.name },
+                    subtitle = if (onOpenElectricity != null) {
+                        "电费余额与充值记录"
+                    } else {
+                        "电费余额与充值记录 · 数据接入中"
+                    },
+                    onClick = {
+                        val open = onOpenElectricity
+                        if (open != null) open() else pageName = MorePage.DormitoryPower.name
+                    },
                 )
                 SettingsRowDivider()
                 SettingNavRow(
                     title = "校园卡",
-                    subtitle = "余额与交易明细 · 数据接入中",
-                    onClick = { pageName = MorePage.CampusCard.name },
+                    subtitle = if (onOpenCard != null) {
+                        "余额与交易明细"
+                    } else {
+                        "余额与交易明细 · 数据接入中"
+                    },
+                    onClick = {
+                        val open = onOpenCard
+                        if (open != null) open() else pageName = MorePage.CampusCard.name
+                    },
                 )
             }
 
