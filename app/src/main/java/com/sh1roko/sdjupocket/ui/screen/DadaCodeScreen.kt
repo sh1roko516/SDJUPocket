@@ -64,7 +64,7 @@ fun DadaCodeScreen(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "请到驿站扫码取件",
+            text = "校园卡付款码 · 请出示给商户扫码",
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
