@@ -67,7 +67,7 @@ class ElectricityRepository(
         val latest = db.latestElecReading(account.id)
         if (latest == null || readings.isEmpty()) {
             return@withContext ElectricityData(
-                message = "数据接入中：校园网/一卡通接口尚未打通，接入后自动展示",
+                message = "校园网 / 一卡通接口尚未打通，接入后自动展示",
             )
         }
 
@@ -97,6 +97,9 @@ class ElectricityRepository(
             message = null,
         )
     }
+
+    /** 调试用：清空本地库（验证空态/重置示例） */
+    suspend fun clearLocalData() = withContext(Dispatchers.IO) { db.clearAll() }
 
     /** 调试用：写入示例数据（仅 debug 页面按钮调用） */
     suspend fun seedSampleData(): Int = withContext(Dispatchers.IO) {

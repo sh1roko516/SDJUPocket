@@ -1,6 +1,9 @@
 package com.sh1roko.sdjupocket.ui.component.charts
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -34,7 +37,15 @@ fun CalendarHeatmap(
     val paint = remember { ChartPaints.paintOf(labelColor, 9f) }
     val weekLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 
-    Canvas(modifier = modifier) {
+    // 高度按 7 列自适应：cell = (可用宽 - 6*gap)/7，再按当月行数算总高，避免内容溢出到卡片外
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val gap = 3.dp
+        val cellSize = (maxWidth - gap * 6) / 7
+        val firstDay = LocalDate.of(year, month, 1)
+        val leading = firstDay.dayOfWeek.value - DayOfWeek.MONDAY.value
+        val rows = ((leading + firstDay.lengthOfMonth() - 1) / 7) + 1
+        val canvasHeight = 14.dp + cellSize * rows + gap * (rows - 1) + 2.dp
+        Canvas(modifier = Modifier.fillMaxWidth().height(canvasHeight)) {
         paint.textSize = 8.sp.toPx()
         paint.color = labelColor.toArgb()
         paint.textAlign = android.graphics.Paint.Align.CENTER
@@ -91,5 +102,6 @@ fun CalendarHeatmap(
         }
         // 底部留白（避免最后一行被裁）
         if (maxRow < 0) drawRect(Color.Transparent, size = Size(0f, 0f))
+        }
     }
 }

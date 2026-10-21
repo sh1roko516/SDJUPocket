@@ -51,7 +51,7 @@ class CardRepository(
         val all = db.allCardTransactions(account.id)
         if (latestSnapshot == null && all.isEmpty()) {
             return@withContext CardData(
-                message = "数据接入中：一卡通接口尚未打通，接入后自动展示",
+                message = "一卡通接口尚未打通，接入后自动展示",
             )
         }
         val today = LocalDate.now()

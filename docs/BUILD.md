@@ -304,9 +304,20 @@ data/local/db/SampleDataSeeder.kt             # debug 示例数据（验证图�
 ### M4 验证
 
 - [x] 编译通过（AGP 9.4.1 / Gradle 9.6.1 / Kotlin 2.4.20）
-- [x] 空态页面正常（数据源占位返回 null，不崩溃）
-- [x] debug 示例数据下图表正常渲染（BarChart/LineChart/CalendarHeatmap/HBarChart）
-- [ ] 真机截图：`12-electricity-empty.png`、`13-electricity-sample.png`、`14-card-sample.png`（拍摄中）
+- [x] 空态页面正常（数据源占位返回 null，不崩溃）：12-electricity-empty.png
+- [x] debug 示例数据下图表正常渲染：13-electricity-sample.png（两卡+柱状图）、
+      14-electricity-heatmap.png（日历热力图+余额折线）
+- [x] 校园卡页聚合+商户条形图：15-card-sample.png
+- [x] 返回键/顶部返回、刷新按钮正常；无 FATAL
+
+调试入口（仅 debug 包）：空态页有「填入示例数据（调试）」按钮；注数据后页面底部无调试入口，
+需要回空态可用 `adb shell run-as com.sh1roko.sdjupocket rm -f databases/sdjupocket.db`（先 force-stop）。
+
+### M4 已知问题
+
+- 热力图高度曾固定 190dp 导致内容压到图例文字，已改为 `BoxWithConstraints` 按列宽/行数自适应。
+- 柱状图 x 轴密集时隔点显示标签（14 点时每 2 个）；10/20 与 10/21 标签相邻略挤。
+- 校园卡示例数据下「本年=累计」（示例流水都在同一年），真实数据接入后自然区分。
 
 ### M4 未完成 / TODO
 

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.electricity
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -91,6 +92,13 @@ fun ElectricityScreen(
                     Button(onClick = { viewModel.seedSampleData() }) {
                         Text("填入示例数据（调试）")
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "清空本地数据（调试）",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.clickable { viewModel.clearLocalData() },
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "仅 debug 包可见；用于验证图表与聚合逻辑",
@@ -177,9 +185,7 @@ fun ElectricityScreen(
                     year = now.year,
                     month = now.monthValue,
                     values = data.monthHeatmap,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(

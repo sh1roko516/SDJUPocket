@@ -71,6 +71,14 @@ class ElectricityViewModel : ViewModel() {
         _uiState.update { it.copy(balanceRange = range) }
     }
 
+    /** 调试：清空本地数据后重新加载（回到空态） */
+    fun clearLocalData() {
+        viewModelScope.launch {
+            runCatching { repository.clearLocalData() }
+            load(force = true)
+        }
+    }
+
     /** 调试：注入示例数据后重新加载 */
     fun seedSampleData() {
         viewModelScope.launch {
