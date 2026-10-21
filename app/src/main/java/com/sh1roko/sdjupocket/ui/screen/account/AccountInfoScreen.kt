@@ -1,0 +1,74 @@
+package com.sh1roko.sdjupocket.ui.screen.account
+
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.ui.component.SettingActionRow
+import com.sh1roko.sdjupocket.ui.component.SettingValueRow
+import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
+import com.sh1roko.sdjupocket.ui.component.SettingsSection
+import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 登录信息页：展示当前会话的姓名 / 学号 / 会话状态，并提供退出登录。
+ * 退出动作复用 MainScreen 传入的 onLogout（内部会清 SessionStore + cookie + 课表缓存）。
+ */
+@Composable
+fun AccountInfoScreen(
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit = {},
+    onLogout: () -> Unit = {},
+) {
+    val authRepository = ServiceLocator.authRepository
+    val userName = authRepository.userName
+    val loginName = authRepository.loginName
+    val loggedIn = authRepository.isLoggedIn()
+
+    SubPageScaffold(title = "登录信息", onBack = onBack, modifier = modifier) {
+        SettingsSection(title = "账号") {
+            SettingValueRow(
+                title = "姓名",
+                value = userName.ifEmpty { "未获取" },
+            )
+            SettingsRowDivider()
+            SettingValueRow(
+                title = "学号",
+                value = loginName.ifEmpty { "未登录" },
+            )
+            SettingsRowDivider()
+            SettingValueRow(
+                title = "会话状态",
+                value = if (loggedIn) "已登录（mportal 会话）" else "已失效 / 未登录",
+            )
+        }
+
+        SettingsSection(title = "会话") {
+            SettingValueRow(
+                title = "登录方式",
+                value = "学校统一认证（CAS）",
+            )
+            SettingsRowDivider()
+            SettingActionRow(
+                title = "退出登录",
+                trailingText = "退出",
+                danger = true,
+                onClick = onLogout,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "退出登录会清除本机会话与缓存，下次使用需重新输入学号和密码。",
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}

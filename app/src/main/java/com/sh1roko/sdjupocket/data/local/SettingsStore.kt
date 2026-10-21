@@ -1,0 +1,189 @@
+package com.sh1roko.sdjupocket.data.local
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+/** 外观配色方案（跟随系统 / 浅色 / 深色）。 */
+enum class ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+/** 全部用户可调设置项。默认值即「首次安装」的状态。 */
+data class UserSettings(
+    val themeMode: ThemeMode = ThemeMode.System,
+    /** 模糊顶栏（半透明磨砂，低版本降级为半透明） */
+    val blurTopBar: Boolean = false,
+    /** 模糊底栏 */
+    val blurBottomBar: Boolean = false,
+    /** 类 Apple 风格悬浮底栏（圆角 + 外边距 + 阴影） */
+    val floatingBottomBar: Boolean = false,
+    /** 悬浮底栏的液态玻璃效果（依赖悬浮底栏） */
+    val liquidGlass: Boolean = false,
+    /** 启用预测性返回手势（需 Manifest enableOnBackInvokedCallback=true 才真正生效） */
+    val predictiveBack: Boolean = true,
+    /** 生物识别解锁（启动时） */
+    val biometricUnlock: Boolean = false,
+)
+
+/**
+ * 设置持久化（SharedPreferences + StateFlow）。
+ *
+ * - 内部维护一个进程级单例（[get]），保证主题 / 底栏等全局开关只有一份状态源；
+ * - 所有写操作同时更新内存 StateFlow 与磁盘，Composable 里 collect 即可实时生效；
+ * - PIN 使用 PBKDF2WithHmacSHA256 + 随机盐（不自建加密算法），只存盐与派生值，不存明文。
+ */
+class SettingsStore private constructor(context: Context) {
+
+    private val prefs: SharedPreferences = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<UserSettings> = _settings.asStateFlow()
+
+    private val _pinEnabled = MutableStateFlow(prefs.contains(KEY_PIN_HASH))
+    val pinEnabled: StateFlow<Boolean> = _pinEnabled.asStateFlow()
+
+    /** 当前设置的同步快照（非 Composable 场景用）。 */
+    val current: UserSettings get() = _settings.value
+
+    val isPinEnabled: Boolean get() = _pinEnabled.value
+
+    // ---------------------------------------------------------------- 设置项
+
+    fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
+
+    fun setBlurTopBar(enabled: Boolean) = update { it.copy(blurTopBar = enabled) }
+
+    fun setBlurBottomBar(enabled: Boolean) = update { it.copy(blurBottomBar = enabled) }
+
+    /** 关闭悬浮底栏时同步关闭液态玻璃，避免出现「玻璃但没底栏」的悬挂状态。 */
+    fun setFloatingBottomBar(enabled: Boolean) = update {
+        it.copy(floatingBottomBar = enabled, liquidGlass = if (enabled) it.liquidGlass else false)
+    }
+
+    fun setLiquidGlass(enabled: Boolean) = update {
+        if (!it.floatingBottomBar) it else it.copy(liquidGlass = enabled)
+    }
+
+    fun setPredictiveBack(enabled: Boolean) = update { it.copy(predictiveBack = enabled) }
+
+    fun setBiometricUnlock(enabled: Boolean) = update { it.copy(biometricUnlock = enabled) }
+
+    private fun update(transform: (UserSettings) -> UserSettings) {
+        val next = transform(_settings.value)
+        persist(next)
+        _settings.value = next
+    }
+
+    private fun readSettings(): UserSettings {
+        val mode = runCatching {
+            ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, ThemeMode.System.name)!!)
+        }.getOrDefault(ThemeMode.System)
+        return UserSettings(
+            themeMode = mode,
+            blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
+            blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
+            floatingBottomBar = prefs.getBoolean(KEY_FLOATING_BAR, false),
+            liquidGlass = prefs.getBoolean(KEY_LIQUID_GLASS, false),
+            predictiveBack = prefs.getBoolean(KEY_PREDICTIVE_BACK, true),
+            biometricUnlock = prefs.getBoolean(KEY_BIOMETRIC, false),
+        )
+    }
+
+    private fun persist(s: UserSettings) {
+        prefs.edit()
+            .putString(KEY_THEME_MODE, s.themeMode.name)
+            .putBoolean(KEY_BLUR_TOP, s.blurTopBar)
+            .putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
+            .putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
+            .putBoolean(KEY_LIQUID_GLASS, s.liquidGlass)
+            .putBoolean(KEY_PREDICTIVE_BACK, s.predictiveBack)
+            .putBoolean(KEY_BIOMETRIC, s.biometricUnlock)
+            .apply()
+    }
+
+    // ---------------------------------------------------------------- PIN
+
+    /** 设置 / 修改 PIN（调用方保证是 4 位数字；耗时操作请放后台线程）。 */
+    fun setPin(pin: String) {
+        require(pin.length == PIN_LENGTH && pin.all(Char::isDigit)) { "PIN 必须是 $PIN_LENGTH 位数字" }
+        val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
+        val hash = pbkdf2(pin, salt, ITERATIONS)
+        prefs.edit()
+            .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+            .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            .putInt(KEY_PIN_ITERATIONS, ITERATIONS)
+            .apply()
+        _pinEnabled.value = true
+    }
+
+    /** 校验 PIN；没有任何 PIN 时返回 false。常量时间比较。 */
+    fun verifyPin(pin: String): Boolean {
+        val saltText = prefs.getString(KEY_PIN_SALT, null) ?: return false
+        val hashText = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val iterations = prefs.getInt(KEY_PIN_ITERATIONS, ITERATIONS)
+        val salt = runCatching { Base64.decode(saltText, Base64.NO_WRAP) }.getOrNull() ?: return false
+        val expected = runCatching { Base64.decode(hashText, Base64.NO_WRAP) }.getOrNull() ?: return false
+        val actual = runCatching { pbkdf2(pin, salt, iterations) }.getOrNull() ?: return false
+        return MessageDigest.isEqual(expected, actual)
+    }
+
+    /** 关闭 PIN，同时关闭生物识别（没有 PIN 兜底时不允许只靠生物识别）。 */
+    fun clearPin() {
+        prefs.edit()
+            .remove(KEY_PIN_SALT)
+            .remove(KEY_PIN_HASH)
+            .remove(KEY_PIN_ITERATIONS)
+            .apply()
+        _pinEnabled.value = false
+        if (_settings.value.biometricUnlock) setBiometricUnlock(false)
+    }
+
+    private fun pbkdf2(pin: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
+        return try {
+            SecretKeyFactory.getInstance(PBKDF2_ALGORITHM).generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    companion object {
+        const val PIN_LENGTH = 4
+
+        private const val PREFS_NAME = "sdjupocket_settings"
+        private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
+        private const val ITERATIONS = 60_000
+        private const val SALT_BYTES = 16
+        private const val KEY_LENGTH_BITS = 256
+
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_BLUR_TOP = "blur_top_bar"
+        private const val KEY_BLUR_BOTTOM = "blur_bottom_bar"
+        private const val KEY_FLOATING_BAR = "floating_bottom_bar"
+        private const val KEY_LIQUID_GLASS = "liquid_glass"
+        private const val KEY_PREDICTIVE_BACK = "predictive_back"
+        private const val KEY_BIOMETRIC = "biometric_unlock"
+        private const val KEY_PIN_SALT = "pin_salt"
+        private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_PIN_ITERATIONS = "pin_iterations"
+
+        @Volatile
+        private var instance: SettingsStore? = null
+
+        /** 进程级单例；先调用者用 Application/Activity Context 初始化，之后可无参复用。 */
+        fun get(context: Context): SettingsStore = instance ?: synchronized(this) {
+            instance ?: SettingsStore(context.applicationContext).also { instance = it }
+        }
+    }
+}

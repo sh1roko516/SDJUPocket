@@ -1,0 +1,180 @@
+package com.sh1roko.sdjupocket.ui.screen.security
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 4 位数字 PIN 键盘（设置 / 校验 / 启动解锁共用一个组件）。
+ * 输满 4 位自动回调 [onPinEntered]，然后清空等待下一次输入。
+ */
+@Composable
+fun PinPad(
+    title: String,
+    subtitle: String? = null,
+    error: String? = null,
+    busy: Boolean = false,
+    onPinEntered: (String) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    footer: @Composable (() -> Unit)? = null,
+) {
+    var input by remember { mutableStateOf("") }
+
+    fun append(digit: Char) {
+        if (busy || input.length >= 4) return
+        val next = input + digit
+        input = next
+        if (next.length == 4) {
+            onPinEntered(next)
+            input = ""
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MiuixTheme.colorScheme.background)
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.title2,
+            color = MiuixTheme.colorScheme.onBackground,
+        )
+        if (subtitle != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(modifier = Modifier.height(28.dp))
+
+        // 4 个圆点显示输入进度
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            repeat(4) { index ->
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (index < input.length) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.25f)
+                            }
+                        ),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = error.orEmpty(),
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.error,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 数字键盘 3x4
+        val keys = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+        )
+        keys.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                row.forEach { key ->
+                    KeyButton(text = key, modifier = Modifier.weight(1f)) { append(key[0]) }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            KeyButton(text = "取消", modifier = Modifier.weight(1f), isAction = true) { onCancel() }
+            KeyButton(text = "0", modifier = Modifier.weight(1f), isAction = false) { append('0') }
+            KeyButton(text = "删除", modifier = Modifier.weight(1f), isAction = true) {
+                if (input.isNotEmpty()) input = input.dropLast(1)
+            }
+        }
+        if (footer != null) {
+            Spacer(modifier = Modifier.height(20.dp))
+            footer()
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = if (busy) "处理中…" else "PIN 仅保存在本机，不会上传",
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun KeyButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    isAction: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                if (isAction) {
+                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.10f)
+                } else {
+                    MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                }
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.title3,
+            color = if (isAction) {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            } else {
+                MiuixTheme.colorScheme.primary
+            },
+        )
+    }
+}
