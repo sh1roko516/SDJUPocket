@@ -1,1 +1,69 @@
-# SDJUPocket
+# 口袋电机（SDJUPocket）
+
+> 上海电机学院校园服务第三方 Android 客户端 · 非官方
+
+基于 Kotlin + Jetpack Compose + [Miuix](https://github.com/compose-miuix-ui/miuix) 打造，把「一卡通 / 达达码 / 课表 / 宿舍用电 / 校园卡」收进一个 App。
+
+## 功能
+
+| 模块 | 说明 | 数据来源 |
+| --- | --- | --- |
+| 概览 | 今日课表（含上课进度 / 下一节倒计时）、宿舍剩余电量、校园卡余额与今日消费 | 教务 EAMS / 一卡通 epay |
+| 达达码 | 校园卡付款码，60 秒自动刷新，支持手动刷新，页面常亮 + 最高亮度 | 融合门户 mportal |
+| 课表 | 周视图网格（周一~周日 × 5 大节次），周切换 + 左右滑动，格内「课程名-教室」 | 教务 EAMS uniapp |
+| 宿舍用电 | 剩余电量 / 昨日用电、日/周/月柱状图、日历热力图、7/30/90 天余额折线 | 一卡通 epay 电费 |
+| 校园卡 | 余额、本周/本月/本年/累计消费、常消费商户 Top5 | 一卡通 epay |
+| 更多 | 生活服务、外观（配色、模糊顶底栏、悬浮底栏、液态玻璃、预测性返回）、账号（登录信息/安全/关于） | - |
+
+## 截图
+
+| 概览 | 课表 | 达达码 | 更多 |
+| --- | --- | --- | --- |
+| 概览 | 课表 | 达达码 | 更多 |
+
+| 外观（深色） | 悬浮底栏 + 液态玻璃 | 安全 | 关于 |
+| --- | --- | --- | --- |
+| 外观 | 悬浮底栏 | 安全 | 关于 |
+
+## 技术栈
+
+- Kotlin 2.4.20 / AGP 9.4.1 / Gradle 9.6.1 / JDK 21
+- Jetpack Compose（Compose Multiplatform 1.12.0）+ Miuix 0.9.4
+- OkHttp + kotlinx.serialization；手写 SQLite（分账号、唯一键去重）
+- PBKDF2WithHmacSHA256 PIN 锁 + 系统 BiometricPrompt
+- 图表全部 Compose Canvas 自绘，无第三方图表库
+
+## 构建
+
+```bash
+export JAVA_HOME="C:/Program Files/Android/Android Studio/jbr"
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+依赖走阿里云镜像（`maven.aliyun.com`）与 Google Maven；构建坑与版本矩阵见 [docs/BUILD.md](docs/BUILD.md)。
+
+## 数据来源与实现说明
+
+App 不抓取任何私有数据库，全部通过学校对外服务接口访问：
+
+1. **统一身份认证**（authserver.sdju.edu.cn，金智 CAS）：账号密码登录，密码用站点同款非标 RSA 加密；凭据仅保存在本机（Keystore 加密），不上传任何第三方。
+2. **融合门户 mportal**：CAS 登录后获取达达码。
+3. **教务 EAMS**（jwgl.sdju.edu.cn）：CAS 换取 idToken 后读取课表。
+4. **一卡通 epay**（card.sdju.edu.cn，经学校 aTrust 零信任网关）：读取余额、消费流水与宿舍电费。
+
+接口契约与逆向过程记录在 [docs/API-NOTES.md](docs/API-NOTES.md) 与 [docs/API-NOTES-atrust.md](docs/API-NOTES-atrust.md)，可复现脚本在 `tools/recon/`。
+
+## 安全与隐私
+
+- 账号密码只保存在本机，可随时在「更多 → 登录信息」退出并清除。
+- 支持 4 位 PIN（PBKDF2 派生值存储，可修改/关闭）与生物识别。
+- 应用不包含统计 SDK、不上传任何行为数据。
+
+## 免责声明
+
+本项目为个人学习用途的非官方客户端，与上海电机学院及各系统供应商无关。接口可能随学校系统升级而变化，使用中产生的任何问题由使用者自行承担。若学校相关方认为不妥，请联系删除。
+
+## 许可
+
+[MIT License](LICENSE) © 2026 sh123roko
