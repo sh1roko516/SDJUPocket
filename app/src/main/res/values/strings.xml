@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">口袋电机</string>
+    <string name="tab_overview">概览</string>
+    <string name="tab_dada_code">达达码</string>
+    <string name="tab_schedule">课表</string>
+    <string name="tab_more">更多</string>
+</resources>
