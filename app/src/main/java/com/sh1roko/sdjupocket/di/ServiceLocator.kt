@@ -1,15 +1,19 @@
 package com.sh1roko.sdjupocket.di
 
 import android.content.Context
+import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
 import com.sh1roko.sdjupocket.data.remote.buildHttpClient
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
-import com.sh1roko.sdjupocket.data.remote.card.UnavailableCardDataSource
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
-import com.sh1roko.sdjupocket.data.remote.energy.UnavailableElectricityDataSource
+import com.sh1roko.sdjupocket.data.remote.epay.EpayCardDataSource
+import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
+import com.sh1roko.sdjupocket.data.remote.epay.EpayElectricityDataSource
+import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
@@ -57,7 +61,14 @@ object ServiceLocator {
     }
 
     val authRepository: AuthRepository by lazy {
-        AuthRepository(casClient, mportalClient, sessionStore, cookieJar, scheduleRepository)
+        AuthRepository(
+            casClient = casClient,
+            mportalClient = mportalClient,
+            sessionStore = sessionStore,
+            cookieJar = cookieJar,
+            scheduleRepository = scheduleRepository,
+            epaySession = epaySession,
+        )
     }
 
     val dadaRepository: DadaRepository by lazy { DadaRepository(mportalClient) }
@@ -67,13 +78,31 @@ object ServiceLocator {
     /** 手写 SQLite（见 AppDatabase 注释：本轮不用 Room+KSP） */
     val appDatabase: AppDatabase by lazy { AppDatabase(appContext) }
 
-    /** 数据源占位实现，接入后替换成真实实现即可 */
-    private val electricityDataSource: ElectricityDataSource by lazy { UnavailableElectricityDataSource() }
+    // ---------------- aTrust + epay（校园卡 / 宿舍电费真实数据） ----------------
 
-    private val cardDataSource: CardDataSource by lazy { UnavailableCardDataSource() }
+    private val epaySessionStore by lazy { EpaySessionStore(appContext) }
+
+    /** CAS 回调要抓 Location，不能跟随 302；与主 client 共用按域名的 CookieJar */
+    private val casCallbackHttpClient by lazy {
+        httpClient.newBuilder().followRedirects(false).build()
+    }
+
+    private val atrustClient by lazy { ATrustClient(httpClient, casCallbackHttpClient, casClient) }
+
+    private val epayClient by lazy { EpayClient(httpClient, casClient) }
+
+    val epaySession: EpaySession by lazy { EpaySession(atrustClient, epayClient, epaySessionStore) }
+
+    private val electricityDataSource: ElectricityDataSource by lazy {
+        EpayElectricityDataSource(epayClient, epaySession)
+    }
+
+    private val cardDataSource: CardDataSource by lazy {
+        EpayCardDataSource(epayClient, epaySession)
+    }
 
     val electricityRepository: ElectricityRepository by lazy {
-        ElectricityRepository(appDatabase, electricityDataSource, sessionStore)
+        ElectricityRepository(appDatabase, electricityDataSource, sessionStore, epaySession)
     }
 
     val cardRepository: CardRepository by lazy {

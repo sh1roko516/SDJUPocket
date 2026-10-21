@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen.electricity
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,13 +11,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.BuildConfig
@@ -36,6 +44,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
 import java.util.Locale
@@ -56,6 +65,12 @@ fun ElectricityScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val data = state.data
+
+    // 房间号输入框：必须保留 selection，否则光标每次回到 0（M1 踩过的坑）
+    var roomField by remember { mutableStateOf(TextFieldValue(state.roomNoDraft)) }
+    LaunchedEffect(state.roomNo) {
+        if (roomField.text != state.roomNo) roomField = TextFieldValue(state.roomNo)
+    }
 
     Scaffold(
         modifier = modifier,
@@ -84,6 +99,45 @@ fun ElectricityScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
+
+            // 宿舍房间号（设置项；电费查询要用）
+            SectionCard {
+                Text(
+                    text = "宿舍房间号",
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "电费查询需要房间号；填好后点「保存并查询」",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextField(
+                        value = roomField,
+                        onValueChange = { value ->
+                            roomField = value
+                            viewModel.onRoomNoChange(value.text)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "如 1-302",
+                        useLabelAsPlaceholder = true,
+                        singleLine = true,
+                        enabled = !state.loading,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Button(
+                        onClick = { viewModel.saveRoomNo() },
+                        enabled = !state.loading,
+                    ) {
+                        Text("保存并查询")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (!data.available) {
                 EmptyCard(message = data.message ?: "接口尚未打通，接入后自动展示")

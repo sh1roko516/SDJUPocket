@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.repository
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.Account
+import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,28 +31,33 @@ class CardRepository(
         val yearSpend: Double = 0.0,
         val totalSpend: Double = 0.0,
         val topMerchants: List<MerchantSpend> = emptyList(),
+        /** 最近流水（UI 展示） */
+        val recentTransactions: List<CardTx> = emptyList(),
         val message: String? = null,
     )
 
     suspend fun load(forceRefresh: Boolean = false): CardData = withContext(Dispatchers.IO) {
         val account = resolveAccount()
             ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
+        var remoteError: String? = null
         if (forceRefresh) {
-            runCatching { dataSource.fetch(account) }
-                .getOrNull()
-                ?.let { payload ->
-                    db.insertCardTx(account.id, payload.transactions)
-                    db.upsertBalanceSnapshots(
-                        account.id,
-                        listOf(com.sh1roko.sdjupocket.data.model.BalanceSnapshot(payload.updatedAt.take(10), payload.balance)),
-                    )
-                }
+            val result = runCatching { dataSource.fetch(account) }
+            val payload = result.getOrNull()
+            if (payload != null) {
+                db.insertCardTx(account.id, payload.transactions)
+                db.upsertBalanceSnapshots(
+                    account.id,
+                    listOf(com.sh1roko.sdjupocket.data.model.BalanceSnapshot(payload.updatedAt.take(10), payload.balance)),
+                )
+            } else {
+                remoteError = result.exceptionOrNull()?.message
+            }
         }
         val latestSnapshot = db.latestBalanceSnapshot(account.id)
         val all = db.allCardTransactions(account.id)
         if (latestSnapshot == null && all.isEmpty()) {
             return@withContext CardData(
-                message = "一卡通接口尚未打通，接入后自动展示",
+                message = remoteError ?: "校园卡数据获取失败，点右上角刷新重试",
             )
         }
         val today = LocalDate.now()
@@ -81,7 +87,8 @@ class CardRepository(
             yearSpend = sumFrom(yearStart),
             totalSpend = sumFrom(LocalDate.of(2000, 1, 1)),
             topMerchants = topMerchants,
-            message = null,
+            recentTransactions = all.take(10),
+            message = remoteError,
         )
     }
 

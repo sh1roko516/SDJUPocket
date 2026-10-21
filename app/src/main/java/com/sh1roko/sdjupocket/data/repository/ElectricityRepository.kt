@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
+import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -20,7 +21,13 @@ class ElectricityRepository(
     private val db: AppDatabase,
     private val dataSource: ElectricityDataSource,
     private val sessionStore: SessionStore,
+    private val epaySession: EpaySession,
 ) {
+
+    /** 宿舍房间号（设置项，空串表示未填写） */
+    val roomNo: String get() = epaySession.roomNo
+
+    fun saveRoomNo(value: String) = epaySession.saveRoomNo(value)
 
     data class BarPoint(val label: String, val value: Float)
 
@@ -50,32 +57,40 @@ class ElectricityRepository(
     suspend fun load(forceRefresh: Boolean = false): ElectricityData = withContext(Dispatchers.IO) {
         val account = resolveAccount()
             ?: return@withContext ElectricityData(message = "未登录，无法读取用电数据")
+        var remoteError: String? = null
         if (forceRefresh) {
-            runCatching { dataSource.fetch(account) }
-                .getOrNull()
-                ?.let { payload ->
-                    db.upsertElecReadings(account.id, payload.readings)
-                    db.upsertBalanceSnapshots(
-                        account.id,
-                        listOf(BalanceSnapshot(payload.snapshotDate, payload.balance)),
-                    )
-                }
+            val result = runCatching { dataSource.fetch(account) }
+            val payload = result.getOrNull()
+            if (payload != null) {
+                db.upsertElecReadings(account.id, payload.readings)
+                db.upsertBalanceSnapshots(
+                    account.id,
+                    listOf(BalanceSnapshot(payload.snapshotDate, payload.balance)),
+                )
+            } else {
+                remoteError = result.exceptionOrNull()?.message
+            }
         }
         val today = LocalDate.now()
         val readings = db.elecReadings(account.id, today.minusDays(400).toString(), today.toString())
         val snapshots = db.balanceSnapshots(account.id, today.minusDays(90).toString())
         val latest = db.latestElecReading(account.id)
         if (latest == null || readings.isEmpty()) {
-            return@withContext ElectricityData(
-                message = "校园网 / 一卡通接口尚未打通，接入后自动展示",
-            )
+            val message = when {
+                epaySession.roomNo.isBlank() -> "请先填写宿舍房间号（顶部输入框），再点刷新"
+                remoteError != null -> remoteError
+                else -> "暂无用电数据，点右上角刷新试试"
+            }
+            return@withContext ElectricityData(roomId = epaySession.roomNo, message = message)
         }
 
+        // usage = -1 表示数据源只给了余额（epay 只返回剩余电量），用相邻两天余额差反推当日用量
+        val usageByDate = effectiveUsages(readings)
         val byDate = readings.associateBy { it.date }
         val yesterday = today.minusDays(1).toString()
-        val yesterdayUsage = byDate[yesterday]?.usage
-        val todayUsage = byDate[today.toString()]?.usage
-        val last7 = (0 until 7).mapNotNull { offset -> byDate[today.minusDays(offset.toLong()).toString()]?.usage }
+        val yesterdayUsage = usageByDate[yesterday]
+        val todayUsage = usageByDate[today.toString()]
+        val last7 = (0 until 7).mapNotNull { offset -> usageByDate[today.minusDays(offset.toLong()).toString()] }
         val avg7 = if (last7.isEmpty()) 0.0 else last7.average()
         val estimatedDays = if (avg7 > 0.0) latest.balance / avg7 else null
 
@@ -87,14 +102,18 @@ class ElectricityRepository(
             yesterdayUsage = yesterdayUsage,
             yesterdayCost = yesterdayUsage?.times(DEFAULT_PRICE_PER_KWH),
             todayUsage = todayUsage,
-            dailySeries = buildDailySeries(byDate, today),
-            weeklySeries = buildWeeklySeries(byDate, today),
-            monthlySeries = buildMonthlySeries(byDate, today),
-            monthHeatmap = buildHeatmap(byDate, today),
+            dailySeries = buildDailySeries(usageByDate, today),
+            weeklySeries = buildWeeklySeries(usageByDate, today),
+            monthlySeries = buildMonthlySeries(usageByDate, today),
+            monthHeatmap = buildHeatmap(usageByDate, today),
             heatmapMonthLabel = today.format(DateTimeFormatter.ofPattern("yyyy 年 M 月", Locale.CHINA)),
             balanceSeries = snapshots,
             updatedAt = latest.date,
-            message = null,
+            message = if (usageByDate.values.all { it <= 0.0 } && remoteError == null) {
+                "已获取剩余电量；日用量需要连续两天的数据才能推算"
+            } else {
+                remoteError
+            },
         )
     }
 
@@ -116,44 +135,63 @@ class ElectricityRepository(
         return db.findAccount(studentNo) ?: com.sh1roko.sdjupocket.data.model.Account(id, studentNo, name)
     }
 
-    private fun buildDailySeries(byDate: Map<String, ElecReading>, today: LocalDate): List<BarPoint> {
+    /** 相邻两天余额差 = 前一日用量；数据源显式给 usage(>=0) 时优先用显式值 */
+    private fun effectiveUsages(readings: List<ElecReading>): Map<String, Double> {
+        val sorted = readings.sortedBy { it.date }
+        val result = LinkedHashMap<String, Double>(sorted.size)
+        var previous: ElecReading? = null
+        for (reading in sorted) {
+            val explicit = reading.usage
+            val usage = if (explicit >= 0.0) {
+                explicit
+            } else {
+                val prev = previous
+                if (prev != null && prev.balance >= reading.balance) prev.balance - reading.balance else 0.0
+            }
+            result[reading.date] = usage
+            previous = reading
+        }
+        return result
+    }
+
+    private fun buildDailySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
         val formatter = DateTimeFormatter.ofPattern("M/d")
         return (13 downTo 0).map { offset ->
             val date = today.minusDays(offset.toLong())
             BarPoint(
                 label = date.format(formatter),
-                value = (byDate[date.toString()]?.usage ?: 0.0).toFloat(),
+                value = (usageByDate[date.toString()] ?: 0.0).toFloat(),
             )
         }
     }
 
-    private fun buildWeeklySeries(byDate: Map<String, ElecReading>, today: LocalDate): List<BarPoint> {
+    private fun buildWeeklySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
         val thisMonday = today.with(DayOfWeek.MONDAY)
         return (7 downTo 0).map { weekOffset ->
             val monday = thisMonday.minusWeeks(weekOffset.toLong())
             var sum = 0.0
             for (day in 0 until 7) {
                 val key = monday.plusDays(day.toLong()).toString()
-                sum += byDate[key]?.usage ?: 0.0
+                sum += usageByDate[key] ?: 0.0
             }
             BarPoint(label = monday.format(DateTimeFormatter.ofPattern("M/d")), value = sum.toFloat())
         }
     }
 
-    private fun buildMonthlySeries(byDate: Map<String, ElecReading>, today: LocalDate): List<BarPoint> {
+    private fun buildMonthlySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
         return (5 downTo 0).map { monthOffset ->
             val month = today.minusMonths(monthOffset.toLong())
             val prefix = month.format(DateTimeFormatter.ofPattern("yyyy-MM"))
-            val sum = byDate.entries.filter { it.key.startsWith(prefix) }.sumOf { it.value.usage }
+            val sum = usageByDate.entries.filter { it.key.startsWith(prefix) }.sumOf { it.value }
             BarPoint(label = month.format(DateTimeFormatter.ofPattern("M月")), value = sum.toFloat())
         }
     }
 
-    private fun buildHeatmap(byDate: Map<String, ElecReading>, today: LocalDate): Map<Int, Double> {
+    private fun buildHeatmap(usageByDate: Map<String, Double>, today: LocalDate): Map<Int, Double> {
         val prefix = today.format(DateTimeFormatter.ofPattern("yyyy-MM"))
-        return byDate.entries
+        return usageByDate.entries
             .filter { it.key.startsWith(prefix) }
-            .associate { entry -> entry.key.takeLast(2).toInt() to entry.value.usage }
+            .associate { entry -> entry.key.takeLast(2).toInt() to entry.value }
     }
 
     companion object {

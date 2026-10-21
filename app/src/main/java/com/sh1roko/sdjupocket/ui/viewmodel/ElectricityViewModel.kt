@@ -31,6 +31,10 @@ data class ElectricityUiState(
     val barRange: BarRange = BarRange.Day,
     val balanceRange: BalanceRange = BalanceRange.D30,
     val error: String? = null,
+    /** 已保存的房间号 */
+    val roomNo: String = "",
+    /** 输入框里的草稿（未保存） */
+    val roomNoDraft: String = "",
 )
 
 /**
@@ -44,7 +48,21 @@ class ElectricityViewModel : ViewModel() {
     val uiState: StateFlow<ElectricityUiState> = _uiState.asStateFlow()
 
     init {
+        val savedRoom = repository.roomNo
+        _uiState.update { it.copy(roomNo = savedRoom, roomNoDraft = savedRoom) }
         load()
+    }
+
+    fun onRoomNoChange(value: String) {
+        _uiState.update { it.copy(roomNoDraft = value) }
+    }
+
+    /** 保存房间号并立即查询 */
+    fun saveRoomNo() {
+        val value = _uiState.value.roomNoDraft.trim()
+        repository.saveRoomNo(value)
+        _uiState.update { it.copy(roomNo = value) }
+        load(force = true)
     }
 
     fun load(force: Boolean = false) {

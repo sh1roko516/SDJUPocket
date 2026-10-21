@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.MportalUser
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
+import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,6 +18,7 @@ class AuthRepository(
     private val sessionStore: SessionStore,
     private val cookieJar: PersistentCookieJar,
     private val scheduleRepository: ScheduleRepository,
+    private val epaySession: EpaySession,
 ) {
 
     val userName: String get() = sessionStore.userName
@@ -36,6 +38,8 @@ class AuthRepository(
         )
         // 顺手预热教务 idToken（课表用）；失败不阻塞登录
         scheduleRepository.warmUpToken(username, password)
+        // 预热 aTrust + epay 会话（校园卡/电费真实数据用）；失败不阻塞登录，页面会提示
+        epaySession.warmUp(username, password)
         user
     }
 
@@ -46,5 +50,6 @@ class AuthRepository(
         sessionStore.clear()
         cookieJar.clear()
         scheduleRepository.clear()
+        epaySession.clearSession()
     }
 }

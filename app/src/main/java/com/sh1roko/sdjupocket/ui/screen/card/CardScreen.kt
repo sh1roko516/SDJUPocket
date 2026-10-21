@@ -102,7 +102,7 @@ fun CardScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = formatMoney(data.balance),
+                    text = "¥" + formatMoney(data.balance),
                     style = MiuixTheme.textStyles.title1,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
@@ -163,9 +163,53 @@ fun CardScreen(
                 }
             }
 
+            if (data.recentTransactions.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                    Text(
+                        text = "最近流水",
+                        style = MiuixTheme.textStyles.title4,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    data.recentTransactions.forEach { tx ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tx.merchant,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = tx.time,
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            Text(
+                                text = if (tx.type == "充值") {
+                                    "+¥" + formatMoney(java.lang.Math.abs(tx.amount))
+                                } else {
+                                    "-¥" + formatMoney(tx.amount)
+                                },
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = if (tx.type == "充值") MiuixTheme.colorScheme.primary
+                                else MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "数据源：校园一卡通（接口接入中，当前为本地缓存/示例数据）",
+                text = "数据源：校园一卡通 epay（经 aTrust 零信任网关访问）",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -184,7 +228,7 @@ private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Doubl
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = formatMoney(amount),
+            text = "¥" + formatMoney(amount),
             style = MiuixTheme.textStyles.title3,
             color = MiuixTheme.colorScheme.onSurface,
         )
@@ -210,4 +254,4 @@ private fun EmptyCard(message: String) {
     }
 }
 
-private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "¥%.2f", value)
+private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
