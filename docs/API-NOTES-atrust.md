@@ -244,7 +244,7 @@ Set-Cookie: rememberMe=deleteMe; Path=/eams-door; Max-Age=0
 {"iss":"supwisdom","exp":1792617473,"username":"0000000000"}
 ```
 
-- 有效期 **2 小时**（exp = 签发 + 7200s），过期重新 CAS 换即可。
+- 有效期实测 **约 8.3 小时**（`exp - now ≈ 30000s`；服务端签发的 TTL 约 30000 秒），过期重新 CAS 换即可。
 - **不需要 Cookie**：把 idToken 放请求头即可（`rememberMe=deleteMe` 说明没有服务端 session）。
 
 ### 4.2 API 请求头（所有 eams-door 接口）
@@ -266,7 +266,7 @@ Referer: https://jwgl.sdju.edu.cn/uniapp/index.html
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |
 | `/eams-door/api/v1/portal/home/user-info` | GET | 姓名/学号/身份，实测 ✅ |
-| `/eams-door/api/v1/protal-schedule/getSchedules?date=YYYY-MM` | GET | **课表**，实测 ✅（一次返回整学年，date 参数实际可省略） |
+| `/eams-door/api/v1/protal-schedule/getSchedules?date=YYYY-MM` | GET | **课表**，实测 ✅。带 `date=YYYY-MM` 返回**整学年** 215 天；不带参数只返回**今天±1天**（3 天），所以必须带 date |
 | `/eams-door/api/v1/protal-schedule/getScheduleById?id=` | GET | 单条日程（uniapp 源码） |
 | `/eams-door/api/v1/protal-schedule/saveSchedule / updateSchedule / deleteSchedule` | POST | 自定义日程（不调用） |
 | `/eams-door/api/rest/mobile/v2/system/getResources` | GET | ❌ 404（该校未部署） |
@@ -279,7 +279,8 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 ### 4.4 课表 JSON 结构（实测 2026-10-21）
 
 `GET /eams-door/api/v1/protal-schedule/getSchedules?date=2026-10` 返回 `{ "YYYY-MM-DD": [记录...] }`，
-一次覆盖 **2026-05-01 ~ 2027-04-30**（365 天，含上一学期/暑期/下一学期）。
+一次覆盖 **2026-05-01 ~ 2027-04-30** 共 215 个有数据的日期（含上一学期/暑期/下一学期）。
+⚠️ `date` 参数必须带（任意 `YYYY-MM` 都返回同一整年数据）；不带参数只返回今天±1天。
 
 单条课程记录：
 
@@ -354,7 +355,7 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
    - RSA：BigInteger(modulusHex,16) + e=65537，明文按 126 字节 chunk，16-bit 小端组块，`modPow`，输出小写 hex；不需要 padding；
    - `loginUserToken = jsbn_encrypt("lyasp" + System.currentTimeMillis())` 必须每次请求重新生成；
    - POST form-urlencoded 到 `/lyuapServer/v1/tickets`，解析 `tgt/ticket`；失败看 `data.code`。
-4. **idToken 换发**：`GET <eams-door service>&ticket=ST-...` **禁止自动跟随重定向**（用 `followRedirects(false)`），从 `Location` 头里取 `idToken` 参数。2h 过期，建议提前 5 分钟刷新。
+4. **idToken 换发**：`GET <eams-door service>&ticket=ST-...` **禁止自动跟随重定向**（用 `followRedirects(false)`），从 `Location` 头里取 `idToken` 参数。实测 TTL ≈ 30000s（约 8.3h），建议按 exp 提前刷新。
 5. **API 头**：三个都带上（`X-Id-Token`、`X-FORWARD-ID-TOKEN`、`Authorization: "JWTToken  "+token`）。
 6. **课表**：一次 `getSchedules` 拿整年，本地按 §4.6 归一化；日期解析注意 `YY年MM月DD日`（两位年份 +2000）。
 7. **缓存**：idToken、课表 JSON 建议本地缓存（课表每天最多变一次）；CAS 密码只在需要时使用，不落盘。
