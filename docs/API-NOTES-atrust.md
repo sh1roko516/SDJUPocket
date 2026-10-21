@@ -342,7 +342,7 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 - `ehall / card / zhhq / xjwgl`：**全部 aTrust 网关站点**（Server: Sangine，302 verify）。没有 aTrust 完整会话（需二次认证）就无法访问。
 - `mportal.sdju.edu.cn`：CAS 直连（不经过 aTrust）。CAS ticket 换会话后可调用门户接口（团队已验证 `/application/mobile/dada/getDadaQrcode`、`/application/mobile/getMobileCasUser`）。校园卡/电费优先走 mportal 自己的接口。
 - **jwgl 的 idToken 不能跨站使用**：它是 eams-door 后端 JWT（iss=supwisdom，仅 jwgl 网关认），card/ehall 属于 aTrust 体系，二者互不认。实测用 jwgl idToken 调 personalData/ecard 接口均 404（该校未部署），故“校园卡走 jwgl idToken”不可行。
-- 电费/充值类 epay 域名校外 DNS/TLS 不通，需 aTrust 或校内网。
+- 电费/充值类域名 `epay.sdju.edu.cn` / `my.sdju.edu.cn` **校外 DNS 解析超时（NAT 内网域名）**，curl 报 `Could not resolve host`；必须经 aTrust 或校内 DNS/网络，纯校外脚本无解。
 
 ---
 
