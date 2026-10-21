@@ -326,6 +326,62 @@ data/local/db/SampleDataSeeder.kt             # debug 示例数据（验证图�
 - 「充值」记录没有单独展示；累计口径包含全部历史（数据源接入后回补）
 - 图表未做点击交互（点柱子看当日明细）
 
+## 11. M5：真实校园卡/电费接入（aTrust + epay）
+
+### 链路（移植自 tools/recon/atrust）
+
+1. **ATrust 登录**（无二次认证）：
+   `authConfig` 拿 `csrfToken` → CAS 登录（service=`https://atrust.sdju.edu.cn:443/passport/v1/auth/cas?sfDomain=cas`，**带 :443**）
+   → GET 回调（**不跟随 302**，从 Location 的 `data` 参数解出 `data.ticket`）→ POST `/controller/v1/public/reportEnv`
+   → GET `/passport/v1/auth/authCheck`，`nextService` 为空即完成。
+   所有 passport/controller 请求都带 `clientType=SDPBrowserClient&platform=Windows&lang=zh-CN` 和
+   `x-csrf-token` / `x-sdp-traceid`(8hex) / `x-sdp-rid`(Base64 host)。
+2. **epay 登录**：GET `card.sdju.edu.cn/` 过 WebVPN（下发 `sdp_app_session-443`）
+   → CAS 登录（service=`https://card.sdju.edu.cn/epay/j_spring_cas_security_check`，**不能带 :443**，否则 NOREGISTER）
+   → GET 该 service + ticket。
+3. **数据**：`/epay/index/persontop.jsp`（余额，正则 `余额[：:]\s*([\d.]+)\s*元`）、
+   `/epay/consume/query?pageNo=N&tabNo=1`（流水 HTML 表格）、
+   POST `/epay/electric_simple/queryelectricbill`（`sysid=1&roomNo=xxx`，返回 JSON）。
+
+### 踩过的坑（M5 关键）
+
+1. **CAS 回调 URL 不能二次拼 `?`**：`...cas?sfDomain=cas` 再 `+ "?ticket="` 会变成两个问号 → 400。
+   用 `HttpUrl.newBuilder().addQueryParameter` 追加。
+2. **Cookie 持久化必须显式存 domain**：OkHttp `Cookie.toString()` 对 host-only cookie **省略 domain**，
+   只存它会把 `sid`(atrust 域) 和 `sdp_app_session-443`(card 域) 还原到同一个 host，重启后 aTrust 会话丢失。
+   现在快照格式是 `domain<TAB>cookie`，读取时用 `https://<domain>/` 解析。
+3. **CookieJar 按 cookie.domain 分桶**，发送时用 `Cookie.matches(url)` 匹配：
+   aTrust verify 是在 atrust 域响应里下发 **card 域**的 cookie，按请求 host 存会永远发不回 card。
+4. **UA 必须是桌面 Chrome**：aTrust 对移动/非浏览器 UA 返回 **200 + JS 挑战页**
+   （`locationUrl = .../verify?t=JWT`），不是 302。全局 UA 已改为
+   `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/126.0.0.0 Safari/537.36`。
+5. epay 若仍返回上述 JS 拦截页，客户端会解析 `locationUrl` 手动 GET verify 后重试（最多 2 次）。
+6. **Kotlin 源码里写正则要用原始字符串/正确转义**：生成代码时 `\s`/`\d` 丢反斜杠会导致
+   `s`→`s`，余额/流水正则全部失效（表现就是「未找到校园卡余额字段」）。
+7. 电费只返回「剩余电量」，没有历史；日用量用相邻两天余额差反推（`usage = -1` 标记未知）。
+
+### 实现位置
+
+```
+data/remote/atrust/ATrustClient.kt      # CAS->reportEnv->authCheck，返回 sid cookie
+data/remote/epay/EpayClient.kt          # epay CAS + persontop/consume/queryelectricbill（含 JS 拦截页跟随）
+data/remote/epay/EpayHtmlParser.kt      # 余额/流水/电费 JSON 解析（与 Python 参考实现同正则）
+data/remote/epay/EpaySession.kt         # 登录时预热 aTrust+epay（best-effort，不阻塞登录）
+data/remote/epay/EpayCardDataSource.kt / EpayElectricityDataSource.kt   # 真实数据源
+data/local/EpaySessionStore.kt          # logged_in + 房间号（设置项）
+```
+
+房间号：宿舍用电页顶部输入框 + 「保存并查询」，空时提示先填写。
+debug 示例数据入口：连点「数据接入中」卡片 5 次才显示（`BuildConfig.DEBUG` 守卫），避免误触污染真实数据。
+
+### M5 当前状态
+
+- [x] aTrust 登录链路打通（真机 logcat：`warmUp: aTrust ok` / `warmUp: epay ok`）
+- [x] epay CAS 落地成功
+- [ ] **校园卡真实余额/流水**：请求 persontop.jsp 时仍收到 aTrust 的 200+JS 挑战页（不是最终 JSP），
+      已按「桌面 UA + cookie 域持久化」修复但尚未在真机复验（登录态在调试中被清掉，需重新登录验证）
+- [ ] 电费真实查询：等真实房间号（房间号输入 UI 已就绪，未知房间返回明确错误）
+
 ### 已知限制 / 未决
 
 - compileSdk 被迫为 37（需求原为 36），根因是 Miuix 0.9.x 的 aar-metadata。
