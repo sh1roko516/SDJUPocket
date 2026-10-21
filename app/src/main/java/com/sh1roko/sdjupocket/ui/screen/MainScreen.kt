@@ -123,7 +123,11 @@ private fun HomeScreen(
                 )
                 1 -> DadaCodeScreen()
                 2 -> ScheduleScreen()
-                else -> MoreScreen(onLogout = onLogout)
+                else -> MoreScreen(
+                    onLogout = onLogout,
+                    onOpenElectricity = onOpenElectricity,
+                    onOpenCard = onOpenCard,
+                )
             }
         }
     }
