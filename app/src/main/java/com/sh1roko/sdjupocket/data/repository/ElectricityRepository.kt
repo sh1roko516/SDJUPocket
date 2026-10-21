@@ -58,7 +58,9 @@ class ElectricityRepository(
         val account = resolveAccount()
             ?: return@withContext ElectricityData(message = "未登录，无法读取用电数据")
         var remoteError: String? = null
-        if (forceRefresh) {
+        val hasLocal = db.latestElecReading(account.id) != null
+        // 首次进页面（本地没数据）也自动拉一次远端，不用手动点刷新
+        if (forceRefresh || !hasLocal) {
             val result = runCatching { dataSource.fetch(account) }
             val payload = result.getOrNull()
             if (payload != null) {

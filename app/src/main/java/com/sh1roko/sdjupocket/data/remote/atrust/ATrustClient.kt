@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -56,7 +57,12 @@ class ATrustClient(
     suspend fun login(username: String, password: String) = withContext(Dispatchers.IO) {
         fetchAuthConfig()
         val ticket = casClient.login(username, password, CAS_CALLBACK).ticket
-        val callbackResponse = callGet(CAS_CALLBACK + "?ticket=" + urlEncode(ticket), followRedirect = false)
+        // CAS_CALLBACK 自带 ?sfDomain=cas，这里用 HttpUrl 追加参数避免出现第二个 "?"
+        val callbackUrl = CAS_CALLBACK.toHttpUrl().newBuilder()
+            .addQueryParameter("ticket", ticket)
+            .build()
+            .toString()
+        val callbackResponse = callGet(callbackUrl, followRedirect = false)
         val location = callbackResponse.header("Location")
             ?: throw AtrustException("aTrust CAS 回调无 Location（HTTP " + callbackResponse.code + "）")
         val sidTicket = extractDataTicket(location)
@@ -164,9 +170,6 @@ class ATrustClient(
         }
         return null
     }
-
-    private fun urlEncode(value: String): String =
-        java.net.URLEncoder.encode(value, "UTF-8")
 
     companion object {
         const val ATRUST_BASE = "https://atrust.sdju.edu.cn"

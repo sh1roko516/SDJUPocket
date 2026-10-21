@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.card
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -77,8 +81,19 @@ fun CardScreen(
             }
 
             if (!data.available) {
-                EmptyCard(message = data.message ?: "接口尚未打通，接入后自动展示")
-                if (BuildConfig.DEBUG) {
+                // debug 入口：连点「数据接入中」卡片 5 次才解锁（避免误触污染真实数据）
+                var debugTapCount by remember { mutableStateOf(0) }
+                var debugUnlocked by remember { mutableStateOf(false) }
+                EmptyCard(
+                    message = data.message ?: "接口尚未打通，接入后自动展示",
+                    modifier = Modifier.clickable {
+                        if (!debugUnlocked) {
+                            debugTapCount++
+                            if (debugTapCount >= 5) debugUnlocked = true
+                        }
+                    },
+                )
+                if (BuildConfig.DEBUG && debugUnlocked) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = { viewModel.seedSampleData() }) {
                         Text("填入示例数据（调试）")
@@ -236,8 +251,8 @@ private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Doubl
 }
 
 @Composable
-private fun EmptyCard(message: String) {
-    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
+    Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = "数据接入中",

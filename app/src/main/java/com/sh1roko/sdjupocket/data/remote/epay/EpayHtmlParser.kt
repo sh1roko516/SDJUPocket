@@ -11,15 +11,15 @@ import org.json.JSONObject
  */
 object EpayHtmlParser {
 
-    private val BALANCE_REGEX = Regex("""余额[：:]s*([d.]+)s*元""")
-    private val ACCOUNT_REGEX = Regex("""账号[：:]s*(d+)""")
-    private val DATE_REGEX = Regex("""<div>s*(d{4}.d{2}.d{2})s*</div>""")
-    private val TIME_REGEX = Regex("""<div class="span_2">s*(d{4,6})s*</div>""")
-    private val LINK_REGEX = Regex("""<a href="/epay/consume/tradedetail?billno=(d+)"[^>]*class="span_1">([^<]*)</a>""")
+    private val BALANCE_REGEX = Regex("""余额[：:]\s*([\d.]+)\s*元""")
+    private val ACCOUNT_REGEX = Regex("""账号[：:]\s*(\d+)""")
+    private val DATE_REGEX = Regex("""<div>\s*(\d{4}\.\d{2}\.\d{2})\s*</div>""")
+    private val TIME_REGEX = Regex("""<div class="span_2">\s*(\d{4,6})\s*</div>""")
+    private val LINK_REGEX = Regex("""<a href="/epay/consume/tradedetail\?billno=(\d+)"[^>]*class="span_1">([^<]*)</a>""")
     private val PEER_REGEX = Regex("""<td>&nbsp;([^<]*)</td>""")
-    private val AMOUNT_REGEX = Regex("""<td>&nbsp;s*(d+.d+)""")
-    private val PAY_REGEX = Regex("""<td width="8%">&nbsp;s*([^<]*)</td>""")
-    private val STATUS_REGEX = Regex("""<span class="label [^"]*">s*([^<]*?)s*</span>""")
+    private val AMOUNT_REGEX = Regex("""<td>&nbsp;\s*(\d+\.\d+)""")
+    private val PAY_REGEX = Regex("""<td width="8%">&nbsp;\s*([^<]*)</td>""")
+    private val STATUS_REGEX = Regex("""<span class="label [^"]*">\s*([^<]*?)\s*</span>""")
     private val LOGIN_PAGE_MARKERS = listOf("统一身份认证", "lyuapServer", "请输入用户名", "name=\"username\"")
 
     /** 解析 persontop.jsp 的余额（元） */
@@ -28,7 +28,14 @@ object EpayHtmlParser {
             throw EpayException("校园卡会话已过期，请重新登录")
         }
         val match = BALANCE_REGEX.find(html)
-            ?: throw EpayException("未找到校园卡余额字段（页面结构可能变化）")
+            ?: run {
+                android.util.Log.w(
+                    "EpayParse",
+                    "balance not found len=" + html.length + " head=" +
+                        html.replace("\n", " ").replace("\r", " ").take(800),
+                )
+                throw EpayException("未找到校园卡余额字段（页面结构可能变化）")
+            }
         val account = ACCOUNT_REGEX.find(html)?.groupValues?.get(1).orEmpty()
         return EpayBalance(
             account = account,

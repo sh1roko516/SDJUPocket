@@ -28,11 +28,20 @@ class EpaySession(
     /** 登录时预热（best-effort，失败不阻塞登录） */
     suspend fun warmUp(username: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            android.util.Log.i(TAG, "warmUp: start")
             atrustClient.login(username, password)
+            android.util.Log.i(TAG, "warmUp: aTrust ok")
             epayClient.login(username, password)
+            android.util.Log.i(TAG, "warmUp: epay ok")
             store.loggedIn = true
             store.lastLoginAt = System.currentTimeMillis()
+        }.onFailure { error ->
+            android.util.Log.w(TAG, "warmUp failed: " + error.javaClass.simpleName + ": " + error.message)
         }
+    }
+
+    private companion object {
+        const val TAG = "EpaySession"
     }
 
     fun clearSession() {

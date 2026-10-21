@@ -4,20 +4,31 @@ import com.sh1roko.sdjupocket.data.model.ElectricBill
 import com.sh1roko.sdjupocket.data.model.EpayBalance
 import com.sh1roko.sdjupocket.data.model.EpayException
 import com.sh1roko.sdjupocket.data.model.EpayTransaction
-import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
+
+/**
+ * aTrust 对移动端 UA 会返回 200 + JS 挑战页（而不是 302），这里固定用桌面 Chrome UA
+ * （与 tools/recon/atrust 的 Python 参考实现一致）。
+ */
+private const val USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
 /**
  * 校园卡电子平台（card.sdju.edu.cn/epay）客户端。
  *
  * 前置：已通过 [com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient.login] 打通 aTrust，
  * 并访问过一次 card 根域（下发 sdp_app_session-443）。本类再走 epay 自己的 Spring CAS。
+ *
+ * 注意：aTrust 对未建立 sdp 会话的站点会返回 **200 + JS 跳转**（locationUrl = .../verify?t=JWT），
+ * OkHttp 不执行 JS，所以统一用 [executeFollowingWebVpn] 探测并手动跟随 verify 后重试。
  */
 class EpayClient(
     private val http: OkHttpClient,
@@ -28,29 +39,30 @@ class EpayClient(
     @Throws(EpayException::class)
     suspend fun login(username: String, password: String) = withContext(Dispatchers.IO) {
         // 1) 过一次 card 根域，让 aTrust 下发 sdp_app_session-443
-        withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url(CARD_BASE + "/")
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "text/html,application/xhtml+xml,*/*")
-                .get()
-                .build()
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful && response.code >= 500) {
-                    throw EpayException("card 站点访问失败（HTTP " + response.code + "）")
-                }
-            }
-        }
-        // 2) epay 的 Spring CAS SSO
-        val ticket = casClient.login(username, password, EPAY_CAS).ticket
-        val url = EPAY_CAS + "?ticket=" + URLEncoder.encode(ticket, "UTF-8")
-        val request = Request.Builder()
-            .url(url)
+        val primeRequest = Request.Builder()
+            .url(CARD_BASE + "/")
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,*/*")
             .get()
             .build()
-        http.newCall(request).execute().use { response ->
+        executeFollowingWebVpn(primeRequest).use { response ->
+            if (response.code >= 500) {
+                throw EpayException("card 站点访问失败（HTTP " + response.code + "）")
+            }
+        }
+        // 2) epay 的 Spring CAS SSO
+        val ticket = casClient.login(username, password, EPAY_CAS).ticket
+        val callbackUrl = EPAY_CAS.toHttpUrl().newBuilder()
+            .addQueryParameter("ticket", ticket)
+            .build()
+            .toString()
+        val request = Request.Builder()
+            .url(callbackUrl)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,*/*")
+            .get()
+            .build()
+        executeFollowingWebVpn(request).use { response ->
             if (!response.isSuccessful) {
                 throw EpayException("epay CAS 落地失败（HTTP " + response.code + "）")
             }
@@ -92,7 +104,7 @@ class EpayClient(
             .header("X-Requested-With", "XMLHttpRequest")
             .post(form)
             .build()
-        http.newCall(request).execute().use { response ->
+        executeFollowingWebVpn(request).use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw EpayException("电费接口失败（HTTP " + response.code + "）")
@@ -108,11 +120,15 @@ class EpayClient(
             .header("Accept", "text/html,application/xhtml+xml,*/*")
             .get()
             .build()
-        return http.newCall(request).execute().use { response ->
+        return executeFollowingWebVpn(request).use { response ->
+            android.util.Log.i(
+                "EpayHttp",
+                "GET " + path + " -> " + response.code + " " + response.header("Content-Type") +
+                    " len=" + (response.body?.contentLength() ?: -1),
+            )
             if (!response.isSuccessful) {
                 throw EpayException("epay 请求失败（HTTP " + response.code + "）：" + path)
             }
-            // epay 页面是 UTF-8，但用响应头 charset 兜底
             val bytes = response.body?.bytes() ?: ByteArray(0)
             val charset = response.header("Content-Type")
                 ?.substringAfter("charset=", "")
@@ -125,7 +141,54 @@ class EpayClient(
         }
     }
 
+    /**
+     * 探测 aTrust 的 200+JS 拦截页；命中则手动 GET verify（落地 sdp_app_session）后重试原请求一次。
+     */
+    private fun executeFollowingWebVpn(request: Request): okhttp3.Response {
+        var response = http.newCall(request).execute()
+        var attempt = 0
+        while (attempt < MAX_VERIFY_FOLLOWS) {
+            val peek = runCatching { response.peekBody(PEEK_LIMIT).string() }.getOrDefault("")
+            if (!peek.contains(VERIFY_PATH)) return response
+            val verifyUrl = VERIFY_JS_REGEX.find(peek)?.groupValues?.get(1)?.replace("&amp;", "&")
+            if (verifyUrl == null) {
+                android.util.Log.w("EpayHttp", "unrecognized aTrust intercept page: " + peek.take(800))
+                response.close()
+                throw EpayException("aTrust 返回了无法识别的拦截页")
+            }
+            android.util.Log.i("EpayHttp", "webvpn intercept, follow verify (" + (attempt + 1) + ")")
+            response.close()
+            runCatching {
+                http.newCall(
+                    Request.Builder()
+                        .url(verifyUrl)
+                        .header("User-Agent", USER_AGENT)
+                        .header("Accept", "text/html,application/xhtml+xml,*/*")
+                        .get()
+                        .build(),
+                ).execute().use { verifyResponse ->
+                    val body = verifyResponse.body?.string().orEmpty()
+                    android.util.Log.i(
+                        "EpayHttp",
+                        "verify -> " + verifyResponse.code + " " + verifyResponse.header("Location") +
+                            " len=" + body.length + " head=" + body.take(600),
+                    )
+                }
+            }
+            response = http.newCall(request).execute()
+            attempt++
+        }
+        return response
+    }
+
     companion object {
+        private const val PEEK_LIMIT = 8192L
+        private const val VERIFY_PATH = "controller/v1/public/verify"
+        private const val MAX_VERIFY_FOLLOWS = 2
+
+        /** aTrust 拦截页里的 JS 跳转地址：locationUrl = "https://..." */
+        private val VERIFY_JS_REGEX = Regex("locationUrl\\s*=\\s*\"([^\"]+)\"")
+
         const val CARD_BASE = "https://card.sdju.edu.cn"
 
         /** 注意：**不能带 :443**，否则 CAS 返回 NOREGISTER */
