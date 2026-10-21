@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
+import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabMoreIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
@@ -54,20 +57,37 @@ fun MainScreen(modifier: Modifier = Modifier) {
             modifier = modifier,
         )
     } else {
-        HomeScreen(
-            modifier = modifier,
-            onLogout = {
-                ServiceLocator.authRepository.logout()
-                loggedIn = false
-            },
-        )
+        // 二级页面路由（本轮先挂概览入口；「更多」入口由 more-settings 后续接）
+        var route by rememberSaveable { mutableStateOf("") }
+        if (route.isNotEmpty()) {
+            BackHandler { route = "" }
+            when (route) {
+                ElectricRoute -> ElectricityScreen(onBack = { route = "" }, modifier = modifier)
+                CardRoute -> CardScreen(onBack = { route = "" }, modifier = modifier)
+            }
+        } else {
+            HomeScreen(
+                modifier = modifier,
+                onLogout = {
+                    ServiceLocator.authRepository.logout()
+                    loggedIn = false
+                },
+                onOpenElectricity = { route = ElectricRoute },
+                onOpenCard = { route = CardRoute },
+            )
+        }
     }
 }
+
+private const val ElectricRoute = "electricity"
+private const val CardRoute = "card"
 
 @Composable
 private fun HomeScreen(
     modifier: Modifier = Modifier,
     onLogout: () -> Unit,
+    onOpenElectricity: () -> Unit,
+    onOpenCard: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
@@ -96,7 +116,11 @@ private fun HomeScreen(
             contentAlignment = Alignment.Center,
         ) {
             when (selectedTab) {
-                0 -> OverviewScreen(onOpenSchedule = { selectedTab = 2 })
+                0 -> OverviewScreen(
+                    onOpenSchedule = { selectedTab = 2 },
+                    onOpenElectricity = onOpenElectricity,
+                    onOpenCard = onOpenCard,
+                )
                 1 -> DadaCodeScreen()
                 2 -> ScheduleScreen()
                 else -> MoreScreen(onLogout = onLogout)

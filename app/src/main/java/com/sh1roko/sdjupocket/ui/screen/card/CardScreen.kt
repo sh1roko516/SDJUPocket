@@ -1,0 +1,213 @@
+package com.sh1roko.sdjupocket.ui.screen.card
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.BuildConfig
+import com.sh1roko.sdjupocket.ui.component.BackAction
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
+import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
+import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
+import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.util.Locale
+
+/**
+ * 校园卡页（M4）：
+ * - 余额卡 + 更新时间
+ * - 本周 / 本月 / 本年 / 累计 四个数字（本地流水聚合）
+ * - 常消费商户 Top N 横向条形图（Canvas）
+ * 数据源未接入时显示空态（不崩溃），debug 下可注入示例数据。
+ */
+@Composable
+fun CardScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: CardViewModel = viewModel(),
+) {
+    val state by viewModel.uiState.collectAsState()
+    val data = state.data
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            SmallTopAppBar(
+                title = "校园卡",
+                navigationIcon = { BackAction(onBack) },
+                actions = {
+                    RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            state.error?.let { error ->
+                Text(
+                    text = error,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (!data.available) {
+                EmptyCard(message = data.message ?: "接口尚未打通，接入后自动展示")
+                if (BuildConfig.DEBUG) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = { viewModel.seedSampleData() }) {
+                        Text("填入示例数据（调试）")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "仅 debug 包可见；用于验证聚合与图表",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                return@Column
+            }
+
+            // 余额卡
+            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
+                Text(
+                    text = "校园卡余额",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = formatMoney(data.balance),
+                    style = MiuixTheme.textStyles.title1,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (data.updatedAt.isBlank()) "尚未更新" else "更新于 " + data.updatedAt,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 四个消费数字
+            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                Text(
+                    text = "消费统计",
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    StatCell(Modifier.weight(1f), "本周", data.weekSpend)
+                    StatCell(Modifier.weight(1f), "本月", data.monthSpend)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    StatCell(Modifier.weight(1f), "本年", data.yearSpend)
+                    StatCell(Modifier.weight(1f), "累计", data.totalSpend)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 常消费商户
+            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                Text(
+                    text = "常消费商户",
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (data.topMerchants.isEmpty()) {
+                    Text(
+                        text = "暂无消费记录",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    HBarChart(
+                        items = data.topMerchants.map {
+                            ChartPoint(it.merchant, it.amount.toFloat())
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((data.topMerchants.size * 40).dp.coerceAtLeast(80.dp)),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "数据源：校园一卡通（接口接入中，当前为本地缓存/示例数据）",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Double) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = formatMoney(amount),
+            style = MiuixTheme.textStyles.title3,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun EmptyCard(message: String) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "数据接入中",
+                style = MiuixTheme.textStyles.title3,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "¥%.2f", value)

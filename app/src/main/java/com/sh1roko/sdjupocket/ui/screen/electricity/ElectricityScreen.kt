@@ -1,0 +1,296 @@
+package com.sh1roko.sdjupocket.ui.screen.electricity
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.BuildConfig
+import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
+import com.sh1roko.sdjupocket.ui.component.BackAction
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
+import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.charts.BarChart
+import com.sh1roko.sdjupocket.ui.component.charts.CalendarHeatmap
+import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
+import com.sh1roko.sdjupocket.ui.component.charts.LineChart
+import com.sh1roko.sdjupocket.ui.viewmodel.BalanceRange
+import com.sh1roko.sdjupocket.ui.viewmodel.BarRange
+import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.time.LocalDate
+import java.util.Locale
+
+/**
+ * 宿舍用电页（M4）：
+ * - 顶部两卡：剩余电量 + 还能用几天 / 昨日用电 + 约多少钱
+ * - 柱状图卡：日 / 周 / 月
+ * - 日历热力图卡：当月每天用电量
+ * - 余额折线卡：7 / 30 / 90 天
+ * 数据源未接入时显示空态（不崩溃），debug 下可注入示例数据验证图表。
+ */
+@Composable
+fun ElectricityScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: ElectricityViewModel = viewModel(),
+) {
+    val state by viewModel.uiState.collectAsState()
+    val data = state.data
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            SmallTopAppBar(
+                title = "宿舍用电",
+                navigationIcon = { BackAction(onBack) },
+                actions = {
+                    RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            state.error?.let { error ->
+                Text(
+                    text = error,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (!data.available) {
+                EmptyCard(message = data.message ?: "接口尚未打通，接入后自动展示")
+                if (BuildConfig.DEBUG) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = { viewModel.seedSampleData() }) {
+                        Text("填入示例数据（调试）")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "仅 debug 包可见；用于验证图表与聚合逻辑",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                return@Column
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                InfoCard(
+                    modifier = Modifier.weight(1f),
+                    label = "剩余电量",
+                    value = format1(data.remainingKwh) + " 度",
+                    hint = data.estimatedDays?.let { "按 7 天用量还能用 " + format1(it) + " 天" }
+                        ?: "数据不足，无法估算",
+                )
+                InfoCard(
+                    modifier = Modifier.weight(1f),
+                    label = "昨日用电",
+                    value = data.yesterdayUsage?.let { format1(it) + " 度" } ?: "—",
+                    hint = data.yesterdayCost?.let { "约 " + formatMoney(it) + "（" + format1(data.pricePerKwh) + " 元/度）" }
+                        ?: "暂无昨日数据",
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 用电趋势（日月周）
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "用电趋势",
+                        style = MiuixTheme.textStyles.title4,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    SegmentedTextSwitch(
+                        options = BarRange.entries.map { it.label },
+                        selectedIndex = BarRange.entries.indexOf(state.barRange),
+                        onSelect = { index -> viewModel.setBarRange(BarRange.entries[index]) },
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                val series = when (state.barRange) {
+                    BarRange.Day -> data.dailySeries
+                    BarRange.Week -> data.weeklySeries
+                    BarRange.Month -> data.monthlySeries
+                }
+                BarChart(
+                    points = series.map { ChartPoint(it.label, it.value) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp),
+                    valueSuffix = " 度",
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 日历热力图
+            SectionCard {
+                Text(
+                    text = "当月用电",
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = data.heatmapMonthLabel,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                val now = LocalDate.now()
+                CalendarHeatmap(
+                    year = now.year,
+                    month = now.monthValue,
+                    values = data.monthHeatmap,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "颜色越深表示当天用电越多",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 余额折线
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "余额变化",
+                        style = MiuixTheme.textStyles.title4,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    SegmentedTextSwitch(
+                        options = BalanceRange.entries.map { it.label },
+                        selectedIndex = BalanceRange.entries.indexOf(state.balanceRange),
+                        onSelect = { index -> viewModel.setBalanceRange(BalanceRange.entries[index]) },
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                val filtered = data.balanceSeries.takeLast(state.balanceRange.days)
+                LineChart(
+                    values = filtered.map { it.balance.toFloat() },
+                    labels = listOfNotNull(filtered.firstOrNull()?.date, filtered.lastOrNull()?.date),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "数据更新于 " + data.updatedAt + " · 房间 " + data.roomId,
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "数据源：校园一卡通（接口接入中，当前为本地缓存/示例数据）",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun InfoCard(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    hint: String,
+) {
+    Card(modifier = modifier, insideMargin = PaddingValues(14.dp)) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = value,
+            style = MiuixTheme.textStyles.title2,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = hint,
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun SectionCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(14.dp)) {
+        content()
+    }
+}
+
+@Composable
+private fun EmptyCard(message: String) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "数据接入中",
+                style = MiuixTheme.textStyles.title3,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+private fun format1(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
+
+private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "¥%.2f", value)

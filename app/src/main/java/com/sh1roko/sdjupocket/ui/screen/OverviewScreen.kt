@@ -33,6 +33,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun OverviewScreen(
     modifier: Modifier = Modifier,
     onOpenSchedule: () -> Unit = {},
+    onOpenElectricity: () -> Unit = {},
+    onOpenCard: () -> Unit = {},
     viewModel: OverviewViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -137,22 +139,43 @@ fun OverviewScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
 
-        OverviewCard(title = "宿舍电量", subtitle = "TODO：接入后勤/电费接口后展示")
-        OverviewCard(title = "校园卡", subtitle = "TODO：接入一卡通接口后展示余额")
+        OverviewCard(
+            title = "宿舍电量",
+            subtitle = "剩余电量 / 用电趋势 / 日历热力图 / 余额变化",
+            onClick = onOpenElectricity,
+        )
+        OverviewCard(
+            title = "校园卡",
+            subtitle = "余额 / 本周本月消费 / 常消费商户",
+            onClick = onOpenCard,
+        )
     }
 }
 
 @Composable
-private fun OverviewCard(title: String, subtitle: String) {
+private fun OverviewCard(title: String, subtitle: String, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
         insideMargin = PaddingValues(16.dp),
     ) {
-        Text(
-            text = title,
-            style = MiuixTheme.textStyles.title4,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.title4,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "查看 ›",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = subtitle,

@@ -1,0 +1,333 @@
+package com.sh1roko.sdjupocket.data.local.db
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.sh1roko.sdjupocket.data.model.Account
+import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
+import com.sh1roko.sdjupocket.data.model.CardTx
+import com.sh1roko.sdjupocket.data.model.ElecReading
+
+/**
+ * 本地库（手写 SQLite）。
+ *
+ * 选型说明：本轮没有用 Room+KSP —— AGP 9 + Kotlin 2.4 + `android.newDsl=false` 下 KSP 版本匹配风险较大，
+ * 手写 SQLiteOpenHelper 零新依赖、可离线验证；表结构与唯一键按需求实现，后续换 Room 只需替换这一层。
+ *
+ * 表：
+ * - account(id, studentNo UNIQUE, name)
+ * - elec_reading(accountId, roomId, date, usage, balance) UNIQUE(accountId, roomId, date)
+ * - card_tx(accountId, txId, time, merchant, amount, type) UNIQUE(accountId, txId)
+ * - balance_snapshot(accountId, date, balance) UNIQUE(accountId, date)
+ */
+class AppDatabase(context: Context) : SQLiteOpenHelper(
+    context.applicationContext,
+    DB_NAME,
+    null,
+    DB_VERSION,
+) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE account (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                studentNo TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE elec_reading (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                accountId INTEGER NOT NULL,
+                roomId TEXT NOT NULL DEFAULT '',
+                date TEXT NOT NULL,
+                usage REAL NOT NULL DEFAULT 0,
+                balance REAL NOT NULL DEFAULT 0,
+                UNIQUE(accountId, roomId, date)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE card_tx (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                accountId INTEGER NOT NULL,
+                txId TEXT NOT NULL,
+                time TEXT NOT NULL,
+                merchant TEXT NOT NULL DEFAULT '',
+                amount REAL NOT NULL DEFAULT 0,
+                type TEXT NOT NULL DEFAULT '',
+                UNIQUE(accountId, txId)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE balance_snapshot (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                accountId INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                balance REAL NOT NULL DEFAULT 0,
+                UNIQUE(accountId, date)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
+        db.execSQL("CREATE INDEX idx_card_account_time ON card_tx(accountId, time)")
+        db.execSQL("CREATE INDEX idx_balance_account_date ON balance_snapshot(accountId, date)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // v1：直接重建（本地缓存数据可重拉）
+        db.execSQL("DROP TABLE IF EXISTS account")
+        db.execSQL("DROP TABLE IF EXISTS elec_reading")
+        db.execSQL("DROP TABLE IF EXISTS card_tx")
+        db.execSQL("DROP TABLE IF EXISTS balance_snapshot")
+        onCreate(db)
+    }
+
+    // ---------------- account ----------------
+
+    @Synchronized
+    fun upsertAccount(studentNo: String, name: String): Long {
+        if (studentNo.isBlank()) return -1L
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("studentNo", studentNo)
+            put("name", name)
+        }
+        val existing = db.query(
+            "account", arrayOf("id"), "studentNo = ?", arrayOf(studentNo),
+            null, null, null,
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else -1L }
+        return if (existing >= 0L) {
+            db.update("account", values, "id = ?", arrayOf(existing.toString()))
+            existing
+        } else {
+            db.insert("account", null, values)
+        }
+    }
+
+    @Synchronized
+    fun findAccount(studentNo: String): Account? {
+        if (studentNo.isBlank()) return null
+        return readableDatabase.query(
+            "account", arrayOf("id", "studentNo", "name"), "studentNo = ?", arrayOf(studentNo),
+            null, null, null,
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                Account(id = cursor.getLong(0), studentNo = cursor.getString(1), name = cursor.getString(2))
+            } else {
+                null
+            }
+        }
+    }
+
+    // ---------------- elec_reading ----------------
+
+    /** 去重写入：唯一键冲突时 REPLACE（同一天修正值会覆盖） */
+    @Synchronized
+    fun upsertElecReadings(accountId: Long, readings: List<ElecReading>): Int {
+        if (accountId < 0L || readings.isEmpty()) return 0
+        val db = writableDatabase
+        var written = 0
+        db.beginTransaction()
+        try {
+            readings.forEach { reading ->
+                val values = ContentValues().apply {
+                    put("accountId", accountId)
+                    put("roomId", reading.roomId)
+                    put("date", reading.date)
+                    put("usage", reading.usage)
+                    put("balance", reading.balance)
+                }
+                val rowId = db.insertWithOnConflict(
+                    "elec_reading", null, values, SQLiteDatabase.CONFLICT_REPLACE,
+                )
+                if (rowId >= 0L) written++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return written
+    }
+
+    @Synchronized
+    fun elecReadings(accountId: Long, fromDate: String, toDate: String): List<ElecReading> {
+        if (accountId < 0L) return emptyList()
+        return readableDatabase.query(
+            "elec_reading",
+            arrayOf("roomId", "date", "usage", "balance"),
+            "accountId = ? AND date >= ? AND date <= ?",
+            arrayOf(accountId.toString(), fromDate, toDate),
+            null, null, "date ASC",
+        ).use { cursor -> cursor.mapReadings() }
+    }
+
+    @Synchronized
+    fun latestElecReading(accountId: Long): ElecReading? {
+        if (accountId < 0L) return null
+        return readableDatabase.query(
+            "elec_reading", arrayOf("roomId", "date", "usage", "balance"),
+            "accountId = ?", arrayOf(accountId.toString()), null, null, "date DESC", "1",
+        ).use { cursor -> cursor.mapReadings().firstOrNull() }
+    }
+
+    private fun Cursor.mapReadings(): List<ElecReading> {
+        val result = ArrayList<ElecReading>(count)
+        while (moveToNext()) {
+            result.add(
+                ElecReading(
+                    roomId = getString(0),
+                    date = getString(1),
+                    usage = getDouble(2),
+                    balance = getDouble(3),
+                ),
+            )
+        }
+        return result
+    }
+
+    // ---------------- card_tx ----------------
+
+    /** 去重写入：冲突忽略（流水不可变） */
+    @Synchronized
+    fun insertCardTx(accountId: Long, transactions: List<CardTx>): Int {
+        if (accountId < 0L || transactions.isEmpty()) return 0
+        val db = writableDatabase
+        var written = 0
+        db.beginTransaction()
+        try {
+            transactions.forEach { tx ->
+                val values = ContentValues().apply {
+                    put("accountId", accountId)
+                    put("txId", tx.txId)
+                    put("time", tx.time)
+                    put("merchant", tx.merchant)
+                    put("amount", tx.amount)
+                    put("type", tx.type)
+                }
+                val rowId = db.insertWithOnConflict(
+                    "card_tx", null, values, SQLiteDatabase.CONFLICT_IGNORE,
+                )
+                if (rowId >= 0L) written++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return written
+    }
+
+    @Synchronized
+    fun cardTransactions(accountId: Long, fromTime: String, toTime: String): List<CardTx> {
+        if (accountId < 0L) return emptyList()
+        return readableDatabase.query(
+            "card_tx",
+            arrayOf("txId", "time", "merchant", "amount", "type"),
+            "accountId = ? AND time >= ? AND time <= ?",
+            arrayOf(accountId.toString(), fromTime, toTime),
+            null, null, "time DESC",
+        ).use { cursor ->
+            val result = ArrayList<CardTx>(cursor.count)
+            while (cursor.moveToNext()) {
+                result.add(
+                    CardTx(
+                        txId = cursor.getString(0),
+                        time = cursor.getString(1),
+                        merchant = cursor.getString(2),
+                        amount = cursor.getDouble(3),
+                        type = cursor.getString(4),
+                    ),
+                )
+            }
+            result
+        }
+    }
+
+    @Synchronized
+    fun allCardTransactions(accountId: Long): List<CardTx> {
+        if (accountId < 0L) return emptyList()
+        return cardTransactions(accountId, "0000-00-00 00:00", "9999-99-99 99:99")
+    }
+
+    // ---------------- balance_snapshot ----------------
+
+    @Synchronized
+    fun upsertBalanceSnapshots(accountId: Long, snapshots: List<BalanceSnapshot>): Int {
+        if (accountId < 0L || snapshots.isEmpty()) return 0
+        val db = writableDatabase
+        var written = 0
+        db.beginTransaction()
+        try {
+            snapshots.forEach { snapshot ->
+                val values = ContentValues().apply {
+                    put("accountId", accountId)
+                    put("date", snapshot.date)
+                    put("balance", snapshot.balance)
+                }
+                val rowId = db.insertWithOnConflict(
+                    "balance_snapshot", null, values, SQLiteDatabase.CONFLICT_REPLACE,
+                )
+                if (rowId >= 0L) written++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return written
+    }
+
+    @Synchronized
+    fun balanceSnapshots(accountId: Long, fromDate: String): List<BalanceSnapshot> {
+        if (accountId < 0L) return emptyList()
+        return readableDatabase.query(
+            "balance_snapshot", arrayOf("date", "balance"),
+            "accountId = ? AND date >= ?", arrayOf(accountId.toString(), fromDate),
+            null, null, "date ASC",
+        ).use { cursor ->
+            val result = ArrayList<BalanceSnapshot>(cursor.count)
+            while (cursor.moveToNext()) {
+                result.add(BalanceSnapshot(date = cursor.getString(0), balance = cursor.getDouble(1)))
+            }
+            result
+        }
+    }
+
+    @Synchronized
+    fun latestBalanceSnapshot(accountId: Long): BalanceSnapshot? {
+        if (accountId < 0L) return null
+        return readableDatabase.query(
+            "balance_snapshot", arrayOf("date", "balance"),
+            "accountId = ?", arrayOf(accountId.toString()), null, null, "date DESC", "1",
+        ).use { cursor ->
+            if (cursor.moveToFirst()) BalanceSnapshot(cursor.getString(0), cursor.getDouble(1)) else null
+        }
+    }
+
+    @Synchronized
+    fun clearAll() {
+        writableDatabase.apply {
+            beginTransaction()
+            try {
+                delete("elec_reading", null, null)
+                delete("card_tx", null, null)
+                delete("balance_snapshot", null, null)
+                setTransactionSuccessful()
+            } finally {
+                endTransaction()
+            }
+        }
+    }
+
+    companion object {
+        private const val DB_NAME = "sdjupocket.db"
+        private const val DB_VERSION = 1
+    }
+}
