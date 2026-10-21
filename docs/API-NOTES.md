@@ -118,3 +118,48 @@ idToken payload: {"iss":"supwisdom","exp":...,"username":"<学号>"}
 3. **课表**：jwgl uniapp idToken。
 4. **校园卡/电费**：优先 i电机 token；若必须微信则改用 aTrust WebVPN 走 epay/zhhq。
 5. 所有 mportal 响应按 **GBK** 解码；xncard 响应为 UTF-8 JSON。
+
+---
+
+## 7. 【补充】jwgl EAMS uniapp 接口（已验证）
+
+API base：`https://jwgl.sdju.edu.cn/eams-door`
+
+鉴权头（三选，实测都要）：
+```
+X-Id-Token: <idToken>
+X-FORWARD-ID-TOKEN: <idToken>
+Authorization: JWTToken  <idToken>          # 注意 JWTToken 后有两个空格
+Accept: application/json
+```
+
+已验证接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/portal/home/user-info` | 学生信息：`data.user.nameZh`（姓名）、`data.account`（学号） |
+| GET | `/api/v1/protal-schedule/getSchedules` | **课表**（注意拼写 protal）|
+| GET | `/api/v1/protal-message/get-notifications` | 通知 |
+| GET | `/api/v1/messageCenter/*` | 消息中心 |
+| GET | `/api/v1/v1/personalData/getMyECard` | 待确认（404） |
+
+课表返回示例（按日期分组，默认返回今天±1 天，需要参数拉整学期，待补）：
+```json
+{"2026-10-22":[{"type":1,"place":"临港校区 C教 C教114","context":"思想道德与法治","startTime":"08:10","endTime":"09:40",
+ "startTimeApp":810,"endTimeApp":940,"scheduleDate":"2026-10-22","whatDay":"周四","weekIndex":6,
+ "weekIndex2Dates":"26年10月19日-26年10月25日","teachingWeek":true}]}
+```
+
+字段含义：`context`=课程名，`place`=地点，`startTime/endTime`=节次时间，`weekIndex`=教学周，`weekIndex2Dates`=该周日期区间。
+
+## 8. 最新数据源结论（替代计划书 R1）
+
+| 功能 | 最终数据源 | 状态 |
+|---|---|---|
+| 登录 | CAS（authserver，jsbn RSA） | ✅ |
+| 学生姓名 | jwgl user-info 或 mportal getMobileCasUser | ✅ |
+| 达达码 | mportal `/application/mobile/dada/getDadaQrcode` | ✅ |
+| 课表 | jwgl `/eams-door/api/v1/protal-schedule/getSchedules` | ✅（整学期参数待补） |
+| 一卡通余额/流水 | i电机 token / aTrust epay | ⏳ |
+| 宿舍用电 | i电机 token / aTrust zhhq | ⏳ |
+
