@@ -19,6 +19,10 @@ import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.util.Locale
+
+/** 热力图格子里的用电量简写：12.8 -> "12.8°" */
+private fun formatUsageShort(value: Double): String = String.format(Locale.ROOT, "%.1f°", value)
 
 /**
  * 日历热力图（纯 Canvas）：当月每天一格，颜色深浅 = 用电量 / 当月最大值。
@@ -34,7 +38,8 @@ fun CalendarHeatmap(
 ) {
     val labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val emptyColor = MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
-    val paint = remember { ChartPaints.paintOf(labelColor, 9f) }
+    val paint = remember { ChartPaints.paintOf(labelColor, 10f) }
+    val valuePaint = remember { ChartPaints.paintOf(labelColor, 7.5f) }
     val weekLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 
     // 高度按 7 列自适应：cell = (可用宽 - 6*gap)/7，再按当月行数算总高，避免内容溢出到卡片外
@@ -89,14 +94,30 @@ fun CalendarHeatmap(
                 size = Size(cellSize, cellSize),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
             )
-            paint.color = if (ratio > 0.6f) Color.White.toArgb() else labelColor.toArgb()
+            val onFillColor = if (ratio > 0.6f) Color.White.toArgb() else labelColor.toArgb()
+            paint.color = onFillColor
+            // 日期（上半格）
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawText(
                     day.toString(),
                     x + cellSize / 2f,
-                    y + cellSize / 2f + 3.dp.toPx(),
+                    y + cellSize * 0.38f + 3.dp.toPx(),
                     paint,
                 )
+            }
+            // 当天用电量（下半格，形如 12.8°）
+            if (value > 0.0) {
+                valuePaint.color = onFillColor
+                valuePaint.alpha = if (ratio > 0.6f) 235 else 190
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawText(
+                        formatUsageShort(value),
+                        x + cellSize / 2f,
+                        y + cellSize * 0.82f,
+                        valuePaint,
+                    )
+                }
+                valuePaint.alpha = 255
             }
             paint.color = labelColor.toArgb()
         }

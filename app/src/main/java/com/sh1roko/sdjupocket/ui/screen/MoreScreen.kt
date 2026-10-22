@@ -67,6 +67,8 @@ fun MoreScreen(
     onOpenElectricity: (() -> Unit)? = null,
     /** 校园卡真实页面入口（同上）。 */
     onOpenCard: (() -> Unit)? = null,
+    /** 外观设置真实页面入口（由 MainScreen 传入，走全屏二级页，避免保留顶部「口袋电机」标题）。 */
+    onOpenAppearance: (() -> Unit)? = null,
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by settingsViewModel.settings.collectAsState()
@@ -125,7 +127,10 @@ fun MoreScreen(
                     title = "外观设置",
                     subtitle = "配色方案、模糊顶栏/底栏、悬浮底栏、液态玻璃",
                     value = settings.themeMode.labelText(),
-                    onClick = { pageName = MorePage.Appearance.name },
+                    onClick = {
+                        val open = onOpenAppearance
+                        if (open != null) open() else pageName = MorePage.Appearance.name
+                    },
                 )
             }
 

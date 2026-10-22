@@ -64,6 +64,8 @@ dependencies {
 
     // Miuix：Compose Multiplatform 组件库；Android 变体会解析到 androidx.compose 1.12.0
     implementation(libs.miuix.ui)
+    implementation(libs.miuix.preference)
+    implementation(libs.miuix.icons)
 
     // MVVM
     implementation(libs.androidx.lifecycle.viewmodel.compose)

@@ -356,7 +356,11 @@ fun ElectricityScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "数据源：校园一卡通（接口接入中，当前为本地缓存/示例数据）",
+                text = when (state.source) {
+                    ElectricityRepository.Source.ELEC_API -> "数据源：电机一卡通（实时，经 LSPosed 模块桥接令牌）"
+                    ElectricityRepository.Source.EPAY -> "数据源：校园一卡通 epay（备用）"
+                    else -> "数据源：本地缓存（打开电机一卡通电费页可刷新实时数据）"
+                },
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

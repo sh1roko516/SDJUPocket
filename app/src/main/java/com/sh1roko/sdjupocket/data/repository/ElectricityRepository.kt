@@ -170,7 +170,13 @@ class ElectricityRepository(
             monthlySeries = buildMonthlySeries(usageByDate, today),
             monthHeatmap = buildHeatmap(usageByDate, today),
             heatmapMonthLabel = today.format(DateTimeFormatter.ofPattern("yyyy 年 M 月", Locale.CHINA)),
-            balanceSeries = snapshots,
+            // 余额（剩余电量）曲线直接用每日读数的 balance：elec_reading 每天一条，1/7/30/90 天都有数据；
+            // balance_snapshot 只在数据源只给余额时才用（这里作为兜底合并）。
+            balanceSeries = if (readings.any { it.balance > 0.0 }) {
+                readings.map { BalanceSnapshot(it.date, it.balance) }.sortedBy { it.date }
+            } else {
+                snapshots
+            },
             updatedAt = latest.date,
             message = availableMessage(state, remoteError, latest.date),
             source = source,

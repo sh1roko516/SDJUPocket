@@ -71,6 +71,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
             when (route) {
                 ElectricRoute -> ElectricityScreen(onBack = { route = "" }, modifier = modifier)
                 CardRoute -> CardScreen(onBack = { route = "" }, modifier = modifier)
+                AppearanceRoute -> com.sh1roko.sdjupocket.ui.screen.appearance.AppearanceScreen(
+                    onBack = { route = "" },
+                    modifier = modifier,
+                )
             }
         } else {
             HomeScreen(
@@ -83,6 +87,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 },
                 onOpenElectricity = { route = ElectricRoute },
                 onOpenCard = { route = CardRoute },
+                onOpenAppearance = { route = AppearanceRoute },
             )
         }
     }
@@ -90,6 +95,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
 
 private const val ElectricRoute = "electricity"
 private const val CardRoute = "card"
+private const val AppearanceRoute = "appearance"
 
 @Composable
 private fun HomeScreen(
@@ -99,6 +105,7 @@ private fun HomeScreen(
     onLogout: () -> Unit,
     onOpenElectricity: () -> Unit,
     onOpenCard: () -> Unit,
+    onOpenAppearance: () -> Unit,
 ) {
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
@@ -169,6 +176,7 @@ private fun HomeScreen(
                     onLogout = onLogout,
                     onOpenElectricity = onOpenElectricity,
                     onOpenCard = onOpenCard,
+                    onOpenAppearance = onOpenAppearance,
                 )
             }
         }
