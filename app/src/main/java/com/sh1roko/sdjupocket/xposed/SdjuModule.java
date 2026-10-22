@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.xposed;
 
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
 import android.util.Log;
 
 import java.lang.reflect.Executable;
@@ -285,9 +287,12 @@ public class SdjuModule extends XposedModule {
             String token = "";
             Intent i = new Intent(ACTION_READY);
             i.setPackage(APP_PKG);
-            i.putExtra("payload", jsonPayload(code, token, ts));
-            i.putExtra("sig", hmac(canonical(code, token, ts)));
+            String payload = jsonPayload(code, token, ts);
+            String sig = hmac(canonical(code, token, ts));
+            i.putExtra("payload", payload);
+            i.putExtra("sig", sig);
             ctx.sendBroadcast(i);
+            pushViaProvider(ctx, payload, sig);
             log(Log.INFO, TAG, "module_ready broadcast sent");
         } catch (Throwable t) {
             log(Log.WARN, TAG, "module_ready failed: " + t);
@@ -305,9 +310,31 @@ public class SdjuModule extends XposedModule {
         String token = "token".equals(kind) ? value : "";
         Intent i = new Intent(ACTION);
         i.setPackage(APP_PKG);
-        i.putExtra("payload", jsonPayload(code, token, ts));
-        i.putExtra("sig", hmac(canonical(code, token, ts)));
+        String payload = jsonPayload(code, token, ts);
+        String sig = hmac(canonical(code, token, ts));
+        i.putExtra("payload", payload);
+        i.putExtra("sig", sig);
         ctx.sendBroadcast(i);
+        pushViaProvider(ctx, payload, sig);
+    }
+
+    /**
+     * 广播在 App 进程被回收时不可靠（Android 14 cached-app deferral），
+     * 再走一次 ContentProvider 确保消息可靠投递（会被拉起 App 进程）。
+     */
+    private void pushViaProvider(Context ctx, String payload, String sig) {
+        try {
+            Bundle req = new Bundle();
+            req.putString("payload", payload);
+            req.putString("sig", sig);
+            Bundle resp = ctx.getContentResolver().call(
+                Uri.parse("content://com.sh1roko.sdjupocket.elec"), "push", null, req);
+            if (resp == null) {
+                log(Log.WARN, TAG, "provider push returned null");
+            }
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "provider push failed: " + t.getClass().getSimpleName() + " " + t.getMessage());
+        }
     }
 
     /** App 侧约定：canonical = "code=<code>&token=<token>&ts=<ms>"，HMAC-SHA256 小写 hex。 */
