@@ -73,8 +73,13 @@ class ElecCredentialReceiver : BroadcastReceiver() {
         store.lastModuleSeenAt = now
 
         if (credential.token.isNotEmpty()) {
-            // 模块直接给出了 JWT（或先截到的 token）：落库即可，过期时间按 2h 兜底
-            val expire = if (credential.expiresAt > 0L) credential.expiresAt else now + DEFAULT_TTL_MILLIS
+            // 模块直接给出了 JWT：优先用 JWT 里的 exp，解析不出再按 2h 兜底
+            val jwtExpire = jwtExpiresAt(credential.token)
+            val expire = when {
+                jwtExpire > 0L -> jwtExpire
+                credential.expiresAt > 0L -> credential.expiresAt
+                else -> now + DEFAULT_TTL_MILLIS
+            }
             store.saveToken(credential.token, expire)
             DebugTrace.log("ELEC token received expiresAt=" + expire)
             ElecCredentialBus.notifyUpdated()
@@ -148,6 +153,22 @@ class ElecCredentialReceiver : BroadcastReceiver() {
                 sig.toByteArray(Charsets.UTF_8),
             )
         }
+    }
+
+    /** 解析 JWT payload 的 exp（秒 -> 毫秒）；不是 JWT 或解析失败返回 0 */
+    private fun jwtExpiresAt(token: String): Long {
+        val parts = token.split('.')
+        if (parts.size < 2) return 0L
+        return runCatching {
+            val payload = String(
+                android.util.Base64.decode(
+                    parts[1],
+                    android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP,
+                ),
+                Charsets.UTF_8,
+            )
+            JSONObject(payload).optLong("exp", 0L) * 1000L
+        }.getOrDefault(0L)
     }
 
     private fun hmacHex(canonical: String): String {
