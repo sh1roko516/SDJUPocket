@@ -74,5 +74,8 @@ dependencies {
     // 二维码
     implementation(libs.zxing.core)
 
+    // LSPosed / libxposed API 102（仅编译期依赖，运行时由 LSPosed 框架注入）
+    compileOnly("io.github.libxposed:api:102.0.0")
+
     testImplementation(libs.junit)
 }
