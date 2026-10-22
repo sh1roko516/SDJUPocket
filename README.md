@@ -35,7 +35,7 @@
 - Jetpack Compose（Compose Multiplatform 1.12.0）+ Miuix 0.9.4
 - OkHttp + kotlinx.serialization；手写 SQLite（分账号、唯一键去重）
 - **会话自动续期**：账号密码用 Android Keystore AES-256/GCM 加密保存在本机，任一会话（门户/教务/一卡通）过期时静默重新登录并重试，不打断使用
-- **离线可用**：课表按账号落 SQLite（无 TTL），断网或会话过期时先展示本地缓存并标注「离线数据 · 更新于 …」
+- **离线可用**：课表、宿舍电量（`elec_reading`，含每日用电与剩余度数）、校园卡流水/余额快照都按账号落 SQLite（无 TTL）；断网或会话过期时直接展示本地缓存，并在卡片上标注「本地缓存更新于 …」
 - PBKDF2WithHmacSHA256 PIN 锁 + 系统 BiometricPrompt
 - 图表全部 Compose Canvas 自绘，无第三方图表库
 
