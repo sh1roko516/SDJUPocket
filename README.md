@@ -11,7 +11,7 @@
 | 概览 | 今日课表（含上课进度 / 下一节倒计时）、宿舍剩余电量、校园卡余额与今日消费 | 教务 EAMS / 一卡通 epay |
 | 达达码 | 校园卡付款码，60 秒自动刷新，支持手动刷新，页面常亮 + 最高亮度 | 融合门户 mportal |
 | 课表 | 周视图网格（周一~周日 × 5 大节次），周切换 + 左右滑动，格内「课程名-教室」 | 教务 EAMS uniapp |
-| 宿舍用电 | 剩余电量 / 昨日用电、日/周/月柱状图、日历热力图、7/30/90 天余额折线 | 一卡通 epay 电费（部分房间可能未接入电控系统，电费数据源待确认） |
+| 宿舍用电 | 剩余电量 / 昨日用电、日/周/月柱状图、日历热力图、7/30/90 天余额折线；接口未覆盖的房间提供「微信查看」跳转 | 一卡通 epay 电费 / i电机 电控（见下） |
 | 校园卡 | 余额、本周/本月/本年/累计消费、常消费商户 Top5 | 一卡通 epay |
 | 更多 | 生活服务、外观（配色、模糊顶底栏、悬浮底栏、液态玻璃、预测性返回）、账号（登录信息/安全/关于） | - |
 
@@ -30,6 +30,8 @@
 - Kotlin 2.4.20 / AGP 9.4.1 / Gradle 9.6.1 / JDK 21
 - Jetpack Compose（Compose Multiplatform 1.12.0）+ Miuix 0.9.4
 - OkHttp + kotlinx.serialization；手写 SQLite（分账号、唯一键去重）
+- **会话自动续期**：账号密码用 Android Keystore AES-256/GCM 加密保存在本机，任一会话（门户/教务/一卡通）过期时静默重新登录并重试，不打断使用
+- **离线可用**：课表按账号落 SQLite（无 TTL），断网或会话过期时先展示本地缓存并标注「离线数据 · 更新于 …」
 - PBKDF2WithHmacSHA256 PIN 锁 + 系统 BiometricPrompt
 - 图表全部 Compose Canvas 自绘，无第三方图表库
 
@@ -51,14 +53,15 @@ App 不抓取任何私有数据库，全部通过学校对外服务接口访问�
 2. **融合门户 mportal**：CAS 登录后获取达达码。
 3. **教务 EAMS**（jwgl.sdju.edu.cn）：CAS 换取 idToken 后读取课表。
 4. **一卡通 epay**（card.sdju.edu.cn，经学校 aTrust 零信任网关）：读取余额与消费流水（已真机验证）。
-5. **宿舍电费**：epay 的 `queryelectricbill`（sysid=1）对合法房间号（6 位、首位 1、第 2-3 位公寓号、第 4-6 位房间号，留学生公寓前缀 236）返回 `retcode=0`，
-   但部分房间**没有 `restElecDegree` 电量字段**（用户反馈电量可能要到「电机一卡通」小程序里绑定房间后查看）。当前 App 对该情况显示「未查询到该房间的用电数据（接口已连接，该房间可能未接入电控系统）」，数据源仍在确认中。
+5. **宿舍电费**：两条通道
+   - 一卡通 epay 的 `queryelectricbill`（sysid=1）：对合法房间号（6 位、首位 1、第 2-3 位公寓号、第 4-6 位房间号；留学生公寓前缀 236）返回 `retcode=0`，但部分房间没有 `restElecDegree` 电量字段；
+   - i电机「电控缴费」接口（`/openservice/miniprogram/queryroominfo` 剩余电量、`/elecflow/list` 每日用电）：已通过 ProxyPin 抓包确认字段（见 [docs/API-NOTES-elec.md](docs/API-NOTES-elec.md)），但其 `sw-authorization` JWT **只能由微信小程序 wx.login 换取且仅 2 小时有效**，第三方 App 无法静默续期，因此 App 内提供「微信查看」跳转兜底。
 
 接口契约与逆向过程记录在 [docs/API-NOTES.md](docs/API-NOTES.md) 与 [docs/API-NOTES-atrust.md](docs/API-NOTES-atrust.md)，可复现脚本在 `tools/recon/`。
 
 ## 安全与隐私
 
-- 账号密码只保存在本机，可随时在「更多 → 登录信息」退出并清除。
+- 账号密码仅以 Android Keystore 加密形式保存在本机（用于会话过期时自动续期），可随时在「更多 → 登录信息」退出并清除；退出不会删除课表、消费等本地缓存。
 - 支持 4 位 PIN（PBKDF2 派生值存储，可修改/关闭）与生物识别。
 - 应用不包含统计 SDK、不上传任何行为数据。
 
