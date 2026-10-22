@@ -426,6 +426,33 @@ debug 示例数据入口：连点「数据接入中」卡片 5 次才显示（`B
   `CardRepository.load`、`ElectricityRepository.load`；退出登录不再清课表缓存（`ScheduleRepository.clearTokenState()`）。
 - 登录页安全文案改为「账号密码仅加密保存在本机（Android Keystore），用于会话过期时自动续期；退出登录即清除」。
 
+### 真机验证（2026-10-22，Meizu 20）
+
+**静默续期已实测通过**（人为清空本地 idToken + epay 会话后启动 App）：
+
+```
+silentRelogin scope=EPAY credentials=true
+relogin start scope=EPAY user=0000000000
+silentRelogin scope=JWGL credentials=true
+relogin ok scope=EPAY
+```
+
+结果：`sdjupocket_jwgl.xml` 的 id_token 变回有效 JWT（exp 约 8h 后），
+`sdjupocket_epay.xml` 的 logged_in=true、last_login_at 更新，概览/校园卡/课表全部恢复真实数据，
+全程无「登录过期」弹窗。截图：23-overview-silent-relogin.png。
+
+**验证中发现并修复的阻塞点**：静默重登时 CAS → mportal 落地会 302 到 `http://mportal.sdju.edu.cn/...`，
+而 network security config 原先只放开 card 域 → `UnknownServiceException: CLEARTEXT ... mportal`，续期直接失败。
+已改为对 `sdju.edu.cn` 及子域放开 cleartext（明文跳转只带 Location，业务请求仍全 https），
+见 `res/xml/network_security_config.xml` 注释。
+
+**调试可观测性**：部分机型（魅族）屏蔽应用 logcat，新增 `data/session/DebugTrace.kt`，
+仅 debug 包写 `filesDir/session_debug.log`（凭据解密结果 / CAS 成败 / 依赖会话重建结果），release 不落文件。
+
+**Keystore 凭据**：登录后 `shared_prefs/sdjupocket_credentials.xml` 仅一段 173 字节 Base64 blob，
+无明文学号/密码；登录页文案见截图 25-login-keystore-hint.png。
+退出登录清除凭据待补测。
+
 ## 14. M7：课表离线可用（task-11）
 
 ### 设计
@@ -440,14 +467,24 @@ debug 示例数据入口：连点「数据接入中」卡片 5 次才显示（`B
 - 概览今日课表同样「先缓存后刷新」，并在卡片里显示离线小字。
 - 会话过期时由 task-10 的 SessionManager 静默续期；续期成功后台刷新并静默替换，失败则保留缓存。
 
-### 待真机验证（设备当前未连接）
+### 真机验证（2026-10-22，Meizu 20）
 
-- 飞行模式打开课表：应显示上次内容 + 「离线数据 · 更新于 xx」；
-- 清空 cookie/idToken 后打开课表：缓存先显示，随后静默重登成功并刷新；
-- 升级安装（v1->v2）后课表缓存仍在。
+- **v1 → v2 升级后数据完好**：`sqlite user_version=2`，新增 `course_cache` 表（1 行，term=2026-2027-1，
+  payload 144 KB，由旧 SharedPreferences 缓存迁移并刷新）；`card_tx` 20 条、`balance_snapshot` 1 条均保留。
+- **会话过期时缓存先渲染**：清空 idToken 后启动，概览今日课表直接显示缓存 + 「离线数据 · 更新于 10-22 17:36」，
+  课表页同样有该行小字；期间不空白、不报「登录过期」。
+- 随后 SessionManager 静默续期成功，自动刷新替换缓存、离线小字消失（见 §13）。
+- 完全断网（飞行模式）端到端截图待补：本轮在 Wi-Fi adb 设备上开飞行模式会直接断开 adb，
+  后续改用「global http_proxy 指向不可用地址」模拟离线再补拍。
 
-- 手动过期本地 idToken / epay cookie 后打开课表/校园卡，应自动静默重登并显示数据，logcat 有 `SessionManager: silent re-login ok`；
-- 退出登录后 `run-as ... cat shared_prefs/sdjupocket_credentials.xml` 应无 blob。
+## 15. 宿舍用电：微信「i电机」兜底入口
+
+电费接口 `/openservice/miniprogram/*`（queryroominfo / elecflow/list）需要
+`sw-authorization: Bearer <JWT>`，而该 JWT 只能由微信小程序 `wx.login` 的 code 换取（见 docs/API-NOTES-elec.md），
+第三方 App 无法自动续期。因此宿舍用电页右上角增加「微信查看」入口：
+尝试 `weixin://dl/business/?appid=wxc32a5fd3f25dafaa&path=pages%2FelecQuery%2FelecQuery` 拉起「i电机」小程序，
+失败（未装微信 / scheme 不支持）Toast 提示手动打开微信搜索「i电机」。
+页面本身仍保留房间号输入、无数据空态与三张图表空态。
 
 ### 已知限制 / 未决
 

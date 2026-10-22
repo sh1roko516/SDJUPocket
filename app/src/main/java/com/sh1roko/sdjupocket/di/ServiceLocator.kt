@@ -39,6 +39,7 @@ object ServiceLocator {
         if (!::appContext.isInitialized) {
             appContext = context.applicationContext
         }
+        com.sh1roko.sdjupocket.data.session.DebugTrace.init(appContext)
     }
 
     private val sessionStore: SessionStore by lazy { SessionStore(appContext) }

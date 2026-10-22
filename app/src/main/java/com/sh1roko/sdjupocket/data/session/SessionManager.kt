@@ -72,6 +72,7 @@ class SessionManager(
         return try {
             block()
         } catch (error: Throwable) {
+            DebugTrace.log("run caught scope=" + scope + " err=" + error.javaClass.simpleName + ": " + error.message)
             if (!isAuthFailure(error)) throw error
             silentRelogin(scope)
             block()
@@ -86,6 +87,7 @@ class SessionManager(
     /** CAS 登录失败等无法自动续期的异常（含网络层失败时抛出，UI 展示为普通错误） */
     suspend fun silentRelogin(scope: Scope) = withContext(Dispatchers.IO) {
         val saved = credentials.load()
+        DebugTrace.log("silentRelogin scope=" + scope + " credentials=" + (saved != null))
         if (saved == null) {
             manualLoginRequired = true
             throw AuthExpiredException("需要重新登录")
@@ -102,6 +104,7 @@ class SessionManager(
         val username = saved.first
         val password = saved.second
         if (BuildConfig.DEBUG) Log.i(TAG, "silent re-login start (scope=" + scope + ")")
+        DebugTrace.log("relogin start scope=" + scope + " user=" + username)
         try {
             val ticket = casClient.login(username, password, MportalClient.CAS_SERVICE)
             mportalClient.exchangeTicket(ticket.ticket)
@@ -113,15 +116,20 @@ class SessionManager(
             )
             // 顺手重建另外两个会话；失败不阻塞（页面按缓存/空态处理，下次请求再试）
             runCatching { scheduleTokenRefresh(username, password) }
+                .onFailure { DebugTrace.log("relogin scheduleTokenRefresh failed: " + it.message) }
             runCatching { epayWarmUp(username, password) }
+                .onFailure { DebugTrace.log("relogin epayWarmUp failed: " + it.message) }
             lastReloginAt = System.currentTimeMillis()
             manualLoginRequired = false
+            DebugTrace.log("relogin ok scope=" + scope)
             if (BuildConfig.DEBUG) Log.i(TAG, "silent re-login ok (scope=" + scope + ")")
         } catch (error: CasException) {
             manualLoginRequired = true
+            DebugTrace.log("relogin CasException: " + error.message)
             if (BuildConfig.DEBUG) Log.w(TAG, "silent re-login failed: " + error.message)
             throw AuthExpiredException(error.message ?: "账号密码已失效，请重新登录")
         } catch (error: Throwable) {
+            DebugTrace.log("relogin error: " + error.javaClass.name + ": " + error.message)
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "silent re-login error: " + error.javaClass.simpleName + " " + error.message)
             }

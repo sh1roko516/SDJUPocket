@@ -23,10 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.ui.component.BackAction
@@ -65,6 +69,7 @@ fun ElectricityScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val data = state.data
+    val context = LocalContext.current
 
     // 房间号输入框：必须保留 selection，否则光标每次回到 0（M1 踩过的坑）
     var roomField by remember { mutableStateOf(TextFieldValue(state.roomNoDraft)) }
@@ -79,6 +84,16 @@ fun ElectricityScreen(
                 title = "宿舍用电",
                 navigationIcon = { BackAction(onBack) },
                 actions = {
+                    // 电费接口的 JWT 只能由微信小程序 wx.login 换取，App 内无法自动续期，
+                    // 所以提供跳转「i电机」小程序的入口（未装微信/跳转失败会 Toast 提示）
+                    Text(
+                        text = "微信查看",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable { openWeixinElectricity(context) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
                     RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
                 },
             )
@@ -403,6 +418,25 @@ private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
+    }
+}
+
+/**
+ * 跳转微信「i电机」小程序电费查询页。
+ *
+ * 电费剩余电量/流水来自 openservice miniprogram 系列接口，鉴权 token 只能由小程序 wx.login 换取，
+ * 第三方 App 无法自动续期（见 docs/API-NOTES-elec.md），因此这里只做引导跳转。
+ */
+private fun openWeixinElectricity(context: android.content.Context) {
+    val url = "weixin://dl/business/?appid=wxc32a5fd3f25dafaa&path=pages%2FelecQuery%2FelecQuery"
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val launched = runCatching { context.startActivity(intent) }.isSuccess
+    if (!launched) {
+        Toast.makeText(
+            context,
+            "未能打开微信，请手动打开微信 App，搜索「i电机」小程序查看电费",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 }
 

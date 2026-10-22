@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  aTrust WebVPN 在 card.sdju.edu.cn 上有一跳明文 301（http://card.sdju.edu.cn/ →
-  再 302 到 https://card.sdju.edu.cn:443/），App 默认禁止 cleartext 会直接
-  UnknownServiceException。这里只对 card.sdju.edu.cn 放开 cleartext，其余域名仍按默认拒绝。
+  学校系统在多处会先 301/302 到明文 http，再跳回 https（实测：
+  - card.sdju.edu.cn 根路径 -> http://card.sdju.edu.cn/ -> https://card.sdju.edu.cn:443/
+  - mportal CAS 落地 -> http://mportal.sdju.edu.cn/... -> https
+  - aTrust verify -> http 中转
+  App 默认禁止 cleartext 会直接 UnknownServiceException（静默续期阶段尤其明显）。
 
-  该跳只是一次 301 重定向（不带凭据/正文），与 Python 参考实现行为一致；
-  业务请求随后都会升级到 https。
+  这里对 sdju.edu.cn 及其子域放开 cleartext：这些明文跳转只携带 Location（不带账号密码/正文），
+  业务请求本身仍全部走 https；与 Python 参考实现行为一致。
+  若要收紧，可改成逐域列举（card / mportal / authserver / jwgl / atrust），但新出现的 http 跳转仍会失败。
 -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">card.sdju.edu.cn</domain>
+        <domain includeSubdomains="true">sdju.edu.cn</domain>
     </domain-config>
 </network-security-config>
