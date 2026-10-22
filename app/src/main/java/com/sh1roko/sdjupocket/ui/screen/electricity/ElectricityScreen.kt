@@ -428,7 +428,9 @@ private fun ModuleStatusCard(
 
         state.tokenStatus == ElecTokenStore.TokenStatus.VALID -> {
             title = "电费令牌有效" + remainingTokenText(state.tokenExpiresInMillis)
+            val cacheNote = if (data.updatedAt.isNotBlank()) "（本地缓存更新于 " + data.updatedAt + "）" else ""
             desc = state.elecError
+                ?.let { it + cacheNote }
                 ?: "正在用 电机一卡通 令牌查询用电数据…（若长时间无数据，请检查房间号或点右上角刷新）"
             actionLabel = null
         }

@@ -164,7 +164,7 @@ class ElectricityRepository(
             heatmapMonthLabel = today.format(DateTimeFormatter.ofPattern("yyyy 年 M 月", Locale.CHINA)),
             balanceSeries = snapshots,
             updatedAt = latest.date,
-            message = availableMessage(state, remoteError),
+            message = availableMessage(state, remoteError, latest.date),
             source = source,
             moduleActive = moduleActive,
             tokenStatus = tokenStatus,
@@ -213,14 +213,19 @@ class ElectricityRepository(
     }
 
     /** 有缓存数据时的补充说明（模块/令牌状态、备用数据源） */
-    private fun availableMessage(state: ModuleState, remoteError: String?): String? {
+    private fun availableMessage(
+        state: ModuleState,
+        remoteError: String?,
+        updatedAt: String,
+    ): String? {
+        val suffix = if (updatedAt.isNotBlank()) "（数据更新于 $updatedAt）" else ""
         if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
-            return "电费令牌已过期，当前为本地缓存；点「微信查看」可刷新令牌"
+            return "电费令牌已过期，当前为本地缓存$suffix；点「微信查看」可刷新令牌"
         }
         if (!state.moduleActive && state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
-            return "当前为本地缓存；实时数据需要 LSPosed 模块（或微信「电机一卡通」）"
+            return "当前为本地缓存$suffix；实时数据需要 LSPosed 模块（或微信「电机一卡通」）"
         }
-        return remoteError
+        return remoteError?.let { it + suffix }
     }
 
     /** 调试用：清空本地库（验证空态/重置示例） */
