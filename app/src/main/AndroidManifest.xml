@@ -39,6 +39,16 @@
                 <action android:name="com.sh1roko.sdjupocket.ACTION_ELEC_MODULE_READY" />
             </intent-filter>
         </receiver>
+
+        <!--
+          模块 -> App 的可靠推送通道：ContentProvider#call 会按需拉起 App 进程，
+          避免 App 进程被回收后广播投递不到（Android 14 cached-app deferral / 厂商限制）。
+          authority 固定；安全性同样由 payload 内 HMAC 签名保证。
+        -->
+        <provider
+            android:name=".data.remote.elec.ElecCredentialProvider"
+            android:authorities="com.sh1roko.sdjupocket.elec"
+            android:exported="true" />
     </application>
 
 </manifest>

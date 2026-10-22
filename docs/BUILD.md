@@ -556,3 +556,13 @@ adb shell am broadcast -a com.sh1roko.sdjupocket.ACTION_ELEC_MODULE_READY -p com
 
 - 模块 hook 微信拿到真实 code -> 自动换 JWT -> 显示真实剩余电量（约 136 度）与每日用电；
 - 令牌过期 2h 后重新打开微信小程序 -> 模块再次广播 -> 自动恢复。
+### 投递可靠性：广播 + ContentProvider 双通道
+
+- 实测：App 进程存活时广播可用（真机上模块心跳成功到达）；但 App 进程被回收后，
+  广播不会拉起应用（Android 14 cached-app broadcast deferral / 厂商后台限制），token 会丢。
+- 因此新增 `ElecCredentialProvider`（authority `com.sh1roko.sdjupocket.elec`，exported）：
+  模块通过 `ContentResolver.call(uri, "push", null, bundle)` 推送同样的 payload+sig，
+  Provider 会按需拉起 App 进程；校验逻辑与广播共用 `ElecCredentialVerifier`。
+- 真机验证：`am kill` 杀掉 App 进程后，`content call` 推送 -> `accepted=true`、
+  进程被拉起、token 写入 `sdjupocket_elec.xml`。
+- 另支持 `b64:<base64(JSON)>` 形式的 payload，便于 adb/content 等对引号不友好的通道测试。

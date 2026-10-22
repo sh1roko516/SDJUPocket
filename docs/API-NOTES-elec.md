@@ -105,3 +105,17 @@ POST https://xncard.sdju.edu.cn/openservice/miniprogram/elecflow/list
 
 HMAC key 是编译期常量，只用于「其它普通应用无法伪造广播」，不是服务端密钥；
 真正确权仍依赖微信下发、2 小时过期的 JWT。
+### 可靠推送：ContentProvider（推荐模块同时调用）
+
+广播在 App 进程被系统回收时可能不投递（Android 14 cached-app deferral / 厂商后台限制），
+模块应同时（或失败后）调用：
+
+```java
+Bundle b = new Bundle();
+b.putString("payload", jsonPayload(code, token, ts));
+b.putString("sig", hmac(canonical(code, token, ts)));
+getContentResolver().call(Uri.parse("content://com.sh1roko.sdjupocket.elec"), "push", null, b);
+```
+
+Provider 会按需拉起 App 进程，返回 `Bundle{accepted=true}`；校验失败时 accepted=false（细节见 App debug trace）。
+扁平 extras（`token/code/ts/sig`）同样支持。
