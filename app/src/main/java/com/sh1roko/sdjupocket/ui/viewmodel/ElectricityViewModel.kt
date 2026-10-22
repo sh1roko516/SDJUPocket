@@ -107,6 +107,24 @@ class ElectricityViewModel : ViewModel() {
     fun load(force: Boolean = false) {
         if (_uiState.value.loading) return
         viewModelScope.launch {
+            // 秒开：先渲染本地 SQLite 缓存（有缓存时不会先闪「数据接入中」）
+            if (!_uiState.value.data.available) {
+                runCatching { repository.load(forceRefresh = false, localOnly = true) }
+                    .getOrNull()
+                    ?.takeIf { it.available }
+                    ?.let { cached ->
+                        _uiState.update {
+                            it.copy(
+                                data = cached,
+                                moduleActive = cached.moduleActive,
+                                tokenStatus = cached.tokenStatus,
+                                tokenExpiresInMillis = cached.tokenExpiresInMillis,
+                                source = cached.source,
+                                elecError = cached.elecError,
+                            )
+                        }
+                    }
+            }
             _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
             runCatching { repository.load(force) }
                 .onSuccess { data ->

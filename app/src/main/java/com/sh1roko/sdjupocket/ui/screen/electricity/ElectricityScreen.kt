@@ -190,7 +190,11 @@ fun ElectricityScreen(
                 var debugTapCount by remember { mutableStateOf(0) }
                 var debugUnlocked by remember { mutableStateOf(false) }
                 EmptyCard(
-                    message = data.message ?: "接口尚未打通，接入后自动展示",
+                    message = if (state.loading && !data.available) {
+                        "正在读取用电数据…（优先读本地缓存）"
+                    } else {
+                        data.message ?: "接口尚未打通，接入后自动展示"
+                    },
                     modifier = Modifier.clickable {
                         if (!debugUnlocked) {
                             debugTapCount++

@@ -76,7 +76,14 @@ class ElectricityRepository(
         val elecError: String? = null,
     )
 
-    suspend fun load(forceRefresh: Boolean = false): ElectricityData = withContext(Dispatchers.IO) {
+    /**
+     * @param localOnly true 时只读本地 SQLite（毫秒级），用于页面秒开；
+     *   调用方随后应再调用一次 [load] 做后台刷新。
+     */
+    suspend fun load(
+        forceRefresh: Boolean = false,
+        localOnly: Boolean = false,
+    ): ElectricityData = withContext(Dispatchers.IO) {
         val account = resolveAccount()
             ?: return@withContext ElectricityData(message = "未登录，无法读取用电数据")
         val roomNo = epaySession.roomNo
@@ -92,7 +99,8 @@ class ElectricityRepository(
         var source = Source.NONE
         val hasLocal = db.latestElecReading(account.id) != null
         // 有 token 时每次都尝试刷新（token 2h 有效，数据要跟手）；无 token 时首次/手动刷新才拉 epay
-        val shouldFetch = forceRefresh || !hasLocal || tokenStatus == ElecTokenStore.TokenStatus.VALID
+        val shouldFetch = !localOnly &&
+            (forceRefresh || !hasLocal || tokenStatus == ElecTokenStore.TokenStatus.VALID)
         if (shouldFetch) {
             var payload: ElectricityPayload? = null
             if (tokenStatus == ElecTokenStore.TokenStatus.VALID && roomNo.isNotBlank()) {

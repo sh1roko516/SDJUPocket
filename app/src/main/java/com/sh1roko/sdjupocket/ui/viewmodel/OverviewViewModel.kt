@@ -157,6 +157,23 @@ class OverviewViewModel : ViewModel() {
     private fun loadElectricity(force: Boolean) {
         viewModelScope.launch {
             val room = electricityRepository.roomNo
+            // 秒开：先渲染本地缓存，避免概览卡先显示「暂无用电数据」
+            if (!_uiState.value.electricityAvailable) {
+                runCatching { electricityRepository.load(forceRefresh = false, localOnly = true) }
+                    .onSuccess { data ->
+                        if (data.available) {
+                            _uiState.update {
+                                it.copy(
+                                    roomNo = room,
+                                    electricityAvailable = true,
+                                    remainingKwh = data.remainingKwh,
+                                    estimatedDays = data.estimatedDays,
+                                    electricityError = null,
+                                )
+                            }
+                        }
+                    }
+            }
             runCatching { electricityRepository.load(force) }
                 .onSuccess { data ->
                     _uiState.update {

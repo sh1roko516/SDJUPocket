@@ -211,13 +211,17 @@ fun OverviewScreen(
 
                 else -> {
                     Text(
-                        text = "暂无用电数据",
+                        text = if (state.loading) "正在读取…" else "暂无用电数据",
                         style = MiuixTheme.textStyles.title3,
                         color = MiuixTheme.colorScheme.onSurface,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = state.electricityError ?: "点「查看」或刷新重试",
+                        text = if (state.loading) {
+                            "先读本地缓存，同时向 电机一卡通 刷新"
+                        } else {
+                            state.electricityError ?: "点「查看」或刷新重试"
+                        },
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
