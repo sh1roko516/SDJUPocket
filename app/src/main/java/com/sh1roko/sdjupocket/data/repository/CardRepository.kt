@@ -59,7 +59,7 @@ class CardRepository(
                     listOf(com.sh1roko.sdjupocket.data.model.BalanceSnapshot(payload.updatedAt.take(10), payload.balance)),
                 )
             } else {
-                remoteError = result.exceptionOrNull()?.message
+                remoteError = ErrorMessages.friendly(result.exceptionOrNull())
             }
         }
         val latestSnapshot = db.latestBalanceSnapshot(account.id)

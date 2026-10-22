@@ -74,7 +74,7 @@ class ElectricityRepository(
                     listOf(BalanceSnapshot(payload.snapshotDate, payload.balance)),
                 )
             } else {
-                remoteError = result.exceptionOrNull()?.message
+                remoteError = ErrorMessages.friendly(result.exceptionOrNull())
             }
         }
         val today = LocalDate.now()
