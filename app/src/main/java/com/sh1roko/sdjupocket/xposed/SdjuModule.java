@@ -277,7 +277,9 @@ public class SdjuModule extends XposedModule {
 
     private void emit(String kind, String value, String note) {
         String key = kind + ":" + value;
-        log(Log.INFO, TAG, "emit " + kind + " len=" + value.length() + " head=" + shorten(value) + " via " + note);
+        // 凭据不明文进 logcat：token 只记长度，code 只记前 6 位（便于对日志用）
+        String shown = "token".equals(kind) ? "<redacted>" : shorten(value);
+        log(Log.INFO, TAG, "emit " + kind + " len=" + value.length() + " value=" + shown + " via " + note);
         synchronized (sent) {
             if (!sent.add(key)) return;
         }

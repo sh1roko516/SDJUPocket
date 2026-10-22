@@ -521,23 +521,26 @@ private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * 跳转微信「电机一卡通」小程序电费查询页。
+ * 打开微信并引导用户进入「电机一卡通 → 卡务中心 → 电费缴纳」。
  *
- * 电费剩余电量/流水来自 openservice miniprogram 系列接口，鉴权 token 只能由小程序 wx.login 换取，
- * 第三方 App 无法自动续期（见 docs/API-NOTES-elec.md），因此这里只做引导跳转。
+ * 小程序 URL Scheme（weixin://dl/business/?appid=…）需要后端生成 t 参数，
+ * 直接带 appid 会提示「当前页面无法访问」（真机实测），所以这里只唤起微信并给出路径提示；
+ * 用户打开电费页后，LSPosed 模块会自动捕获新令牌，App 回来即可刷新。
  */
 private fun openWeixinElectricity(context: android.content.Context) {
-    // 「电机一卡通」小程序（appid wxb6d22f922f37b35a）：卡务中心 → 电费缴纳
-    val url = "weixin://dl/business/?appid=wxb6d22f922f37b35a"
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val launched = runCatching { context.startActivity(intent) }.isSuccess
-    if (!launched) {
-        Toast.makeText(
-            context,
-            "未能打开微信，请手动打开微信 App，搜索「电机一卡通」小程序查看电费",
-            Toast.LENGTH_LONG,
-        ).show()
-    }
+    val launchIntent = context.packageManager.getLaunchIntentForPackage("com.tencent.mm")
+    launchIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val launched = launchIntent != null &&
+        runCatching { context.startActivity(launchIntent) }.isSuccess
+    Toast.makeText(
+        context,
+        if (launched) {
+            "已打开微信：发现 → 小程序 → 电机一卡通 → 卡务中心 → 电费缴纳"
+        } else {
+            "未找到微信，请手动打开微信搜索「电机一卡通」小程序"
+        },
+        Toast.LENGTH_LONG,
+    ).show()
 }
 
 private fun format1(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
