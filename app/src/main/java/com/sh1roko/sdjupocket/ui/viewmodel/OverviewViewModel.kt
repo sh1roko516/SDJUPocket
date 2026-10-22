@@ -72,6 +72,16 @@ class OverviewViewModel : ViewModel() {
     init {
         loadAll(force = false)
         startTicker()
+        observeElecCredentials()
+    }
+
+    /** LSPosed 模块推送电费 token 后，概览的「宿舍电量」卡自动刷新 */
+    private fun observeElecCredentials() {
+        viewModelScope.launch {
+            com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus.events.collect {
+                loadElectricity(force = false)
+            }
+        }
     }
 
     /**

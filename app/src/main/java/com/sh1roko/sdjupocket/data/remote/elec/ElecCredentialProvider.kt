@@ -54,10 +54,9 @@ class ElecCredentialProvider : ContentProvider() {
         }
         // Provider 可能早于 Application.onCreate 被调用，这里不依赖 ServiceLocator
         val store = ElecTokenStore(appContext)
-        val http = OkHttpClient()
         scope.launch {
             val error = ElecCredentialVerifier.handle(store, credential) { code ->
-                runCatching { ElecWxClient(http).exchangeCode(code) }
+                runCatching { ElecWxClient(sharedHttp).exchangeCode(code) }
             }
             if (error.isNotEmpty()) DebugTrace.log("ELEC provider rejected: " + error)
         }
@@ -116,5 +115,8 @@ class ElecCredentialProvider : ContentProvider() {
         const val EXTRA_EXPIRES_AT = "expiresAt"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /** 只用于换 token 的短请求，不需要 cookie */
+        private val sharedHttp by lazy { OkHttpClient() }
     }
 }
