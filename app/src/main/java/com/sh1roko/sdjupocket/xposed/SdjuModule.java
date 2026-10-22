@@ -33,6 +33,7 @@ public class SdjuModule extends XposedModule {
     private static final String VERSION = "1";
     private static final String WECHAT = "com.tencent.mm";
     private static final String APP_PKG = "com.sh1roko.sdjupocket";
+    private static final String RECEIVER_CLS = APP_PKG + ".data.remote.elec.ElecCredentialReceiver";
     private static final String ACTION = "com.sh1roko.sdjupocket.ACTION_ELEC_CREDENTIAL";
     private static final String ACTION_READY = "com.sh1roko.sdjupocket.ACTION_ELEC_MODULE_READY";
     private static final String HMAC_KEY = "SDJU_POCKET_ELEC_V1";
@@ -54,6 +55,7 @@ public class SdjuModule extends XposedModule {
     };
 
     private final Set<String> sent = new HashSet<>();
+    private final Set<String> hits = new HashSet<>();
     private volatile ClassLoader appbrandCl;
 
     @Override
@@ -94,6 +96,16 @@ public class SdjuModule extends XposedModule {
         }
     }
 
+    /** 目标小程序「电机一卡通」的 appid（电控缴费在其卡务中心）；LoginTask 里 p=appid、q=code。 */
+    private static final String TARGET_APPID = "wxb6d22f922f37b35a";
+
+    private static java.util.regex.Pattern APPID_PATTERN =
+        java.util.regex.Pattern.compile("^wx[0-9a-f]{16}$");
+
+    private static boolean isAppId(String v) {
+        return APPID_PATTERN.matcher(v).matches();
+    }
+
     /** 调用完成后扫描 this 对象的 String 字段，识别 code / JWT 并广播。 */
     private final class FieldSniffer implements XposedInterface.Hooker {
         private final String cls;
@@ -106,6 +118,8 @@ public class SdjuModule extends XposedModule {
 
         @Override
         public Object intercept(XposedInterface.Chain chain) throws Throwable {
+            String hitKey = cls + "#" + method;
+            if (hits.add(hitKey)) log(Log.INFO, TAG, "hit " + hitKey);
             Object result = chain.proceed();
             try {
                 Object self = chain.getThisObject();
@@ -184,21 +198,32 @@ public class SdjuModule extends XposedModule {
         }
 
         private void scan(Object self) {
+            java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
             for (Field f : self.getClass().getDeclaredFields()) {
                 if (f.getType() != String.class) continue;
                 try {
                     f.setAccessible(true);
                     String v = (String) f.get(self);
-                    if (v == null) continue;
-                    if (isJwt(v)) {
-                        emit("token", v, "field=" + f.getName());
-                    } else if (isLoginCode(v)) {
-                        emit("code", v, "field=" + f.getName());
-                    } else {
-                        log(Log.DEBUG, TAG, "str " + cls + "." + method + " " + f.getName() + "=" + shorten(v));
-                    }
+                    if (v != null) values.put(f.getName(), v);
                 } catch (Throwable ignored) {
                 }
+            }
+            String appId = null;
+            String code = null;
+            for (java.util.Map.Entry<String, String> e : values.entrySet()) {
+                String v = e.getValue();
+                if (isAppId(v)) {
+                    appId = v;
+                } else if (isJwt(v)) {
+                    emit("token", v, "field=" + e.getKey());
+                } else if (isLoginCode(v) && v.length() >= 24) {
+                    code = v;
+                }
+            }
+            if (code != null) {
+                // 记录所有小程序的 login（便于确认「电机一卡通」用的是哪个 appid）
+                log(Log.INFO, TAG, "wx.login appid=" + appId + " code=" + shorten(code));
+                emit("code", code, "field appid=" + appId);
             }
         }
     }
@@ -287,6 +312,7 @@ public class SdjuModule extends XposedModule {
             String token = "";
             Intent i = new Intent(ACTION_READY);
             i.setPackage(APP_PKG);
+            i.setComponent(new android.content.ComponentName(APP_PKG, RECEIVER_CLS));
             String payload = jsonPayload(code, token, ts);
             String sig = hmac(canonical(code, token, ts));
             i.putExtra("payload", payload);
@@ -310,6 +336,7 @@ public class SdjuModule extends XposedModule {
         String token = "token".equals(kind) ? value : "";
         Intent i = new Intent(ACTION);
         i.setPackage(APP_PKG);
+        i.setComponent(new android.content.ComponentName(APP_PKG, RECEIVER_CLS));
         String payload = jsonPayload(code, token, ts);
         String sig = hmac(canonical(code, token, ts));
         i.putExtra("payload", payload);

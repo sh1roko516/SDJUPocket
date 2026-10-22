@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.elec
 
-/** i电机 电费接口异常 */
+/** 电机一卡通 电费接口异常 */
 class ElecException(message: String) : Exception(message)
 
 /** wx.login code 换来的短时 JWT（约 2 小时） */

@@ -1,7 +1,11 @@
-# 宿舍电费接口（i电机 电控缴费）— ProxyPin 抓包实证
+# 宿舍电费接口（电机一卡通 · 电控缴费）— ProxyPin 抓包 + LSPosed 模块实证
 
-> 2026-10-22 通过 ProxyPin（Android，SSL 拦截）抓取 i电机 小程序真实请求。
+> 2026-10-22 通过 ProxyPin（Android，SSL 拦截）抓取真实请求。
+> 入口：微信小程序 **「电机一卡通」（appid `wxb6d22f922f37b35a`）→ 卡务中心 → 电费缴纳**。
 > 账号：0000000000；房间号：122214（22 号公寓 214）。
+>
+> 2026-10-22 21:02 已由内嵌 LSPosed 模块从该小程序的 `getStorageSync("token")` 捕获真实 JWT，
+> App 内电费页显示 136.3 度 / 昨日 12.8 度 / 还能用 21.1 天（截图 `docs/screenshots/30-elec-real-data.png`）。
 
 ## 1. 请求鉴权
 

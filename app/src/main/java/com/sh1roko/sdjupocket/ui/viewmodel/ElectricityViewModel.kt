@@ -47,7 +47,7 @@ data class ElectricityUiState(
 
 /**
  * 宿舍用电 MVVM（M9b）：
- * - 数据来源优先级：i电机（LSPosed 模块桥接 token） -> aTrust/epay 备用 -> 本地缓存；
+ * - 数据来源优先级：电机一卡通（LSPosed 模块桥接 token） -> aTrust/epay 备用 -> 本地缓存；
  * - 收到模块广播（token/heartbeat）自动刷新；
  * - 模块未激活/令牌缺失时展示对应引导。
  */

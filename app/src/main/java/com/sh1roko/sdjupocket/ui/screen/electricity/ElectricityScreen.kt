@@ -89,7 +89,7 @@ fun ElectricityScreen(
                 navigationIcon = { BackAction(onBack) },
                 actions = {
                     // 电费接口的 JWT 只能由微信小程序 wx.login 换取，App 内无法自动续期，
-                    // 所以提供跳转「i电机」小程序的入口（未装微信/跳转失败会 Toast 提示）
+                    // 所以提供跳转「电机一卡通」小程序的入口（未装微信/跳转失败会 Toast 提示）
                     Text(
                         text = "微信查看",
                         style = MiuixTheme.textStyles.footnote1,
@@ -160,7 +160,7 @@ fun ElectricityScreen(
             }
             Spacer(modifier = Modifier.height(12.dp))
 
-            // LSPosed 模块 / i电机 令牌状态（M9b）
+            // LSPosed 模块 / 电机一卡通 令牌状态（M9b）
             ModuleStatusCard(
                 state = state,
                 onOpenWeixin = { openWeixinElectricity(context) },
@@ -398,8 +398,8 @@ private fun SectionCard(content: @Composable androidx.compose.foundation.layout.
 
 /**
  * 模块/令牌状态卡（M9b）：
- * - i电机 已接通 -> 显示已连接；
- * - 令牌过期 -> 引导打开 i电机 刷新；
+ * - 电机一卡通 已接通 -> 显示已连接；
+ * - 令牌过期 -> 引导打开 电机一卡通 刷新；
  * - 模块已激活但还没令牌 -> 等待微信小程序；
  * - 无模块 -> 提示启用 LSPosed 模块，同时保留微信跳转。
  */
@@ -414,41 +414,41 @@ private fun ModuleStatusCard(
     val actionLabel: String?
     when {
         data.available && state.source == ElectricityRepository.Source.ELEC_API -> {
-            title = "i电机 已连接"
+            title = "电机一卡通 已连接"
             desc = "LSPosed 模块已捕获令牌" + remainingTokenText(state.tokenExpiresInMillis) +
-                "，当前用电数据来自 i电机。"
+                "，当前用电数据来自 电机一卡通。"
             actionLabel = null
         }
 
         data.available && state.source == ElectricityRepository.Source.EPAY -> {
             title = "备用数据源：aTrust / epay 电费"
-            desc = "未检测到 i电机 令牌，当前显示 epay 电费数据；启用 LSPosed 模块可获得真实实时电量。"
+            desc = "未检测到 电机一卡通 令牌，当前显示 epay 电费数据；启用 LSPosed 模块可获得真实实时电量。"
             actionLabel = "在微信中查看"
         }
 
         state.tokenStatus == ElecTokenStore.TokenStatus.VALID -> {
             title = "电费令牌有效" + remainingTokenText(state.tokenExpiresInMillis)
             desc = state.elecError
-                ?: "正在用 i电机 令牌查询用电数据…（若长时间无数据，请检查房间号或点右上角刷新）"
+                ?: "正在用 电机一卡通 令牌查询用电数据…（若长时间无数据，请检查房间号或点右上角刷新）"
             actionLabel = null
         }
 
         state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED -> {
             title = "电费令牌已过期"
-            desc = "令牌有效期约 2 小时。点下面按钮打开微信「i电机」，App 会自动接收新令牌。"
-            actionLabel = "打开 i电机"
+            desc = "令牌有效期约 2 小时。点下面按钮打开微信「电机一卡通」，App 会自动接收新令牌。"
+            actionLabel = "打开 电机一卡通"
         }
 
         state.moduleActive -> {
             title = "LSPosed 模块已激活"
-            desc = "正在等待微信「i电机」登录令牌：在微信打开 i电机 小程序即可自动同步。"
-            actionLabel = "打开 i电机"
+            desc = "正在等待微信「电机一卡通」登录令牌：在微信打开 电机一卡通 小程序即可自动同步。"
+            actionLabel = "打开 电机一卡通"
         }
 
         else -> {
             title = "实时用电需要 LSPosed 模块"
             desc = "未检测到模块心跳：请在 LSPosed 中启用本模块并勾选微信，" +
-                "然后打开微信「i电机」小程序；也可以直接用微信查看。"
+                "然后打开微信「电机一卡通」小程序；也可以直接用微信查看。"
             actionLabel = "在微信中查看"
         }
     }
@@ -521,19 +521,20 @@ private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * 跳转微信「i电机」小程序电费查询页。
+ * 跳转微信「电机一卡通」小程序电费查询页。
  *
  * 电费剩余电量/流水来自 openservice miniprogram 系列接口，鉴权 token 只能由小程序 wx.login 换取，
  * 第三方 App 无法自动续期（见 docs/API-NOTES-elec.md），因此这里只做引导跳转。
  */
 private fun openWeixinElectricity(context: android.content.Context) {
-    val url = "weixin://dl/business/?appid=wxc32a5fd3f25dafaa&path=pages%2FelecQuery%2FelecQuery"
+    // 「电机一卡通」小程序（appid wxb6d22f922f37b35a）：卡务中心 → 电费缴纳
+    val url = "weixin://dl/business/?appid=wxb6d22f922f37b35a"
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val launched = runCatching { context.startActivity(intent) }.isSuccess
     if (!launched) {
         Toast.makeText(
             context,
-            "未能打开微信，请手动打开微信 App，搜索「i电机」小程序查看电费",
+            "未能打开微信，请手动打开微信 App，搜索「电机一卡通」小程序查看电费",
             Toast.LENGTH_LONG,
         ).show()
     }

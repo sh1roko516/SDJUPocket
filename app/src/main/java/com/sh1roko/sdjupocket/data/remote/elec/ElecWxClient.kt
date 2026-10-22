@@ -10,7 +10,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 /**
- * i电机（xncard）电费接口客户端（M9b）。
+ * 电机一卡通（xncard）电费接口客户端（M9b）。
  *
  * 鉴权：所有 openservice miniprogram 接口都需要头 sw-authorization: Bearer <JWT>；
  * JWT 只能由微信小程序 wx.login 的 code 换取（/openservice/wechatauth/token），

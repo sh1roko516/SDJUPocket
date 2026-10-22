@@ -11,7 +11,7 @@
 | 概览 | 今日课表（含上课进度 / 下一节倒计时）、宿舍剩余电量、校园卡余额与今日消费 | 教务 EAMS / 一卡通 epay |
 | 达达码 | 校园卡付款码，60 秒自动刷新，支持手动刷新，页面常亮 + 最高亮度 | 融合门户 mportal |
 | 课表 | 周视图网格（周一~周日 × 5 大节次），周切换 + 左右滑动，格内「课程名-教室」 | 教务 EAMS uniapp |
-| 宿舍用电 | 剩余电量 / 昨日用电、日/周/月柱状图、日历热力图、7/30/90 天余额折线；**启用内置 LSPosed 模块时自动从微信「i电机」取令牌显示实时数据**，否则「微信查看」跳转 | 一卡通 epay / i电机 电控（LSPosed 桥接，见下） |
+| 宿舍用电 | 剩余电量 / 昨日用电、日/周/月柱状图、日历热力图、7/30/90 天余额折线；**启用内置 LSPosed 模块时自动从微信「电机一卡通」取令牌显示实时数据**（真机验证 136.3 度），否则「微信查看」跳转 | 电机一卡通 · 电控缴费（LSPosed 桥接，见下）/ 一卡通 epay 备用 |
 | 校园卡 | 余额、本周/本月/本年/累计消费、常消费商户 Top5 | 一卡通 epay |
 | 更多 | 生活服务、外观（配色、模糊顶底栏、悬浮底栏、液态玻璃、预测性返回）、账号（登录信息/安全/关于） | - |
 
@@ -25,9 +25,9 @@
 | --- | --- | --- | --- |
 | 校园卡 | 宿舍用电 | 外观 | 悬浮底栏 |
 
-| 断网可用（缓存 + 提示） | 静默续期后 | 登录（Keystore 说明） | 关于 |
+| 宿舍用电（LSPosed 模块捕获真实数据） | 断网可用（缓存 + 提示） | 登录（Keystore 说明） | 关于 |
 | --- | --- | --- | --- |
-| 离线 | 静默续期 | 登录 | 关于 |
+| 宿舍用电 | 离线 | 登录 | 关于 |
 
 ## 技术栈
 
@@ -59,8 +59,8 @@ App 不抓取任何私有数据库，全部通过学校对外服务接口访问�
 4. **一卡通 epay**（card.sdju.edu.cn，经学校 aTrust 零信任网关）：读取余额与消费流水（已真机验证）。
 5. **宿舍电费**：两条通道
    - 一卡通 epay 的 `queryelectricbill`（sysid=1）：对合法房间号（6 位、首位 1、第 2-3 位公寓号、第 4-6 位房间号；留学生公寓前缀 236）返回 `retcode=0`，但部分房间没有 `restElecDegree` 电量字段；
-   - i电机「电控缴费」接口（`/openservice/miniprogram/queryroominfo` 剩余电量、`/elecflow/list` 每日用电）：字段由 ProxyPin 抓包确认（见 [docs/API-NOTES-elec.md](docs/API-NOTES-elec.md)），其 `sw-authorization` JWT 只能由微信小程序 `wx.login` 换取且仅 2 小时有效。
-     本 App **内嵌 LSPosed API 102 模块**：启用后 hook 微信 appbrand 进程，捕获 `wx.login` 的 code（或 token），经 HMAC 签名后通过广播 + ContentProvider 双通道交给 App，由 App 自行换 JWT 并请求电费接口；未启用模块/非 root 时显示「需要 LSPosed 模块」并提供「微信查看」兜底。详见 [docs/M9-LSPOSED.md](docs/M9-LSPOSED.md)。
+   - 微信小程序「电机一卡通」（appid `wxb6d22f922f37b35a`）→ 卡务中心 → 电费缴纳，其后端是 `/openservice/miniprogram/queryroominfo`（剩余电量）与 `/elecflow/list`（每日用电）；字段由 ProxyPin 抓包确认（见 [docs/API-NOTES-elec.md](docs/API-NOTES-elec.md)），其 `sw-authorization` JWT 只有该小程序的微信登录态能换取，且仅 2 小时有效。
+     本 App **内嵌 LSPosed API 102 模块**：启用后 hook 微信 appbrand 进程的登录/存储实现，直接拿到该小程序的 JWT（或 `wx.login` code），经 HMAC 签名后通过广播 + ContentProvider 双通道交给 App，由 App 请求电费接口并落库；未启用模块 / 非 root 时显示「实时用电需要 LSPosed 模块」并提供「微信查看」兜底。详见 [docs/M9-LSPOSED.md](docs/M9-LSPOSED.md)。
 
 接口契约与逆向过程记录在 [docs/API-NOTES.md](docs/API-NOTES.md) 与 [docs/API-NOTES-atrust.md](docs/API-NOTES-atrust.md)，可复现脚本在 `tools/recon/`。
 

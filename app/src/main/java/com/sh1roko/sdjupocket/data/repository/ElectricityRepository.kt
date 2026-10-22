@@ -20,7 +20,7 @@ import java.util.Locale
 
 /**
  * 宿舍用电仓库（M9b）：
- * - 主数据源：i电机 小程序接口（token 由 LSPosed 模块桥接，见 [ElecApiDataSource]）；
+ * - 主数据源：电机一卡通 小程序接口（token 由 LSPosed 模块桥接，见 [ElecApiDataSource]）；
  * - 回落：aTrust + epay 电费接口（部分房间未接入电控系统时无数据）；
  * - 本地 SQLite 缓存（elec_reading / balance_snapshot）优先保证离线可见。
  */
@@ -39,7 +39,7 @@ class ElectricityRepository(
 
     fun saveRoomNo(value: String) = epaySession.saveRoomNo(value)
 
-    /** 数据来源：i电机 / epay 备用 / 仅本地缓存 */
+    /** 数据来源：电机一卡通 / epay 备用 / 仅本地缓存 */
     enum class Source { NONE, ELEC_API, EPAY }
 
     data class BarPoint(val label: String, val value: Float)
@@ -72,7 +72,7 @@ class ElectricityRepository(
         val tokenStatus: ElecTokenStore.TokenStatus = ElecTokenStore.TokenStatus.MISSING,
         /** 当前 token 剩余有效期（毫秒，<=0 表示无有效 token） */
         val tokenExpiresInMillis: Long = 0L,
-        /** i电机 数据源的错误（与 epay 的错误分开，便于 UI 提示） */
+        /** 电机一卡通 数据源的错误（与 epay 的错误分开，便于 UI 提示） */
         val elecError: String? = null,
     )
 
@@ -117,7 +117,7 @@ class ElectricityRepository(
             if (payload != null) {
                 db.upsertElecReadings(account.id, payload.readings)
                 db.upsertBalanceSnapshots(
-                    account.id,
+                    elecSnapshotAccountId(account.id),
                     listOf(BalanceSnapshot(payload.snapshotDate, payload.balance)),
                 )
             }
@@ -125,7 +125,7 @@ class ElectricityRepository(
 
         val today = LocalDate.now()
         val readings = db.elecReadings(account.id, today.minusDays(400).toString(), today.toString())
-        val snapshots = db.balanceSnapshots(account.id, today.minusDays(90).toString())
+        val snapshots = db.balanceSnapshots(elecSnapshotAccountId(account.id), today.minusDays(90).toString())
         val latest = db.latestElecReading(account.id)
         val state = ModuleState(moduleActive, tokenStatus, tokenExpiresIn, elecError)
         if (latest == null || readings.isEmpty()) {
@@ -180,13 +180,13 @@ class ElectricityRepository(
         val elecError: String?,
     )
 
-    /** i电机 异常 -> 一句可展示的提示（原始响应体只进 debug trace） */
+    /** 电机一卡通 异常 -> 一句可展示的提示（原始响应体只进 debug trace） */
     private fun friendlyElecError(error: Throwable?): String? {
         if (error == null) return null
         val message = error.message ?: error.javaClass.simpleName
         return when {
             message.contains("HTTP 401") || message.contains("HTTP 403") ->
-                "令牌无效或已过期，请在微信打开 i电机 获取新令牌"
+                "令牌无效或已过期，请在微信打开 电机一卡通 获取新令牌"
 
             message.contains("未返回剩余电量") -> message
             else -> ErrorMessages.friendly(error) ?: message
@@ -201,13 +201,13 @@ class ElectricityRepository(
     ): String {
         if (roomNo.isBlank()) return "请先填写宿舍房间号（顶部输入框），再点刷新"
         if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
-            return "电费令牌已过期，点此打开「i电机」刷新（或等待 LSPosed 模块自动更新）"
+            return "电费令牌已过期，点此打开「电机一卡通」刷新（或等待 LSPosed 模块自动更新）"
         }
         if (!state.moduleActive) {
             return "用电信息需要启用 LSPosed 模块（或点击右上角「微信查看」）"
         }
         if (state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
-            return "还没有收到电费令牌；在微信打开「i电机」小程序后可自动获取"
+            return "还没有收到电费令牌；在微信打开「电机一卡通」小程序后可自动获取"
         }
         return state.elecError ?: remoteError ?: "暂无用电数据，点右上角刷新试试"
     }
@@ -218,7 +218,7 @@ class ElectricityRepository(
             return "电费令牌已过期，当前为本地缓存；点「微信查看」可刷新令牌"
         }
         if (!state.moduleActive && state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
-            return "当前为本地缓存；实时数据需要 LSPosed 模块（或微信「i电机」）"
+            return "当前为本地缓存；实时数据需要 LSPosed 模块（或微信「电机一卡通」）"
         }
         return remoteError
     }
@@ -303,5 +303,14 @@ class ElectricityRepository(
     companion object {
         /** 电价（元/度）。TODO：后续从设置页读取（SettingsStore 由 more-settings 负责） */
         const val DEFAULT_PRICE_PER_KWH = 0.6
+
+        /**
+         * 电费余额快照与校园卡余额共用 balance_snapshot 表：用偏移量隔离，
+         * 避免宿舍电量（度）被概览页「校园卡余额」当成金额显示。
+         */
+        private const val ELEC_SNAPSHOT_ACCOUNT_OFFSET = 1_000_000L
+
+        private fun elecSnapshotAccountId(accountId: Long): Long =
+            accountId + ELEC_SNAPSHOT_ACCOUNT_OFFSET
     }
 }

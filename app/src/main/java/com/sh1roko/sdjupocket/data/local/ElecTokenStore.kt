@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.data.local
 import android.content.Context
 
 /**
- * i电机 电费令牌 + LSPosed 模块心跳存储（M9b）。
+ * 电机一卡通 电费令牌 + LSPosed 模块心跳存储（M9b）。
  *
  * token 来自微信小程序 wx.login code 换取（由 LSPosed 模块 hook 微信后通过广播发来），
  * 有效期约 2 小时；这里只做明文保存与过期判断（token 本身是短期凭据，且只在本机使用）。

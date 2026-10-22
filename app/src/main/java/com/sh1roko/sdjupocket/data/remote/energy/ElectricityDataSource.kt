@@ -6,7 +6,7 @@ import com.sh1roko.sdjupocket.data.model.ElectricityPayload
 /**
  * 宿舍用电数据源。
  *
- * TODO(接入)：真实数据在 i电机 `https://xncard.sdju.edu.cn/openservice/miniprogram/...`（queryelecresult 等），
+ * TODO(接入)：真实数据在 电机一卡通 `https://xncard.sdju.edu.cn/openservice/miniprogram/...`（queryelecresult 等），
  * 需要 `sw-Authorization` token，而 token 只能由微信 `wx.login` code 换（/wechatauth/token），
  * 纯 Android 拿不到；后端（zhhq）又在 aTrust 后面且要二次认证。
  * 待方案确定后实现本接口即可（校内网直连 / aTrust WebVPN / 用户手动录入）。

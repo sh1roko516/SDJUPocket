@@ -150,12 +150,12 @@ object ServiceLocator {
         EpaySession(atrustClient, epayClient, epaySessionStore, manualCookieStore)
     }
 
-    // ---------------- i电机 电费（M9b，token 由 LSPosed 模块广播提供） ----------------
+    // ---------------- 电机一卡通 电费（M9b，token 由 LSPosed 模块广播提供） ----------------
 
     /** 电费令牌 + 模块心跳（Receiver 与 UI 共用） */
     val elecTokenStore: ElecTokenStore by lazy { ElecTokenStore(appContext) }
 
-    /** i电机 接口客户端（Receiver 换 token / 数据源查询共用） */
+    /** 电机一卡通 接口客户端（Receiver 换 token / 数据源查询共用） */
     val elecWxClient: ElecWxClient by lazy { ElecWxClient(httpClient) }
 
     private val elecApiDataSource: ElecApiDataSource by lazy {
