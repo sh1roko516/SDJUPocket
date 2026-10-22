@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.di
 
 import android.content.Context
+import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
@@ -24,6 +25,7 @@ import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
+import com.sh1roko.sdjupocket.data.session.SessionManager
 
 /**
  * 极简手动 DI（暂不引入 Hilt，减少构建风险）。
@@ -40,6 +42,9 @@ object ServiceLocator {
     }
 
     private val sessionStore: SessionStore by lazy { SessionStore(appContext) }
+
+    /** 账号密码加密存储（Android Keystore），供会话过期时静默续期 */
+    private val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }
 
     private val cookieJar: PersistentCookieJar by lazy { PersistentCookieJar(sessionStore) }
 
@@ -59,7 +64,7 @@ object ServiceLocator {
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
 
     val scheduleRepository: ScheduleRepository by lazy {
-        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore)
+        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore) { sessionManager }
     }
 
     val authRepository: AuthRepository by lazy {
@@ -70,10 +75,34 @@ object ServiceLocator {
             cookieJar = cookieJar,
             scheduleRepository = scheduleRepository,
             epaySession = epaySession,
+            credentialStore = credentialStore,
+            sessionManager = sessionManager,
         )
     }
 
-    val dadaRepository: DadaRepository by lazy { DadaRepository(mportalClient) }
+    val dadaRepository: DadaRepository by lazy { DadaRepository(mportalClient, sessionManager) }
+
+    /**
+     * 统一会话管理：请求前检查 + 过期静默续期（Lazily 依赖 repositories，用 lambda 打断循环）。
+     */
+    val sessionManager: SessionManager by lazy {
+        SessionManager(
+            credentials = credentialStore,
+            casClient = casClient,
+            mportalClient = mportalClient,
+            sessionStore = sessionStore,
+            cookieJar = cookieJar,
+            scheduleTokenValid = { scheduleRepository.hasValidToken() },
+            epayReady = { epaySession.isReady() },
+            scheduleTokenRefresh = { username, password ->
+                scheduleRepository.refreshToken(username, password)
+            },
+            epayWarmUp = { username, password ->
+                runCatching { epaySession.warmUp(username, password) }
+                Unit
+            },
+        )
+    }
 
     // ---------------- 本地库（宿舍用电 / 校园卡） ----------------
 
@@ -126,10 +155,10 @@ object ServiceLocator {
     }
 
     val electricityRepository: ElectricityRepository by lazy {
-        ElectricityRepository(appDatabase, electricityDataSource, sessionStore, epaySession)
+        ElectricityRepository(appDatabase, electricityDataSource, sessionStore, epaySession) { sessionManager }
     }
 
     val cardRepository: CardRepository by lazy {
-        CardRepository(appDatabase, cardDataSource, sessionStore)
+        CardRepository(appDatabase, cardDataSource, sessionStore) { sessionManager }
     }
 }

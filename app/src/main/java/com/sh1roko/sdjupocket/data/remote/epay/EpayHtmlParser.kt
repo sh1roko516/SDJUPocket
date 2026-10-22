@@ -25,7 +25,7 @@ object EpayHtmlParser {
     /** 解析 persontop.jsp 的余额（元） */
     fun parseBalance(html: String): EpayBalance {
         if (looksLikeLoginPage(html)) {
-            throw EpayException("校园卡会话已过期，请重新登录")
+            throw EpayException("校园卡会话已过期")
         }
         val match = BALANCE_REGEX.find(html)
             ?: run {
@@ -47,7 +47,7 @@ object EpayHtmlParser {
     /** 解析 /epay/consume/query 的流水表格（单页最多 20 条） */
     fun parseTransactions(html: String): List<EpayTransaction> {
         if (looksLikeLoginPage(html)) {
-            throw EpayException("校园卡会话已过期，请重新登录")
+            throw EpayException("校园卡会话已过期")
         }
         val result = ArrayList<EpayTransaction>()
         val blocks = html.split("<tr")

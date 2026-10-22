@@ -46,6 +46,11 @@ class JwglCacheStore(context: Context) {
             .apply()
     }
 
+    /** 只清 idToken（退出登录用；课表缓存保留） */
+    fun clearToken() {
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_TOKEN_EXPIRES_AT).apply()
+    }
+
     fun clear() {
         prefs.edit().clear().apply()
     }

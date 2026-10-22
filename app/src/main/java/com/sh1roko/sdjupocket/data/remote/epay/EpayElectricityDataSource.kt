@@ -23,7 +23,7 @@ class EpayElectricityDataSource(
     override suspend fun fetch(account: Account): ElectricityPayload? {
         if (!session.isReady()) {
             android.util.Log.w("EpayElec", "session not ready")
-            throw DataSourceUnavailableException("电费会话未建立，请退出后重新登录")
+            throw DataSourceUnavailableException("电费会话未建立")
         }
         val roomNo = session.roomNo
         if (roomNo.isBlank()) return null

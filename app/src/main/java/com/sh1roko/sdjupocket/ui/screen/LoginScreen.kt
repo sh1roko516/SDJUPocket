@@ -123,7 +123,7 @@ fun LoginScreen(
             }
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "账号密码仅用于登录，暂不落盘",
+                text = "账号密码仅加密保存在本机（Android Keystore），用于会话过期时自动续期；退出登录即清除",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

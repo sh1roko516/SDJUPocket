@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
+import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -22,6 +23,7 @@ class ElectricityRepository(
     private val dataSource: ElectricityDataSource,
     private val sessionStore: SessionStore,
     private val epaySession: EpaySession,
+    private val sessionProvider: () -> SessionManager,
 ) {
 
     /** 宿舍房间号（设置项，空串表示未填写） */
@@ -61,6 +63,8 @@ class ElectricityRepository(
         val hasLocal = db.latestElecReading(account.id) != null
         // 首次进页面（本地没数据）也自动拉一次远端，不用手动点刷新
         if (forceRefresh || !hasLocal) {
+            // 会话过期 -> 静默续期；失败时继续读本地库
+            runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }
             val result = runCatching { dataSource.fetch(account) }
             val payload = result.getOrNull()
             if (payload != null) {

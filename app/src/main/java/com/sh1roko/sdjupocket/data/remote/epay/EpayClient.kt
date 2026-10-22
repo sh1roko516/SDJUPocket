@@ -128,7 +128,7 @@ class EpayClient(
                 throw EpayException("电费接口失败（HTTP " + response.code + "）")
             }
             if (body.contains(ATRUST_PORTAL_MARKER)) {
-                throw EpayException("校园卡会话已过期，请退出登录后重新登录")
+                throw EpayException("校园卡会话已过期")
             }
             EpayHtmlParser.parseElectric(body)
         }
@@ -152,7 +152,7 @@ class EpayClient(
             }
             val bytes = response.body?.bytes() ?: ByteArray(0)
             if (String(bytes, Charsets.UTF_8).contains(ATRUST_PORTAL_MARKER)) {
-                throw EpayException("校园卡会话已过期，请退出登录后重新登录")
+                throw EpayException("校园卡会话已过期")
             }
             val charset = response.header("Content-Type")
                 ?.substringAfter("charset=", "")

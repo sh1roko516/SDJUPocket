@@ -408,7 +408,28 @@ debug 示例数据入口：连点「数据接入中」卡片 5 次才显示（`B
   19-electricity-no-room.png、20-electricity-no-data.png
 
 
-### 已知限制 / 未决
+## 13. M7：会话过期无感续期（task-10）
+
+### 设计
+
+- **凭据加密**：`data/local/CredentialStore.kt` 用 Android Keystore 生成 AES-256/GCM 密钥（密钥不可导出），
+  明文 = 学号 + NUL + 密码，IV+密文 Base64 存 `sdjupocket_credentials`；首次登录成功写入，退出登录删除；
+  密钥失效（如锁屏凭据重置）时解密失败自动清空，按无凭据处理。
+- **统一会话管理**：`data/session/SessionManager.kt`
+  - `Scope.MPORTAL / JWGL / EPAY` 分别对应 mportal SESSION、教务 idToken、aTrust+epay 会话；
+  - `run(scope) { block }`：请求前 `isValid` → 无效先静默续期；block 因过期失败再续期并**重试一次**；
+  - `ensure(scope)`：只保证会话可用（校园卡/电费仓库在拉取前调用）；
+  - 续期 = 用加密凭据跑一次 CAS 登录，重建 mportal 会话 + 教务 idToken + aTrust/epay 会话；
+  - `loginMutex` 并发去重（5 秒窗口内已续期则复用）；
+  - 只有 CAS PASSERROR/验证码才置 `manualLoginRequired` 并抛 `AuthExpiredException`（UI 才提示重新登录）。
+- 接入点：`AuthRepository.refreshUser/login/logout`、`DadaRepository.fetch`、`ScheduleRepository.loadSchedule`、
+  `CardRepository.load`、`ElectricityRepository.load`；退出登录不再清课表缓存（`ScheduleRepository.clearTokenState()`）。
+- 登录页安全文案改为「账号密码仅加密保存在本机（Android Keystore），用于会话过期时自动续期；退出登录即清除」。
+
+### 待真机验证（设备当前未连接）
+
+- 手动过期本地 idToken / epay cookie 后打开课表/校园卡，应自动静默重登并显示数据，logcat 有 `SessionManager: silent re-login ok`；
+- 退出登录后 `run-as ... cat shared_prefs/sdjupocket_credentials.xml` 应无 blob。
 
 ### 已知限制 / 未决
 

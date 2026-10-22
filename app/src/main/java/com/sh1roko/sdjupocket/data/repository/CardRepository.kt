@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
+import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -18,6 +19,7 @@ class CardRepository(
     private val db: AppDatabase,
     private val dataSource: CardDataSource,
     private val sessionStore: SessionStore,
+    private val sessionProvider: () -> SessionManager,
 ) {
 
     data class MerchantSpend(val merchant: String, val amount: Double)
@@ -46,6 +48,8 @@ class CardRepository(
             db.allCardTransactions(account.id).isNotEmpty()
         // 首次进页面（本地没数据）也自动拉一次远端，不用手动点刷新
         if (forceRefresh || !hasLocal) {
+            // aTrust/epay 会话过期 -> 静默续期（失败则保留本地缓存并给友好提示）
+            runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }
             val result = runCatching { dataSource.fetch(account) }
             val payload = result.getOrNull()
             if (payload != null) {

@@ -17,7 +17,7 @@ class EpayCardDataSource(
     override suspend fun fetch(account: Account): CardPayload? {
         if (!session.isReady()) {
             android.util.Log.w("EpayCard", "session not ready")
-            throw DataSourceUnavailableException("校园卡会话未建立，请退出后重新登录")
+            throw DataSourceUnavailableException("校园卡会话未建立")
         }
         val balance = epayClient.fetchBalance()
         val transactions = runCatching { epayClient.fetchTransactions(2) }.getOrDefault(emptyList())

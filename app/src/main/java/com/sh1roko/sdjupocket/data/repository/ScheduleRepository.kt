@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +21,8 @@ class ScheduleRepository(
     private val jwglClient: JwglClient,
     private val cacheStore: JwglCacheStore,
     private val sessionStore: SessionStore,
+    /** 延迟取 SessionManager（与 SessionManager 互相引用，用 lambda 打断循环依赖） */
+    private val sessionProvider: () -> SessionManager,
 ) {
 
     private val mutex = Mutex()
@@ -65,10 +68,13 @@ class ScheduleRepository(
                         return@withLock parsed
                     }
                 }
-                if (!hasValidToken()) {
-                    throw ScheduleAuthExpiredException("教务登录已过期，请退出后重新登录")
+                // 教务 idToken 过期 -> SessionManager 用保存的凭据静默重登后重试
+                val raw = sessionProvider().run(SessionManager.Scope.JWGL) {
+                    if (!hasValidToken()) {
+                        throw ScheduleAuthExpiredException("教务登录态无效")
+                    }
+                    jwglClient.fetchSchedulesRaw(cacheStore.idToken)
                 }
-                val raw = jwglClient.fetchSchedulesRaw(cacheStore.idToken)
                 cacheStore.saveSchedule(account, raw)
                 val parsed = ScheduleParser.parse(raw)
                 memorySchedule = parsed
@@ -76,6 +82,13 @@ class ScheduleRepository(
                 parsed
             }
         }
+
+    /** 退出登录时只清 token/内存，保留课表本地缓存（task-11：登出不清课表） */
+    fun clearTokenState() {
+        memorySchedule = null
+        memoryAccount = ""
+        cacheStore.clearToken()
+    }
 
     fun clear() {
         memorySchedule = null

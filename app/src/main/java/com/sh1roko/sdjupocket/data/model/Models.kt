@@ -9,6 +9,14 @@ data class MportalUser(
     val loginName: String,
 )
 
+/**
+ * 会话无法自动续期，需要用户手动登录。
+ *
+ * 只在两种情况下抛出：账号密码真的失效（CAS PASSERROR/NOUSER）或触发图形验证码，
+ * 其它会话过期都会由 SessionManager 静默续期，不会冒到 UI。
+ */
+class AuthExpiredException(message: String) : Exception(message)
+
 /** CAS 登录失败（账号密码错误 / 需要验证码等） */
 class CasException(message: String) : Exception(message)
 
