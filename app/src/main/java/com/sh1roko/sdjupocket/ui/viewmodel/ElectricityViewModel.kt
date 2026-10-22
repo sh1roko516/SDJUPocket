@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.local.ElecTokenStore
+import com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,14 +37,24 @@ data class ElectricityUiState(
     val roomNo: String = "",
     /** 输入框里的草稿（未保存） */
     val roomNoDraft: String = "",
+    /** LSPosed 模块心跳（5 分钟内） */
+    val moduleActive: Boolean = false,
+    val tokenStatus: ElecTokenStore.TokenStatus = ElecTokenStore.TokenStatus.MISSING,
+    val tokenExpiresInMillis: Long = 0L,
+    val source: ElectricityRepository.Source = ElectricityRepository.Source.NONE,
+    val elecError: String? = null,
 )
 
 /**
- * 宿舍用电 MVVM：数据源不可用时展示空态；debug 下可注入示例数据验证图表。
+ * 宿舍用电 MVVM（M9b）：
+ * - 数据来源优先级：i电机（LSPosed 模块桥接 token） -> aTrust/epay 备用 -> 本地缓存；
+ * - 收到模块广播（token/heartbeat）自动刷新；
+ * - 模块未激活/令牌缺失时展示对应引导。
  */
 class ElectricityViewModel : ViewModel() {
 
     private val repository = ServiceLocator.electricityRepository
+    private val tokenStore = ServiceLocator.elecTokenStore
 
     private val _uiState = MutableStateFlow(ElectricityUiState())
     val uiState: StateFlow<ElectricityUiState> = _uiState.asStateFlow()
@@ -50,7 +62,34 @@ class ElectricityViewModel : ViewModel() {
     init {
         val savedRoom = repository.roomNo
         _uiState.update { it.copy(roomNo = savedRoom, roomNoDraft = savedRoom) }
+        syncModuleState()
+        observeModuleBroadcasts()
         load()
+    }
+
+    /** 从存储同步模块/令牌状态（页面 onResume 时也调用） */
+    fun syncModuleState() {
+        _uiState.update {
+            it.copy(
+                moduleActive = tokenStore.isModuleActive(),
+                tokenStatus = tokenStore.tokenStatus(),
+                tokenExpiresInMillis = tokenExpiresIn(),
+            )
+        }
+    }
+
+    private fun tokenExpiresIn(): Long {
+        if (tokenStore.tokenStatus() != ElecTokenStore.TokenStatus.VALID) return 0L
+        return tokenStore.expiresAt - System.currentTimeMillis()
+    }
+
+    private fun observeModuleBroadcasts() {
+        viewModelScope.launch {
+            ElecCredentialBus.events.collect {
+                syncModuleState()
+                load(force = false)
+            }
+        }
     }
 
     fun onRoomNoChange(value: String) {
@@ -71,7 +110,18 @@ class ElectricityViewModel : ViewModel() {
             _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
             runCatching { repository.load(force) }
                 .onSuccess { data ->
-                    _uiState.update { it.copy(loading = false, refreshing = false, data = data) }
+                    _uiState.update {
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            data = data,
+                            moduleActive = data.moduleActive,
+                            tokenStatus = data.tokenStatus,
+                            tokenExpiresInMillis = data.tokenExpiresInMillis,
+                            source = data.source,
+                            elecError = data.elecError,
+                        )
+                    }
                 }
                 .onFailure { error ->
                     _uiState.update {

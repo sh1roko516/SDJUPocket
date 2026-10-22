@@ -1,9 +1,13 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ElectricityPayload
+import com.sh1roko.sdjupocket.data.remote.elec.ElecApiDataSource
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.session.SessionManager
@@ -15,14 +19,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * 宿舍用电仓库：数据源（暂不可用）→ 本地 SQLite → 聚合出页面需要的所有序列。
- * 数据源不可用时仍会尝试读本地库（debug 示例数据也走这里），没有数据显示空态。
+ * 宿舍用电仓库（M9b）：
+ * - 主数据源：i电机 小程序接口（token 由 LSPosed 模块桥接，见 [ElecApiDataSource]）；
+ * - 回落：aTrust + epay 电费接口（部分房间未接入电控系统时无数据）；
+ * - 本地 SQLite 缓存（elec_reading / balance_snapshot）优先保证离线可见。
  */
 class ElectricityRepository(
     private val db: AppDatabase,
-    private val dataSource: ElectricityDataSource,
+    private val elecApiDataSource: ElecApiDataSource,
+    private val epayDataSource: ElectricityDataSource,
     private val sessionStore: SessionStore,
     private val epaySession: EpaySession,
+    private val tokenStore: ElecTokenStore,
     private val sessionProvider: () -> SessionManager,
 ) {
 
@@ -30,6 +38,9 @@ class ElectricityRepository(
     val roomNo: String get() = epaySession.roomNo
 
     fun saveRoomNo(value: String) = epaySession.saveRoomNo(value)
+
+    /** 数据来源：i电机 / epay 备用 / 仅本地缓存 */
+    enum class Source { NONE, ELEC_API, EPAY }
 
     data class BarPoint(val label: String, val value: Float)
 
@@ -54,45 +65,83 @@ class ElectricityRepository(
         val updatedAt: String = "",
         val message: String? = null,
         val pricePerKwh: Double = DEFAULT_PRICE_PER_KWH,
+        /** 本次数据来自哪里 */
+        val source: Source = Source.NONE,
+        /** LSPosed 模块心跳（5 分钟内） */
+        val moduleActive: Boolean = false,
+        val tokenStatus: ElecTokenStore.TokenStatus = ElecTokenStore.TokenStatus.MISSING,
+        /** 当前 token 剩余有效期（毫秒，<=0 表示无有效 token） */
+        val tokenExpiresInMillis: Long = 0L,
+        /** i电机 数据源的错误（与 epay 的错误分开，便于 UI 提示） */
+        val elecError: String? = null,
     )
 
     suspend fun load(forceRefresh: Boolean = false): ElectricityData = withContext(Dispatchers.IO) {
         val account = resolveAccount()
             ?: return@withContext ElectricityData(message = "未登录，无法读取用电数据")
+        val roomNo = epaySession.roomNo
+        val moduleActive = tokenStore.isModuleActive()
+        val tokenStatus = tokenStore.tokenStatus()
+        val tokenExpiresIn = if (tokenStatus == ElecTokenStore.TokenStatus.VALID) {
+            tokenStore.expiresAt - System.currentTimeMillis()
+        } else {
+            0L
+        }
         var remoteError: String? = null
+        var elecError: String? = null
+        var source = Source.NONE
         val hasLocal = db.latestElecReading(account.id) != null
-        // 首次进页面（本地没数据）也自动拉一次远端，不用手动点刷新
-        if (forceRefresh || !hasLocal) {
-            // 会话过期 -> 静默续期；失败时继续读本地库
-            runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }
-            val result = runCatching { dataSource.fetch(account) }
-            val payload = result.getOrNull()
+        // 有 token 时每次都尝试刷新（token 2h 有效，数据要跟手）；无 token 时首次/手动刷新才拉 epay
+        val shouldFetch = forceRefresh || !hasLocal || tokenStatus == ElecTokenStore.TokenStatus.VALID
+        if (shouldFetch) {
+            var payload: ElectricityPayload? = null
+            if (tokenStatus == ElecTokenStore.TokenStatus.VALID && roomNo.isNotBlank()) {
+                val apiResult = runCatching { elecApiDataSource.fetch(account) }
+                payload = apiResult.getOrNull()
+                elecError = friendlyElecError(apiResult.exceptionOrNull())
+            }
+            if (payload != null) {
+                source = Source.ELEC_API
+            } else {
+                // 回落 aTrust + epay 电费（部分房间返回 retcode=0 无电量，会抛友好异常）
+                runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }
+                val epayResult = runCatching { epayDataSource.fetch(account) }
+                val epayPayload = epayResult.getOrNull()
+                if (epayPayload != null && epayPayload.readings.isNotEmpty()) {
+                    payload = epayPayload
+                    source = Source.EPAY
+                } else {
+                    remoteError = ErrorMessages.friendly(epayResult.exceptionOrNull())
+                }
+            }
             if (payload != null) {
                 db.upsertElecReadings(account.id, payload.readings)
                 db.upsertBalanceSnapshots(
                     account.id,
                     listOf(BalanceSnapshot(payload.snapshotDate, payload.balance)),
                 )
-            } else {
-                remoteError = ErrorMessages.friendly(result.exceptionOrNull())
             }
         }
+
         val today = LocalDate.now()
         val readings = db.elecReadings(account.id, today.minusDays(400).toString(), today.toString())
         val snapshots = db.balanceSnapshots(account.id, today.minusDays(90).toString())
         val latest = db.latestElecReading(account.id)
+        val state = ModuleState(moduleActive, tokenStatus, tokenExpiresIn, elecError)
         if (latest == null || readings.isEmpty()) {
-            val message = when {
-                epaySession.roomNo.isBlank() -> "请先填写宿舍房间号（顶部输入框），再点刷新"
-                remoteError != null -> remoteError
-                else -> "暂无用电数据，点右上角刷新试试"
-            }
-            return@withContext ElectricityData(roomId = epaySession.roomNo, message = message)
+            return@withContext ElectricityData(
+                roomId = roomNo,
+                message = emptyMessage(roomNo, state, remoteError),
+                source = source,
+                moduleActive = moduleActive,
+                tokenStatus = tokenStatus,
+                tokenExpiresInMillis = tokenExpiresIn,
+                elecError = elecError,
+            )
         }
 
-        // usage = -1 表示数据源只给了余额（epay 只返回剩余电量），用相邻两天余额差反推当日用量
+        // usage = -1 表示数据源只给了余额，用相邻两天余额差反推当日用量
         val usageByDate = effectiveUsages(readings)
-        val byDate = readings.associateBy { it.date }
         val yesterday = today.minusDays(1).toString()
         val yesterdayUsage = usageByDate[yesterday]
         val todayUsage = usageByDate[today.toString()]
@@ -115,12 +164,63 @@ class ElectricityRepository(
             heatmapMonthLabel = today.format(DateTimeFormatter.ofPattern("yyyy 年 M 月", Locale.CHINA)),
             balanceSeries = snapshots,
             updatedAt = latest.date,
-            message = if (usageByDate.values.all { it <= 0.0 } && remoteError == null) {
-                "已获取剩余电量；日用量需要连续两天的数据才能推算"
-            } else {
-                remoteError
-            },
+            message = availableMessage(state, remoteError),
+            source = source,
+            moduleActive = moduleActive,
+            tokenStatus = tokenStatus,
+            tokenExpiresInMillis = tokenExpiresIn,
+            elecError = elecError,
         )
+    }
+
+    private data class ModuleState(
+        val moduleActive: Boolean,
+        val tokenStatus: ElecTokenStore.TokenStatus,
+        val tokenExpiresIn: Long,
+        val elecError: String?,
+    )
+
+    /** i电机 异常 -> 一句可展示的提示（原始响应体只进 debug trace） */
+    private fun friendlyElecError(error: Throwable?): String? {
+        if (error == null) return null
+        val message = error.message ?: error.javaClass.simpleName
+        return when {
+            message.contains("HTTP 401") || message.contains("HTTP 403") ->
+                "令牌无效或已过期，请在微信打开 i电机 获取新令牌"
+
+            message.contains("未返回剩余电量") -> message
+            else -> ErrorMessages.friendly(error) ?: message
+        }
+    }
+
+    /** 没有可用数据时的文案：优先解释为什么拿不到（房间号/模块/令牌），再展示具体错误 */
+    private fun emptyMessage(
+        roomNo: String,
+        state: ModuleState,
+        remoteError: String?,
+    ): String {
+        if (roomNo.isBlank()) return "请先填写宿舍房间号（顶部输入框），再点刷新"
+        if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
+            return "电费令牌已过期，点此打开「i电机」刷新（或等待 LSPosed 模块自动更新）"
+        }
+        if (!state.moduleActive) {
+            return "用电信息需要启用 LSPosed 模块（或点击右上角「微信查看」）"
+        }
+        if (state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
+            return "还没有收到电费令牌；在微信打开「i电机」小程序后可自动获取"
+        }
+        return state.elecError ?: remoteError ?: "暂无用电数据，点右上角刷新试试"
+    }
+
+    /** 有缓存数据时的补充说明（模块/令牌状态、备用数据源） */
+    private fun availableMessage(state: ModuleState, remoteError: String?): String? {
+        if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
+            return "电费令牌已过期，当前为本地缓存；点「微信查看」可刷新令牌"
+        }
+        if (!state.moduleActive && state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
+            return "当前为本地缓存；实时数据需要 LSPosed 模块（或微信「i电机」）"
+        }
+        return remoteError
     }
 
     /** 调试用：清空本地库（验证空态/重置示例） */
@@ -132,13 +232,13 @@ class ElectricityRepository(
         com.sh1roko.sdjupocket.data.local.db.SampleDataSeeder.seed(db, account.id)
     }
 
-    private fun resolveAccount(): com.sh1roko.sdjupocket.data.model.Account? {
+    private fun resolveAccount(): Account? {
         val studentNo = sessionStore.loginName
         if (studentNo.isBlank()) return null
         val name = sessionStore.userName
         val id = db.upsertAccount(studentNo, name)
         if (id < 0L) return null
-        return db.findAccount(studentNo) ?: com.sh1roko.sdjupocket.data.model.Account(id, studentNo, name)
+        return db.findAccount(studentNo) ?: Account(id, studentNo, name)
     }
 
     /** 相邻两天余额差 = 前一日用量；数据源显式给 usage(>=0) 时优先用显式值 */

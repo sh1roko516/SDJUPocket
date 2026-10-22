@@ -519,3 +519,40 @@ adb shell settings put global http_proxy :0
 adb shell settings get global global_http_proxy_host
 adb shell settings get global global_http_proxy_port
 ```
+## 17. M9b：宿舍用电接入 i电机（LSPosed 模块桥接）
+
+### 实现
+
+- `data/remote/elec/ElecWxClient.kt`：`/openservice/wechatauth/token`（code->JWT）、
+  `/openservice/miniprogram/queryroominfo`（剩余电量）、`/openservice/miniprogram/elecflow/list`（每日用电）。
+- `data/local/ElecTokenStore.kt`：token / 过期时间 / 模块心跳 / 广播 ts 防重放 / 最近错误。
+- `data/remote/elec/ElecCredentialReceiver.kt`：manifest 注册的 exported receiver，
+  HMAC-SHA256 验签 + 10 分钟时间窗 + ts 严格递增；收到 code 主动换 JWT；心跳 5 分钟内视为模块激活。
+- `data/remote/elec/ElecApiDataSource.kt`：把 queryroominfo + 3 个月 elecflow 转成 `ElectricityPayload`（每日余额由「今日剩余电量 + 之后每日用量」反推）。
+- `ElectricityRepository`：数据源优先级 **i电机 -> aTrust/epay 备用 -> 本地 SQLite 缓存**；`ElectricityData` 增加 `source/moduleActive/tokenStatus/tokenExpiresInMillis/elecError`。
+- `ElectricityScreen`：新增「模块/令牌状态卡」：i电机 已连接（含令牌剩余时间）/ 令牌有效但查询失败 / 令牌过期（打开 i电机）/ 模块已激活但无令牌 / 无模块提示。
+- `AndroidManifest.xml`：新增 `ElecCredentialReceiver`（exported=true，两个 action）。
+
+### 本地验证（adb 模拟模块广播）
+
+用 Python 生成与模块一致的 HMAC，然后：
+
+```bash
+adb shell am broadcast -a com.sh1roko.sdjupocket.ACTION_ELEC_MODULE_READY -p com.sh1roko.sdjupocket \\
+  --es payload '{"token":"","code":"","ts":<ts>}' --es sig '<hmac>'
+```
+
+已验证：
+- 无任何广播 -> 电费页显示「实时用电需要 LSPosed 模块」+ 微信查看；
+- 心跳广播 -> 「LSPosed 模块已激活」，等待令牌；
+- 伪造 token 广播（通过验签）-> 「电费令牌有效，剩余 1 小时 59 分钟」，请求真实打到 xncard 返回 HTTP 403，
+  UI 只显示「令牌无效或已过期，请在微信打开 i电机 获取新令牌」（原始响应体只进 debug trace）。
+
+截图：27-elec-no-module.png、
+28-elec-module-ready.png、
+29-elec-token-valid-403.png。
+
+### 待真机验证（等模块 APK 一起）
+
+- 模块 hook 微信拿到真实 code -> 自动换 JWT -> 显示真实剩余电量（约 136 度）与每日用电；
+- 令牌过期 2h 后重新打开微信小程序 -> 模块再次广播 -> 自动恢复。

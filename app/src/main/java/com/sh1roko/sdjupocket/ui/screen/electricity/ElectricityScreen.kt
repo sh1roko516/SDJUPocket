@@ -32,6 +32,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import com.sh1roko.sdjupocket.BuildConfig
+import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.ui.component.BackAction
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
@@ -42,6 +43,7 @@ import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.LineChart
 import com.sh1roko.sdjupocket.ui.viewmodel.BalanceRange
 import com.sh1roko.sdjupocket.ui.viewmodel.BarRange
+import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
@@ -76,6 +78,8 @@ fun ElectricityScreen(
     LaunchedEffect(state.roomNo) {
         if (roomField.text != state.roomNo) roomField = TextFieldValue(state.roomNo)
     }
+    // 进入页面时刷新「模块心跳/令牌」状态（心跳可能在上次离开后已过期）
+    LaunchedEffect(Unit) { viewModel.syncModuleState() }
 
     Scaffold(
         modifier = modifier,
@@ -154,6 +158,13 @@ fun ElectricityScreen(
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // LSPosed 模块 / i电机 令牌状态（M9b）
+            ModuleStatusCard(
+                state = state,
+                onOpenWeixin = { openWeixinElectricity(context) },
+            )
             Spacer(modifier = Modifier.height(12.dp))
 
             // 房间号为空：只给引导，不发起查询、不报错
@@ -382,6 +393,94 @@ private fun InfoCard(
 private fun SectionCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(14.dp)) {
         content()
+    }
+}
+
+/**
+ * 模块/令牌状态卡（M9b）：
+ * - i电机 已接通 -> 显示已连接；
+ * - 令牌过期 -> 引导打开 i电机 刷新；
+ * - 模块已激活但还没令牌 -> 等待微信小程序；
+ * - 无模块 -> 提示启用 LSPosed 模块，同时保留微信跳转。
+ */
+@Composable
+private fun ModuleStatusCard(
+    state: ElectricityUiState,
+    onOpenWeixin: () -> Unit,
+) {
+    val data = state.data
+    val title: String
+    val desc: String
+    val actionLabel: String?
+    when {
+        data.available && state.source == ElectricityRepository.Source.ELEC_API -> {
+            title = "i电机 已连接"
+            desc = "LSPosed 模块已捕获令牌" + remainingTokenText(state.tokenExpiresInMillis) +
+                "，当前用电数据来自 i电机。"
+            actionLabel = null
+        }
+
+        data.available && state.source == ElectricityRepository.Source.EPAY -> {
+            title = "备用数据源：aTrust / epay 电费"
+            desc = "未检测到 i电机 令牌，当前显示 epay 电费数据；启用 LSPosed 模块可获得真实实时电量。"
+            actionLabel = "在微信中查看"
+        }
+
+        state.tokenStatus == ElecTokenStore.TokenStatus.VALID -> {
+            title = "电费令牌有效" + remainingTokenText(state.tokenExpiresInMillis)
+            desc = state.elecError
+                ?: "正在用 i电机 令牌查询用电数据…（若长时间无数据，请检查房间号或点右上角刷新）"
+            actionLabel = null
+        }
+
+        state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED -> {
+            title = "电费令牌已过期"
+            desc = "令牌有效期约 2 小时。点下面按钮打开微信「i电机」，App 会自动接收新令牌。"
+            actionLabel = "打开 i电机"
+        }
+
+        state.moduleActive -> {
+            title = "LSPosed 模块已激活"
+            desc = "正在等待微信「i电机」登录令牌：在微信打开 i电机 小程序即可自动同步。"
+            actionLabel = "打开 i电机"
+        }
+
+        else -> {
+            title = "实时用电需要 LSPosed 模块"
+            desc = "未检测到模块心跳：请在 LSPosed 中启用本模块并勾选微信，" +
+                "然后打开微信「i电机」小程序；也可以直接用微信查看。"
+            actionLabel = "在微信中查看"
+        }
+    }
+    SectionCard {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.title4,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = desc,
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        if (actionLabel != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(onClick = onOpenWeixin) {
+                Text(actionLabel)
+            }
+        }
+    }
+}
+
+/** 把剩余有效期格式化成「，剩余 1 小时 23 分钟」；未知返回空串 */
+private fun remainingTokenText(remainingMillis: Long): String {
+    if (remainingMillis <= 0L) return ""
+    val minutes = remainingMillis / 60_000L
+    return if (minutes >= 60L) {
+        "，剩余 " + (minutes / 60L) + " 小时 " + (minutes % 60L) + " 分钟"
+    } else {
+        "，剩余 " + minutes + " 分钟"
     }
 }
 

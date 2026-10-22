@@ -76,3 +76,32 @@ POST https://xncard.sdju.edu.cn/openservice/miniprogram/elecflow/list
   - B) root 设备读取微信小程序缓存的 token（仅 root 用户，且需处理 2h 过期）；
   - C) 放弃该数据源，保留 epay 电费作为备用（当前该房间无数据）。
 - 数据解析与图表逻辑可先按 §2/§3 的字段实现，token 获取方式确定后即可接通。
+## 6. LSPosed 模块 -> App 的桥接（M9b，2026-10-22 实现）
+
+模块 hook 微信 appbrand 进程（`com.tencent.mm`）拿到 `wx.login` code（或直接截获 token）后，
+通过显式广播发给本 App；App 侧 `ElecCredentialReceiver` 验签后换 JWT、调用 §2/§3 接口。
+
+### 广播契约
+
+| 项 | 值 |
+| --- | --- |
+| Action（凭据） | `com.sh1roko.sdjupocket.ACTION_ELEC_CREDENTIAL` |
+| Action（心跳） | `com.sh1roko.sdjupocket.ACTION_ELEC_MODULE_READY` |
+| 投递方式 | `Intent.setPackage("com.sh1roko.sdjupocket")` + `sendBroadcast`（模块在微信进程，App receiver exported=true） |
+| extras | `payload`（JSON：`{"code":"..","token":"..","ts":<ms>}`）+ `sig`（HMAC hex）；也兼容扁平 extras `code/token/ts/sig` |
+| 签名 | `canonical = "code=<code>&token=<token>&ts=<ts>"`；`sig = lowercaseHex(HMAC-SHA256("SDJU_POCKET_ELEC_V1", canonical))` |
+| 防重放 | `ts` 毫秒、10 分钟窗口、同一 action 的 ts 必须严格递增（模块侧 `nextTs()` 保证） |
+| 心跳语义 | appbrand 进程加载模块时发一次；App 记录时间，5 分钟内认为模块已激活 |
+
+### App 侧行为
+
+- 收到 `code` -> POST `/openservice/wechatauth/token` 换 JWT（2h）并保存（`ElecTokenStore`）；
+- 有 JWT -> `queryroominfo` + `elecflow/list`（当前月 + 前两个月）-> 写 `elec_reading` / `balance_snapshot`；
+- 无 JWT/模块未激活 -> 回落到 aTrust/epay 电费数据源；两者都无 -> 空态并提示启用模块；
+- JWT 过期 -> 页面提示「令牌已过期，点此打开 i电机 刷新」，微信打开小程序后模块会再次广播；
+- 签名错误/时间戳过期/重放：丢弃并记录 `last_error`（细节只进 debug trace）。
+
+### 安全说明
+
+HMAC key 是编译期常量，只用于「其它普通应用无法伪造广播」，不是服务端密钥；
+真正确权仍依赖微信下发、2 小时过期的 JWT。

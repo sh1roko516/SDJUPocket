@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.di
 
 import android.content.Context
 import com.sh1roko.sdjupocket.data.local.CredentialStore
+import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
@@ -12,6 +13,8 @@ import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
 import com.sh1roko.sdjupocket.data.remote.buildHttpClient
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
+import com.sh1roko.sdjupocket.data.remote.elec.ElecApiDataSource
+import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpayCardDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
@@ -147,6 +150,19 @@ object ServiceLocator {
         EpaySession(atrustClient, epayClient, epaySessionStore, manualCookieStore)
     }
 
+    // ---------------- i电机 电费（M9b，token 由 LSPosed 模块广播提供） ----------------
+
+    /** 电费令牌 + 模块心跳（Receiver 与 UI 共用） */
+    val elecTokenStore: ElecTokenStore by lazy { ElecTokenStore(appContext) }
+
+    /** i电机 接口客户端（Receiver 换 token / 数据源查询共用） */
+    val elecWxClient: ElecWxClient by lazy { ElecWxClient(httpClient) }
+
+    private val elecApiDataSource: ElecApiDataSource by lazy {
+        ElecApiDataSource(elecWxClient, elecTokenStore) { epaySession.roomNo }
+    }
+
+    /** 备用数据源：aTrust + epay 电费 */
     private val electricityDataSource: ElectricityDataSource by lazy {
         EpayElectricityDataSource(epayClient, epaySession)
     }
@@ -156,7 +172,14 @@ object ServiceLocator {
     }
 
     val electricityRepository: ElectricityRepository by lazy {
-        ElectricityRepository(appDatabase, electricityDataSource, sessionStore, epaySession) { sessionManager }
+        ElectricityRepository(
+            db = appDatabase,
+            elecApiDataSource = elecApiDataSource,
+            epayDataSource = electricityDataSource,
+            sessionStore = sessionStore,
+            epaySession = epaySession,
+            tokenStore = elecTokenStore,
+        ) { sessionManager }
     }
 
     val cardRepository: CardRepository by lazy {

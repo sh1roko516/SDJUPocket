@@ -25,6 +25,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          LSPosed 模块（M9）在微信 appbrand 进程拿到 wx.login code / i电机 JWT 后，
+          通过显式广播发给本 App。跨应用投递要求 exported=true；
+          安全性由 payload 里的 HMAC-SHA256 签名 + ts 防重放保证（见 ElecCredentialReceiver）。
+        -->
+        <receiver
+            android:name=".data.remote.elec.ElecCredentialReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.sh1roko.sdjupocket.ACTION_ELEC_CREDENTIAL" />
+                <action android:name="com.sh1roko.sdjupocket.ACTION_ELEC_MODULE_READY" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
