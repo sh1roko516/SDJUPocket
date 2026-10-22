@@ -284,6 +284,12 @@ fun ElectricityScreen(
                         .height(150.dp),
                     valueSuffix = " 度",
                 )
+                Text(
+                    text = "点击柱子查看该时段用电量",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -341,10 +347,16 @@ fun ElectricityScreen(
                 val filtered = data.balanceSeries.takeLast(state.balanceRange.days)
                 LineChart(
                     values = filtered.map { it.balance.toFloat() },
-                    labels = listOfNotNull(filtered.firstOrNull()?.date, filtered.lastOrNull()?.date),
+                    labels = filtered.map { it.date },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(130.dp),
+                )
+                Text(
+                    text = "点击或拖动曲线查看当天剩余电量",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
 
