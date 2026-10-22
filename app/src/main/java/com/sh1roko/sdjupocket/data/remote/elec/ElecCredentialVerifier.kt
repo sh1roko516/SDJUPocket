@@ -65,9 +65,20 @@ object ElecCredentialVerifier {
             DebugTrace.log("ELEC broadcast stale ts=" + credential.ts)
             return "stale"
         }
-        if (credential.ts <= store.lastBroadcastTs) {
+        val lastTs = store.lastBroadcastTs
+        if (credential.ts < lastTs) {
+            store.lastError = "广播时间戳过旧（可能被重放）"
+            DebugTrace.log("ELEC broadcast stale/replay ts=" + credential.ts + " last=" + lastTs)
+            return "replay"
+        }
+        if (credential.ts == lastTs) {
+            // 同一 ts：只有完全相同的签名才视为「双通道重复投递」，幂等忽略
+            if (credential.signature.equals(store.lastBroadcastSig, ignoreCase = true)) {
+                DebugTrace.log("ELEC duplicate delivery ignored ts=" + credential.ts)
+                return ""
+            }
             store.lastError = "广播时间戳重复（可能被重放）"
-            DebugTrace.log("ELEC broadcast replay ts=" + credential.ts + " last=" + store.lastBroadcastTs)
+            DebugTrace.log("ELEC broadcast replay ts=" + credential.ts + " last=" + lastTs)
             return "replay"
         }
         if (!verifySignature(credential)) {
@@ -76,6 +87,7 @@ object ElecCredentialVerifier {
             return "bad-signature"
         }
         store.lastBroadcastTs = credential.ts
+        store.lastBroadcastSig = credential.signature
         store.lastModuleSeenAt = now
 
         if (credential.token.isNotEmpty()) {

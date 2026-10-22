@@ -34,6 +34,14 @@ class ElecTokenStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_TS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_TS, value).apply()
 
+    /**
+     * 最近一次接受的签名。模块会同时走广播 + Provider 两条通道（同一 payload/ts），
+     * 用 (ts, sig) 判断「同一条消息的重复投递」并幂等忽略，而不是当重放拒绝。
+     */
+    var lastBroadcastSig: String
+        get() = prefs.getString(KEY_LAST_SIG, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LAST_SIG, value).apply()
+
     /** 最近一次换 token 失败原因（UI 展示） */
     var lastError: String
         get() = prefs.getString(KEY_LAST_ERROR, "").orEmpty()
@@ -75,6 +83,7 @@ class ElecTokenStore(context: Context) {
         private const val KEY_EXPIRES_AT = "expires_at"
         private const val KEY_MODULE_SEEN_AT = "module_seen_at"
         private const val KEY_LAST_TS = "last_broadcast_ts"
+        private const val KEY_LAST_SIG = "last_broadcast_sig"
         private const val KEY_LAST_ERROR = "last_error"
         private const val KEY_LAST_SSDM = "last_ssdm"
     }
