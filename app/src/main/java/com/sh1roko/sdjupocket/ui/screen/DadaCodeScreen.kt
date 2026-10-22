@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.ui.util.KeepScreenOnBrightnessEffect
@@ -39,6 +40,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun DadaCodeScreen(
     modifier: Modifier = Modifier,
+    contentTopInset: Dp = 0.dp,
     viewModel: DadaViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -53,7 +55,7 @@ fun DadaCodeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp),
+            .padding(top = contentTopInset, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

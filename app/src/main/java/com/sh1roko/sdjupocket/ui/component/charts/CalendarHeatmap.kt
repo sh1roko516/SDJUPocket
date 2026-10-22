@@ -38,8 +38,8 @@ fun CalendarHeatmap(
 ) {
     val labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val emptyColor = MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
-    val paint = remember { ChartPaints.paintOf(labelColor, 10f) }
-    val valuePaint = remember { ChartPaints.paintOf(labelColor, 7.5f) }
+    val paint = remember { ChartPaints.paintOf(labelColor, 11f) }
+    val valuePaint = remember { ChartPaints.paintOf(labelColor, 9f) }
     val weekLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 
     // 高度按 7 列自适应：cell = (可用宽 - 6*gap)/7，再按当月行数算总高，避免内容溢出到卡片外
@@ -49,17 +49,22 @@ fun CalendarHeatmap(
         val firstDay = LocalDate.of(year, month, 1)
         val leading = firstDay.dayOfWeek.value - DayOfWeek.MONDAY.value
         val rows = ((leading + firstDay.lengthOfMonth() - 1) / 7) + 1
-        val canvasHeight = 14.dp + cellSize * rows + gap * (rows - 1) + 2.dp
+        val cellHeight = cellSize * 1.15f
+        val canvasHeight = 16.dp + cellHeight * rows + gap * (rows - 1) + 2.dp
         Canvas(modifier = Modifier.fillMaxWidth().height(canvasHeight)) {
-        paint.textSize = 8.sp.toPx()
+        paint.textSize = 11.sp.toPx()
         paint.color = labelColor.toArgb()
         paint.textAlign = android.graphics.Paint.Align.CENTER
+        valuePaint.textSize = 9.sp.toPx()
+        valuePaint.color = labelColor.toArgb()
+        valuePaint.textAlign = android.graphics.Paint.Align.CENTER
 
         val cols = 7
         val cellGap = 3.dp.toPx()
         val cellSize = (size.width - cellGap * (cols - 1)) / cols
-        val headerH = 14.dp.toPx()
-        val rowH = cellSize + cellGap
+        val cellH = cellSize * 1.15f
+        val headerH = 16.dp.toPx()
+        val rowH = cellH + cellGap
 
         // 表头
         weekLabels.forEachIndexed { index, label ->
@@ -67,7 +72,7 @@ fun CalendarHeatmap(
                 canvas.nativeCanvas.drawText(
                     label,
                     index * (cellSize + cellGap) + cellSize / 2f,
-                    headerH - 3.dp.toPx(),
+                    headerH - 4.dp.toPx(),
                     paint,
                 )
             }
@@ -91,8 +96,8 @@ fun CalendarHeatmap(
             drawRoundRect(
                 color = color,
                 topLeft = Offset(x, y),
-                size = Size(cellSize, cellSize),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                size = Size(cellSize, cellH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
             )
             val onFillColor = if (ratio > 0.6f) Color.White.toArgb() else labelColor.toArgb()
             paint.color = onFillColor
@@ -101,7 +106,7 @@ fun CalendarHeatmap(
                 canvas.nativeCanvas.drawText(
                     day.toString(),
                     x + cellSize / 2f,
-                    y + cellSize * 0.38f + 3.dp.toPx(),
+                    y + cellH * 0.40f + 3.dp.toPx(),
                     paint,
                 )
             }
@@ -113,7 +118,7 @@ fun CalendarHeatmap(
                     canvas.nativeCanvas.drawText(
                         formatUsageShort(value),
                         x + cellSize / 2f,
-                        y + cellSize * 0.82f,
+                        y + cellH * 0.84f,
                         valuePaint,
                     )
                 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -15,10 +16,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -133,18 +137,12 @@ private fun HomeScreen(
         drawContent()
     }
     val appTitle = stringResource(R.string.app_name)
+    val density = LocalDensity.current
+    var measuredTopBar by remember { mutableStateOf(0.dp) }
 
     Scaffold(
         modifier = modifier,
-        topBar = {
-            if (settings.blurTopBar) {
-                BlurredBar(blurBackdrop) {
-                    SmallTopAppBar(title = appTitle, color = Color.Transparent)
-                }
-            } else {
-                SmallTopAppBar(title = appTitle)
-            }
-        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             when {
                 settings.floatingBottomBar -> {
@@ -211,34 +209,55 @@ private fun HomeScreen(
             }
         },
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
-                .then(
-                    if (settings.floatingBottomBar && settings.liquidGlass) {
-                        Modifier.layerBackdrop(contentBackdrop)
-                    } else {
-                        Modifier
+        Box(modifier = Modifier.fillMaxSize()) {
+            // content starts at screen top so it can scroll under the top bar overlay
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+                    .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
+                    .then(
+                        if (settings.floatingBottomBar && settings.liquidGlass) {
+                            Modifier.layerBackdrop(contentBackdrop)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                when (selectedTab) {
+                    0 -> OverviewScreen(
+                        contentTopInset = measuredTopBar,
+                        onOpenSchedule = { onSelectedTabChange(2) },
+                        onOpenElectricity = onOpenElectricity,
+                        onOpenCard = onOpenCard,
+                    )
+                    1 -> DadaCodeScreen(contentTopInset = measuredTopBar)
+                    2 -> ScheduleScreen(contentTopInset = measuredTopBar)
+                    else -> MoreScreen(
+                        contentTopInset = measuredTopBar,
+                        onLogout = onLogout,
+                        onOpenElectricity = onOpenElectricity,
+                        onOpenCard = onOpenCard,
+                        onOpenAppearance = onOpenAppearance,
+                    )
+                }
+            }
+
+            // top bar overlay (blur has real content behind it while scrolling)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged {
+                        measuredTopBar = with(density) { it.height.toDp() }
                     },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            when (selectedTab) {
-                0 -> OverviewScreen(
-                    onOpenSchedule = { onSelectedTabChange(2) },
-                    onOpenElectricity = onOpenElectricity,
-                    onOpenCard = onOpenCard,
-                )
-                1 -> DadaCodeScreen()
-                2 -> ScheduleScreen()
-                else -> MoreScreen(
-                    onLogout = onLogout,
-                    onOpenElectricity = onOpenElectricity,
-                    onOpenCard = onOpenCard,
-                    onOpenAppearance = onOpenAppearance,
-                )
+            ) {
+                if (settings.blurTopBar) {
+                    BlurredBar(blurBackdrop) {
+                        SmallTopAppBar(title = appTitle, color = Color.Transparent)
+                    }
+                } else {
+                    SmallTopAppBar(title = appTitle)
+                }
             }
         }
     }

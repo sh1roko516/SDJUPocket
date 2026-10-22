@@ -61,6 +61,7 @@ private val DAY_FORMAT = DateTimeFormatter.ofPattern("M/d")
 @Composable
 fun ScheduleScreen(
     modifier: Modifier = Modifier,
+    contentTopInset: Dp = 0.dp,
     viewModel: ScheduleViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -82,7 +83,7 @@ fun ScheduleScreen(
         if (pagerState.currentPage != target) pagerState.scrollToPage(target)
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize().padding(top = contentTopInset)) {
         WeekHeader(
             state = state,
             onPrevPage = {

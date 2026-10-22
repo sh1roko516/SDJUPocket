@@ -18,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
@@ -35,6 +36,7 @@ import java.util.Locale
 @Composable
 fun OverviewScreen(
     modifier: Modifier = Modifier,
+    contentTopInset: Dp = 0.dp,
     onOpenSchedule: () -> Unit = {},
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
@@ -52,6 +54,7 @@ fun OverviewScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
+        Spacer(modifier = Modifier.height(contentTopInset))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.ThemeMode
@@ -69,6 +70,7 @@ fun MoreScreen(
     onOpenCard: (() -> Unit)? = null,
     /** 外观设置真实页面入口（由 MainScreen 传入，走全屏二级页，避免保留顶部「口袋电机」标题）。 */
     onOpenAppearance: (() -> Unit)? = null,
+    contentTopInset: Dp = 0.dp,
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by settingsViewModel.settings.collectAsState()
@@ -94,6 +96,7 @@ fun MoreScreen(
                 .padding(top = 4.dp),
             verticalArrangement = Arrangement.Top,
         ) {
+            Spacer(modifier = Modifier.height(contentTopInset))
             SettingsSection(title = "生活服务") {
                 SettingNavRow(
                     title = "宿舍用电",
