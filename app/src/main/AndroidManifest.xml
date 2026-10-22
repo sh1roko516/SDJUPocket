@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      miuix-blur 声明 minSdk 33（RenderEffect 背景模糊）；本项目保持 minSdk 26，
+      只在 isRenderEffectSupported()（API 31+）时才调用模糊路径，低版本退回不透明栏体。
+    -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 生物识别解锁（安全页开关），framework BiometricPrompt 必需 -->

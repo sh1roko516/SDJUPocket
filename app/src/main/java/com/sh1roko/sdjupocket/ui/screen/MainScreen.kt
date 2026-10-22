@@ -3,7 +3,12 @@ package com.sh1roko.sdjupocket.ui.screen
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -14,14 +19,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
-import com.sh1roko.sdjupocket.ui.component.GlassTopBar
+import com.sh1roko.sdjupocket.ui.util.BlurredBar
+import com.sh1roko.sdjupocket.ui.util.rememberBlurBackdrop
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
@@ -29,10 +38,15 @@ import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabMoreIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 底部 4 个 tab 的定义。icon 不带状态，选中态由 NavigationBarItem 着色。 */
 private data class MainTab(
@@ -110,38 +124,77 @@ private fun HomeScreen(
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
 
+    val blurBackdrop = rememberBlurBackdrop(
+        settings.blurTopBar || settings.blurBottomBar || (settings.floatingBottomBar && settings.liquidGlass),
+    )
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    val contentBackdrop = rememberLayerBackdrop {
+        drawRect(surfaceColor)
+        drawContent()
+    }
+    val appTitle = stringResource(R.string.app_name)
+
     Scaffold(
         modifier = modifier,
         topBar = {
             if (settings.blurTopBar) {
-                GlassTopBar(title = stringResource(R.string.app_name), blurred = true)
+                BlurredBar(blurBackdrop) {
+                    SmallTopAppBar(title = appTitle, color = Color.Transparent)
+                }
             } else {
-                SmallTopAppBar(title = stringResource(R.string.app_name))
+                SmallTopAppBar(title = appTitle)
             }
         },
         bottomBar = {
-            val floating = settings.floatingBottomBar
-            val glass = settings.liquidGlass
             when {
-                floating -> FloatingBottomBar(floating = true, glass = glass) {
-                    MainTabs.forEachIndexed { index, tab ->
-                        FloatingBottomBarItem(
-                            selected = selectedTab == index,
-                            onClick = { onSelectedTabChange(index) },
-                            icon = tab.icon,
-                            label = stringResource(tab.labelRes),
-                        )
+                settings.floatingBottomBar -> {
+                    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val bottomPadding = if (navBarInset != 0.dp) 8.dp + navBarInset else 28.dp
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        FloatingBottomBar(
+                            modifier = Modifier.padding(start = 28.dp, end = 28.dp, bottom = bottomPadding),
+                            selectedIndex = selectedTab,
+                            onSelected = onSelectedTabChange,
+                            backdrop = contentBackdrop,
+                            tabsCount = MainTabs.size,
+                            isBlurEnabled = settings.liquidGlass,
+                        ) { activateTab ->
+                            MainTabs.forEachIndexed { index, tab ->
+                                FloatingBottomBarItem(
+                                    selected = selectedTab == index,
+                                    onClick = { activateTab(index) },
+                                    modifier = Modifier.defaultMinSize(minWidth = 76.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = stringResource(tab.labelRes),
+                                    )
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                settings.blurBottomBar -> FloatingBottomBar(floating = false, glass = true) {
-                    MainTabs.forEachIndexed { index, tab ->
-                        FloatingBottomBarItem(
-                            selected = selectedTab == index,
-                            onClick = { onSelectedTabChange(index) },
-                            icon = tab.icon,
-                            label = stringResource(tab.labelRes),
-                        )
+                settings.blurBottomBar -> BlurredBar(blurBackdrop) {
+                    NavigationBar(
+                        color = if (blurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface,
+                    ) {
+                        MainTabs.forEachIndexed { index, tab ->
+                            NavigationBarItem(
+                                selected = selectedTab == index,
+                                onClick = { onSelectedTabChange(index) },
+                                icon = tab.icon,
+                                label = stringResource(tab.labelRes),
+                            )
+                        }
                     }
                 }
 
@@ -161,7 +214,15 @@ private fun HomeScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
+                .then(
+                    if (settings.floatingBottomBar && settings.liquidGlass) {
+                        Modifier.layerBackdrop(contentBackdrop)
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             when (selectedTab) {
