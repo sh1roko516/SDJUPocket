@@ -426,7 +426,25 @@ debug 示例数据入口：连点「数据接入中」卡片 5 次才显示（`B
   `CardRepository.load`、`ElectricityRepository.load`；退出登录不再清课表缓存（`ScheduleRepository.clearTokenState()`）。
 - 登录页安全文案改为「账号密码仅加密保存在本机（Android Keystore），用于会话过期时自动续期；退出登录即清除」。
 
+## 14. M7：课表离线可用（task-11）
+
+### 设计
+
+- **SQLite 落库**：AppDatabase 升级 v2（**只建新表，不 drop 旧表**），新增
+  `course_cache(id, accountId, term, fetchedAt, payloadJson)`，唯一键 `accountId+term`；
+  课表原始 JSON 原样保存，**不设 TTL**；老版本 SharedPreferences 缓存首次读取时一次性迁移进 SQLite。
+- **读取顺序**：内存 -> SQLite（无论多旧先渲染）-> 网络刷新；网络失败但有缓存时返回缓存
+  （`ScheduleLoadResult.fromCache = true` + error 原因），页面显示「离线数据 · 更新于 MM-dd HH:mm」。
+- **登出不清课表**：`AuthRepository.logout()` 只调用 `ScheduleRepository.clearTokenState()`（清 idToken/内存），
+  SQLite 缓存按 accountId 保留；重新登录同一账号后立即可用；换账号按 accountId 读取。
+- 概览今日课表同样「先缓存后刷新」，并在卡片里显示离线小字。
+- 会话过期时由 task-10 的 SessionManager 静默续期；续期成功后台刷新并静默替换，失败则保留缓存。
+
 ### 待真机验证（设备当前未连接）
+
+- 飞行模式打开课表：应显示上次内容 + 「离线数据 · 更新于 xx」；
+- 清空 cookie/idToken 后打开课表：缓存先显示，随后静默重登成功并刷新；
+- 升级安装（v1->v2）后课表缓存仍在。
 
 - 手动过期本地 idToken / epay cookie 后打开课表/校园卡，应自动静默重登并显示数据，logcat 有 `SessionManager: silent re-login ok`；
 - 退出登录后 `run-as ... cat shared_prefs/sdjupocket_credentials.xml` 应无 blob。

@@ -64,7 +64,7 @@ object ServiceLocator {
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
 
     val scheduleRepository: ScheduleRepository by lazy {
-        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore) { sessionManager }
+        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore, appDatabase) { sessionManager }
     }
 
     val authRepository: AuthRepository by lazy {

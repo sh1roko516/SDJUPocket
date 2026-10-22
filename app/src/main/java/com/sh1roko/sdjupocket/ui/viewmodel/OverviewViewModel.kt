@@ -27,6 +27,9 @@ data class OverviewUiState(
     val todayDetail: String = "",
     val todayCourses: List<ScheduleEntry> = emptyList(),
     val scheduleError: String? = null,
+    /** 今日课表是否来自本地缓存（离线数据） */
+    val scheduleFromCache: Boolean = false,
+    val scheduleUpdatedAt: Long = 0L,
     // ---- 宿舍电量 ----
     val roomNo: String = "",
     val electricityAvailable: Boolean = false,
@@ -103,22 +106,41 @@ class OverviewViewModel : ViewModel() {
 
     private fun loadSchedule(force: Boolean) {
         viewModelScope.launch {
-            runCatching { scheduleRepository.loadSchedule(force) }
-                .onSuccess { entries ->
-                    schedule = entries
-                    _uiState.update { it.copy(scheduleError = null) }
-                    updateToday()
-                }
+            // 先渲染本地缓存（SQLite，秒开/离线可用），再后台刷新
+            if (!force) {
+                runCatching { scheduleRepository.loadCached() }
+                    .getOrNull()
+                    ?.let { applySchedule(it) }
+            }
+            runCatching { scheduleRepository.refresh() }
+                .onSuccess { result -> applySchedule(result) }
                 .onFailure { error ->
-                    _uiState.update {
-                        it.copy(
-                            scheduleError = error.message ?: "课表加载失败",
-                            todayTitle = "今日课表",
-                            todayDetail = "课表加载失败，点右上角刷新重试",
-                        )
+                    if (schedule.isNotEmpty()) {
+                        // 有缓存时保持展示，只在卡片里给小字提示
+                        _uiState.update { it.copy(scheduleError = null, scheduleFromCache = true) }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                scheduleError = error.message ?: "课表加载失败",
+                                todayTitle = "今日课表",
+                                todayDetail = "课表加载失败，点右上角刷新重试",
+                            )
+                        }
                     }
                 }
         }
+    }
+
+    private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
+        schedule = result.entries
+        _uiState.update {
+            it.copy(
+                scheduleError = if (result.fromCache) null else result.error,
+                scheduleFromCache = result.fromCache,
+                scheduleUpdatedAt = result.updatedAt,
+            )
+        }
+        updateToday()
     }
 
     private fun loadElectricity(force: Boolean) {

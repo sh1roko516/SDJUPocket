@@ -80,15 +80,82 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
         db.execSQL("CREATE INDEX idx_card_account_time ON card_tx(accountId, time)")
         db.execSQL("CREATE INDEX idx_balance_account_date ON balance_snapshot(accountId, date)")
+        createCourseCacheTable(db)
     }
 
+    /**
+     * v2：新增 course_cache（课表离线缓存，按 accountId+term 唯一，不设 TTL）。
+     * 只建新表，不动旧表——课表缓存必须在升级后仍然可读（M7 离线课表需求）。
+     */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1：直接重建（本地缓存数据可重拉）
-        db.execSQL("DROP TABLE IF EXISTS account")
-        db.execSQL("DROP TABLE IF EXISTS elec_reading")
-        db.execSQL("DROP TABLE IF EXISTS card_tx")
-        db.execSQL("DROP TABLE IF EXISTS balance_snapshot")
-        onCreate(db)
+        if (oldVersion < 2) createCourseCacheTable(db)
+    }
+
+    private fun createCourseCacheTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS course_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                accountId INTEGER NOT NULL,
+                term TEXT NOT NULL DEFAULT '',
+                fetchedAt INTEGER NOT NULL DEFAULT 0,
+                payloadJson TEXT NOT NULL,
+                UNIQUE(accountId, term)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_course_account ON course_cache(accountId, fetchedAt)")
+    }
+
+    // ---------------- course_cache（课表离线缓存） ----------------
+
+    data class CourseCacheRow(
+        val accountId: Long,
+        val term: String,
+        val fetchedAt: Long,
+        val payloadJson: String,
+    )
+
+    /** 按 accountId+term 覆盖写入 */
+    @Synchronized
+    fun saveCourseCache(accountId: Long, term: String, payloadJson: String): Boolean {
+        if (accountId < 0L || payloadJson.isBlank()) return false
+        val values = ContentValues().apply {
+            put("accountId", accountId)
+            put("term", term)
+            put("fetchedAt", System.currentTimeMillis())
+            put("payloadJson", payloadJson)
+        }
+        return writableDatabase.insertWithOnConflict(
+            "course_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE,
+        ) >= 0L
+    }
+
+    /** 取该账号最新一份课表缓存（不判断新旧，离线也要能看） */
+    @Synchronized
+    fun loadCourseCache(accountId: Long): CourseCacheRow? {
+        if (accountId < 0L) return null
+        return readableDatabase.query(
+            "course_cache", arrayOf("accountId", "term", "fetchedAt", "payloadJson"),
+            "accountId = ?", arrayOf(accountId.toString()), null, null, "fetchedAt DESC", "1",
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                CourseCacheRow(
+                    accountId = cursor.getLong(0),
+                    term = cursor.getString(1),
+                    fetchedAt = cursor.getLong(2),
+                    payloadJson = cursor.getString(3),
+                )
+            } else {
+                null
+            }
+        }
+    }
+
+    @Synchronized
+    fun clearCourseCache(accountId: Long) {
+        if (accountId < 0L) return
+        writableDatabase.delete("course_cache", "accountId = ?", arrayOf(accountId.toString()))
     }
 
     // ---------------- account ----------------
@@ -328,6 +395,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

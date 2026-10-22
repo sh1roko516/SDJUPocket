@@ -105,6 +105,22 @@ fun ScheduleScreen(
             onRefresh = { viewModel.load(true) },
         )
 
+        // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
+        val cacheHint = when {
+            state.fromCache && state.updatedAt > 0L ->
+                "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.updatedAt)
+            state.loaded && state.refreshing -> "正在刷新…"
+            else -> null
+        }
+        cacheHint?.let { hint ->
+            Text(
+                text = hint,
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
+
         state.error?.let { error ->
             Row(
                 modifier = Modifier

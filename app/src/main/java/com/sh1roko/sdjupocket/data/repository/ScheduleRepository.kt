@@ -2,8 +2,10 @@ package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.data.session.SessionManager
@@ -11,16 +13,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
 
 /**
- * 课表仓库：
- * - idToken 缓存（exp 从 JWT 里解，约 8.3h）；登录时预热，过期抛 [ScheduleAuthExpiredException]
- * - 课表原始 JSON 按账号缓存 6h（SharedPreferences），内存再缓存解析结果
+ * 课表仓库（M7 离线可用）：
+ * - 原始 JSON 落 SQLite（accountId+term 唯一，**不设 TTL**），登出不清除；
+ * - 读取顺序：内存 -> SQLite（无论多旧先给）-> 网络；
+ * - 网络失败但有缓存时返回缓存（fromCache=true + error 原因），页面展示「离线数据 · 更新于 xx」；
+ * - 会话过期由 SessionManager 静默续期（task-10），续期成功后再刷新。
  */
 class ScheduleRepository(
     private val jwglClient: JwglClient,
     private val cacheStore: JwglCacheStore,
     private val sessionStore: SessionStore,
+    private val db: AppDatabase,
     /** 延迟取 SessionManager（与 SessionManager 互相引用，用 lambda 打断循环依赖） */
     private val sessionProvider: () -> SessionManager,
 ) {
@@ -33,6 +40,12 @@ class ScheduleRepository(
     @Volatile
     private var memoryAccount: String = ""
 
+    @Volatile
+    private var memoryUpdatedAt: Long = 0L
+
+    @Volatile
+    private var legacyCacheMigrated: Boolean = false
+
     fun hasValidToken(): Boolean =
         cacheStore.idToken.isNotEmpty() && cacheStore.idTokenExpiresAt > System.currentTimeMillis()
 
@@ -44,59 +57,119 @@ class ScheduleRepository(
         cacheStore.saveToken(token, jwglClient.expiresAtMillis(token))
     }
 
-    /** 登录时预热 idToken；失败不阻塞登录（课表页会提示重试） */
+    /** 登录时预热 idToken；失败不阻塞登录（课表页会用缓存兜底） */
     suspend fun warmUpToken(username: String, password: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching { refreshToken(username, password) }
         }
 
-    /** 加载课表（优先内存 -> 本地缓存 -> 网络） */
-    suspend fun loadSchedule(forceRefresh: Boolean = false): List<ScheduleEntry> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                val account = sessionStore.loginName
-                if (!forceRefresh) {
-                    val memory = memorySchedule
-                    if (memory != null && memoryAccount == account) return@withLock memory
+    /** 只读缓存（内存 -> SQLite），不发网络；没有缓存返回 null */
+    suspend fun loadCached(): ScheduleLoadResult? = withContext(Dispatchers.IO) {
+        mutex.withLock { cachedLocked() }
+    }
 
-                    val cachedRaw = cacheStore.scheduleRaw
-                    val cacheFresh = System.currentTimeMillis() - cacheStore.scheduleSavedAt < CACHE_TTL_MILLIS
-                    if (cachedRaw.isNotEmpty() && cacheStore.scheduleAccount == account && cacheFresh) {
-                        val parsed = ScheduleParser.parse(cachedRaw)
-                        memorySchedule = parsed
-                        memoryAccount = account
-                        return@withLock parsed
-                    }
-                }
-                // 教务 idToken 过期 -> SessionManager 用保存的凭据静默重登后重试
+    /** 强制拉网络；失败时回退到缓存（fromCache=true，error 记录原因） */
+    suspend fun refresh(): ScheduleLoadResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val account = sessionStore.loginName
+            val accountId = resolveAccountId(account)
+            try {
                 val raw = sessionProvider().run(SessionManager.Scope.JWGL) {
                     if (!hasValidToken()) {
                         throw ScheduleAuthExpiredException("教务登录态无效")
                     }
                     jwglClient.fetchSchedulesRaw(cacheStore.idToken)
                 }
-                cacheStore.saveSchedule(account, raw)
                 val parsed = ScheduleParser.parse(raw)
+                val now = System.currentTimeMillis()
                 memorySchedule = parsed
                 memoryAccount = account
-                parsed
+                memoryUpdatedAt = now
+                if (accountId != null) {
+                    db.saveCourseCache(accountId, termKey(now), raw)
+                    legacyCacheMigrated = true
+                }
+                ScheduleLoadResult(parsed, now, fromCache = false)
+            } catch (error: Throwable) {
+                val cached = cachedLocked()
+                if (cached != null) {
+                    cached.copy(
+                        fromCache = true,
+                        error = error.message ?: error.javaClass.simpleName,
+                    )
+                } else {
+                    throw error
+                }
             }
         }
+    }
 
-    /** 退出登录时只清 token/内存，保留课表本地缓存（task-11：登出不清课表） */
+    /**
+     * 兼容旧调用点：forceRefresh=false 时优先返回缓存（页面秒开），true 时强制刷新。
+     */
+    suspend fun loadSchedule(forceRefresh: Boolean = false): ScheduleLoadResult = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            loadCached()?.let { return@withContext it }
+        }
+        refresh()
+    }
+
+    private suspend fun cachedLocked(): ScheduleLoadResult? {
+        val account = sessionStore.loginName
+        if (account.isBlank()) return null
+        memorySchedule?.let { entries ->
+            if (memoryAccount == account) {
+                return ScheduleLoadResult(entries, memoryUpdatedAt, fromCache = true)
+            }
+        }
+        val accountId = resolveAccountId(account) ?: return null
+        migrateLegacyCacheIfNeeded(accountId, account)
+        val row = db.loadCourseCache(accountId) ?: return null
+        val parsed = runCatching { ScheduleParser.parse(row.payloadJson) }.getOrNull() ?: return null
+        memorySchedule = parsed
+        memoryAccount = account
+        memoryUpdatedAt = row.fetchedAt
+        return ScheduleLoadResult(parsed, row.fetchedAt, fromCache = true)
+    }
+
+    /** 老版本把课表缓存在 SharedPreferences（6h TTL），升级后一次性导入 SQLite */
+    private fun migrateLegacyCacheIfNeeded(accountId: Long, account: String) {
+        if (legacyCacheMigrated) return
+        legacyCacheMigrated = true
+        if (db.loadCourseCache(accountId) != null) return
+        val raw = cacheStore.scheduleRaw
+        if (raw.isBlank()) return
+        if (cacheStore.scheduleAccount.isNotEmpty() && cacheStore.scheduleAccount != account) return
+        val savedAt = cacheStore.scheduleSavedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+        db.saveCourseCache(accountId, termKey(savedAt), raw)
+    }
+
+    private fun resolveAccountId(account: String): Long? {
+        if (account.isBlank()) return null
+        val id = db.upsertAccount(account, sessionStore.userName)
+        return if (id >= 0L) id else null
+    }
+
+    /** 学期标识只用于唯一键/可读性，不参与业务逻辑 */
+    private fun termKey(at: Long = System.currentTimeMillis()): String {
+        val date = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
+        val startYear = if (date.monthValue >= 9) date.year else date.year - 1
+        val term = if (date.monthValue >= 9 || date.monthValue <= 1) 1 else 2
+        return startYear.toString() + "-" + (startYear + 1) + "-" + term
+    }
+
+    /** 退出登录：只清 token/内存，**保留**课表本地缓存（task-11） */
     fun clearTokenState() {
         memorySchedule = null
         memoryAccount = ""
+        memoryUpdatedAt = 0L
         cacheStore.clearToken()
     }
 
     fun clear() {
         memorySchedule = null
         memoryAccount = ""
+        memoryUpdatedAt = 0L
         cacheStore.clear()
-    }
-
-    private companion object {
-        const val CACHE_TTL_MILLIS = 6L * 60L * 60L * 1000L
     }
 }

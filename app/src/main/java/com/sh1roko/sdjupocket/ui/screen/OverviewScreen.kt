@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -122,6 +123,14 @@ fun OverviewScreen(
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
+            if (state.scheduleFromCache && state.scheduleUpdatedAt > 0L) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.scheduleUpdatedAt),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
             state.scheduleError?.let { scheduleError ->
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
