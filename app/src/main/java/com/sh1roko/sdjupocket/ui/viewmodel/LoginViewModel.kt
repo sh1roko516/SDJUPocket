@@ -48,7 +48,11 @@ class LoginViewModel : ViewModel() {
                 }
                 .onFailure { e ->
                     _uiState.update {
-                        it.copy(loading = false, error = e.message ?: "登录失败，请检查网络后重试")
+                        it.copy(
+                            loading = false,
+                            error = com.sh1roko.sdjupocket.data.repository.ErrorMessages.friendly(e)
+                                ?: "登录失败，请检查网络后重试",
+                        )
                     }
                 }
         }

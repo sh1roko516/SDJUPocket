@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
 import com.sh1roko.sdjupocket.data.model.EpayException
 import com.sh1roko.sdjupocket.data.model.MportalException
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
+import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
@@ -133,7 +134,11 @@ class SessionManager(
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "silent re-login error: " + error.javaClass.simpleName + " " + error.message)
             }
-            throw AuthExpiredException("自动续期失败：" + (error.message ?: error.javaClass.simpleName))
+            val friendly = when (error) {
+                is java.io.IOException -> "网络不可用，请检查网络"
+                else -> ErrorMessages.text(error.message) ?: error.javaClass.simpleName
+            }
+            throw AuthExpiredException(friendly)
         }
     }
 

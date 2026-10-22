@@ -486,6 +486,18 @@ relogin ok scope=EPAY
 失败（未装微信 / scheme 不支持）Toast 提示手动打开微信搜索「i电机」。
 页面本身仍保留房间号输入、无数据空态与三张图表空态。
 
+## 16. 体验收尾：错误文案友好化 + 账号页文案
+
+- **统一错误映射**：新增 `data/repository/ErrorMessages.kt`
+  - `friendly(Throwable?)`：ConnectException / SocketTimeout / UnknownHost / NoRouteToHost → 「网络不可用，显示的是本地缓存」；
+  - `text(String?)`：只有异常文本时按关键字（failed to connect / timeout / unknownhost / sslhandshake ...）映射为「网络不可用，请检查网络」；
+  - 接入 SessionManager（静默续期失败）、ScheduleRepository、概览/课表/达达码/校园卡/电费/登录各 ViewModel；
+    原始异常只进 debug trace，不再直接显示在卡片上。
+- **账号页文案**：「登录信息」页底部改为「退出登录会清除本机会话与加密凭据；课表、消费等本地缓存会保留，
+  重新登录同一账号仍可查看。」（截图 26-account-logout-copy.png）
+- **断网模拟方式**：用 `adb shell settings put global http_proxy 127.0.0.1:1` 模拟离线（不要开飞行模式，会断 Wi-Fi adb），
+  截图 24-overview-offline-friendly.png（离线小字 + 电量卡友好提示 + 校园卡缓存余额）。
+
 ### 已知限制 / 未决
 
 - compileSdk 被迫为 37（需求原为 36），根因是 Miuix 0.9.x 的 aar-metadata。

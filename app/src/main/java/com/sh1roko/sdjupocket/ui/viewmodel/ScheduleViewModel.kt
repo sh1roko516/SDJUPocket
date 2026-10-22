@@ -57,6 +57,10 @@ class ScheduleViewModel : ViewModel() {
             // 第一步：缓存秒开（内存/SQLite，不发网络）
             if (!forceRefresh && !_uiState.value.loaded) {
                 val cached = runCatching { scheduleRepository.loadCached() }.getOrNull()
+                com.sh1roko.sdjupocket.data.session.DebugTrace.log(
+                    "schedule cached=" + (cached != null) + " entries=" + (cached?.entries?.size ?: 0) +
+                        " updatedAt=" + (cached?.updatedAt ?: 0L),
+                )
                 if (cached != null) {
                     apply(cached, fromCache = true)
                 } else {
@@ -65,9 +69,18 @@ class ScheduleViewModel : ViewModel() {
             }
 
             // 第二步：网络刷新（失败时保留缓存）
+            com.sh1roko.sdjupocket.data.session.DebugTrace.log("schedule refresh start")
             runCatching { scheduleRepository.refresh() }
-                .onSuccess { result -> apply(result, fromCache = result.fromCache) }
+                .onSuccess { result ->
+                    com.sh1roko.sdjupocket.data.session.DebugTrace.log(
+                        "schedule refresh ok fromCache=" + result.fromCache + " entries=" + result.entries.size,
+                    )
+                    apply(result, fromCache = result.fromCache)
+                }
                 .onFailure { error ->
+                    com.sh1roko.sdjupocket.data.session.DebugTrace.log(
+                        "schedule refresh failed: " + error.javaClass.simpleName + " " + error.message,
+                    )
                     _uiState.update { state ->
                         if (state.loaded) {
                             state.copy(
@@ -80,7 +93,8 @@ class ScheduleViewModel : ViewModel() {
                             state.copy(
                                 loading = false,
                                 refreshing = false,
-                                error = error.message ?: "课表加载失败，请检查网络",
+                                error = com.sh1roko.sdjupocket.data.repository.ErrorMessages.friendly(error)
+                                    ?: "课表加载失败，请检查网络",
                             )
                         }
                     }

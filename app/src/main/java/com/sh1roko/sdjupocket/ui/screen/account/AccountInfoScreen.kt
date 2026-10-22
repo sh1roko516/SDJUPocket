@@ -64,7 +64,7 @@ fun AccountInfoScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "退出登录会清除本机会话与缓存，下次使用需重新输入学号和密码。",
+            text = "退出登录会清除本机会话与加密凭据；课表、消费等本地缓存会保留，重新登录同一账号仍可查看。",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

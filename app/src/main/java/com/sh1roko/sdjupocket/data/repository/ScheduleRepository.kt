@@ -95,7 +95,7 @@ class ScheduleRepository(
                 if (cached != null) {
                     cached.copy(
                         fromCache = true,
-                        error = error.message ?: error.javaClass.simpleName,
+                        error = ErrorMessages.friendly(error),
                     )
                 } else {
                     throw error

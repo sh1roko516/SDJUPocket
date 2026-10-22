@@ -39,7 +39,12 @@ class CardViewModel : ViewModel() {
                 }
                 .onFailure { error ->
                     _uiState.update {
-                        it.copy(loading = false, refreshing = false, error = error.message ?: "加载失败")
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            error = com.sh1roko.sdjupocket.data.repository.ErrorMessages.friendly(error)
+                                ?: "加载失败",
+                        )
                     }
                 }
         }

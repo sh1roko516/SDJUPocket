@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -121,7 +122,7 @@ class OverviewViewModel : ViewModel() {
                     } else {
                         _uiState.update {
                             it.copy(
-                                scheduleError = error.message ?: "课表加载失败",
+                                scheduleError = ErrorMessages.friendly(error) ?: "课表加载失败",
                                 todayTitle = "今日课表",
                                 todayDetail = "课表加载失败，点右上角刷新重试",
                             )
@@ -163,7 +164,7 @@ class OverviewViewModel : ViewModel() {
                         it.copy(
                             roomNo = room,
                             electricityAvailable = false,
-                            electricityError = error.message ?: "用电数据加载失败",
+                            electricityError = ErrorMessages.friendly(error) ?: "用电数据加载失败",
                         )
                     }
                 }
@@ -185,7 +186,10 @@ class OverviewViewModel : ViewModel() {
                 }
                 .onFailure { error ->
                     _uiState.update {
-                        it.copy(cardAvailable = false, cardError = error.message ?: "校园卡加载失败")
+                        it.copy(
+                            cardAvailable = false,
+                            cardError = ErrorMessages.friendly(error) ?: "校园卡加载失败",
+                        )
                     }
                 }
         }
@@ -198,7 +202,9 @@ class OverviewViewModel : ViewModel() {
                     _uiState.update { it.copy(userName = user.userName, loginName = user.loginName) }
                 }
                 .onFailure { error ->
-                    _uiState.update { it.copy(error = error.message ?: "用户信息刷新失败") }
+                    _uiState.update {
+                        it.copy(error = ErrorMessages.friendly(error) ?: "用户信息刷新失败")
+                    }
                 }
         }
     }
