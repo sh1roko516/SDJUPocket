@@ -504,3 +504,18 @@ relogin ok scope=EPAY
 - `android.newDsl=false` 是临时兼容方案，AGP 10 会移除；升级时要迁移到 AGP 内置 Kotlin。
 - 未做 release 签名配置；release 构建默认未签名。
 - 底栏图标为手绘几何图形，后续可替换为设计稿图标。
+
+### 断网模拟后的清理（重要坑）
+
+`settings put global http_proxy 127.0.0.1:1` 会同时写入三个键，**只清 `http_proxy` 不够**，
+残留的 `global_http_proxy_host=127.0.0.1` 会让 App 一直处于「网络不可用」：
+
+```bash
+adb shell settings delete global global_http_proxy_host
+adb shell settings delete global global_http_proxy_port
+adb shell settings delete global global_http_proxy_exclusion_list
+adb shell settings put global http_proxy :0
+# 验证：host 应为空、port 为 0
+adb shell settings get global global_http_proxy_host
+adb shell settings get global global_http_proxy_port
+```
