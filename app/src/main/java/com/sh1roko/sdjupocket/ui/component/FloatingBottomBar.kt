@@ -216,9 +216,13 @@ fun FloatingBottomBar(
     val pillShape = remember { CircleShape }
     val accentColor = MiuixTheme.colorScheme.primary
     val tabContentColor = MiuixTheme.colorScheme.onSurface
-    // 玻璃底色：浅色主题用半透明白（保证未选中文字对比度），深色主题用半透明深灰
+    // 玻璃底色：KernelSU 同款低不透明度，让背后内容透出来（文字仍用 onSurface 保证对比）
     val glassBase = if (isInDark) Color(0xFF1C1C1E) else Color(0xFFF7F7FA)
-    val containerColor = if (isBlurEnabled) glassBase.copy(alpha = if (isInDark) 0.7f else 0.9f) else glassBase
+    val containerColor = if (isBlurEnabled) {
+        glassBase.copy(alpha = if (isInDark) 0.55f else 0.6f)
+    } else {
+        glassBase
+    }
 
     val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
