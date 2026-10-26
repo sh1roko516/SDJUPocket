@@ -36,7 +36,7 @@ import java.util.Locale
 @Composable
 fun OverviewScreen(
     modifier: Modifier = Modifier,
-    contentTopInset: Dp = 0.dp,
+    contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: () -> Unit = {},
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
@@ -54,7 +54,7 @@ fun OverviewScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Spacer(modifier = Modifier.height(contentTopInset))
+        Spacer(modifier = Modifier.height(contentPadding.calculateTopPadding()))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -294,6 +294,7 @@ fun OverviewScreen(
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
         Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(contentPadding.calculateBottomPadding()))
     }
 }
 

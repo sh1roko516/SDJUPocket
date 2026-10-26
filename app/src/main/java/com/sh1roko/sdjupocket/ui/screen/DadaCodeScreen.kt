@@ -40,7 +40,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun DadaCodeScreen(
     modifier: Modifier = Modifier,
-    contentTopInset: Dp = 0.dp,
+    contentPadding: PaddingValues = PaddingValues(),
     viewModel: DadaViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -55,16 +55,11 @@ fun DadaCodeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(top = contentTopInset, start = 24.dp, end = 24.dp),
+            .padding(contentPadding)
+            .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            text = "达达码",
-            style = MiuixTheme.textStyles.title1,
-            color = MiuixTheme.colorScheme.onBackground,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = "校园卡付款码 · 请出示给商户扫码",
             style = MiuixTheme.textStyles.footnote1,

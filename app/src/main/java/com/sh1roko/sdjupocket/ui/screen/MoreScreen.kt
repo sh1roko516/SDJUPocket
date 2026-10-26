@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,7 +71,7 @@ fun MoreScreen(
     onOpenCard: (() -> Unit)? = null,
     /** 外观设置真实页面入口（由 MainScreen 传入，走全屏二级页，避免保留顶部「口袋电机」标题）。 */
     onOpenAppearance: (() -> Unit)? = null,
-    contentTopInset: Dp = 0.dp,
+    contentPadding: PaddingValues = PaddingValues(),
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by settingsViewModel.settings.collectAsState()
@@ -96,7 +97,7 @@ fun MoreScreen(
                 .padding(top = 4.dp),
             verticalArrangement = Arrangement.Top,
         ) {
-            Spacer(modifier = Modifier.height(contentTopInset))
+            Spacer(modifier = Modifier.height(contentPadding.calculateTopPadding()))
             SettingsSection(title = "生活服务") {
                 SettingNavRow(
                     title = "宿舍用电",
@@ -171,6 +172,7 @@ fun MoreScreen(
                     .padding(vertical = 12.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+            Spacer(modifier = Modifier.height(contentPadding.calculateBottomPadding()))
         }
 
         MorePage.Appearance -> AppearanceScreen(

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,7 +62,7 @@ private val DAY_FORMAT = DateTimeFormatter.ofPattern("M/d")
 @Composable
 fun ScheduleScreen(
     modifier: Modifier = Modifier,
-    contentTopInset: Dp = 0.dp,
+    contentPadding: PaddingValues = PaddingValues(),
     viewModel: ScheduleViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -83,7 +84,7 @@ fun ScheduleScreen(
         if (pagerState.currentPage != target) pagerState.scrollToPage(target)
     }
 
-    Column(modifier = modifier.fillMaxSize().padding(top = contentTopInset)) {
+    Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
         WeekHeader(
             state = state,
             onPrevPage = {
