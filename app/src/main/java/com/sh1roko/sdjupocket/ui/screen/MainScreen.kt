@@ -161,11 +161,11 @@ private fun HomeScreen(
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
-            // content scrolls under the top bar overlay, so blur has real pixels behind it
+            // 内容铺满整屏：顶栏/底栏都是 overlay，内容从它们下面穿过（KernelSU 的做法）。
+            // 底栏高度通过 contentPadding 传给页面内滚动容器，最后一项不会被遮住。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = innerPadding.calculateBottomPadding())
                     .then(if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier)
                     .then(
                         if (settings.floatingBottomBar && settings.liquidGlass) {
@@ -179,7 +179,10 @@ private fun HomeScreen(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
-                    val pad = PaddingValues(top = measuredTopBar)
+                    val pad = PaddingValues(
+                        top = measuredTopBar,
+                        bottom = innerPadding.calculateBottomPadding(),
+                    )
                     when (page) {
                         0 -> OverviewScreen(
                             contentPadding = pad,
