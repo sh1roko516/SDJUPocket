@@ -35,7 +35,10 @@ import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
+import com.sh1roko.sdjupocket.ui.screen.about.AboutScreen
+import com.sh1roko.sdjupocket.ui.screen.account.AccountInfoScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
+import com.sh1roko.sdjupocket.ui.screen.security.SecurityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabMoreIcon
@@ -82,6 +85,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
     if (!loggedIn) {
         LoginScreen(onLoggedIn = { loggedIn = true }, modifier = modifier)
     } else {
+        // pager 状态提到路由之上：从二级页返回时能回到进入前的 tab，而不是回概览
+        val pagerState = rememberPagerState(pageCount = { MainTabs.size })
         var route by rememberSaveable { mutableStateOf("") }
         if (route.isNotEmpty()) {
             BackHandler { route = "" }
@@ -92,10 +97,21 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     onBack = { route = "" },
                     modifier = modifier,
                 )
+                SecurityRoute -> SecurityScreen(onBack = { route = "" }, modifier = modifier)
+                AboutRoute -> AboutScreen(onBack = { route = "" }, modifier = modifier)
+                AccountRoute -> AccountInfoScreen(
+                    onBack = { route = "" },
+                    onLogout = {
+                        ServiceLocator.authRepository.logout()
+                        loggedIn = false
+                    },
+                    modifier = modifier,
+                )
             }
         } else {
             HomeScreen(
                 modifier = modifier,
+                pagerState = pagerState,
                 onLogout = {
                     ServiceLocator.authRepository.logout()
                     loggedIn = false
@@ -103,6 +119,9 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 onOpenElectricity = { route = ElectricRoute },
                 onOpenCard = { route = CardRoute },
                 onOpenAppearance = { route = AppearanceRoute },
+                onOpenSecurity = { route = SecurityRoute },
+                onOpenAbout = { route = AboutRoute },
+                onOpenAccount = { route = AccountRoute },
             )
         }
     }
@@ -111,14 +130,21 @@ fun MainScreen(modifier: Modifier = Modifier) {
 private const val ElectricRoute = "electricity"
 private const val CardRoute = "card"
 private const val AppearanceRoute = "appearance"
+private const val SecurityRoute = "security"
+private const val AboutRoute = "about"
+private const val AccountRoute = "account"
 
 @Composable
 private fun HomeScreen(
     modifier: Modifier = Modifier,
+    pagerState: androidx.compose.foundation.pager.PagerState,
     onLogout: () -> Unit,
     onOpenElectricity: () -> Unit,
     onOpenCard: () -> Unit,
     onOpenAppearance: () -> Unit,
+    onOpenSecurity: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenAccount: () -> Unit,
 ) {
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
@@ -132,7 +158,6 @@ private fun HomeScreen(
         drawContent()
     }
 
-    val pagerState = rememberPagerState(pageCount = { MainTabs.size })
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     var measuredTopBar by remember { mutableStateOf(0.dp) }
@@ -198,6 +223,9 @@ private fun HomeScreen(
                             onOpenElectricity = onOpenElectricity,
                             onOpenCard = onOpenCard,
                             onOpenAppearance = onOpenAppearance,
+                            onOpenSecurity = onOpenSecurity,
+                            onOpenAbout = onOpenAbout,
+                            onOpenAccount = onOpenAccount,
                         )
                     }
                 }

@@ -71,6 +71,10 @@ fun MoreScreen(
     onOpenCard: (() -> Unit)? = null,
     /** 外观设置真实页面入口（由 MainScreen 传入，走全屏二级页，避免保留顶部「口袋电机」标题）。 */
     onOpenAppearance: (() -> Unit)? = null,
+    /** 账号信息 / 安全 / 关于：都走全屏二级页（无底栏）。 */
+    onOpenAccount: (() -> Unit)? = null,
+    onOpenSecurity: (() -> Unit)? = null,
+    onOpenAbout: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(),
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
@@ -146,19 +150,28 @@ fun MoreScreen(
                     } else {
                         "点击查看登录信息"
                     },
-                    onClick = { pageName = MorePage.Account.name },
+                    onClick = {
+                        val open = onOpenAccount
+                        if (open != null) open() else pageName = MorePage.Account.name
+                    },
                 )
                 SettingsRowDivider()
                 SettingNavRow(
                     title = "安全",
                     subtitle = "PIN 锁屏、生物识别解锁",
-                    onClick = { pageName = MorePage.Security.name },
+                    onClick = {
+                        val open = onOpenSecurity
+                        if (open != null) open() else pageName = MorePage.Security.name
+                    },
                 )
                 SettingsRowDivider()
                 SettingNavRow(
                     title = "关于",
                     subtitle = "版本、开源仓库、数据来源与免责声明",
-                    onClick = { pageName = MorePage.About.name },
+                    onClick = {
+                        val open = onOpenAbout
+                        if (open != null) open() else pageName = MorePage.About.name
+                    },
                 )
             }
 
