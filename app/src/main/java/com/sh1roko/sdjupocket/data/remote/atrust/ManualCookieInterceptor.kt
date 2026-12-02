@@ -5,8 +5,8 @@ import okhttp3.Response
 
 /**
  * aTrust + epay 专用拦截器：
- * - 请求前按 host 从 [ManualCookieStore] 拼出 Cookie 头，并把整跳日志打到 logcat（tag=EpayHttp）
- * - 响应后解析 Set-Cookie 存回表里，并打印
+ * - 请求前按 host 从 [ManualCookieStore] 拼出 Cookie 头
+ * - 响应后解析 Set-Cookie 存回表里
  *
  * 只挂在专用 OkHttpClient 上（cookieJar(NO_COOKIES)），不影响 mportal/jwgl。
  */
@@ -19,6 +19,8 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
         // "must retain the same host and port"）。aTrust 那一跳 http://card.sdju.edu.cn/
         // 的明文重定向由 res/xml/network_security_config.xml 只对该域名放开 cleartext 来解决。
         val original = chain.request()
+        val generation = store.requestGeneration()
+        if (!store.isCurrent(generation)) throw java.io.IOException("会话已失效")
         val host = original.url.host
         val manual = store.cookieHeader(host)
         val request = if (manual != null) {
@@ -29,22 +31,21 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
         if (debug) {
             android.util.Log.i(
                 "EpayHttp",
-                "-> " + request.method + " " + request.url + "  Cookie=" + (request.header("Cookie") ?: "<none>"),
+                "-> " + request.method + " " + request.url.host + request.url.encodedPath,
             )
         }
         val response = chain.proceed(request)
         val setCookies = response.headers("Set-Cookie")
         if (setCookies.isNotEmpty()) {
-            store.save(host, setCookies)
+            store.save(host, setCookies, generation)
             if (debug) {
                 android.util.Log.i(
                     "EpayHttp",
-                    "<- " + response.code + " " + original.url + "  Set-Cookie=" +
-                        setCookies.joinToString(" | ") { it.substringBefore(";") },
+                    "<- " + response.code + " " + original.url.host + original.url.encodedPath,
                 )
             }
         } else if (debug) {
-            android.util.Log.i("EpayHttp", "<- " + response.code + " " + original.url + "  (no Set-Cookie)")
+            android.util.Log.i("EpayHttp", "<- " + response.code + " " + original.url.host + original.url.encodedPath)
         }
         return response
     }

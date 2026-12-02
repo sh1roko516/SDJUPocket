@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
 import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 /**
@@ -41,18 +42,24 @@ class EpaySession(
     }
 
     /** 登录时预热（best-effort，失败不阻塞登录） */
-    suspend fun warmUp(username: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            android.util.Log.i(TAG, "warmUp: start")
-            atrustClient.login(username, password)
-            android.util.Log.i(TAG, "warmUp: aTrust ok")
-            epayClient.login(username, password)
-            android.util.Log.i(TAG, "warmUp: epay ok")
-            android.util.Log.i(TAG, "cookies after login = " + cookieStore.summary())
-            store.loggedIn = true
-            store.lastLoginAt = System.currentTimeMillis()
-        }.onFailure { error ->
-            android.util.Log.w(TAG, "warmUp failed: " + error.javaClass.simpleName + ": " + error.message)
+    suspend fun warmUp(username: String, password: String): Result<Unit> {
+        val generation = cookieStore.currentGeneration()
+        return withContext(Dispatchers.IO + cookieStore.requestContext(generation)) {
+            runCatching {
+                android.util.Log.i(TAG, "warmUp: start")
+                atrustClient.login(username, password)
+                android.util.Log.i(TAG, "warmUp: aTrust ok")
+                epayClient.login(username, password)
+                android.util.Log.i(TAG, "warmUp: epay ok")
+                val saved = cookieStore.commit(generation) {
+                    store.loggedIn = true
+                    store.lastLoginAt = System.currentTimeMillis()
+                }
+                if (!saved) throw CancellationException("会话已失效")
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                android.util.Log.w(TAG, "warmUp failed: " + error.javaClass.simpleName)
+            }
         }
     }
 
@@ -62,7 +69,6 @@ class EpaySession(
     }
 
     fun clearSession() {
-        store.loggedIn = false
-        cookieStore.clear()
+        cookieStore.clear { store.loggedIn = false }
     }
 }

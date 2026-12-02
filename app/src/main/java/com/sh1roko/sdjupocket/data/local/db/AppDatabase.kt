@@ -47,7 +47,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                 roomId TEXT NOT NULL DEFAULT '',
                 date TEXT NOT NULL,
                 usage REAL NOT NULL DEFAULT 0,
-                balance REAL NOT NULL DEFAULT 0,
+                balance REAL,
                 UNIQUE(accountId, roomId, date)
             )
             """.trimIndent(),
@@ -89,6 +89,23 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createCourseCacheTable(db)
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE elec_reading RENAME TO elec_reading_old")
+            db.execSQL("""
+                CREATE TABLE elec_reading (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    accountId INTEGER NOT NULL,
+                    roomId TEXT NOT NULL DEFAULT '',
+                    date TEXT NOT NULL,
+                    usage REAL NOT NULL DEFAULT 0,
+                    balance REAL,
+                    UNIQUE(accountId, roomId, date)
+                )
+            """.trimIndent())
+            db.execSQL("INSERT INTO elec_reading SELECT * FROM elec_reading_old")
+            db.execSQL("DROP TABLE elec_reading_old")
+            db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
+        }
     }
 
     private fun createCourseCacheTable(db: SQLiteDatabase) {
@@ -206,12 +223,24 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         db.beginTransaction()
         try {
             readings.forEach { reading ->
+                val previous = if (reading.usage < 0 || reading.balance == null) {
+                    db.query(
+                        "elec_reading", arrayOf("usage", "balance"),
+                        "accountId = ? AND roomId = ? AND date = ?",
+                        arrayOf(accountId.toString(), reading.roomId, reading.date),
+                        null, null, null,
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getDouble(0) to
+                            (if (cursor.isNull(1)) null else cursor.getDouble(1))
+                        else null
+                    }
+                } else null
                 val values = ContentValues().apply {
                     put("accountId", accountId)
                     put("roomId", reading.roomId)
                     put("date", reading.date)
-                    put("usage", reading.usage)
-                    put("balance", reading.balance)
+                    put("usage", if (reading.usage < 0) previous?.first ?: reading.usage else reading.usage)
+                    put("balance", reading.balance ?: previous?.second)
                 }
                 val rowId = db.insertWithOnConflict(
                     "elec_reading", null, values, SQLiteDatabase.CONFLICT_REPLACE,
@@ -226,23 +255,23 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun elecReadings(accountId: Long, fromDate: String, toDate: String): List<ElecReading> {
+    fun elecReadings(accountId: Long, roomId: String, fromDate: String, toDate: String): List<ElecReading> {
         if (accountId < 0L) return emptyList()
         return readableDatabase.query(
             "elec_reading",
             arrayOf("roomId", "date", "usage", "balance"),
-            "accountId = ? AND date >= ? AND date <= ?",
-            arrayOf(accountId.toString(), fromDate, toDate),
+            "accountId = ? AND roomId = ? AND date >= ? AND date <= ?",
+            arrayOf(accountId.toString(), roomId, fromDate, toDate),
             null, null, "date ASC",
         ).use { cursor -> cursor.mapReadings() }
     }
 
     @Synchronized
-    fun latestElecReading(accountId: Long): ElecReading? {
+    fun latestElecReading(accountId: Long, roomId: String): ElecReading? {
         if (accountId < 0L) return null
         return readableDatabase.query(
             "elec_reading", arrayOf("roomId", "date", "usage", "balance"),
-            "accountId = ?", arrayOf(accountId.toString()), null, null, "date DESC", "1",
+            "accountId = ? AND roomId = ? AND balance IS NOT NULL", arrayOf(accountId.toString(), roomId), null, null, "date DESC", "1",
         ).use { cursor -> cursor.mapReadings().firstOrNull() }
     }
 
@@ -254,7 +283,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                     roomId = getString(0),
                     date = getString(1),
                     usage = getDouble(2),
-                    balance = getDouble(3),
+                    balance = if (isNull(3)) null else getDouble(3),
                 ),
             )
         }
@@ -395,6 +424,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

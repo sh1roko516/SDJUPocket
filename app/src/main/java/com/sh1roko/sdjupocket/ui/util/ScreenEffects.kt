@@ -17,6 +17,7 @@ fun KeepScreenOnBrightnessEffect() {
     val view = LocalView.current
     val context = LocalContext.current
     DisposableEffect(Unit) {
+        val previousKeepScreenOn = view.keepScreenOn
         view.keepScreenOn = true
         val window = context.findActivity()?.window
         val previousBrightness = window?.attributes?.screenBrightness
@@ -24,7 +25,7 @@ fun KeepScreenOnBrightnessEffect() {
             window.attributes = window.attributes.apply { screenBrightness = 1f }
         }
         onDispose {
-            view.keepScreenOn = false
+            view.keepScreenOn = previousKeepScreenOn
             if (window != null) {
                 window.attributes = window.attributes.apply {
                     screenBrightness = previousBrightness ?: -1f

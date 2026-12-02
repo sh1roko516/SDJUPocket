@@ -12,7 +12,7 @@ data class ElecReading(
     val roomId: String,
     val date: String,        // yyyy-MM-dd
     val usage: Double,       // 当日用电量 kWh
-    val balance: Double,     // 当日剩余电量 kWh
+    val balance: Double?,    // 当日剩余电量 kWh，未知时为空
 )
 
 /** 校园卡流水（唯一键 accountId+txId） */

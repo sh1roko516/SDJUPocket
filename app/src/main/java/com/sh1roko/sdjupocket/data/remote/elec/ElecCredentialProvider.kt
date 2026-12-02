@@ -5,7 +5,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
-import com.sh1roko.sdjupocket.data.local.ElecTokenStore
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.data.session.DebugTrace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,8 +52,9 @@ class ElecCredentialProvider : ContentProvider() {
             result.putString(KEY_MESSAGE, "empty payload")
             return result
         }
-        // Provider 可能早于 Application.onCreate 被调用，这里不依赖 ServiceLocator
-        val store = ElecTokenStore(appContext)
+        // Provider 可能早于 Application.onCreate，通过同一实例协调清除与在途请求。
+        ServiceLocator.init(appContext)
+        val store = ServiceLocator.elecTokenStore
         scope.launch {
             val error = ElecCredentialVerifier.handle(store, credential) { code ->
                 runCatching { ElecWxClient(sharedHttp).exchangeCode(code) }

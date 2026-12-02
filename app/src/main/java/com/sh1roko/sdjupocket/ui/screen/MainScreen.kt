@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,10 +28,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
@@ -81,10 +86,37 @@ private val MainTabs = listOf(
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
     var loggedIn by rememberSaveable { mutableStateOf(ServiceLocator.authRepository.isLoggedIn()) }
+    val sessionScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var loggingOut by remember { mutableStateOf(false) }
+    fun logout() {
+        if (loggingOut) return
+        loggingOut = true
+        sessionScope.launch {
+            try {
+                val cleared = ServiceLocator.authRepository.logout()
+                loggedIn = false
+                if (!cleared) {
+                    Toast.makeText(context, "用电登录会话清除失败，请重新打开应用后重试", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                loggingOut = false
+            }
+        }
+    }
 
     if (!loggedIn) {
         LoginScreen(onLoggedIn = { loggedIn = true }, modifier = modifier)
     } else {
+        // The payment-code ViewModel belongs to this login, not to the Activity.
+        val dadaOwner = remember {
+            object : ViewModelStoreOwner {
+                override val viewModelStore = ViewModelStore()
+            }
+        }
+        DisposableEffect(dadaOwner) {
+            onDispose { dadaOwner.viewModelStore.clear() }
+        }
         // pager 状态提到路由之上：从二级页返回时能回到进入前的 tab，而不是回概览
         val pagerState = rememberPagerState(pageCount = { MainTabs.size })
         var route by rememberSaveable { mutableStateOf("") }
@@ -102,8 +134,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 AccountRoute -> AccountInfoScreen(
                     onBack = { route = "" },
                     onLogout = {
-                        ServiceLocator.authRepository.logout()
-                        loggedIn = false
+                        logout()
                     },
                     modifier = modifier,
                 )
@@ -113,8 +144,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 modifier = modifier,
                 pagerState = pagerState,
                 onLogout = {
-                    ServiceLocator.authRepository.logout()
-                    loggedIn = false
+                    logout()
                 },
                 onOpenElectricity = { route = ElectricRoute },
                 onOpenCard = { route = CardRoute },
@@ -122,6 +152,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 onOpenSecurity = { route = SecurityRoute },
                 onOpenAbout = { route = AboutRoute },
                 onOpenAccount = { route = AccountRoute },
+                dadaOwner = dadaOwner,
             )
         }
     }
@@ -145,6 +176,7 @@ private fun HomeScreen(
     onOpenSecurity: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenAccount: () -> Unit,
+    dadaOwner: ViewModelStoreOwner,
 ) {
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
@@ -215,7 +247,11 @@ private fun HomeScreen(
                             onOpenElectricity = onOpenElectricity,
                             onOpenCard = onOpenCard,
                         )
-                        1 -> DadaCodeScreen(contentPadding = pad)
+                        1 -> DadaCodeScreen(
+                            contentPadding = pad,
+                            active = pagerState.settledPage == 1,
+                            viewModel = viewModel(viewModelStoreOwner = dadaOwner),
+                        )
                         2 -> ScheduleScreen(contentPadding = pad)
                         else -> MoreScreen(
                             contentPadding = pad,

@@ -8,10 +8,21 @@ import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ElectricityPayload
 import com.sh1roko.sdjupocket.data.remote.elec.ElecApiDataSource
+import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
+import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
+import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -31,8 +42,14 @@ class ElectricityRepository(
     private val sessionStore: SessionStore,
     private val epaySession: EpaySession,
     private val tokenStore: ElecTokenStore,
+    private val wxClient: ElecWxClient,
+    private val runtimeFactory: () -> ImportedElectricityRuntime,
     private val sessionProvider: () -> SessionManager,
 ) {
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private data class RefreshKey(val account: String, val room: String, val force: Boolean, val generation: Long)
+    private val inFlight = mutableMapOf<RefreshKey, Deferred<ElectricityData>>()
+    private val renewalMutex = Mutex()
 
     /** 宿舍房间号（设置项，空串表示未填写） */
     val roomNo: String get() = epaySession.roomNo
@@ -83,12 +100,37 @@ class ElectricityRepository(
     suspend fun load(
         forceRefresh: Boolean = false,
         localOnly: Boolean = false,
-    ): ElectricityData = withContext(Dispatchers.IO) {
+    ): ElectricityData {
+        val generation = sessionStore.generation
+        if (localOnly) return loadInternal(forceRefresh, true, generation)
+        val key = RefreshKey(sessionStore.loginName, epaySession.roomNo, forceRefresh, generation)
+        val request = synchronized(inFlight) {
+            inFlight[key] ?: refreshScope.async(start = CoroutineStart.LAZY) {
+                loadInternal(forceRefresh, false, generation)
+            }.also { created ->
+                inFlight[key] = created
+                created.invokeOnCompletion {
+                    synchronized(inFlight) {
+                        if (inFlight[key] === created) inFlight.remove(key)
+                    }
+                }
+                created.start()
+            }
+        }
+        return request.await()
+    }
+
+    private suspend fun loadInternal(forceRefresh: Boolean, localOnly: Boolean, generation: Long): ElectricityData = withContext(Dispatchers.IO) {
         val account = resolveAccount()
             ?: return@withContext ElectricityData(message = "未登录，无法读取用电数据")
         val roomNo = epaySession.roomNo
         val moduleActive = tokenStore.isModuleActive()
-        val tokenStatus = tokenStore.tokenStatus()
+        var tokenStatus = tokenStore.tokenStatus()
+        val canRenew = tokenStore.authorizedAccount == account.studentNo
+        if (!localOnly && roomNo.isNotBlank() && canRenew && tokenStatus != ElecTokenStore.TokenStatus.VALID) {
+            renewToken(account.studentNo, generation)
+            tokenStatus = tokenStore.tokenStatus()
+        }
         val tokenExpiresIn = if (tokenStatus == ElecTokenStore.TokenStatus.VALID) {
             tokenStore.expiresAt - System.currentTimeMillis()
         } else {
@@ -97,10 +139,10 @@ class ElectricityRepository(
         var remoteError: String? = null
         var elecError: String? = null
         var source = Source.NONE
-        val hasLocal = db.latestElecReading(account.id) != null
+        val hasLocal = db.latestElecReading(account.id, roomNo) != null
         // 有 token 时每次都尝试刷新（token 2h 有效，数据要跟手）；无 token 时首次/手动刷新才拉 epay
         val shouldFetch = !localOnly &&
-            (forceRefresh || !hasLocal || tokenStatus == ElecTokenStore.TokenStatus.VALID)
+            (forceRefresh || !hasLocal || canRenew || tokenStatus == ElecTokenStore.TokenStatus.VALID)
         if (shouldFetch) {
             var payload: ElectricityPayload? = null
             if (tokenStatus == ElecTokenStore.TokenStatus.VALID && roomNo.isNotBlank()) {
@@ -122,19 +164,19 @@ class ElectricityRepository(
                     remoteError = ErrorMessages.friendly(epayResult.exceptionOrNull())
                 }
             }
-            if (payload != null) {
+            if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo &&
+                epaySession.roomNo == roomNo && payload.roomId == roomNo) {
                 db.upsertElecReadings(account.id, payload.readings)
-                db.upsertBalanceSnapshots(
-                    elecSnapshotAccountId(account.id),
-                    listOf(BalanceSnapshot(payload.snapshotDate, payload.balance)),
-                )
             }
         }
 
+        if (sessionStore.generation != generation || sessionStore.loginName != account.studentNo || epaySession.roomNo != roomNo) {
+            return@withContext ElectricityData(message = "账号或房间已更改，请刷新")
+        }
+
         val today = LocalDate.now()
-        val readings = db.elecReadings(account.id, today.minusDays(400).toString(), today.toString())
-        val snapshots = db.balanceSnapshots(elecSnapshotAccountId(account.id), today.minusDays(90).toString())
-        val latest = db.latestElecReading(account.id)
+        val readings = db.elecReadings(account.id, roomNo, today.minusDays(400).toString(), today.toString())
+        val latest = db.latestElecReading(account.id, roomNo)
         val state = ModuleState(moduleActive, tokenStatus, tokenExpiresIn, elecError)
         if (latest == null || readings.isEmpty()) {
             return@withContext ElectricityData(
@@ -155,12 +197,13 @@ class ElectricityRepository(
         val todayUsage = usageByDate[today.toString()]
         val last7 = (0 until 7).mapNotNull { offset -> usageByDate[today.minusDays(offset.toLong()).toString()] }
         val avg7 = if (last7.isEmpty()) 0.0 else last7.average()
-        val estimatedDays = if (avg7 > 0.0) latest.balance / avg7 else null
+        val latestBalance = latest.balance ?: return@withContext ElectricityData(message = "暂无余额数据")
+        val estimatedDays = if (avg7 > 0.0) latestBalance / avg7 else null
 
         ElectricityData(
             available = true,
             roomId = latest.roomId,
-            remainingKwh = latest.balance,
+            remainingKwh = latestBalance,
             estimatedDays = estimatedDays,
             yesterdayUsage = yesterdayUsage,
             yesterdayCost = yesterdayUsage?.times(DEFAULT_PRICE_PER_KWH),
@@ -172,19 +215,41 @@ class ElectricityRepository(
             heatmapMonthLabel = today.format(DateTimeFormatter.ofPattern("yyyy 年 M 月", Locale.CHINA)),
             // 余额（剩余电量）曲线直接用每日读数的 balance：elec_reading 每天一条，1/7/30/90 天都有数据；
             // balance_snapshot 只在数据源只给余额时才用（这里作为兜底合并）。
-            balanceSeries = if (readings.any { it.balance > 0.0 }) {
-                readings.map { BalanceSnapshot(it.date, it.balance) }.sortedBy { it.date }
-            } else {
-                snapshots
-            },
+            balanceSeries = readings.mapNotNull { reading ->
+                reading.balance?.let { BalanceSnapshot(reading.date, it) }
+            }.sortedBy { it.date },
             updatedAt = latest.date,
-            message = availableMessage(state, remoteError, latest.date),
+            message = if (source != Source.NONE) null else availableMessage(state, remoteError, latest.date),
             source = source,
             moduleActive = moduleActive,
             tokenStatus = tokenStatus,
             tokenExpiresInMillis = tokenExpiresIn,
             elecError = elecError,
         )
+    }
+
+    private suspend fun renewToken(account: String, sessionGeneration: Long) = renewalMutex.withLock {
+        if (tokenStore.tokenStatus() == ElecTokenStore.TokenStatus.VALID ||
+            tokenStore.authorizedAccount != account || sessionStore.generation != sessionGeneration ||
+            sessionStore.loginName != account) return@withLock
+
+        val tokenGeneration = tokenStore.generation()
+        val runtime = runtimeFactory()
+        try {
+            if (runtime.initialize() !is RuntimeResult.Success) return@withLock
+            val code = (runtime.requestCode() as? RuntimeResult.Success)?.value ?: return@withLock
+            val auth = wxClient.exchangeCode(code)
+            if (wxClient.accountStudentNo(auth.token) != account ||
+                sessionStore.generation != sessionGeneration || sessionStore.loginName != account ||
+                tokenStore.authorizedAccount != account) return@withLock
+            tokenStore.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // 保持缓存和备用来源可用，用户可在配置页重新登录。
+        } finally {
+            runCatching { runtime.close() }
+        }
     }
 
     private data class ModuleState(
@@ -213,12 +278,12 @@ class ElectricityRepository(
         state: ModuleState,
         remoteError: String?,
     ): String {
-        if (roomNo.isBlank()) return "请先填写宿舍房间号（顶部输入框），再点刷新"
+        if (roomNo.isBlank()) return "请在配置中填写宿舍房间号"
         if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
-            return "电费令牌已过期，点此打开「电机一卡通」刷新（或等待 LSPosed 模块自动更新）"
+            return "用电登录已过期，请在配置中重新登录"
         }
         if (!state.moduleActive) {
-            return "用电信息需要启用 LSPosed 模块（或点击右上角「微信查看」）"
+            return state.elecError ?: remoteError ?: "请在配置中登录用电服务，或使用微信查看"
         }
         if (state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
             return "还没有收到电费令牌；在微信打开「电机一卡通」小程序后可自动获取"
@@ -234,10 +299,10 @@ class ElectricityRepository(
     ): String? {
         val suffix = if (updatedAt.isNotBlank()) "（数据更新于 $updatedAt）" else ""
         if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
-            return "电费令牌已过期，当前为本地缓存$suffix；点「微信查看」可刷新令牌"
+            return "用电登录已过期，当前为本地缓存$suffix；请在配置中重新登录"
         }
         if (!state.moduleActive && state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
-            return "当前为本地缓存$suffix；实时数据需要 LSPosed 模块（或微信「电机一卡通」）"
+            return "当前为本地缓存$suffix；请在配置中登录用电服务"
         }
         return remoteError?.let { it + suffix }
     }
@@ -271,9 +336,13 @@ class ElectricityRepository(
                 explicit
             } else {
                 val prev = previous
-                if (prev != null && prev.balance >= reading.balance) prev.balance - reading.balance else 0.0
+                val previousBalance = prev?.balance
+                val currentBalance = reading.balance
+                if (prev != null && previousBalance != null && currentBalance != null &&
+                    java.time.LocalDate.parse(prev.date).plusDays(1).toString() == reading.date &&
+                    previousBalance >= currentBalance) previousBalance - currentBalance else null
             }
-            result[reading.date] = usage
+            if (usage != null) result[reading.date] = usage
             previous = reading
         }
         return result
@@ -281,33 +350,39 @@ class ElectricityRepository(
 
     private fun buildDailySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
         val formatter = DateTimeFormatter.ofPattern("M/d")
-        return (13 downTo 0).map { offset ->
+        return (13 downTo 0).mapNotNull { offset ->
             val date = today.minusDays(offset.toLong())
+            val usage = usageByDate[date.toString()] ?: return@mapNotNull null
             BarPoint(
                 label = date.format(formatter),
-                value = (usageByDate[date.toString()] ?: 0.0).toFloat(),
+                value = usage.toFloat(),
             )
         }
     }
 
     private fun buildWeeklySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
         val thisMonday = today.with(DayOfWeek.MONDAY)
-        return (7 downTo 0).map { weekOffset ->
+        return (7 downTo 0).mapNotNull { weekOffset ->
             val monday = thisMonday.minusWeeks(weekOffset.toLong())
             var sum = 0.0
-            for (day in 0 until 7) {
+            val days = if (weekOffset == 0) today.dayOfWeek.value else 7
+            for (day in 0 until days) {
                 val key = monday.plusDays(day.toLong()).toString()
-                sum += usageByDate[key] ?: 0.0
+                sum += usageByDate[key] ?: return@mapNotNull null
             }
             BarPoint(label = monday.format(DateTimeFormatter.ofPattern("M/d")), value = sum.toFloat())
         }
     }
 
     private fun buildMonthlySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
-        return (5 downTo 0).map { monthOffset ->
+        return (5 downTo 0).mapNotNull { monthOffset ->
             val month = today.minusMonths(monthOffset.toLong())
-            val prefix = month.format(DateTimeFormatter.ofPattern("yyyy-MM"))
-            val sum = usageByDate.entries.filter { it.key.startsWith(prefix) }.sumOf { it.value }
+            val days = if (monthOffset == 0) today.dayOfMonth else month.lengthOfMonth()
+            var sum = 0.0
+            for (day in 1..days) {
+                val key = month.withDayOfMonth(day).toString()
+                sum += usageByDate[key] ?: return@mapNotNull null
+            }
             BarPoint(label = month.format(DateTimeFormatter.ofPattern("M月")), value = sum.toFloat())
         }
     }
@@ -323,13 +398,5 @@ class ElectricityRepository(
         /** 电价（元/度）。TODO：后续从设置页读取（SettingsStore 由 more-settings 负责） */
         const val DEFAULT_PRICE_PER_KWH = 0.6
 
-        /**
-         * 电费余额快照与校园卡余额共用 balance_snapshot 表：用偏移量隔离，
-         * 避免宿舍电量（度）被概览页「校园卡余额」当成金额显示。
-         */
-        private const val ELEC_SNAPSHOT_ACCOUNT_OFFSET = 1_000_000L
-
-        private fun elecSnapshotAccountId(accountId: Long): Long =
-            accountId + ELEC_SNAPSHOT_ACCOUNT_OFFSET
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.util.Log;
 
 import java.lang.reflect.Executable;
@@ -62,6 +63,7 @@ public class SdjuModule extends XposedModule {
     public void onPackageLoaded(XposedModuleInterface.PackageLoadedParam param) {
         try {
             if (!WECHAT.equals(param.getPackageName())) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
             appbrandCl = param.getDefaultClassLoader();
             log(Log.INFO, TAG, "onPackageLoaded v" + VERSION + " cl=" + appbrandCl);
             int hooked = 0;

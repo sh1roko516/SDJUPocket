@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,13 +43,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun DadaCodeScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    active: Boolean = true,
     viewModel: DadaViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
-    KeepScreenOnBrightnessEffect()
+    if (active) KeepScreenOnBrightnessEffect()
 
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(state.qrContent) {
+        bitmap = null
         val content = state.qrContent ?: return@LaunchedEffect
         bitmap = withContext(Dispatchers.Default) { QrCodeEncoder.encode(content) }
     }
@@ -56,6 +60,7 @@ fun DadaCodeScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(contentPadding)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -67,7 +72,7 @@ fun DadaCodeScreen(
         )
         Spacer(modifier = Modifier.height(20.dp))
 
-        val currentBitmap = bitmap
+        val currentBitmap = bitmap.takeIf { state.qrContent != null }
         Card(insideMargin = PaddingValues(16.dp)) {
             when {
                 currentBitmap != null -> Image(
@@ -100,7 +105,11 @@ fun DadaCodeScreen(
             Spacer(modifier = Modifier.height(8.dp))
         }
         Text(
-            text = state.secondsLeft.toString() + "s 后自动刷新",
+            text = if (state.qrContent == null && state.error != null) {
+                "获取失败，将自动重试"
+            } else {
+                state.secondsLeft.toString() + "s 后自动刷新"
+            },
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )

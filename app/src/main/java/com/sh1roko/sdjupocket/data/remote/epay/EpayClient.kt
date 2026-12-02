@@ -176,7 +176,7 @@ class EpayClient(
             if (!peek.contains(VERIFY_PATH)) return response
             val verifyUrl = VERIFY_JS_REGEX.find(peek)?.groupValues?.get(1)?.replace("&amp;", "&")
             if (verifyUrl == null) {
-                android.util.Log.w("EpayHttp", "unrecognized aTrust intercept page: " + peek.take(800))
+                android.util.Log.w("EpayHttp", "unrecognized aTrust intercept page")
                 response.close()
                 throw EpayException("aTrust 返回了无法识别的拦截页")
             }
@@ -194,8 +194,7 @@ class EpayClient(
                     val body = verifyResponse.body?.string().orEmpty()
                     android.util.Log.i(
                         "EpayHttp",
-                        "verify -> " + verifyResponse.code + " " + verifyResponse.header("Location") +
-                            " len=" + body.length + " head=" + body.take(600),
+                        "verify -> " + verifyResponse.code + " len=" + body.length,
                     )
                 }
             }

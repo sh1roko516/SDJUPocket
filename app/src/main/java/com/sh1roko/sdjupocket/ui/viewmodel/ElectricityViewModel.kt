@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 
 /** 柱状图时间档位 */
 enum class BarRange(val label: String) {
@@ -58,6 +59,8 @@ class ElectricityViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(ElectricityUiState())
     val uiState: StateFlow<ElectricityUiState> = _uiState.asStateFlow()
+    private var loadJob: Job? = null
+    private var loadGeneration = 0L
 
     init {
         val savedRoom = repository.roomNo
@@ -99,20 +102,29 @@ class ElectricityViewModel : ViewModel() {
     /** 保存房间号并立即查询 */
     fun saveRoomNo() {
         val value = _uiState.value.roomNoDraft.trim()
+        if (!value.matches(Regex("[0-9]{6}"))) {
+            _uiState.update { it.copy(error = "请输入 6 位数字房间号") }
+            return
+        }
+        loadJob?.cancel()
+        loadGeneration++
         repository.saveRoomNo(value)
-        _uiState.update { it.copy(roomNo = value) }
+        _uiState.update { it.copy(roomNo = value, data = ElectricityRepository.ElectricityData(), loading = false, refreshing = false, error = null) }
         load(force = true)
     }
 
     fun load(force: Boolean = false) {
         if (_uiState.value.loading) return
-        viewModelScope.launch {
+        val generation = ++loadGeneration
+        _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
+        loadJob = viewModelScope.launch {
             // 秒开：先渲染本地 SQLite 缓存（有缓存时不会先闪「数据接入中」）
             if (!_uiState.value.data.available) {
                 runCatching { repository.load(forceRefresh = false, localOnly = true) }
                     .getOrNull()
                     ?.takeIf { it.available }
                     ?.let { cached ->
+                        if (generation != loadGeneration) return@let
                         _uiState.update {
                             it.copy(
                                 data = cached,
@@ -125,9 +137,9 @@ class ElectricityViewModel : ViewModel() {
                         }
                     }
             }
-            _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
             runCatching { repository.load(force) }
                 .onSuccess { data ->
+                    if (generation != loadGeneration) return@onSuccess
                     _uiState.update {
                         it.copy(
                             loading = false,
@@ -142,6 +154,7 @@ class ElectricityViewModel : ViewModel() {
                     }
                 }
                 .onFailure { error ->
+                    if (generation != loadGeneration || error is kotlinx.coroutines.CancellationException) return@onFailure
                     _uiState.update {
                         it.copy(
                             loading = false,

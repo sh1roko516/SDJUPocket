@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,6 +34,8 @@ class ScheduleRepository(
 ) {
 
     private val mutex = Mutex()
+    private val tokenLock = Any()
+    private var tokenGeneration = 0L
 
     @Volatile
     private var memorySchedule: List<ScheduleEntry>? = null
@@ -52,9 +55,17 @@ class ScheduleRepository(
     fun tokenExpiresAt(): Long = cacheStore.idTokenExpiresAt
 
     /** 用学号密码换 idToken 并缓存 */
-    suspend fun refreshToken(username: String, password: String) = withContext(Dispatchers.IO) {
-        val token = jwglClient.fetchIdToken(username, password)
-        cacheStore.saveToken(token, jwglClient.expiresAtMillis(token))
+    suspend fun refreshToken(username: String, password: String) {
+        val requestGeneration = synchronized(tokenLock) { tokenGeneration }
+        withContext(Dispatchers.IO) {
+            val token = jwglClient.fetchIdToken(username, password)
+            synchronized(tokenLock) {
+                if (tokenGeneration != requestGeneration || sessionStore.username != username) {
+                    throw CancellationException("会话已失效")
+                }
+                cacheStore.saveToken(token, jwglClient.expiresAtMillis(token))
+            }
+        }
     }
 
     /** 登录时预热 idToken；失败不阻塞登录（课表页会用缓存兜底） */
@@ -160,16 +171,22 @@ class ScheduleRepository(
 
     /** 退出登录：只清 token/内存，**保留**课表本地缓存（task-11） */
     fun clearTokenState() {
-        memorySchedule = null
-        memoryAccount = ""
-        memoryUpdatedAt = 0L
-        cacheStore.clearToken()
+        synchronized(tokenLock) {
+            tokenGeneration++
+            memorySchedule = null
+            memoryAccount = ""
+            memoryUpdatedAt = 0L
+            cacheStore.clearToken()
+        }
     }
 
     fun clear() {
-        memorySchedule = null
-        memoryAccount = ""
-        memoryUpdatedAt = 0L
-        cacheStore.clear()
+        synchronized(tokenLock) {
+            tokenGeneration++
+            memorySchedule = null
+            memoryAccount = ""
+            memoryUpdatedAt = 0L
+            cacheStore.clear()
+        }
     }
 }

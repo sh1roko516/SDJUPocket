@@ -11,6 +11,8 @@ import android.content.Context
  * TODO(多账号)：预留 accountId 维度，后续把 key 改为按 accountId 命名空间存储。
  */
 class SessionStore(context: Context) {
+    private val logoutGeneration = java.util.concurrent.atomic.AtomicLong()
+    val generation: Long get() = logoutGeneration.get()
 
     private val prefs = context.applicationContext
         .getSharedPreferences("sdjupocket_session", Context.MODE_PRIVATE)
@@ -42,6 +44,7 @@ class SessionStore(context: Context) {
     }
 
     fun clear() {
+        logoutGeneration.incrementAndGet()
         prefs.edit().clear().apply()
     }
 

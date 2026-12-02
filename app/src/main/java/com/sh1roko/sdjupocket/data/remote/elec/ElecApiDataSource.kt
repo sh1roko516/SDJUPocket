@@ -38,6 +38,10 @@ class ElecApiDataSource(
             ElecTokenStore.TokenStatus.VALID -> Unit
         }
         val token = tokenStore.token
+        val owner = client.accountStudentNo(token)
+        if (owner.isBlank() || owner != account.studentNo) {
+            throw DataSourceUnavailableException("电费账号与当前校园账号不匹配，请重新授权")
+        }
         val room = client.queryRoom(roomNo, token)
         lastSsdm = room.ssdm
         tokenStore.lastSsdm = room.ssdm
@@ -52,22 +56,26 @@ class ElecApiDataSource(
         }
 
         val todayKey = today.toString()
-        val allDates = (usages.keys + todayKey).distinct().sorted()
-        val readings = ArrayList<ElecReading>(allDates.size)
-        // 由今日剩余电量向前推：前一日余额 = 后一日余额 + 后一日用电
+        val balances = mutableMapOf(todayKey to room.restElecDegree)
+        // 仅在连续用电数据存在时推算前一天余额。
         var balance = room.restElecDegree
-        for (date in allDates.sortedDescending()) {
-            readings.add(
-                ElecReading(
-                    roomId = roomNo,
-                    date = date,
-                    usage = usages[date] ?: -1.0,
-                    balance = balance,
-                ),
-            )
-            balance += usages[date] ?: 0.0
+        var date = today
+        while (true) {
+            val dateKey = date.toString()
+            val usage = usages[dateKey] ?: break
+            balance += usage
+            date = date.minusDays(1)
+            if (!usages.containsKey(date.toString())) break
+            balances[date.toString()] = balance
         }
-        readings.reverse()
+        val readings = (usages.keys + todayKey).distinct().sorted().map { dateKey ->
+            ElecReading(
+                roomId = roomNo,
+                date = dateKey,
+                usage = usages[dateKey] ?: -1.0,
+                balance = balances[dateKey],
+            )
+        }
 
         return ElectricityPayload(
             roomId = roomNo,

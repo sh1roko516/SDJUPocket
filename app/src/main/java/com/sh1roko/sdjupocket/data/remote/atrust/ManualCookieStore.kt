@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.remote.atrust
 
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import kotlinx.coroutines.asContextElement
 
 /**
  * 手写 cookie 表：host -> (name -> value)，**只在 aTrust + epay 链路上使用**。
@@ -20,6 +21,25 @@ class ManualCookieStore(
 ) {
 
     private val hostCookies = LinkedHashMap<String, LinkedHashMap<String, String>>()
+    private var generation = 0L
+    private val requestGeneration = ThreadLocal<Long>()
+
+    @Synchronized
+    fun currentGeneration(): Long = generation
+
+    fun requestContext(generation: Long) = requestGeneration.asContextElement(generation)
+
+    fun requestGeneration(): Long = requestGeneration.get() ?: currentGeneration()
+
+    @Synchronized
+    fun isCurrent(value: Long): Boolean = value == generation
+
+    @Synchronized
+    fun commit(value: Long, block: () -> Unit): Boolean {
+        if (value != generation) return false
+        block()
+        return true
+    }
 
     init {
         load()
@@ -56,7 +76,8 @@ class ManualCookieStore(
     }
 
     @Synchronized
-    fun save(requestHost: String, setCookieHeaders: List<String>) {
+    fun save(requestHost: String, setCookieHeaders: List<String>, requestGeneration: Long) {
+        if (generation != requestGeneration) return
         if (setCookieHeaders.isEmpty()) return
         setCookieHeaders.forEach { raw ->
             val firstPair = raw.substringBefore(';')
@@ -100,9 +121,11 @@ class ManualCookieStore(
         hostCookies.map { (host, map) -> host + ": " + map.keys.joinToString(",") }
 
     @Synchronized
-    fun clear() {
+    fun clear(onClear: () -> Unit = {}) {
+        generation++
         hostCookies.clear()
         store.cookieSnapshot = ""
+        onClear()
     }
 
     private fun persist() {

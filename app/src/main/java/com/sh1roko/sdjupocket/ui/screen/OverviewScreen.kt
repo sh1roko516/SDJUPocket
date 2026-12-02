@@ -289,7 +289,7 @@ fun OverviewScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "数据来源：统一认证 / 教务 / 校园卡 epay（经 aTrust），下拉或点刷新更新",
+            text = "数据来源：统一认证 / 教务 / 校园卡 epay（经 aTrust），点击刷新更新",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )

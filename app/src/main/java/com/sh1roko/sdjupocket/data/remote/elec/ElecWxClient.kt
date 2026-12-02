@@ -34,6 +34,13 @@ class ElecWxClient(private val http: OkHttpClient) {
         return ElecAuthToken(token = token, expiresAtMillis = expire)
     }
 
+    /** 核对令牌绑定的校园账号，不从未验签的 JWT 推断身份。 */
+    fun accountStudentNo(token: String): String {
+        val root = post("/openservice/miniprogram/accountinfo", "{}", token)
+        ensureOk(root, "查询账号失败")
+        return root.optJSONObject("data")?.optString("stuempno")?.trim().orEmpty()
+    }
+
     /** 查询房间剩余电量等信息 */
     @Throws(ElecException::class)
     fun queryRoom(roomNo: String, token: String): ElecRoomInfo {
@@ -105,14 +112,15 @@ class ElecWxClient(private val http: OkHttpClient) {
             .header("Accept", "application/json")
             .post(jsonBody.toRequestBody(JSON))
         if (!token.isNullOrEmpty()) {
-            builder.header("sw-authorization", "Bearer " + token)
+            val authorization = if (token.startsWith("Bearer ", ignoreCase = true)) token else "Bearer $token"
+            builder.header("sw-authorization", authorization)
         }
         val text = http.newCall(builder.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 if (response.code == 401 || response.code == 403) {
                     com.sh1roko.sdjupocket.data.session.DebugTrace.log(
-                        "ELEC HTTP " + response.code + " body=" + body.take(160),
+                        "ELEC HTTP " + response.code,
                     )
                     throw ElecException("令牌无效或已过期（HTTP " + response.code + "）")
                 }
@@ -122,7 +130,7 @@ class ElecWxClient(private val http: OkHttpClient) {
         }
         if (text.isBlank()) throw ElecException("电费接口返回空响应")
         return runCatching { JSONObject(text) }.getOrElse {
-            throw ElecException("电费接口返回非 JSON：" + text.take(120))
+            throw ElecException("电费接口返回非 JSON")
         }
     }
 
@@ -135,8 +143,7 @@ class ElecWxClient(private val http: OkHttpClient) {
             else -> true
         }
         if (!ok) {
-            val msg = json.optString("retmsg").ifEmpty { "retcode=" + value }
-            throw ElecException(action + "：" + msg)
+            throw ElecException(action + "（服务端拒绝请求）")
         }
     }
 

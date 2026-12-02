@@ -33,6 +33,10 @@ class LoginViewModel : ViewModel() {
         _uiState.update { it.copy(password = value, error = null) }
     }
 
+    fun consumeSuccess() {
+        _uiState.update { it.copy(success = false, password = "") }
+    }
+
     fun login() {
         val state = _uiState.value
         if (state.loading) return

@@ -103,11 +103,13 @@ object ElecCredentialVerifier {
             return ""
         }
         if (credential.code.isNotEmpty()) {
+            val generation = store.generation()
             val result = exchange(credential.code)
             result.onSuccess { auth ->
-                store.saveToken(auth.token, auth.expiresAtMillis)
-                DebugTrace.log("ELEC exchanged code -> token expiresAt=" + auth.expiresAtMillis)
-                ElecCredentialBus.notifyUpdated()
+                if (store.saveToken(auth.token, auth.expiresAtMillis, generation)) {
+                    DebugTrace.log("ELEC exchanged code -> token expiresAt=" + auth.expiresAtMillis)
+                    ElecCredentialBus.notifyUpdated()
+                }
             }.onFailure { error ->
                 store.lastError = "换取令牌失败：" + (error.message ?: error.javaClass.simpleName)
                 DebugTrace.log("ELEC exchange failed: " + error.message)

@@ -1,11 +1,18 @@
 package com.sh1roko.sdjupocket
 
 import android.app.Application
+import android.app.ActivityManager
+import android.os.Build
+import android.os.Process
 import com.sh1roko.sdjupocket.di.ServiceLocator
 
 class PocketMotorApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        ServiceLocator.init(this)
+        val processName = if (Build.VERSION.SDK_INT >= 28) getProcessName() else {
+            val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            manager.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
+        }
+        if (processName != "github.ryf5584.weappdev") ServiceLocator.init(this)
     }
 }

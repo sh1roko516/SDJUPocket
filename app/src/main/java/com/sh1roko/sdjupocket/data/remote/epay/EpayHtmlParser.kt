@@ -31,8 +31,7 @@ object EpayHtmlParser {
             ?: run {
                 android.util.Log.w(
                     "EpayParse",
-                    "balance not found len=" + html.length + " head=" +
-                        html.replace("\n", " ").replace("\r", " ").take(800),
+                    "balance not found len=" + html.length,
                 )
                 throw EpayException("未找到校园卡余额字段（页面结构可能变化）")
             }

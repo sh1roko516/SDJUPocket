@@ -5,6 +5,9 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.Response
+import kotlinx.coroutines.asContextElement
 
 /**
  * 极简 CookieJar：内存 + SharedPreferences 持久化。
@@ -18,6 +21,32 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 class PersistentCookieJar(private val store: SessionStore) : CookieJar {
 
     private val cookies = LinkedHashMap<String, MutableList<Cookie>>()
+    private var generation = 0L
+    private val requestGeneration = ThreadLocal<Long>()
+
+    @Synchronized
+    fun currentGeneration(): Long = generation
+
+    fun requestContext(generation: Long) = requestGeneration.asContextElement(generation)
+
+    @Synchronized
+    fun commit(value: Long, block: () -> Unit): Boolean {
+        if (value != generation) return false
+        block()
+        return true
+    }
+
+    fun intercept(chain: Interceptor.Chain): Response {
+        val previous = requestGeneration.get()
+        val value = previous ?: currentGeneration()
+        if (value != currentGeneration()) throw java.io.IOException("会话已失效")
+        requestGeneration.set(value)
+        try {
+            return chain.proceed(chain.request())
+        } finally {
+            if (previous == null) requestGeneration.remove() else requestGeneration.set(previous)
+        }
+    }
 
     init {
         load()
@@ -25,6 +54,7 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (requestGeneration.get()?.let { it != generation } == true) return
         cookies.forEach { newCookie ->
             val key = newCookie.domain.ifEmpty { url.host }
             val list = this.cookies.getOrPut(key) { mutableListOf() }
@@ -36,6 +66,7 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
 
     @Synchronized
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        if (requestGeneration.get()?.let { it != generation } == true) return emptyList()
         val now = System.currentTimeMillis()
         val result = ArrayList<Cookie>()
         cookies.values.forEach { list ->
@@ -49,6 +80,7 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
 
     @Synchronized
     fun clear() {
+        generation++
         cookies.clear()
         store.cookieSnapshot = ""
     }

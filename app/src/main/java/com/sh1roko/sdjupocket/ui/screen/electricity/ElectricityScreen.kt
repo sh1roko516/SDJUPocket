@@ -1,6 +1,10 @@
 package com.sh1roko.sdjupocket.ui.screen.electricity
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
@@ -10,20 +14,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -34,6 +43,7 @@ import android.widget.Toast
 import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
+import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter
 import com.sh1roko.sdjupocket.ui.component.BackAction
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
@@ -45,6 +55,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.BalanceRange
 import com.sh1roko.sdjupocket.ui.viewmodel.BarRange
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityLoginViewModel
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -54,6 +65,8 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
 import java.util.Locale
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 /**
  * 宿舍用电页（M4）：
@@ -68,10 +81,53 @@ fun ElectricityScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ElectricityViewModel = viewModel(),
+    loginViewModel: ElectricityLoginViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val data = state.data
     val context = LocalContext.current
+    val login by loginViewModel.state.collectAsState()
+    var configuring by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = configuring) { configuring = false }
+    DisposableEffect(configuring) {
+        onDispose { if (configuring) loginViewModel.cancel() }
+    }
+    LaunchedEffect(login.connected) {
+        if (login.connected) {
+            configuring = false
+            viewModel.load(true)
+        }
+    }
+    var remainingSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(login.expiresAt) {
+        while (login.expiresAt > 0) {
+            remainingSeconds = ((login.expiresAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+            if (remainingSeconds == 0L) break
+            delay(1000)
+        }
+    }
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    var importMessage by remember { mutableStateOf<String?>(null) }
+    val importer = remember(context) { RuntimeApkImporter(context) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importing = true
+            importMessage = null
+            scope.launch {
+                importMessage = when (importer.import(uri)) {
+                    RuntimeApkImporter.Result.READY -> "运行时已准备好"
+                    RuntimeApkImporter.Result.UNSUPPORTED_DEVICE -> "当前设备暂不支持此运行时"
+                    RuntimeApkImporter.Result.INVALID_FILE -> "无法读取安装包，请重新选择"
+                    RuntimeApkImporter.Result.FILE_TOO_LARGE -> "安装包过大，请重新选择"
+                    RuntimeApkImporter.Result.UNRECOGNIZED_PACKAGE -> "安装包版本不匹配，请选择 WeAppDev 1.1.0 测试版"
+                    RuntimeApkImporter.Result.UNSUPPORTED_HOST -> "此版本暂不支持在口袋电机内登录"
+                    RuntimeApkImporter.Result.IO_ERROR -> "读取安装包失败，请检查存储空间并重试"
+                }
+                importing = false
+            }
+        }
+    }
 
     // 房间号输入框：必须保留 selection，否则光标每次回到 0（M1 踩过的坑）
     var roomField by remember { mutableStateOf(TextFieldValue(state.roomNoDraft)) }
@@ -85,20 +141,20 @@ fun ElectricityScreen(
         modifier = modifier,
         topBar = {
             SmallTopAppBar(
-                title = "宿舍用电",
-                navigationIcon = { BackAction(onBack) },
+                title = if (configuring) "用电配置" else "宿舍用电",
+                navigationIcon = { BackAction { if (configuring) configuring = false else onBack() } },
                 actions = {
-                    // 电费接口的 JWT 只能由微信小程序 wx.login 换取，App 内无法自动续期，
-                    // 所以提供跳转「电机一卡通」小程序的入口（未装微信/跳转失败会 Toast 提示）
-                    Text(
-                        text = "微信查看",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable { openWeixinElectricity(context) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                    RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+                    if (!configuring) {
+                        RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+                        Text(
+                            text = "配置",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                                .clickable { configuring = true }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                        )
+                    }
                 },
             )
         },
@@ -119,7 +175,7 @@ fun ElectricityScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // 宿舍房间号（设置项；电费查询要用）
+            if (configuring) {
             SectionCard {
                 Text(
                     text = "宿舍房间号",
@@ -128,9 +184,7 @@ fun ElectricityScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "6 位数字：首位 1，第 2-3 位为公寓号，第 4-6 位为房间号" +
-                        "（如 131602 = 31 号公寓 602 室）；留学生公寓前三位为 236" +
-                        "（如 236428 = 留学生公寓 428 室）",
+                        text = "请输入 6 位房间号，例如 131602。",
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
@@ -151,11 +205,59 @@ fun ElectricityScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Button(
-                        onClick = { viewModel.saveRoomNo() },
-                        enabled = !state.loading,
+                        onClick = {
+                            if (roomField.text.trim().matches(Regex("[0-9]{6}"))) {
+                                viewModel.saveRoomNo()
+                                configuring = false
+                            } else {
+                                viewModel.saveRoomNo()
+                            }
+                        },
                     ) {
                         Text("保存并查询")
                     }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SectionCard {
+                Text("微信登录", style = MiuixTheme.textStyles.title4)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "选择 WeAppDev 安装包以检查兼容性。",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !importing) {
+                    Text(if (importing) "正在检查…" else "选择安装包")
+                }
+                importMessage?.let {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(it, style = MiuixTheme.textStyles.footnote2)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(onClick = { loginViewModel.start() }, enabled = !login.busy && !importing) {
+                    Text("微信扫码登录")
+                }
+                login.qr?.let { bitmap ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Image(bitmap.asImageBitmap(), contentDescription = "微信登录二维码", modifier = Modifier.fillMaxWidth().height(220.dp))
+                    Text("二维码剩余 ${remainingSeconds} 秒", style = MiuixTheme.textStyles.footnote2)
+                }
+                if (login.message.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(login.message, style = MiuixTheme.textStyles.footnote2)
+                }
+                if (login.busy) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(onClick = { loginViewModel.cancel() }) { Text("取消登录") }
+                }
+                if (!login.busy) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(onClick = { loginViewModel.clearLogin(false) }) { Text("退出用电登录") }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(onClick = { loginViewModel.clearLogin(true) }) { Text("移除运行时") }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -165,7 +267,8 @@ fun ElectricityScreen(
                 state = state,
                 onOpenWeixin = { openWeixinElectricity(context) },
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            return@Column
+            }
 
             // 房间号为空：只给引导，不发起查询、不报错
             if (state.roomNo.isBlank()) {
@@ -177,10 +280,12 @@ fun ElectricityScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "在上面输入房间号并点「保存并查询」，即可显示宿舍剩余电量、用电趋势与余额变化。",
+                        text = "配置房间号后即可查询宿舍用电。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(onClick = { configuring = true }) { Text("配置房间号") }
                 }
                 return@Column
             }
@@ -369,7 +474,7 @@ fun ElectricityScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = when (state.source) {
-                    ElectricityRepository.Source.ELEC_API -> "数据源：电机一卡通（实时，经 LSPosed 模块桥接令牌）"
+                    ElectricityRepository.Source.ELEC_API -> "数据源：电费服务"
                     ElectricityRepository.Source.EPAY -> "数据源：校园一卡通 epay（备用）"
                     else -> "数据源：本地缓存（打开电机一卡通电费页可刷新实时数据）"
                 },
@@ -434,15 +539,14 @@ private fun ModuleStatusCard(
     val actionLabel: String?
     when {
         data.available && state.source == ElectricityRepository.Source.ELEC_API -> {
-            title = "电机一卡通 已连接"
-            desc = "LSPosed 模块已捕获令牌" + remainingTokenText(state.tokenExpiresInMillis) +
-                "，当前用电数据来自 电机一卡通。"
+            title = "用电服务已连接"
+            desc = "当前显示电费服务的用电数据" + remainingTokenText(state.tokenExpiresInMillis) + "。"
             actionLabel = null
         }
 
         data.available && state.source == ElectricityRepository.Source.EPAY -> {
             title = "备用数据源：aTrust / epay 电费"
-            desc = "未检测到 电机一卡通 令牌，当前显示 epay 电费数据；启用 LSPosed 模块可获得真实实时电量。"
+            desc = "当前显示 epay 电费数据。"
             actionLabel = "在微信中查看"
         }
 

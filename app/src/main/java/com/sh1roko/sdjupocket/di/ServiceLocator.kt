@@ -45,7 +45,7 @@ object ServiceLocator {
         com.sh1roko.sdjupocket.data.session.DebugTrace.init(appContext)
     }
 
-    private val sessionStore: SessionStore by lazy { SessionStore(appContext) }
+    val sessionStore: SessionStore by lazy { SessionStore(appContext) }
 
     /** 账号密码加密存储（Android Keystore），供会话过期时静默续期 */
     private val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }
@@ -81,6 +81,8 @@ object ServiceLocator {
             epaySession = epaySession,
             credentialStore = credentialStore,
             sessionManager = sessionManager,
+            elecTokenStore = elecTokenStore,
+            context = appContext,
         )
     }
 
@@ -179,6 +181,8 @@ object ServiceLocator {
             sessionStore = sessionStore,
             epaySession = epaySession,
             tokenStore = elecTokenStore,
+            wxClient = elecWxClient,
+            runtimeFactory = { com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime(appContext) },
         ) { sessionManager }
     }
 
