@@ -34,6 +34,18 @@ class SessionStore(context: Context) {
     val isLoggedIn: Boolean
         get() = loginName.isNotEmpty() && cookieSnapshot.isNotEmpty()
 
+    val studyLinked: Boolean
+        get() = loginName.isNotBlank() && prefs.getString(KEY_STUDY_OWNER, null) == loginName
+
+    @Synchronized
+    fun setStudyLinked(linked: Boolean, owner: String, expectedGeneration: Long): Boolean {
+        if (expectedGeneration != generation || owner.isBlank() || owner != loginName) return false
+        val editor = prefs.edit()
+        if (linked) editor.putString(KEY_STUDY_OWNER, owner) else editor.remove(KEY_STUDY_OWNER)
+        editor.apply()
+        return true
+    }
+
     fun saveSession(username: String, loginName: String, userName: String) {
         prefs.edit()
             .putString(KEY_USERNAME, username)
@@ -43,6 +55,7 @@ class SessionStore(context: Context) {
             .apply()
     }
 
+    @Synchronized
     fun clear() {
         logoutGeneration.incrementAndGet()
         prefs.edit().clear().apply()
@@ -54,5 +67,6 @@ class SessionStore(context: Context) {
         const val KEY_LOGIN_NAME = "login_name"
         const val KEY_USER_NAME = "user_name"
         const val KEY_SAVED_AT = "saved_at"
+        const val KEY_STUDY_OWNER = "study_session_owner"
     }
 }

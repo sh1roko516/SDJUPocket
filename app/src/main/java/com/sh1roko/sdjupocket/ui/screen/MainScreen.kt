@@ -41,20 +41,25 @@ import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.screen.about.AboutScreen
 import com.sh1roko.sdjupocket.ui.screen.account.AccountInfoScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.appearance.AppearanceScreen
 import com.sh1roko.sdjupocket.ui.screen.security.SecurityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
+import com.sh1roko.sdjupocket.ui.screen.study.StudyAccountScreen
+import com.sh1roko.sdjupocket.ui.screen.study.StudyScreen
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabMoreIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
+import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.WallpaperSurface
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.BlurredBar
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
@@ -69,6 +74,7 @@ import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
 
 private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     Overview(R.string.tab_overview, TabOverviewIcon),
+    Study(R.string.tab_study, TabStudyIcon),
     Payment(R.string.tab_dada_code, TabDadaCodeIcon),
     Schedule(R.string.tab_schedule, TabScheduleIcon),
     More(R.string.tab_more, TabMoreIcon),
@@ -115,6 +121,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             Destination.Appearance -> AppearanceScreen(onBack = back, modifier = modifier)
             Destination.Security -> SecurityScreen(onBack = back, modifier = modifier)
             Destination.About -> AboutScreen(onBack = back, modifier = modifier)
+            Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = viewModel(), modifier = modifier)
             Destination.Account -> AccountInfoScreen(
                 onBack = back,
                 onLogout = {
@@ -148,6 +155,8 @@ private fun HomeScreen(
     modifier: Modifier,
 ) {
     val settingsViewModel: SettingsViewModel = viewModel()
+    val studyViewModel = if (tab == MainTab.Study) viewModel<StudyViewModel>() else null
+    val studyState = studyViewModel?.state?.collectAsState()?.value
     val settings by settingsViewModel.settings.collectAsState()
     val backdrop = rememberLayerBackdrop()
     val canBlur = isRenderEffectSupported()
@@ -165,6 +174,16 @@ private fun HomeScreen(
                 SmallTopAppBar(
                     title = stringResource(tab.labelRes),
                     color = if (blurTop) Color.Transparent else pageBackgroundColor(),
+                    actions = {
+                        if (studyViewModel != null && studyState != null) {
+                            TopBarAction(
+                                label = if (studyState.refreshing) "刷新中" else "刷新",
+                                enabled = studyState.connected && !studyState.refreshing,
+                                onClick = studyViewModel::refresh,
+                            )
+                            TopBarAction("账号") { onOpen(Destination.StudyAccount) }
+                        }
+                    },
                 )
             }
         },
@@ -194,6 +213,11 @@ private fun HomeScreen(
                             onOpenSchedule = { onSelect(MainTab.Schedule) },
                             onOpenElectricity = { onOpen(Destination.Electricity) },
                             onOpenCard = { onOpen(Destination.Card) },
+                        )
+                        MainTab.Study -> StudyScreen(
+                            contentPadding = padding,
+                            viewModel = checkNotNull(studyViewModel),
+                            onOpenAccount = { onOpen(Destination.StudyAccount) },
                         )
                         MainTab.Payment -> DadaCodeScreen(
                             contentPadding = padding,

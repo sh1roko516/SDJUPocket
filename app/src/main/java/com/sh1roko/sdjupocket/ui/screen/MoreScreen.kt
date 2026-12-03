@@ -28,7 +28,7 @@ import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Theme
 
-internal enum class Destination { Electricity, Card, Appearance, Account, Security, About }
+internal enum class Destination { Electricity, Card, Appearance, Account, Security, About, StudyAccount }
 
 @Composable
 internal fun MoreScreen(

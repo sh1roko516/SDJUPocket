@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="sdjupocket_elec.xml" />
         <exclude domain="sharedpref" path="sdjupocket_session.xml" />
         <exclude domain="sharedpref" path="sdjupocket_epay.xml" />
@@ -9,6 +10,7 @@
         <exclude domain="file" path="session_debug.log" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="sdjupocket_elec.xml" />
         <exclude domain="sharedpref" path="sdjupocket_session.xml" />
         <exclude domain="sharedpref" path="sdjupocket_epay.xml" />

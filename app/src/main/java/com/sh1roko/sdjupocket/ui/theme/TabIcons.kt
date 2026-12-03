@@ -47,6 +47,20 @@ val TabOverviewIcon: ImageVector by lazy {
     }.build()
 }
 
+/** 学习：翻开的书。 */
+val TabStudyIcon: ImageVector by lazy {
+    builder("TabStudy").path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f) {
+        moveTo(12f, 6.7f)
+        curveTo(9.75f, 4.9f, 6.8f, 4.35f, 3f, 5.2f)
+        lineTo(3f, 18.6f)
+        curveTo(6.4f, 17.75f, 9.5f, 18.35f, 12f, 20f)
+        curveTo(14.5f, 18.35f, 17.6f, 17.75f, 21f, 18.6f)
+        lineTo(21f, 5.2f)
+        curveTo(17.2f, 4.35f, 14.25f, 4.9f, 12f, 6.7f)
+        lineTo(12f, 20f)
+    }.build()
+}
+
 /** 达达码：条码 */
 val TabDadaCodeIcon: ImageVector by lazy {
     builder("TabDadaCode")
