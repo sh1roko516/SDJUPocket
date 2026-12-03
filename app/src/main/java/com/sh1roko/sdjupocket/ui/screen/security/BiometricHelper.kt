@@ -29,8 +29,7 @@ object BiometricHelper {
         val manager = context.getSystemService(BiometricManager::class.java) ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             manager.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
             ) == BiometricManager.BIOMETRIC_SUCCESS
         } else {
             @Suppress("DEPRECATION")

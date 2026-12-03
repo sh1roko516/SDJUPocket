@@ -109,6 +109,14 @@ fun CardScreen(
             }
 
             // 余额卡
+            data.message?.let { message ->
+                Text(
+                    text = message,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
                 Text(
                     text = "校园卡余额",
@@ -137,6 +145,12 @@ fun CardScreen(
                     text = "消费统计",
                     style = MiuixTheme.textStyles.title4,
                     color = MiuixTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "统计基于本机保存的流水，每次更新最多获取最近 40 笔，金额可能不完整",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {

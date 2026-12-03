@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,8 +35,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.ViewModelProvider
+import android.app.Application
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
@@ -85,7 +90,7 @@ private val MainTabs = listOf(
  */
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
-    var loggedIn by rememberSaveable { mutableStateOf(ServiceLocator.authRepository.isLoggedIn()) }
+    var loggedIn by remember { mutableStateOf(ServiceLocator.authRepository.isLoggedIn()) }
     val sessionScope = rememberCoroutineScope()
     val context = LocalContext.current
     var loggingOut by remember { mutableStateOf(false) }
@@ -108,10 +113,15 @@ fun MainScreen(modifier: Modifier = Modifier) {
     if (!loggedIn) {
         LoginScreen(onLoggedIn = { loggedIn = true }, modifier = modifier)
     } else {
-        // The payment-code ViewModel belongs to this login, not to the Activity.
-        val dadaOwner = remember {
-            object : ViewModelStoreOwner {
+        // Login-scoped state must not survive a switch to another campus account.
+        val parentOwner = LocalViewModelStoreOwner.current
+        val application = context.applicationContext as Application
+        val dadaOwner = remember(parentOwner, application) {
+            object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
                 override val viewModelStore = ViewModelStore()
+                override val defaultViewModelProviderFactory =
+                    (parentOwner as? HasDefaultViewModelProviderFactory)?.defaultViewModelProviderFactory
+                        ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
             }
         }
         DisposableEffect(dadaOwner) {
@@ -120,6 +130,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
         // pager 状态提到路由之上：从二级页返回时能回到进入前的 tab，而不是回概览
         val pagerState = rememberPagerState(pageCount = { MainTabs.size })
         var route by rememberSaveable { mutableStateOf("") }
+        CompositionLocalProvider(LocalViewModelStoreOwner provides dadaOwner) {
         if (route.isNotEmpty()) {
             BackHandler { route = "" }
             when (route) {
@@ -154,6 +165,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 onOpenAccount = { route = AccountRoute },
                 dadaOwner = dadaOwner,
             )
+        }
         }
     }
 }

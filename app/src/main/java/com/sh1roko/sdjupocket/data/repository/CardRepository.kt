@@ -41,6 +41,7 @@ class CardRepository(
     )
 
     suspend fun load(forceRefresh: Boolean = false): CardData = withContext(Dispatchers.IO) {
+        val generation = sessionStore.generation
         val account = resolveAccount()
             ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
         var remoteError: String? = null
@@ -52,7 +53,7 @@ class CardRepository(
             runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }
             val result = runCatching { dataSource.fetch(account) }
             val payload = result.getOrNull()
-            if (payload != null) {
+            if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo) {
                 db.insertCardTx(account.id, payload.transactions)
                 db.upsertBalanceSnapshots(
                     account.id,
@@ -61,6 +62,9 @@ class CardRepository(
             } else {
                 remoteError = ErrorMessages.friendly(result.exceptionOrNull())
             }
+        }
+        if (sessionStore.generation != generation || sessionStore.loginName != account.studentNo) {
+            return@withContext CardData(message = "账号已更改，请刷新")
         }
         val latestSnapshot = db.latestBalanceSnapshot(account.id)
         val all = db.allCardTransactions(account.id)

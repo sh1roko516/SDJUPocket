@@ -59,6 +59,7 @@ class OverviewViewModel : ViewModel() {
     private val electricityRepository = ServiceLocator.electricityRepository
 
     private var schedule: List<ScheduleEntry> = emptyList()
+    private var electricityGeneration = 0L
 
     private val _uiState = MutableStateFlow(
         OverviewUiState(
@@ -91,7 +92,16 @@ class OverviewViewModel : ViewModel() {
         viewModelScope.launch {
             val room = electricityRepository.roomNo
             if (room != _uiState.value.roomNo) {
-                _uiState.update { it.copy(roomNo = room) }
+                electricityGeneration++
+                _uiState.update {
+                    it.copy(
+                        roomNo = room,
+                        electricityAvailable = false,
+                        remainingKwh = 0.0,
+                        estimatedDays = null,
+                        electricityError = null,
+                    )
+                }
                 loadElectricity(force = false)
             }
         }
@@ -103,43 +113,47 @@ class OverviewViewModel : ViewModel() {
     }
 
     private fun loadAll(force: Boolean, refreshUser: Boolean = false) {
+        if (_uiState.value.loading) return
+        _uiState.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(loading = true, error = null) }
-            coroutineScope {
-                launch { loadSchedule(force) }
-                launch { loadElectricity(force) }
-                launch { loadCard(force) }
-                if (refreshUser) launch { refreshUser() }
+            try {
+                coroutineScope {
+                    launch { loadSchedule(force) }
+                    launch { loadElectricity(force) }
+                    launch { loadCard(force) }
+                    if (refreshUser) launch { refreshUser() }
+                }
+            } finally {
+                _uiState.update { it.copy(loading = false) }
             }
-            _uiState.update { it.copy(loading = false) }
         }
     }
 
-    private fun loadSchedule(force: Boolean) {
-        viewModelScope.launch {
-            // 先渲染本地缓存（SQLite，秒开/离线可用），再后台刷新
-            if (!force) {
-                runCatching { scheduleRepository.loadCached() }
-                    .getOrNull()
-                    ?.let { applySchedule(it) }
-            }
-            runCatching { scheduleRepository.refresh() }
-                .onSuccess { result -> applySchedule(result) }
-                .onFailure { error ->
-                    if (schedule.isNotEmpty()) {
-                        // 有缓存时保持展示，只在卡片里给小字提示
-                        _uiState.update { it.copy(scheduleError = null, scheduleFromCache = true) }
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                scheduleError = ErrorMessages.friendly(error) ?: "课表加载失败",
-                                todayTitle = "今日课表",
-                                todayDetail = "课表加载失败，点右上角刷新重试",
-                            )
-                        }
+    private suspend fun loadSchedule(force: Boolean) {
+        // 先渲染本地缓存（SQLite，秒开/离线可用），再后台刷新
+        if (!force) {
+            runCatching { scheduleRepository.loadCached() }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull()
+                ?.let { applySchedule(it) }
+        }
+        runCatching { scheduleRepository.refresh() }
+            .onSuccess { result -> applySchedule(result) }
+            .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (schedule.isNotEmpty()) {
+                    // 有缓存时保持展示，只在卡片里给小字提示
+                    _uiState.update { it.copy(scheduleError = null, scheduleFromCache = true) }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            scheduleError = ErrorMessages.friendly(error) ?: "课表加载失败",
+                            todayTitle = "今日课表",
+                            todayDetail = "课表加载失败，点右上角刷新重试",
+                        )
                     }
                 }
-        }
+            }
     }
 
     private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
@@ -154,86 +168,88 @@ class OverviewViewModel : ViewModel() {
         updateToday()
     }
 
-    private fun loadElectricity(force: Boolean) {
-        viewModelScope.launch {
-            val room = electricityRepository.roomNo
-            // 秒开：先渲染本地缓存，避免概览卡先显示「暂无用电数据」
-            if (!_uiState.value.electricityAvailable) {
-                runCatching { electricityRepository.load(forceRefresh = false, localOnly = true) }
-                    .onSuccess { data ->
-                        if (data.available) {
-                            _uiState.update {
-                                it.copy(
-                                    roomNo = room,
-                                    electricityAvailable = true,
-                                    remainingKwh = data.remainingKwh,
-                                    estimatedDays = data.estimatedDays,
-                                    electricityError = null,
-                                )
-                            }
+    private suspend fun loadElectricity(force: Boolean) {
+        val room = electricityRepository.roomNo
+        val generation = ++electricityGeneration
+        fun isCurrent() = generation == electricityGeneration && room == electricityRepository.roomNo
+        // 秒开：先渲染本地缓存，避免概览卡先显示「暂无用电数据」
+        if (!_uiState.value.electricityAvailable) {
+            runCatching { electricityRepository.load(forceRefresh = false, localOnly = true) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .onSuccess { data ->
+                    if (data.available && isCurrent()) {
+                        _uiState.update {
+                            it.copy(
+                                roomNo = room,
+                                electricityAvailable = true,
+                                remainingKwh = data.remainingKwh,
+                                estimatedDays = data.estimatedDays,
+                                electricityError = null,
+                            )
                         }
                     }
+                }
+        }
+        runCatching { electricityRepository.load(force) }
+            .onSuccess { data ->
+                if (!isCurrent()) return@onSuccess
+                _uiState.update {
+                    it.copy(
+                        roomNo = room,
+                        electricityAvailable = data.available,
+                        remainingKwh = data.remainingKwh,
+                        estimatedDays = data.estimatedDays,
+                        electricityError = if (data.available) null else data.message,
+                    )
+                }
             }
-            runCatching { electricityRepository.load(force) }
-                .onSuccess { data ->
-                    _uiState.update {
-                        it.copy(
-                            roomNo = room,
-                            electricityAvailable = data.available,
-                            remainingKwh = data.remainingKwh,
-                            estimatedDays = data.estimatedDays,
-                            electricityError = if (data.available) null else data.message,
-                        )
-                    }
+            .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (!isCurrent()) return@onFailure
+                _uiState.update {
+                    it.copy(
+                        roomNo = room,
+                        electricityAvailable = false,
+                        electricityError = ErrorMessages.friendly(error) ?: "用电数据加载失败",
+                    )
                 }
-                .onFailure { error ->
-                    _uiState.update {
-                        it.copy(
-                            roomNo = room,
-                            electricityAvailable = false,
-                            electricityError = ErrorMessages.friendly(error) ?: "用电数据加载失败",
-                        )
-                    }
-                }
-        }
+            }
     }
 
-    private fun loadCard(force: Boolean) {
-        viewModelScope.launch {
-            runCatching { cardRepository.load(force) }
-                .onSuccess { data ->
-                    _uiState.update {
-                        it.copy(
-                            cardAvailable = data.available,
-                            cardBalance = data.balance,
-                            todaySpend = data.todaySpend,
-                            cardError = if (data.available) data.message else data.message,
-                        )
-                    }
+    private suspend fun loadCard(force: Boolean) {
+        runCatching { cardRepository.load(force) }
+            .onSuccess { data ->
+                _uiState.update {
+                    it.copy(
+                        cardAvailable = data.available,
+                        cardBalance = data.balance,
+                        todaySpend = data.todaySpend,
+                        cardError = data.message,
+                    )
                 }
-                .onFailure { error ->
-                    _uiState.update {
-                        it.copy(
-                            cardAvailable = false,
-                            cardError = ErrorMessages.friendly(error) ?: "校园卡加载失败",
-                        )
-                    }
+            }
+            .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _uiState.update {
+                    it.copy(
+                        cardAvailable = false,
+                        cardError = ErrorMessages.friendly(error) ?: "校园卡加载失败",
+                    )
                 }
-        }
+            }
     }
 
-    private fun refreshUser() {
-        viewModelScope.launch {
-            runCatching { authRepository.refreshUser() }
-                .onSuccess { user ->
-                    _uiState.update { it.copy(userName = user.userName, loginName = user.loginName) }
+    private suspend fun refreshUser() {
+        runCatching { authRepository.refreshUser() }
+            .onSuccess { user ->
+                _uiState.update { it.copy(userName = user.userName, loginName = user.loginName) }
+            }
+            .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _uiState.update {
+                    it.copy(error = ErrorMessages.friendly(error) ?: "用户信息刷新失败")
                 }
-                .onFailure { error ->
-                    _uiState.update {
-                        it.copy(error = ErrorMessages.friendly(error) ?: "用户信息刷新失败")
-                    }
-                }
-        }
+            }
     }
 
     private fun startTicker() {

@@ -229,7 +229,7 @@ fun ElectricityScreen(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !importing) {
+                Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !importing && !login.busy) {
                     Text(if (importing) "正在检查…" else "选择安装包")
                 }
                 importMessage?.let {

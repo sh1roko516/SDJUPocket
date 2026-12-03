@@ -278,6 +278,11 @@ fun OverviewScreen(
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                Text(
+                    text = "基于本地流水，可能不完整",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
             } else {
                 Text(
                     text = state.cardError ?: "暂无校园卡数据",

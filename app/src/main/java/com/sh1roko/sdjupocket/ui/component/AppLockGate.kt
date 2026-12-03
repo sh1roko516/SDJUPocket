@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +41,7 @@ fun AppLockGate(
     val scope = rememberCoroutineScope()
 
     // 本次进程内是否已解锁；未设置 PIN 时直接放行
-    var unlocked by rememberSaveable { mutableStateOf(!store.isPinEnabled) }
+    var unlocked by remember { mutableStateOf(!store.isPinEnabled) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
