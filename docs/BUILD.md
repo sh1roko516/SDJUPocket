@@ -1,5 +1,7 @@
 # 口袋电机 · 构建说明（M0）
 
+> 这是从 M0 开始累计的历史构建与验证记录。当前版本矩阵、工程入口和回归命令见[开发手册](DEVELOPMENT.md)。
+>
 > 真机验证环境：MEIZU 20（Android 16，1080x2400，adb 192.0.2.10:5555），Windows 11 + MSYS bash。
 > 截图见 docs/screenshots。
 
