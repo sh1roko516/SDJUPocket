@@ -18,17 +18,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import kotlinx.coroutines.launch
@@ -72,21 +74,9 @@ fun ScheduleScreen(
         initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
     ) { totalWeeks }
 
-    // pager -> VM（用户滑动翻周）
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            viewModel.onWeekSelected(page + 1)
-        }
-    }
-    // VM 周变化 -> pager
-    LaunchedEffect(state.currentWeek, totalWeeks) {
-        val target = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1)
-        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
-    }
-
-    Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
+    Column(modifier = modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
         WeekHeader(
-            state = state,
+            state = state.copy(currentWeek = pagerState.currentPage + 1),
             onPrevPage = {
                 scope.launch {
                     pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceIn(0, totalWeeks - 1))
@@ -150,7 +140,11 @@ fun ScheduleScreen(
         when {
             state.loaded -> {
                 HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
-                    WeekGrid(week = page + 1, entries = state.weeks[page + 1].orEmpty())
+                    WeekGrid(
+                        week = page + 1,
+                        entries = state.weeks[page + 1].orEmpty(),
+                        bottomPadding = contentPadding.calculateBottomPadding(),
+                    )
                 }
             }
 
@@ -189,18 +183,11 @@ private fun WeekHeader(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "‹",
-            fontSize = 26.sp,
-            color = if (state.currentWeek > 1) MiuixTheme.colorScheme.onBackground else MiuixTheme.colorScheme.disabledOnSurface,
-            modifier = Modifier
-                .clickable(enabled = state.currentWeek > 1, onClick = onPrevPage)
-                .padding(horizontal = 10.dp),
-        )
+        TopBarAction("上周", enabled = state.currentWeek > 1, onClick = onPrevPage)
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clickable(onClick = onBackToToday),
+                .clickable(onClickLabel = "回到本周", role = Role.Button, onClick = onBackToToday),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -214,14 +201,7 @@ private fun WeekHeader(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
-        Text(
-            text = "›",
-            fontSize = 26.sp,
-            color = if (state.currentWeek < state.totalWeeks) MiuixTheme.colorScheme.onBackground else MiuixTheme.colorScheme.disabledOnSurface,
-            modifier = Modifier
-                .clickable(enabled = state.currentWeek < state.totalWeeks, onClick = onNextPage)
-                .padding(horizontal = 10.dp),
-        )
+        TopBarAction("下周", enabled = state.currentWeek < state.totalWeeks, onClick = onNextPage)
         Button(
             onClick = onRefresh,
             enabled = !state.refreshing && !state.loading,
@@ -232,7 +212,7 @@ private fun WeekHeader(
 }
 
 @Composable
-private fun WeekGrid(week: Int, entries: List<ScheduleEntry>) {
+private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp) {
     val monday = Semester.mondayOf(week)
     val today = LocalDate.now()
     val byDate = remember(entries) { entries.groupBy { it.date } }
@@ -246,7 +226,7 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>) {
         val available = maxHeight - HEADER_HEIGHT
         val cellHeight = (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp)
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
                 for (dayIndex in 0 until 7) {
@@ -326,6 +306,7 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>) {
                     }
                 }
             }
+            Spacer(Modifier.height(bottomPadding))
         }
     }
 }

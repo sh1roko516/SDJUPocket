@@ -82,7 +82,6 @@ fun AppLockGate(
                     }
                 }
             },
-            onCancel = {},
             modifier = modifier,
             footer = if (settings.biometricUnlock && activity != null) {
                 {

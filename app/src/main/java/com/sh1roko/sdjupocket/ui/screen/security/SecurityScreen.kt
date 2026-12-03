@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.security
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,7 @@ fun SecurityScreen(
 
     val pinMode = security.pinMode
     if (pinMode != null) {
+        BackHandler { if (!security.busy) viewModel.cancelPinFlow() }
         PinPad(
             title = when (pinMode) {
                 PinMode.Create -> if (pinEnabled) "设置新 PIN" else "设置 PIN"

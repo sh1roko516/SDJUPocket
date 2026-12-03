@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.card
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,8 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,15 +24,24 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.ui.component.BackAction
+import com.sh1roko.sdjupocket.ui.component.FeatureAccent
+import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
 import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
+import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.BankCards
+import top.yukonga.miuix.kmp.icon.extended.GridView
+import top.yukonga.miuix.kmp.icon.extended.Recent
+import top.yukonga.miuix.kmp.icon.extended.Store
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 
@@ -53,10 +62,12 @@ fun CardScreen(
     val data = state.data
 
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.fillMaxSize(),
+        containerColor = pageBackgroundColor(),
         topBar = {
             SmallTopAppBar(
                 title = "校园卡",
+                color = pageBackgroundColor(),
                 navigationIcon = { BackAction(onBack) },
                 actions = {
                     RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
@@ -64,13 +75,7 @@ fun CardScreen(
             )
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
+        PageContent(insets = innerPadding) {
             state.error?.let { error ->
                 Text(
                     text = error,
@@ -105,7 +110,7 @@ fun CardScreen(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
-                return@Column
+                return@PageContent
             }
 
             // 余额卡
@@ -118,12 +123,8 @@ fun CardScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
-                Text(
-                    text = "校园卡余额",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                FeatureCardHeader("校园卡余额", MiuixIcons.BankCards, FeatureAccent.Wallet)
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "¥" + formatMoney(data.balance),
                     style = MiuixTheme.textStyles.title1,
@@ -141,24 +142,20 @@ fun CardScreen(
 
             // 四个消费数字
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                Text(
-                    text = "消费统计",
-                    style = MiuixTheme.textStyles.title4,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                FeatureCardHeader("消费统计", MiuixIcons.GridView, FeatureAccent.Wallet)
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "统计基于本机保存的流水，每次更新最多获取最近 40 笔，金额可能不完整",
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatCell(Modifier.weight(1f), "本周", data.weekSpend)
                     StatCell(Modifier.weight(1f), "本月", data.monthSpend)
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatCell(Modifier.weight(1f), "本年", data.yearSpend)
                     StatCell(Modifier.weight(1f), "累计", data.totalSpend)
                 }
@@ -168,11 +165,7 @@ fun CardScreen(
 
             // 常消费商户
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                Text(
-                    text = "常消费商户",
-                    style = MiuixTheme.textStyles.title4,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
+                FeatureCardHeader("常消费商户", MiuixIcons.Store, FeatureAccent.Wallet)
                 Spacer(modifier = Modifier.height(10.dp))
                 if (data.topMerchants.isEmpty()) {
                     Text(
@@ -195,11 +188,7 @@ fun CardScreen(
             if (data.recentTransactions.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                    Text(
-                        text = "最近流水",
-                        style = MiuixTheme.textStyles.title4,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
+                    FeatureCardHeader("最近流水", MiuixIcons.Recent, FeatureAccent.Wallet)
                     Spacer(modifier = Modifier.height(10.dp))
                     data.recentTransactions.forEach { tx ->
                         Row(
@@ -249,7 +238,10 @@ fun CardScreen(
 
 @Composable
 private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Double) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
+    Column(
+        modifier = modifier.background(MiuixTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(12.dp),
+        horizontalAlignment = Alignment.Start,
+    ) {
         Text(
             text = label,
             style = MiuixTheme.textStyles.footnote2,

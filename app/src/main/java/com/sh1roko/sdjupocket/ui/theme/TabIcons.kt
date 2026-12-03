@@ -7,12 +7,7 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-/**
- * 底部导航图标。
- * Miuix 自带的 icon 只有少量基础图形（Search/Close/Check/Sidebar 等），
- * 因此这里用 ImageVector DSL 手绘 4 个 24dp 图标，避免额外引入 material-icons 依赖。
- * 颜色由 NavigationBarItem 的 ColorFilter.tint 统一着色，这里用黑色即可。
- */
+/** 项目自定义的导航和用电图标，颜色由使用方设置。 */
 
 private const val KAPPA = 0.5522848f
 
@@ -93,6 +88,18 @@ val TabScheduleIcon: ImageVector by lazy {
             rect(14.7f, 3f, 1.8f, 4.5f)
         }
         .build()
+}
+
+internal val ElectricityIcon: ImageVector by lazy {
+    builder("Electricity").path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f) {
+        moveTo(13.5f, 2.7f)
+        lineTo(5.5f, 13.1f)
+        lineTo(11.2f, 13.1f)
+        lineTo(10.5f, 21.3f)
+        lineTo(18.5f, 10.9f)
+        lineTo(12.8f, 10.9f)
+        close()
+    }.build()
 }
 
 /** 更多：三个圆点 */

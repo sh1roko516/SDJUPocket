@@ -2,7 +2,7 @@ package com.sh1roko.sdjupocket.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -13,21 +13,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -43,7 +44,12 @@ fun SettingsSection(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        SmallTitle(title)
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+        )
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -57,11 +63,11 @@ fun SettingsSection(
 
 /** 分组内分隔线。 */
 @Composable
-fun SettingsRowDivider() {
+fun SettingsRowDivider(startInset: Dp = 16.dp) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp)
+            .padding(start = startInset, end = 16.dp)
             .height(0.5.dp)
             .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.14f)),
     )
@@ -71,18 +77,25 @@ fun SettingsRowDivider() {
 @Composable
 fun SettingsRow(
     title: String,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     onClick: (() -> Unit)? = null,
+    leading: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val clickableModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(modifier)
             .then(clickableModifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(modifier = Modifier.size(12.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -117,10 +130,16 @@ fun SettingSwitchRow(
     SettingsRow(
         title = title,
         subtitle = subtitle,
+        modifier = Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        ),
         trailing = {
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = null,
                 enabled = enabled,
             )
         },
@@ -133,12 +152,14 @@ fun SettingNavRow(
     title: String,
     subtitle: String? = null,
     value: String? = null,
+    leading: @Composable (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     SettingsRow(
         title = title,
         subtitle = subtitle,
         onClick = onClick,
+        leading = leading,
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (value != null) {
@@ -241,43 +262,24 @@ fun SubPageScaffold(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Basic.ArrowRight,
-                    contentDescription = "返回",
-                    tint = MiuixTheme.colorScheme.onBackground,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .rotate(180f),
-                )
-            }
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-                text = title,
-                style = MiuixTheme.textStyles.title3,
-                color = MiuixTheme.colorScheme.onBackground,
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = pageBackgroundColor(),
+        topBar = {
+            SmallTopAppBar(
+                title = title,
+                color = pageBackgroundColor(),
+                navigationIcon = { BackAction(onBack) },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp),
+                content = content,
             )
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Top,
-            content = content,
-        )
     }
 }

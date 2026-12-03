@@ -102,12 +102,6 @@ class ScheduleViewModel : ViewModel() {
         }
     }
 
-    fun onWeekSelected(week: Int) {
-        if (week != _uiState.value.currentWeek) {
-            _uiState.update { it.copy(currentWeek = week) }
-        }
-    }
-
     private fun apply(result: ScheduleLoadResult, fromCache: Boolean) {
         val weeks = result.entries.groupBy { it.weekIndex }
         val maxWeek = weeks.keys.maxOrNull() ?: Semester.TOTAL_WEEKS

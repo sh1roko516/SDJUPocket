@@ -100,17 +100,18 @@ class ElectricityViewModel : ViewModel() {
     }
 
     /** 保存房间号并立即查询 */
-    fun saveRoomNo() {
+    fun saveRoomNo(): Boolean {
         val value = _uiState.value.roomNoDraft.trim()
         if (!value.matches(Regex("[0-9]{6}"))) {
             _uiState.update { it.copy(error = "请输入 6 位数字房间号") }
-            return
+            return false
         }
         loadJob?.cancel()
         loadGeneration++
         repository.saveRoomNo(value)
         _uiState.update { it.copy(roomNo = value, data = ElectricityRepository.ElectricityData(), loading = false, refreshing = false, error = null) }
         load(force = true)
+        return true
     }
 
     fun load(force: Boolean = false) {

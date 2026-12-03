@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +22,8 @@ enum class ThemeMode {
 /** 全部用户可调设置项。默认值即「首次安装」的状态。 */
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.System,
+    /** 未手动设置时沿用深浅主题各自的默认不透明度。 */
+    val wallpaperOpacity: Int? = null,
     /** 模糊顶栏（半透明磨砂，低版本降级为半透明） */
     val blurTopBar: Boolean = false,
     /** 模糊底栏 */
@@ -29,11 +32,11 @@ data class UserSettings(
     val floatingBottomBar: Boolean = false,
     /** 悬浮底栏的液态玻璃效果（依赖悬浮底栏） */
     val liquidGlass: Boolean = false,
-    /** 启用预测性返回手势（需 Manifest enableOnBackInvokedCallback=true 才真正生效） */
-    val predictiveBack: Boolean = true,
     /** 生物识别解锁（启动时） */
     val biometricUnlock: Boolean = false,
-)
+) {
+    fun wallpaperOpacityPercent(isDark: Boolean): Int = wallpaperOpacity ?: if (isDark) 24 else 18
+}
 
 /**
  * 设置持久化（SharedPreferences + StateFlow）。
@@ -43,6 +46,7 @@ data class UserSettings(
  * - PIN 使用 PBKDF2WithHmacSHA256 + 随机盐（不自建加密算法），只存盐与派生值，不存明文。
  */
 class SettingsStore private constructor(context: Context) {
+    val wallpaper = WallpaperStore(context)
 
     private val prefs: SharedPreferences = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -62,6 +66,8 @@ class SettingsStore private constructor(context: Context) {
 
     fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
 
+    fun setWallpaperOpacity(percent: Int?) = update { it.copy(wallpaperOpacity = percent?.coerceIn(0, 100)) }
+
     fun setBlurTopBar(enabled: Boolean) = update { it.copy(blurTopBar = enabled) }
 
     fun setBlurBottomBar(enabled: Boolean) = update { it.copy(blurBottomBar = enabled) }
@@ -75,12 +81,12 @@ class SettingsStore private constructor(context: Context) {
         if (!it.floatingBottomBar) it else it.copy(liquidGlass = enabled)
     }
 
-    fun setPredictiveBack(enabled: Boolean) = update { it.copy(predictiveBack = enabled) }
-
     fun setBiometricUnlock(enabled: Boolean) = update { it.copy(biometricUnlock = enabled) }
 
     private fun update(transform: (UserSettings) -> UserSettings) {
-        val next = transform(_settings.value)
+        val current = _settings.value
+        val next = transform(current)
+        if (next == current) return
         persist(next)
         _settings.value = next
     }
@@ -91,25 +97,26 @@ class SettingsStore private constructor(context: Context) {
         }.getOrDefault(ThemeMode.System)
         return UserSettings(
             themeMode = mode,
+            wallpaperOpacity = prefs.getInt(KEY_WALLPAPER_OPACITY, -1).takeIf { it in 0..100 },
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
             blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
             floatingBottomBar = prefs.getBoolean(KEY_FLOATING_BAR, false),
             liquidGlass = prefs.getBoolean(KEY_LIQUID_GLASS, false),
-            predictiveBack = prefs.getBoolean(KEY_PREDICTIVE_BACK, true),
             biometricUnlock = prefs.getBoolean(KEY_BIOMETRIC, false),
         )
     }
 
     private fun persist(s: UserSettings) {
-        prefs.edit()
-            .putString(KEY_THEME_MODE, s.themeMode.name)
-            .putBoolean(KEY_BLUR_TOP, s.blurTopBar)
-            .putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
-            .putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
-            .putBoolean(KEY_LIQUID_GLASS, s.liquidGlass)
-            .putBoolean(KEY_PREDICTIVE_BACK, s.predictiveBack)
-            .putBoolean(KEY_BIOMETRIC, s.biometricUnlock)
-            .apply()
+        prefs.edit {
+            putString(KEY_THEME_MODE, s.themeMode.name)
+            putBoolean(KEY_BLUR_TOP, s.blurTopBar)
+            putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
+            putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
+            putBoolean(KEY_LIQUID_GLASS, s.liquidGlass)
+            putBoolean(KEY_BIOMETRIC, s.biometricUnlock)
+            val opacity = s.wallpaperOpacity
+            if (opacity == null) remove(KEY_WALLPAPER_OPACITY) else putInt(KEY_WALLPAPER_OPACITY, opacity)
+        }
     }
 
     // ---------------------------------------------------------------- PIN
@@ -168,11 +175,11 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_LENGTH_BITS = 256
 
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity_percent"
         private const val KEY_BLUR_TOP = "blur_top_bar"
         private const val KEY_BLUR_BOTTOM = "blur_bottom_bar"
         private const val KEY_FLOATING_BAR = "floating_bottom_bar"
         private const val KEY_LIQUID_GLASS = "liquid_glass"
-        private const val KEY_PREDICTIVE_BACK = "predictive_back"
         private const val KEY_BIOMETRIC = "biometric_unlock"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"

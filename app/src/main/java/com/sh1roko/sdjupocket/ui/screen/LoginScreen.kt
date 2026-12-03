@@ -1,15 +1,11 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -19,6 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
@@ -26,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.LoginViewModel
 import top.yukonga.miuix.kmp.basic.Button
+import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
@@ -43,6 +44,8 @@ fun LoginScreen(
     viewModel: LoginViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val focus = LocalFocusManager.current
+    val canLogin = !state.loading && state.username.isNotBlank() && state.password.isNotBlank()
 
     // 注意：TextFieldValue 必须保留 selection，否则每次输入后光标回到 0，字符会逆序插入
     var usernameField by remember { mutableStateOf(TextFieldValue(state.username)) }
@@ -56,17 +59,15 @@ fun LoginScreen(
     }
 
     Scaffold(
-        modifier = modifier,
-        topBar = { SmallTopAppBar(title = "口袋电机") },
+        modifier = modifier.fillMaxSize(),
+        containerColor = pageBackgroundColor(),
+        topBar = { SmallTopAppBar(title = "口袋电机", color = pageBackgroundColor()) },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 28.dp),
+        PageContent(
+            insets = innerPadding,
+            maxWidth = 440.dp,
+            alignment = Alignment.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = "统一身份认证",
@@ -92,7 +93,8 @@ fun LoginScreen(
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 enabled = !state.loading,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
             )
             Spacer(modifier = Modifier.height(14.dp))
             TextField(
@@ -107,7 +109,13 @@ fun LoginScreen(
                 singleLine = true,
                 enabled = !state.loading,
                 visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (canLogin) {
+                        focus.clearFocus()
+                        viewModel.login()
+                    }
+                }),
             )
 
             state.error?.let { error ->
@@ -121,9 +129,12 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(26.dp))
             Button(
-                onClick = { viewModel.login() },
+                onClick = {
+                    focus.clearFocus()
+                    viewModel.login()
+                },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !state.loading,
+                enabled = canLogin,
             ) {
                 Text(if (state.loading) "登录中…" else "登录")
             }

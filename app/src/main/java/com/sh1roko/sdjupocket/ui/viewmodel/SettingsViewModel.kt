@@ -1,11 +1,14 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
+import com.sh1roko.sdjupocket.data.local.WallpaperStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +32,8 @@ data class SecurityUiState(
 /** PIN 页当前动作模式。 */
 enum class PinMode { Create, ConfirmCreate, VerifyToDisable, VerifyToChange, VerifyToUse }
 
+data class WallpaperUiState(val busy: Boolean = false, val error: String? = null)
+
 /**
  * 设置页 MVVM：外观 / 安全 / 账号相关状态都在这里。
  * 所有写磁盘操作都通过 [SettingsStore] 的 StateFlow 回流到 UI。
@@ -39,6 +44,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val settings: StateFlow<UserSettings> = store.settings
     val pinEnabled: StateFlow<Boolean> = store.pinEnabled
+    val wallpaper = store.wallpaper.image
+    private val _wallpaperStatus = MutableStateFlow(WallpaperUiState())
+    val wallpaperStatus = _wallpaperStatus.asStateFlow()
 
     private val _security = MutableStateFlow(
         SecurityUiState(pinEnabled = store.isPinEnabled, biometricUnlock = store.current.biometricUnlock)
@@ -49,6 +57,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private var pendingPin: String? = null
 
     fun setThemeMode(mode: ThemeMode) = store.setThemeMode(mode)
+    fun setWallpaperOpacity(percent: Int?) = store.setWallpaperOpacity(percent)
 
     fun setBlurTopBar(enabled: Boolean) = store.setBlurTopBar(enabled)
 
@@ -58,9 +67,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setLiquidGlass(enabled: Boolean) = store.setLiquidGlass(enabled)
 
-    fun setPredictiveBack(enabled: Boolean) = store.setPredictiveBack(enabled)
 
     fun setBiometricUnlock(enabled: Boolean) = store.setBiometricUnlock(enabled)
+
+    fun setWallpaper(uri: Uri) = changeWallpaper("无法使用这张图片，请选择其他图片") {
+        store.wallpaper.import(uri)
+    }
+
+    fun clearWallpaper() = changeWallpaper("无法恢复默认背景，请重试") {
+        store.wallpaper.clear()
+    }
+
+    private fun changeWallpaper(failureMessage: String, action: suspend () -> Unit) {
+        if (_wallpaperStatus.value.busy) return
+        _wallpaperStatus.value = WallpaperUiState(busy = true)
+        viewModelScope.launch {
+            var error: String? = null
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: WallpaperStore.ImageTooLargeException) {
+                error = "图片超过 64 MB，请选择较小的图片"
+            } catch (_: Exception) {
+                error = failureMessage
+            } finally {
+                _wallpaperStatus.value = WallpaperUiState(error = error)
+            }
+        }
+    }
 
     fun onBiometricAvailabilityChecked(available: Boolean) {
         _security.update { it.copy(biometricAvailable = available) }

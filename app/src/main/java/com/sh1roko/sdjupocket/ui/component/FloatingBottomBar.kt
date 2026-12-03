@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
@@ -219,7 +219,7 @@ fun FloatingBottomBar(
     // 玻璃底色：KernelSU 同款低不透明度，让背后内容透出来（文字仍用 onSurface 保证对比）
     val glassBase = if (isInDark) Color(0xFF1C1C1E) else Color(0xFFF7F7FA)
     val containerColor = if (isBlurEnabled) {
-        glassBase.copy(alpha = if (isInDark) 0.55f else 0.6f)
+        glassBase.copy(alpha = if (isInDark) 0.37f else 0.42f)
     } else {
         glassBase
     }
@@ -337,11 +337,12 @@ fun FloatingBottomBar(
     val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
 
     Box(
-        modifier = modifier.width(IntrinsicSize.Min),
+        modifier = modifier,
         contentAlignment = Alignment.CenterStart
     ) {
         Row(
             Modifier
+                .fillMaxWidth()
                 .onGloballyPositioned { coords ->
                     totalWidthPx = coords.size.width.toFloat()
                     val contentWidthPx = totalWidthPx - with(density) { 8.dp.toPx() }
@@ -365,10 +366,10 @@ fun FloatingBottomBar(
                             effects = {
                                 padding = maxOf(padding, 40.dp.toPx())
                                 vibrancy()
-                                blur(4.dp.toPx(), 4.dp.toPx())
+                                blur(2.dp.toPx(), 2.dp.toPx())
                                 lens(
-                                    refractionHeight = 24.dp.toPx(),
-                                    refractionAmount = 24.dp.toPx(),
+                                    refractionHeight = 16.dp.toPx(),
+                                    refractionAmount = 12.dp.toPx(),
                                 )
                             },
                             highlight = { baseHighlight.value.copy(alpha = 0.75f) },
@@ -408,6 +409,7 @@ fun FloatingBottomBar(
             ) {
                 Row(
                     Modifier
+                        .fillMaxWidth()
                         .clearAndSetSemantics {}
                         .alpha(0f)
                         .layerBackdrop(tabsBackdrop)
@@ -417,10 +419,10 @@ fun FloatingBottomBar(
                             shape = { pillShape },
                             effects = {
                                 vibrancy()
-                                blur(4.dp.toPx(), 4.dp.toPx())
+                                blur(2.dp.toPx(), 2.dp.toPx())
                                 lens(
-                                    refractionHeight = 24.dp.toPx(),
-                                    refractionAmount = 24.dp.toPx(),
+                                    refractionHeight = 16.dp.toPx(),
+                                    refractionAmount = 12.dp.toPx(),
                                 )
                             },
                             onDrawSurface = { drawRect(containerColor) },

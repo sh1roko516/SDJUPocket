@@ -2,15 +2,9 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,9 +16,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.util.KeepScreenOnBrightnessEffect
 import com.sh1roko.sdjupocket.ui.util.QrCodeEncoder
 import com.sh1roko.sdjupocket.ui.viewmodel.DadaViewModel
@@ -41,29 +36,34 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 fun DadaCodeScreen(
-    modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
-    active: Boolean = true,
+    scrollUnderBottomBar: Boolean = false,
     viewModel: DadaViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
-    if (active) KeepScreenOnBrightnessEffect()
+    var resumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(viewModel) {
+        viewModel.startPolling()
+        resumed = true
+        onPauseOrDispose {
+            resumed = false
+            viewModel.stopPolling()
+        }
+    }
+    if (resumed) KeepScreenOnBrightnessEffect()
 
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(state.qrContent) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(state.qrContent) {
-        bitmap = null
         val content = state.qrContent ?: return@LaunchedEffect
         bitmap = withContext(Dispatchers.Default) { QrCodeEncoder.encode(content) }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
+    PageContent(
+        insets = contentPadding,
+        maxWidth = 440.dp,
+        alignment = Alignment.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        scrollUnderBottomBar = scrollUnderBottomBar,
     ) {
         Text(
             text = "校园卡付款码 · 请出示给商户扫码",
@@ -104,19 +104,20 @@ fun DadaCodeScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
         }
-        Text(
-            text = if (state.qrContent == null && state.error != null) {
-                "获取失败，将自动重试"
-            } else {
-                state.secondsLeft.toString() + "s 后自动刷新"
-            },
+        val status = when {
+            currentBitmap != null -> "${state.secondsLeft} 秒后自动刷新"
+            state.error != null -> "稍后自动重试"
+            else -> null
+        }
+        status?.let { Text(
+            text = it,
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
+        ) }
         Spacer(modifier = Modifier.height(10.dp))
         Button(
             onClick = { viewModel.refresh() },
-            enabled = !state.loading,
+            enabled = resumed && !state.loading,
         ) {
             Text(if (state.loading) "刷新中…" else "手动刷新")
         }

@@ -1,10 +1,14 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,17 +38,29 @@ class DadaViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(DadaUiState())
     val uiState: StateFlow<DadaUiState> = _uiState.asStateFlow()
 
-    init {
-        viewModelScope.launch { pollingLoop() }
+    private var pollingJob: Job? = null
+    private var refreshJob: Job? = null
+
+    fun startPolling() {
+        if (pollingJob?.isActive != true) pollingJob = viewModelScope.launch { pollingLoop() }
+    }
+
+    fun stopPolling() {
+        pollingJob?.cancel()
+        pollingJob = null
+        refreshJob?.cancel()
+        refreshJob = null
+        _uiState.value = DadaUiState()
     }
 
     fun refresh() {
-        viewModelScope.launch { loadOnce() }
+        if (_uiState.value.loading || pollingJob?.isActive != true) return
+        refreshJob = viewModelScope.launch { loadOnce() }
     }
 
     private suspend fun pollingLoop() {
         loadOnce()
-        while (viewModelScope.isActive) {
+        while (currentCoroutineContext().isActive) {
             val state = _uiState.value
             if (state.qrContent == null) {
                 delay(ERROR_RETRY_SECONDS * 1000L)
@@ -53,7 +69,7 @@ class DadaViewModel : ViewModel() {
             }
             delay(1_000L)
             val current = _uiState.value
-            val elapsed = (System.currentTimeMillis() - current.updatedAt).coerceAtLeast(0L)
+            val elapsed = (SystemClock.elapsedRealtime() - current.updatedAt).coerceAtLeast(0L)
             val left = (REFRESH_SECONDS - elapsed / 1_000L).coerceAtLeast(0L).toInt()
             _uiState.update {
                 if (left == 0 && it.updatedAt == current.updatedAt) {
@@ -72,6 +88,7 @@ class DadaViewModel : ViewModel() {
         _uiState.update { it.copy(loading = true, error = null) }
         runCatching { dadaRepository.fetch() }
             .onSuccess { code ->
+                currentCoroutineContext().ensureActive()
                 _uiState.update {
                     it.copy(
                         loading = false,
@@ -79,12 +96,13 @@ class DadaViewModel : ViewModel() {
                         qrContent = code.qrcode,
                         code = code.code,
                         secondsLeft = REFRESH_SECONDS,
-                        updatedAt = System.currentTimeMillis(),
+                        updatedAt = SystemClock.elapsedRealtime(),
                     )
                 }
             }
             .onFailure { e ->
                 if (e is CancellationException) throw e
+                currentCoroutineContext().ensureActive()
                 _uiState.update {
                     it.copy(
                         loading = false,

@@ -3,6 +3,7 @@ agp = "9.4.1"
 kotlin = "2.4.20"
 activityCompose = "1.13.0"
 coreKtx = "1.19.1"
+exifinterface = "1.4.2"
 lifecycleRuntimeKtx = "2.11.0"
 miuix = "0.9.4"
 okhttp = "4.12.0"
@@ -13,6 +14,7 @@ junit = "4.13.2"
 [libraries]
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
 # Miuix（Compose Multiplatform 组件库，Android 变体自动落到 androidx.compose 1.12.0）
 miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui", version.ref = "miuix" }
