@@ -26,7 +26,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.DadaViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -38,19 +38,22 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun DadaCodeScreen(
     contentPadding: PaddingValues = PaddingValues(),
     scrollUnderBottomBar: Boolean = false,
+    active: Boolean = true,
     viewModel: DadaViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     var resumed by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(viewModel) {
-        viewModel.startPolling()
-        resumed = true
-        onPauseOrDispose {
-            resumed = false
-            viewModel.stopPolling()
+    if (active) {
+        LifecycleResumeEffect(viewModel) {
+            viewModel.startPolling()
+            resumed = true
+            onPauseOrDispose {
+                resumed = false
+                viewModel.stopPolling()
+            }
         }
     }
-    if (resumed) KeepScreenOnBrightnessEffect()
+    if (active && resumed) KeepScreenOnBrightnessEffect()
 
     var bitmap by remember(state.qrContent) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(state.qrContent) {
@@ -72,8 +75,8 @@ fun DadaCodeScreen(
         )
         Spacer(modifier = Modifier.height(20.dp))
 
-        val currentBitmap = bitmap.takeIf { state.qrContent != null }
-        Card(insideMargin = PaddingValues(16.dp)) {
+        val currentBitmap = bitmap.takeIf { active && resumed && state.qrContent != null }
+        AppCard(insideMargin = PaddingValues(16.dp)) {
             when {
                 currentBitmap != null -> Image(
                     bitmap = currentBitmap.asImageBitmap(),

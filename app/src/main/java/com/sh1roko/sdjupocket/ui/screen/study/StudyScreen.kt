@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.screen.study
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,12 +29,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -44,20 +46,18 @@ import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
-import com.sh1roko.sdjupocket.data.remote.study.studyTimeZone
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import java.text.Collator
-import java.time.Duration
 import java.time.Instant
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -66,74 +66,77 @@ import top.yukonga.miuix.kmp.icon.extended.Recent
 import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private enum class StudyTab(val label: String, val icon: ImageVector) {
+internal enum class StudyTab(val label: String, val icon: ImageVector) {
     Homework("作业", MiuixIcons.Tasks), Exams("考试", TabScheduleIcon),
 }
 private enum class AssignmentOrder(val label: String) { Urgency("按紧急度"), Course("按课程") }
-private val studyDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(studyTimeZone)
 private const val STUDY_APP_PACKAGE = "com.chaoxing.mobile"
 
 @Composable
 internal fun StudyScreen(
     contentPadding: PaddingValues,
     viewModel: StudyViewModel,
+    tab: StudyTab,
+    onSelectTab: (StudyTab) -> Unit,
     onOpenAccount: () -> Unit,
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsState()
-    var tab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var order by rememberSaveable { mutableStateOf(AssignmentOrder.Urgency) }
-    val now by produceState(Instant.now()) {
-        while (true) {
-            value = Instant.now()
-            delay(30_000)
-        }
-    }
+    val now by rememberStudyTime()
+    val homeworkScroll = rememberLazyListState()
+    val examScroll = rememberLazyListState()
     LaunchedEffect(viewModel) { viewModel.loadIfNeeded() }
 
     Column(
         modifier = Modifier.fillMaxSize()
             .padding(top = contentPadding.calculateTopPadding()),
     ) {
-        StudyTabs(selected = tab, onSelect = { tab = it })
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (!state.connected) {
-                item {
-                    StudyNotice(state.accountMessage ?: "登录学习通后可查看作业和考试。") {
-                        Button(onClick = onOpenAccount) { Text("管理学习通账号") }
+        StudyTabs(selected = tab, onSelect = onSelectTab)
+        AnimatedContent(
+            targetState = tab,
+            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+            transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+            label = "study tab",
+        ) { page ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
+                state = if (page == StudyTab.Homework) homeworkScroll else examScroll,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!state.connected) {
+                    item {
+                        StudyNotice(state.accountMessage ?: "登录学习通后可查看作业和考试。") {
+                            Button(onClick = onOpenAccount) { Text("管理学习通账号") }
+                        }
                     }
-                }
-            } else if (tab == StudyTab.Homework) {
-                val assignments = state.assignments?.filter { it.isDue(now) }
-                item { AssignmentSummary(state, assignments?.size) }
-                item {
-                    SegmentedTextSwitch(
-                        options = AssignmentOrder.entries.map { it.label },
-                        selectedIndex = order.ordinal,
-                        onSelect = { order = AssignmentOrder.entries[it] },
-                    )
-                }
-                state.assignmentError?.let { message ->
-                    item { StudyNotice(message) }
-                }
-                if (assignments.isNullOrEmpty() && state.assignmentError == null) {
-                    item { StudyNotice(if (state.refreshing) "正在读取作业…" else "暂无待交作业") }
-                }
-                if (!assignments.isNullOrEmpty()) {
-                    items(sortAssignments(assignments, order)) { AssignmentCard(it, now) }
-                }
-            } else {
-                state.examError?.let { message -> item { StudyNotice(message) } }
-                val exams = state.exams
-                if (exams.isNullOrEmpty() && state.examError == null) {
-                    item { StudyNotice(if (state.refreshing) "正在读取考试…" else "暂无考试") }
-                }
-                if (!exams.isNullOrEmpty()) {
-                    items(exams) { ExamCard(it) }
+                } else if (page == StudyTab.Homework) {
+                    val assignments = state.pendingAssignments(now)
+                    item { AssignmentSummary(state, assignments?.size) }
+                    item {
+                        SegmentedTextSwitch(
+                            options = AssignmentOrder.entries.map { it.label },
+                            selectedIndex = order.ordinal,
+                            onSelect = { order = AssignmentOrder.entries[it] },
+                        )
+                    }
+                    state.assignmentError?.let { message -> item { StudyNotice(message) } }
+                    if (assignments.isNullOrEmpty() && state.assignmentError == null) {
+                        item { StudyNotice(if (assignments == null) "正在读取作业…" else "暂无待交作业") }
+                    }
+                    if (!assignments.isNullOrEmpty()) {
+                        items(sortAssignments(assignments, order)) { AssignmentCard(it, now) }
+                    }
+                } else {
+                    state.examError?.let { message -> item { StudyNotice(message) } }
+                    val exams = state.exams
+                    if (exams.isNullOrEmpty() && state.examError == null) {
+                        item { StudyNotice(if (exams == null) "正在读取考试…" else "暂无考试") }
+                    }
+                    if (!exams.isNullOrEmpty()) {
+                        items(exams) { ExamCard(it) }
+                    }
                 }
             }
         }
@@ -165,7 +168,7 @@ private fun openStudyApp(context: Context) {
 @Composable
 private fun StudyTabs(selected: StudyTab, onSelect: (StudyTab) -> Unit) {
     val colors = MiuixTheme.colorScheme
-    Card(
+    AppCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         insideMargin = PaddingValues(4.dp),
     ) {
@@ -248,35 +251,10 @@ private fun AssignmentCard(item: StudyAssignment, now: Instant) {
         ) {
             StudyDetail(item.course.ifBlank { "课程未标注" }, modifier = Modifier.weight(1.3f))
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-                val remaining = remainingLabel(Duration.between(now, item.deadline))
-                val prefix = if (item.approximateDeadline) "预计截止" else "截止"
-                if (item.isUrgent(now)) {
-                    val error = MiuixTheme.colorScheme.error
-                    Text(
-                        remaining,
-                        modifier = Modifier.background(error.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = error,
-                        textAlign = TextAlign.End,
-                    )
-                } else {
-                    StudyDetail(remaining, align = TextAlign.End)
-                }
-                StudyDetail("$prefix ${studyDateFormat.format(item.deadline)}", align = TextAlign.End)
+                AssignmentCountdown(item, now, align = TextAlign.End)
+                StudyDetail(item.deadlineLabel(), align = TextAlign.End)
             }
         }
-    }
-}
-
-private fun remainingLabel(duration: Duration): String {
-    val minutes = duration.toMinutes()
-    if (minutes == 0L) return "不足 1 分钟"
-    val hours = minutes / 60
-    return when {
-        hours >= 24 -> "剩余 ${hours / 24} 天 ${hours % 24} 小时"
-        hours > 0 -> "剩余 $hours 小时 ${minutes % 60} 分钟"
-        else -> "剩余 $minutes 分钟"
     }
 }
 
@@ -335,7 +313,7 @@ internal fun StudyNotice(message: String, action: @Composable (() -> Unit)? = nu
 
 @Composable
 private fun StudyCard(content: @Composable () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+    AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
     }
 }

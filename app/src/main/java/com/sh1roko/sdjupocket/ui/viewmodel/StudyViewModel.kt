@@ -33,7 +33,9 @@ data class StudyUiState(
     val assignmentError: String? = null,
     val examError: String? = null,
     val courseError: String? = null,
-)
+) {
+    fun pendingAssignments(now: Instant): List<StudyAssignment>? = assignments?.filter { it.isDue(now) }
+}
 
 class StudyViewModel : ViewModel() {
     private val session = ServiceLocator.sessionStore
@@ -61,6 +63,18 @@ class StudyViewModel : ViewModel() {
                 val courses = courseResult.getOrDefault(emptyMap())
                 val examRequest = async { attempt { client.exams(courses) } }
                 val homework = homeworkRequest.await()
+                if (!isCurrentOwner()) return@coroutineScope
+                val previous = mutableState.value
+                val assignments = (homework.getOrNull() ?: previous.assignments)?.map { assignment ->
+                    courses[assignment.courseId]?.let { assignment.copy(course = it) } ?: assignment
+                }
+                mutableState.value = previous.copy(
+                    assignments = assignments,
+                    courseCount = courseResult.getOrNull()?.size ?: previous.courseCount,
+                    assignmentsUpdatedAt = if (homework.isSuccess) Instant.now() else previous.assignmentsUpdatedAt,
+                    assignmentError = homework.exceptionOrNull()?.userMessage("作业"),
+                    courseError = courseResult.exceptionOrNull()?.userMessage("课程"),
+                )
                 val exams = examRequest.await()
                 if (!isCurrentOwner()) return@coroutineScope
                 loaded = true
@@ -70,19 +84,10 @@ class StudyViewModel : ViewModel() {
                     mutableState.value = StudyUiState(accountMessage = "学习通登录已过期，请重新登录")
                     return@coroutineScope
                 }
-                val previous = mutableState.value
-                val assignments = (homework.getOrNull() ?: previous.assignments)?.map { assignment ->
-                    courses[assignment.courseId]?.let { assignment.copy(course = it) } ?: assignment
-                }
-                mutableState.value = previous.copy(
+                mutableState.value = mutableState.value.copy(
                     refreshing = false,
-                    assignments = assignments,
                     exams = exams.getOrNull() ?: previous.exams,
-                    courseCount = courseResult.getOrNull()?.size ?: previous.courseCount,
-                    assignmentsUpdatedAt = if (homework.isSuccess) Instant.now() else previous.assignmentsUpdatedAt,
-                    assignmentError = homework.exceptionOrNull()?.userMessage("作业"),
                     examError = exams.exceptionOrNull()?.userMessage("考试"),
-                    courseError = courseResult.exceptionOrNull()?.userMessage("课程"),
                 )
             }
         }

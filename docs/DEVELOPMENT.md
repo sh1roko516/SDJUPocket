@@ -87,7 +87,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 ### 概览、课表与达达码
 
-- 概览的课表、用电和校园卡刷新由 `OverviewViewModel` 并行编排，各卡片可独立呈现错误或缓存。调整卡片入口时同时检查溢出、玻璃底栏和从详情返回后的状态。
+- 概览的课表、用电和校园卡刷新由 `OverviewViewModel` 并行编排。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定，点击直接打开作业栏。各卡片独立呈现错误或缓存。调整入口时同时检查内容溢出、玻璃底栏和从详情返回后的状态。
 - 课表由 `ScheduleRepository` 经 `JwglClient` 与 `ScheduleParser` 获取与解析，先用当前账号的内存或 SQLite 缓存渲染，再更新网络数据。`ScheduleModels.kt` 中的 `Semester` 和节次配置影响星期、周次和跨节次布局。目前 `firstMonday` 为 2026-09-14，学期长度为 18 周，跨学期维护时需核对学校校历和历史缓存。
 - `DadaRepository` 使用门户会话读取付款码，`DadaViewModel` 管理轮询与失效，`DadaCodeScreen` 在可见且已恢复时启用屏幕常亮与亮度增强。修改任何轮询或页面生命周期时，验证离开、后台恢复和请求失败后旧码的状态。
 
@@ -103,13 +103,14 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - 校园卡由 `CardRepository`、`EpayCardDataSource` 和 `EpaySession` 访问学校一卡通，经 aTrust 建立会话。消费统计以本机保存的近期流水为准，页面说明统计范围。
 - 宿舍用电的读取入口是 `ElectricityRepository`。概览和独立详情可先读当前账号与房间的缓存。远端优先使用可用的电费接口会话，失败或不可用时回落 epay，最终仍可显示同一账号与房间的本地记录。微信查看为独立回落入口。
 - `RuntimeApkImporter` 和 `ElectricityRuntime` 界定用户自备组件的导入与生命周期。`ElectricityLoginViewModel` 管理扫码、等待、取消和清除会话，取得电费凭据后通过校园账号核对再关联。配置页与查询页分开，退出用电登录与移除运行时是两个操作。
-- M12 的已验证范围是 Android 15 模拟器中的主应用测试构建扫码、查电量以及冷启动后刷新。普通 Release 包通过构建。无 root arm64 真机端到端、升级回滚、双账号和双房间并发、真实历史流水对照与 24／48／72 小时会话状态仍待补测。详情见 [M12 实施与审阅记录](M12-REVIEW.md)。
+- M12 已在 Android 15 模拟器完成导入、扫码、查电量和冷启动刷新。用户也在 MEIZU 20（Android 16、arm64）验证了运行时导入和电量查询。普通 Release 包通过构建，Release 页内登录、升级回滚、双账号和双房间并发、真实历史流水对照与 24／48／72 小时会话状态仍待补测。详情见 [M12 实施与审阅记录](M12-REVIEW.md)。
 
 ### 外观与导航
 
 - `SettingsStore` / `SettingsViewModel` 管理系统、浅色、深色模式、壁纸不透明度与顶底栏开关。`WallpaperStore` 在本机读取用户选图并处理 EXIF、尺寸和写入失败，使用 `noBackupFilesDir` 中的 `AtomicFile`。
 - `WallpaperSurface` 同时绘制到应用根背景和模糊栏采样层。`pageBackgroundColor()` 给各 Scaffold 提供正确的纯色或透明背景。配色取自 Miuix，卡片和页面使用不同的容器色。
 - `MainScreen` 负责普通底栏、毛玻璃与悬浮液态玻璃的选择。应用在不支持渲染特效的设备上使用降级样式。检查横屏、大字体、手势导航和内容最后一项能否滚到悬浮底栏上方。详情页可复用 `PageContent`、`SubPageScaffold` 和设置组件处理边距。
+- `PageTransitions` 提供方向一致的标签横移和父子页面进出效果。主标签共用一条标题栏与正文的过渡进度，底栏保持导航位置。退场页面停止接收点击和无障碍焦点，达达码按当前标签停止轮询并恢复亮度。
 
 ## 4. 持久化与配置边界
 

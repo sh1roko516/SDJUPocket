@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
@@ -38,6 +39,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun SecurityScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
+    active: Boolean = true,
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -52,111 +54,119 @@ fun SecurityScreen(
     }
 
     val pinMode = security.pinMode
-    if (pinMode != null) {
-        BackHandler { if (!security.busy) viewModel.cancelPinFlow() }
-        PinPad(
-            title = when (pinMode) {
-                PinMode.Create -> if (pinEnabled) "设置新 PIN" else "设置 PIN"
-                PinMode.ConfirmCreate -> "再次输入以确认"
-                PinMode.VerifyToDisable -> "输入当前 PIN"
-                PinMode.VerifyToChange -> "输入当前 PIN"
-                PinMode.VerifyToUse -> "输入 PIN"
-            },
-            subtitle = when (pinMode) {
-                PinMode.Create -> "请设置 4 位数字 PIN"
-                PinMode.ConfirmCreate -> "请再次输入刚才的 4 位 PIN"
-                PinMode.VerifyToDisable -> "验证通过后将关闭 PIN 与生物识别"
-                PinMode.VerifyToChange -> "验证通过后可设置新 PIN"
-                PinMode.VerifyToUse -> null
-            },
-            error = security.message,
-            busy = security.busy,
-            onPinEntered = viewModel::submitPin,
-            onCancel = viewModel::cancelPinFlow,
-            modifier = modifier,
-        )
-        return
-    }
+    BackHandler(enabled = active && pinMode != null) { if (!security.busy) viewModel.cancelPinFlow() }
+    AnimatedDetailPage(
+        target = pinMode,
+        isDetail = { it != null },
+        label = "security PIN",
+        modifier = modifier,
+        contentKey = { it != null },
+    ) { pageMode ->
+        if (pageMode != null) {
+            PinPad(
+                title = when (pageMode) {
+                    PinMode.Create -> if (pinEnabled) "设置新 PIN" else "设置 PIN"
+                    PinMode.ConfirmCreate -> "再次输入以确认"
+                    PinMode.VerifyToDisable -> "输入当前 PIN"
+                    PinMode.VerifyToChange -> "输入当前 PIN"
+                    PinMode.VerifyToUse -> "输入 PIN"
+                },
+                subtitle = when (pageMode) {
+                    PinMode.Create -> "请设置 4 位数字 PIN"
+                    PinMode.ConfirmCreate -> "请再次输入刚才的 4 位 PIN"
+                    PinMode.VerifyToDisable -> "验证通过后将关闭 PIN 与生物识别"
+                    PinMode.VerifyToChange -> "验证通过后可设置新 PIN"
+                    PinMode.VerifyToUse -> null
+                },
+                error = security.message,
+                busy = security.busy,
+                onPinEntered = viewModel::submitPin,
+                onCancel = viewModel::cancelPinFlow,
+                modifier = Modifier,
+            )
+            return@AnimatedDetailPage
+        }
 
-    SubPageScaffold(title = "安全", onBack = onBack, modifier = modifier) {
-        SettingsSection(title = "应用锁") {
-            SettingSwitchRow(
-                title = "PIN 锁屏",
-                subtitle = if (pinEnabled) {
-                    "已开启：启动应用时需验证 4 位 PIN"
-                } else {
-                    "设置 4 位数字 PIN，启动应用时先验证"
-                },
-                checked = pinEnabled,
-                onCheckedChange = { enabled ->
-                    if (enabled) viewModel.startCreatePin() else viewModel.startDisablePin()
-                },
-            )
-            SettingsRowDivider()
-            SettingSwitchRow(
-                title = "生物识别解锁",
-                subtitle = if (security.biometricAvailable) {
-                    "支持指纹 / 人脸，需先开启 PIN 锁屏"
-                } else {
-                    "设备无可用生物识别，或系统未录入"
-                },
-                checked = security.biometricUnlock,
-                enabled = pinEnabled && security.biometricAvailable,
-                onCheckedChange = viewModel::onBiometricUnlockChanged,
-            )
-            if (pinEnabled) {
-                SettingsRowDivider()
-                SettingNavRow(
-                    title = "修改 PIN",
-                    value = "••••",
-                    onClick = viewModel::startChangePin,
-                )
-            }
-            if (security.biometricAvailable && activity != null) {
-                SettingsRowDivider()
-                SettingNavRow(
-                    title = "验证生物识别",
-                    value = "测试",
-                    onClick = {
-                        BiometricHelper.authenticate(
-                            activity = activity,
-                            subtitle = "验证通过后即可用于解锁应用",
-                            onSuccess = { biometricMessage = "生物识别验证通过" },
-                            onFailed = { reason -> biometricMessage = reason },
-                        )
+        SubPageScaffold(title = "安全", onBack = onBack, modifier = Modifier) {
+            SettingsSection(title = "应用锁") {
+                SettingSwitchRow(
+                    title = "PIN 锁屏",
+                    subtitle = if (pinEnabled) {
+                        "已开启：启动应用时需验证 4 位 PIN"
+                    } else {
+                        "设置 4 位数字 PIN，启动应用时先验证"
+                    },
+                    checked = pinEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) viewModel.startCreatePin() else viewModel.startDisablePin()
                     },
                 )
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    title = "生物识别解锁",
+                    subtitle = if (security.biometricAvailable) {
+                        "支持指纹 / 人脸，需先开启 PIN 锁屏"
+                    } else {
+                        "设备无可用生物识别，或系统未录入"
+                    },
+                    checked = security.biometricUnlock,
+                    enabled = pinEnabled && security.biometricAvailable,
+                    onCheckedChange = viewModel::onBiometricUnlockChanged,
+                )
+                if (pinEnabled) {
+                    SettingsRowDivider()
+                    SettingNavRow(
+                        title = "修改 PIN",
+                        value = "••••",
+                        onClick = viewModel::startChangePin,
+                    )
+                }
+                if (security.biometricAvailable && activity != null) {
+                    SettingsRowDivider()
+                    SettingNavRow(
+                        title = "验证生物识别",
+                        value = "测试",
+                        onClick = {
+                            BiometricHelper.authenticate(
+                                activity = activity,
+                                subtitle = "验证通过后即可用于解锁应用",
+                                onSuccess = { biometricMessage = "生物识别验证通过" },
+                                onFailed = { reason -> biometricMessage = reason },
+                            )
+                        },
+                    )
+                }
             }
-        }
 
-        if (!security.biometricAvailable) {
-            SettingsSection(title = "说明") {
-                SettingValueRow(
-                    title = "系统未检测到已录入的生物识别",
-                    value = "可仅使用 PIN",
+            if (!security.biometricAvailable) {
+                SettingsSection(title = "说明") {
+                    SettingValueRow(
+                        title = "系统未检测到已录入的生物识别",
+                        value = "可仅使用 PIN",
+                    )
+                }
+            }
+
+            if (biometricMessage != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = biometricMessage.orEmpty(),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-        }
 
-        if (biometricMessage != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = biometricMessage.orEmpty(),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                text = "PIN 仅以 PBKDF2(SHA-256) 派生值保存在本机，不上传服务器；忘记 PIN 可清除应用数据后重新设置。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            Spacer(modifier = Modifier.height(24.dp))
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "PIN 仅以 PBKDF2(SHA-256) 派生值保存在本机，不上传服务器；忘记 PIN 可清除应用数据后重新设置。",
-            style = MiuixTheme.textStyles.footnote2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        Spacer(modifier = Modifier.height(24.dp))
     }
 }

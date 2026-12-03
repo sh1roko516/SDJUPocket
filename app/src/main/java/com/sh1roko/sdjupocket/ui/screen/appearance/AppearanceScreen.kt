@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,11 +37,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.ThemeMode
+import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.supportsCardBlur
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.basic.Button
@@ -56,6 +61,7 @@ fun AppearanceScreen(
     val settings by viewModel.settings.collectAsState()
     val wallpaper by viewModel.wallpaper.collectAsState()
     val wallpaperStatus by viewModel.wallpaperStatus.collectAsState()
+    var paletteOpen by rememberSaveable { mutableStateOf(false) }
     val wallpaperOpacity = settings.wallpaperOpacityPercent(LocalIsDarkTheme.current)
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(viewModel::setWallpaper)
@@ -65,6 +71,13 @@ fun AppearanceScreen(
         SettingsSection("配色") {
             ThemeModePicker(selectedMode = settings.themeMode, onSelect = viewModel::setThemeMode)
         }
+        ThemeColorSettings(
+            mode = settings.themeColorMode,
+            manualColor = settings.manualThemeColor,
+            hasWallpaper = wallpaper != null,
+            onModeChange = viewModel::setThemeColorMode,
+            onOpenPalette = { paletteOpen = true },
+        )
         SettingsSection("全局壁纸") {
             wallpaper?.let { bitmap ->
                 Image(
@@ -134,6 +147,43 @@ fun AppearanceScreen(
                 }
             }
         }
+        SettingsSection("卡片") {
+            SettingSwitchRow(
+                title = "卡片背景模糊",
+                subtitle = when {
+                    !supportsCardBlur -> "需要 Android 13 或更高版本"
+                    wallpaper == null -> "添加壁纸后可见"
+                    wallpaperOpacity == 0 -> "提高壁纸不透明度后可见"
+                    else -> "为页面卡片的背景应用高斯模糊"
+                },
+                checked = settings.blurCards && supportsCardBlur,
+                enabled = supportsCardBlur,
+                onCheckedChange = viewModel::setBlurCards,
+            )
+            if (settings.blurCards && supportsCardBlur) {
+                SettingsRowDivider()
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("模糊半径", style = MiuixTheme.textStyles.footnote1)
+                        Text("${settings.cardBlurRadiusDp} dp", style = MiuixTheme.textStyles.footnote1)
+                    }
+                    val range = UserSettings.CARD_BLUR_RADIUS_RANGE_DP
+                    Slider(
+                        value = settings.cardBlurRadiusDp.toFloat(),
+                        valueRange = range.first.toFloat()..range.last.toFloat(),
+                        onValueChange = { viewModel.setCardBlurRadius(it.roundToInt()) },
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "卡片模糊半径" },
+                    )
+                }
+            }
+        }
         SettingsSection("导航栏") {
             SettingSwitchRow(
                 title = "模糊顶栏",
@@ -165,6 +215,16 @@ fun AppearanceScreen(
                 )
             }
         }
+    }
+    if (paletteOpen) {
+        ThemeColorPicker(
+            initialColor = settings.manualThemeColor,
+            onDismiss = { paletteOpen = false },
+            onApply = { color ->
+                viewModel.setManualThemeColor(color)
+                paletteOpen = false
+            },
+        )
     }
 }
 

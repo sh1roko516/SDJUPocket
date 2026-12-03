@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -39,9 +42,12 @@ import androidx.lifecycle.ViewModelProvider
 import android.app.Application
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.screen.about.AboutScreen
 import com.sh1roko.sdjupocket.ui.screen.account.AccountInfoScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
@@ -50,6 +56,7 @@ import com.sh1roko.sdjupocket.ui.screen.security.SecurityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyScreen
+import com.sh1roko.sdjupocket.ui.screen.study.StudyTab
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabMoreIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
@@ -106,6 +113,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
     }
 
     var tab by rememberSaveable { mutableStateOf(MainTab.Overview) }
+    var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     val tabStates = rememberSaveableStateHolder()
     val back = { destination = null }
@@ -114,34 +122,57 @@ fun MainScreen(modifier: Modifier = Modifier) {
     }
 
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
-        when (destination) {
-            null -> HomeScreen(tab, { tab = it }, { destination = it }, tabStates, modifier)
-            Destination.Electricity -> ElectricityScreen(onBack = back, modifier = modifier)
-            Destination.Card -> CardScreen(onBack = back, modifier = modifier)
-            Destination.Appearance -> AppearanceScreen(onBack = back, modifier = modifier)
-            Destination.Security -> SecurityScreen(onBack = back, modifier = modifier)
-            Destination.About -> AboutScreen(onBack = back, modifier = modifier)
-            Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = viewModel(), modifier = modifier)
-            Destination.Account -> AccountInfoScreen(
-                onBack = back,
-                onLogout = {
-                    if (!loggingOut) {
-                        loggingOut = true
-                        scope.launch {
-                            try {
-                                val cleared = auth.logout()
-                                loggedIn = false
-                                if (!cleared) {
-                                    Toast.makeText(context, "用电会话清除失败，下次打开用电设置时将重新检查", Toast.LENGTH_LONG).show()
+        val studyViewModel: StudyViewModel = viewModel()
+        AnimatedDetailPage(
+            target = destination,
+            isDetail = { it != null },
+            modifier = modifier,
+            label = "main destination",
+        ) { page ->
+            val active = page == destination
+            when (page) {
+                null -> HomeScreen(
+                    tab = tab,
+                    onSelect = { tab = it },
+                    onOpen = { destination = it },
+                    tabStates = tabStates,
+                    active = active,
+                    studyViewModel = studyViewModel,
+                    studyTab = studyTab,
+                    onSelectStudyTab = { studyTab = it },
+                    onOpenHomework = {
+                        studyTab = StudyTab.Homework
+                        tab = MainTab.Study
+                    },
+                )
+                Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
+                Destination.Card -> CardScreen(onBack = back)
+                Destination.Appearance -> AppearanceScreen(onBack = back)
+                Destination.Security -> SecurityScreen(onBack = back, active = active)
+                Destination.About -> AboutScreen(onBack = back)
+                Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)
+                Destination.Account -> AccountInfoScreen(
+                    onBack = back,
+                    onLogout = {
+                        if (!loggingOut) {
+                            loggingOut = true
+                            scope.launch {
+                                try {
+                                    val cleared = auth.logout()
+                                    loggedIn = false
+                                    if (!cleared) {
+                                        Toast.makeText(
+                                            context, "用电会话清除失败，下次打开用电设置时将重新检查", Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                } finally {
+                                    loggingOut = false
                                 }
-                            } finally {
-                                loggingOut = false
                             }
                         }
-                    }
-                },
-                modifier = modifier,
-            )
+                    },
+                )
+            }
         }
     }
 }
@@ -152,12 +183,15 @@ private fun HomeScreen(
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     tabStates: androidx.compose.runtime.saveable.SaveableStateHolder,
-    modifier: Modifier,
+    active: Boolean,
+    studyViewModel: StudyViewModel,
+    studyTab: StudyTab,
+    onSelectStudyTab: (StudyTab) -> Unit,
+    onOpenHomework: () -> Unit,
 ) {
     val settingsViewModel: SettingsViewModel = viewModel()
-    val studyViewModel = if (tab == MainTab.Study) viewModel<StudyViewModel>() else null
-    val studyState = studyViewModel?.state?.collectAsState()?.value
     val settings by settingsViewModel.settings.collectAsState()
+    val tabTransition = updateTransition(tab, label = "main tabs")
     val backdrop = rememberLayerBackdrop()
     val canBlur = isRenderEffectSupported()
     val blurTop = canBlur && settings.blurTopBar
@@ -166,25 +200,32 @@ private fun HomeScreen(
     val captureBackdrop = blurTop || blurBottom || useGlass
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         containerColor = pageBackgroundColor(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             BlurredBar(backdrop.takeIf { blurTop }) {
-                SmallTopAppBar(
-                    title = stringResource(tab.labelRes),
-                    color = if (blurTop) Color.Transparent else pageBackgroundColor(),
-                    actions = {
-                        if (studyViewModel != null && studyState != null) {
-                            TopBarAction(
-                                label = if (studyState.refreshing) "刷新中" else "刷新",
-                                enabled = studyState.connected && !studyState.refreshing,
-                                onClick = studyViewModel::refresh,
-                            )
-                            TopBarAction("账号") { onOpen(Destination.StudyAccount) }
-                        }
-                    },
-                )
+                tabTransition.AnimatedContent(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+                ) { page ->
+                    SmallTopAppBar(
+                        title = stringResource(page.labelRes),
+                        modifier = Modifier.fillMaxWidth().pageInteraction(active && page == tab),
+                        color = if (blurTop) Color.Transparent else pageBackgroundColor(),
+                        actions = {
+                            if (page == MainTab.Study) {
+                                val studyState by studyViewModel.state.collectAsState()
+                                TopBarAction(
+                                    label = if (studyState.refreshing) "刷新中" else "刷新",
+                                    enabled = studyState.connected && !studyState.refreshing,
+                                    onClick = studyViewModel::refresh,
+                                )
+                                TopBarAction("账号") { onOpen(Destination.StudyAccount) }
+                            }
+                        },
+                    )
+                }
             }
         },
         bottomBar = {
@@ -204,31 +245,44 @@ private fun HomeScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             if (captureBackdrop) WallpaperSurface(Modifier.matchParentSize())
-            Box(Modifier.widthIn(max = if (tab == MainTab.Schedule) 960.dp else 720.dp).fillMaxSize()) {
-                tabStates.SaveableStateProvider(tab.name) {
-                    when (tab) {
-                        MainTab.Overview -> OverviewScreen(
-                            contentPadding = padding,
-                            scrollUnderTopBar = blurTop,
-                            onOpenSchedule = { onSelect(MainTab.Schedule) },
-                            onOpenElectricity = { onOpen(Destination.Electricity) },
-                            onOpenCard = { onOpen(Destination.Card) },
-                        )
-                        MainTab.Study -> StudyScreen(
-                            contentPadding = padding,
-                            viewModel = checkNotNull(studyViewModel),
-                            onOpenAccount = { onOpen(Destination.StudyAccount) },
-                        )
-                        MainTab.Payment -> DadaCodeScreen(
-                            contentPadding = padding,
-                            scrollUnderBottomBar = settings.floatingBottomBar,
-                        )
-                        MainTab.Schedule -> ScheduleScreen(contentPadding = padding)
-                        MainTab.More -> MoreScreen(
-                            contentPadding = padding,
-                            scrollUnderTopBar = blurTop,
-                            onOpen = onOpen,
-                        )
+            tabTransition.AnimatedContent(
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+            ) { page ->
+                val pageActive = active && page == tab
+                Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = if (page == MainTab.Schedule) 960.dp else 720.dp).fillMaxSize()) {
+                        tabStates.SaveableStateProvider(page.name) {
+                            when (page) {
+                                MainTab.Overview -> OverviewScreen(
+                                    contentPadding = padding,
+                                    scrollUnderTopBar = blurTop,
+                                    onOpenSchedule = { onSelect(MainTab.Schedule) },
+                                    onOpenHomework = onOpenHomework,
+                                    onOpenElectricity = { onOpen(Destination.Electricity) },
+                                    onOpenCard = { onOpen(Destination.Card) },
+                                    studyViewModel = studyViewModel,
+                                )
+                                MainTab.Study -> StudyScreen(
+                                    contentPadding = padding,
+                                    viewModel = studyViewModel,
+                                    tab = studyTab,
+                                    onSelectTab = onSelectStudyTab,
+                                    onOpenAccount = { onOpen(Destination.StudyAccount) },
+                                )
+                                MainTab.Payment -> DadaCodeScreen(
+                                    contentPadding = padding,
+                                    scrollUnderBottomBar = settings.floatingBottomBar,
+                                    active = pageActive,
+                                )
+                                MainTab.Schedule -> ScheduleScreen(contentPadding = padding)
+                                MainTab.More -> MoreScreen(
+                                    contentPadding = padding,
+                                    scrollUnderTopBar = blurTop,
+                                    onOpen = onOpen,
+                                )
+                            }
+                        }
                     }
                 }
             }

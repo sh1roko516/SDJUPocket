@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WallpaperStore
@@ -57,7 +58,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private var pendingPin: String? = null
 
     fun setThemeMode(mode: ThemeMode) = store.setThemeMode(mode)
+    fun setThemeColorMode(mode: ThemeColorMode) = store.setThemeColorMode(mode)
+    fun setManualThemeColor(argb: Int) = store.setManualThemeColor(argb)
     fun setWallpaperOpacity(percent: Int?) = store.setWallpaperOpacity(percent)
+
+    fun setBlurCards(enabled: Boolean) = store.setBlurCards(enabled)
+
+    fun setCardBlurRadius(radiusDp: Int) = store.setCardBlurRadius(radiusDp)
 
     fun setBlurTopBar(enabled: Boolean) = store.setBlurTopBar(enabled)
 

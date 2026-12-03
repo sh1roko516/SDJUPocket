@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.miuix.preference)
     implementation(libs.miuix.icons)
     implementation(libs.miuix.blur)
+    implementation(libs.material.color.utilities)
 
     // MVVM
     implementation(libs.androidx.lifecycle.viewmodel.compose)

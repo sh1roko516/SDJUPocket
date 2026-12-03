@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import com.sh1roko.sdjupocket.ui.component.FeatureAccent
 import com.sh1roko.sdjupocket.ui.component.FeatureIcon
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
@@ -52,20 +51,20 @@ internal fun MoreScreen(
             SettingNavRow(
                 "宿舍用电",
                 subtitle = "剩余电量与用电趋势",
-                leading = { FeatureIcon(ElectricityIcon, FeatureAccent.Electricity) },
+                leading = { FeatureIcon(ElectricityIcon) },
             ) { onOpen(Destination.Electricity) }
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
                 "校园卡",
                 subtitle = "余额与交易明细",
-                leading = { FeatureIcon(MiuixIcons.BankCards, FeatureAccent.Wallet) },
+                leading = { FeatureIcon(MiuixIcons.BankCards) },
             ) { onOpen(Destination.Card) }
         }
         SettingsSection("个性化") {
             SettingNavRow(
                 title = "外观设置",
                 subtitle = "配色、全局壁纸与导航栏",
-                leading = { FeatureIcon(MiuixIcons.Theme, FeatureAccent.Appearance) },
+                leading = { FeatureIcon(MiuixIcons.Theme) },
                 value = when (settings.themeMode) {
                     ThemeMode.System -> "跟随系统"
                     ThemeMode.Light -> "浅色"
@@ -77,18 +76,18 @@ internal fun MoreScreen(
             SettingNavRow(
                 title = "登录信息",
                 subtitle = auth.userName.ifBlank { auth.loginName },
-                leading = { FeatureIcon(MiuixIcons.ContactsCircle, FeatureAccent.Study) },
+                leading = { FeatureIcon(MiuixIcons.ContactsCircle) },
             ) { onOpen(Destination.Account) }
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
                 "安全",
                 subtitle = "PIN 锁屏与生物识别",
-                leading = { FeatureIcon(MiuixIcons.Lock, FeatureAccent.Settings) },
+                leading = { FeatureIcon(MiuixIcons.Lock) },
             ) { onOpen(Destination.Security) }
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
                 "关于",
-                leading = { FeatureIcon(MiuixIcons.Info, FeatureAccent.Settings) },
+                leading = { FeatureIcon(MiuixIcons.Info) },
             ) { onOpen(Destination.About) }
         }
     }

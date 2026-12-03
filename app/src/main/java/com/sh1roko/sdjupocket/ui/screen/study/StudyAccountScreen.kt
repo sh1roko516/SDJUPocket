@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.BackAction
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
@@ -41,39 +42,47 @@ internal fun StudyAccountScreen(
     onBack: () -> Unit,
     viewModel: StudyViewModel,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
 ) {
     val state by viewModel.state.collectAsState()
-    BackHandler(enabled = state.signingIn) { viewModel.cancelSignIn() }
-    if (state.signingIn) {
-        StudySignIn(
-            busy = state.accountBusy,
-            validationMessage = state.accountMessage,
-            onCancel = viewModel::cancelSignIn,
-            onVerify = { viewModel.verifySignIn(onBack) },
-            modifier = modifier,
-        )
-        return
-    }
-    SubPageScaffold(title = "学习通账号", onBack = onBack, modifier = modifier) {
-        SettingsSection("学习通") {
-            Text(
-                state.accountMessage ?: when {
-                    state.accountBusy -> "正在处理账号…"
-                    state.connected -> "已连接学习通"
-                    else -> "登录后同步该学习通账号的作业和考试。"
-                },
-                modifier = Modifier.padding(16.dp),
+    BackHandler(enabled = active && state.signingIn) { viewModel.cancelSignIn() }
+    AnimatedDetailPage(
+        target = state.signingIn,
+        isDetail = { it },
+        label = "study sign-in",
+        modifier = modifier,
+    ) { showingSignIn ->
+        if (showingSignIn) {
+            StudySignIn(
+                busy = state.accountBusy,
+                validationMessage = state.accountMessage,
+                onCancel = viewModel::cancelSignIn,
+                onVerify = { viewModel.verifySignIn(onBack) },
+                modifier = Modifier,
             )
-            if (!state.accountBusy) {
-                SettingsRowDivider()
-                SettingActionRow(
-                    title = if (state.connected) "切换学习通账号" else "登录学习通",
-                    trailingText = "打开网页登录",
-                    onClick = viewModel::startSignIn,
+            return@AnimatedDetailPage
+        }
+        SubPageScaffold(title = "学习通账号", onBack = onBack) {
+            SettingsSection("学习通") {
+                Text(
+                    state.accountMessage ?: when {
+                        state.accountBusy -> "正在处理账号…"
+                        state.connected -> "已连接学习通"
+                        else -> "登录后同步该学习通账号的作业和考试。"
+                    },
+                    modifier = Modifier.padding(16.dp),
                 )
-                if (state.connected) {
+                if (!state.accountBusy) {
                     SettingsRowDivider()
-                    SettingActionRow(title = "退出学习通", onClick = viewModel::signOut)
+                    SettingActionRow(
+                        title = if (state.connected) "切换学习通账号" else "登录学习通",
+                        trailingText = "打开网页登录",
+                        onClick = viewModel::startSignIn,
+                    )
+                    if (state.connected) {
+                        SettingsRowDivider()
+                        SettingActionRow(title = "退出学习通", onClick = viewModel::signOut)
+                    }
                 }
             }
         }

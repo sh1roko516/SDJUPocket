@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.theme
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -10,6 +11,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -18,11 +21,26 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
+import com.materialkolor.quantize.QuantizerCelebi
+import com.materialkolor.score.Score
 import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
+import com.sh1roko.sdjupocket.ui.component.CardBlurStyle
+import com.sh1roko.sdjupocket.ui.component.CardWallpaper
+import com.sh1roko.sdjupocket.ui.component.LocalCardBlurStyle
+import com.sh1roko.sdjupocket.ui.component.supportsCardBlur
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
+import kotlin.math.roundToInt
 
 // 页面与模糊栏使用同一底色，卡片沿用各主题的容器色。
 private val LightColors = lightColorScheme().let { it.copy(background = it.surface) }
@@ -59,8 +77,7 @@ internal fun WallpaperSurface(modifier: Modifier = Modifier) {
 /**
  * 全局主题包装。
  *
- * 配色方案来自 SettingsStore（跟随系统 / 浅色 / 深色），偏好一变即重组生效，
- * 因此 MainActivity 不需要额外接线，保持原有 SdjupocketTheme 包裹 MainScreen 即可。
+ * 明暗模式、主题色与壁纸的偏好来自 SettingsStore，修改后即时应用。
  */
 @Composable
 fun SdjupocketTheme(
@@ -78,17 +95,81 @@ fun SdjupocketTheme(
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
+    val wallpaperSeed = if (settings.themeColorMode == ThemeColorMode.Wallpaper) {
+        // Key the state by the actual bitmap so replacing it never shows the old palette.
+        key(wallpaper) {
+            produceState<Int?>(null) {
+                value = wallpaper?.let { image -> withContext(Dispatchers.Default) { wallpaperSeedColor(image) } }
+            }.value
+        }
+    } else null
+    val themeSeed = when (settings.themeColorMode) {
+        ThemeColorMode.Default -> null
+        ThemeColorMode.Manual -> settings.manualThemeColor
+        ThemeColorMode.Wallpaper -> wallpaperSeed
+    }
+    val wallpaperOpacity = settings.wallpaperOpacityPercent(isDark) / 100f
+    val cardBlurStyle = if (settings.blurCards && supportsCardBlur && wallpaper != null && wallpaperOpacity > 0f) {
+        CardBlurStyle(settings.cardBlurRadiusDp.dp, wallpaperOpacity)
+    } else null
 
     CompositionLocalProvider(
         LocalIsDarkTheme provides isDark,
         LocalWallpaper provides remember(wallpaper) { wallpaper?.asImageBitmap() },
-        LocalWallpaperOpacity provides (settings.wallpaperOpacityPercent(isDark) / 100f),
+        LocalWallpaperOpacity provides wallpaperOpacity,
+        LocalCardBlurStyle provides cardBlurStyle,
     ) {
-        MiuixTheme(colors = if (isDark) DarkColors else LightColors) {
+        MiuixTheme(colors = accentColors(themeSeed, isDark)) {
             Box(Modifier.fillMaxSize()) {
-                WallpaperSurface(Modifier.matchParentSize())
-                content()
+                CardWallpaper(content = content)
             }
         }
     }
+}
+
+@Composable
+private fun accentColors(seed: Int?, isDark: Boolean): Colors {
+    val base = if (isDark) DarkColors else LightColors
+    if (seed == null) return base
+
+    val controller = remember(seed, isDark) {
+        ThemeController(
+            colorSchemeMode = if (isDark) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight,
+            keyColor = Color(seed),
+        )
+    }
+    val accent = controller.currentColors()
+    return remember(base, accent) {
+        base.copy(
+            primary = accent.primary,
+            onPrimary = accent.onPrimary,
+            primaryVariant = accent.primaryVariant,
+            onPrimaryVariant = accent.onPrimaryVariant,
+            primaryContainer = accent.primaryContainer,
+            onPrimaryContainer = accent.onPrimaryContainer,
+            disabledPrimary = accent.disabledPrimary,
+            disabledOnPrimary = accent.disabledOnPrimary,
+            disabledPrimaryButton = accent.disabledPrimaryButton,
+            disabledOnPrimaryButton = accent.disabledOnPrimaryButton,
+            disabledPrimarySlider = accent.disabledPrimarySlider,
+        )
+    }
+}
+
+private fun wallpaperSeedColor(bitmap: Bitmap): Int? {
+    val scale = 112f / maxOf(bitmap.width, bitmap.height)
+    val width = (bitmap.width * scale).roundToInt().coerceIn(1, bitmap.width)
+    val height = (bitmap.height * scale).roundToInt().coerceIn(1, bitmap.height)
+    val sample = bitmap.scale(width, height, filter = true)
+    val pixels = IntArray(width * height)
+    try {
+        sample.getPixels(pixels, 0, width, 0, 0, width, height)
+    } finally {
+        if (sample !== bitmap) sample.recycle()
+    }
+    val opaque = pixels.filter { it ushr 24 >= 0x80 }.toIntArray()
+    if (opaque.isEmpty()) return null
+    val colors = QuantizerCelebi.quantize(opaque, 64)
+    return Score.score(colors, 1, null, true).firstOrNull()
+        ?: colors.maxByOrNull { it.value }?.key
 }

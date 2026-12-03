@@ -43,7 +43,7 @@ import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter
 import com.sh1roko.sdjupocket.ui.component.BackAction
-import com.sh1roko.sdjupocket.ui.component.FeatureAccent
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
@@ -58,7 +58,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityLoginViewModel
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
@@ -91,6 +91,7 @@ import kotlinx.coroutines.delay
 fun ElectricityScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
     viewModel: ElectricityViewModel = viewModel(),
     loginViewModel: ElectricityLoginViewModel = viewModel(),
 ) {
@@ -101,9 +102,10 @@ fun ElectricityScreen(
     var configuring by rememberSaveable { mutableStateOf(false) }
     val readingsScroll = rememberScrollState()
     val configScroll = rememberScrollState()
-    BackHandler(enabled = configuring) { configuring = false }
-    DisposableEffect(configuring) {
-        onDispose { if (configuring) loginViewModel.cancel() }
+    BackHandler(enabled = active && configuring) { configuring = false }
+    val configuringActive = active && configuring
+    DisposableEffect(configuringActive) {
+        onDispose { if (configuringActive) loginViewModel.cancel() }
     }
     LaunchedEffect(login.connected) {
         if (login.connected) {
@@ -150,309 +152,316 @@ fun ElectricityScreen(
     // 进入页面时刷新「模块心跳/令牌」状态（心跳可能在上次离开后已过期）
     LaunchedEffect(Unit) { viewModel.syncModuleState() }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = pageBackgroundColor(),
-        topBar = {
-            SmallTopAppBar(
-                title = if (configuring) "用电配置" else "宿舍用电",
-                color = pageBackgroundColor(),
-                navigationIcon = { BackAction { if (configuring) configuring = false else onBack() } },
-                actions = {
-                    if (!configuring) {
-                        RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
-                        TopBarAction("配置") { configuring = true }
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        PageContent(insets = innerPadding, scrollState = if (configuring) configScroll else readingsScroll) {
-            state.error?.let { error ->
-                Text(
-                    text = error,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.error,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            if (configuring) {
-                SectionCard {
-                    FeatureCardHeader("宿舍房间号", MiuixIcons.Location, FeatureAccent.Electricity)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "请输入 6 位房间号，例如 131602。",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextField(
-                            value = roomField,
-                            onValueChange = { value ->
-                                roomField = value
-                                viewModel.onRoomNoChange(value.text)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = "如 131602",
-                            useLabelAsPlaceholder = true,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
-                        Button(
-                            onClick = { if (viewModel.saveRoomNo()) configuring = false },
-                            enabled = !login.busy && !importing,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("保存并查询")
+    AnimatedDetailPage(
+        target = configuring,
+        isDetail = { it },
+        label = "electricity settings",
+        modifier = modifier,
+    ) { showingConfig ->
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = pageBackgroundColor(),
+            topBar = {
+                SmallTopAppBar(
+                    title = if (showingConfig) "用电配置" else "宿舍用电",
+                    color = pageBackgroundColor(),
+                    navigationIcon = { BackAction { if (showingConfig) configuring = false else onBack() } },
+                    actions = {
+                        if (!showingConfig) {
+                            RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+                            TopBarAction("配置") { configuring = true }
                         }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-
-                SectionCard {
-                    FeatureCardHeader("微信登录", MiuixIcons.Scan, FeatureAccent.Electricity)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "选择 WeAppDev 安装包以检查兼容性。",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !importing && !login.busy) {
-                        Text(if (importing) "正在检查…" else "选择安装包")
-                    }
-                    importMessage?.let {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(it, style = MiuixTheme.textStyles.footnote2)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(onClick = { loginViewModel.start() }, enabled = !login.busy && !importing) {
-                        Text("微信扫码登录")
-                    }
-                    login.qr?.let { bitmap ->
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Image(bitmap.asImageBitmap(), contentDescription = "微信登录二维码", modifier = Modifier.fillMaxWidth().height(220.dp))
-                        Text("二维码剩余 ${remainingSeconds} 秒", style = MiuixTheme.textStyles.footnote2)
-                    }
-                    if (login.message.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(login.message, style = MiuixTheme.textStyles.footnote2)
-                    }
-                    if (login.busy) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(onClick = { loginViewModel.cancel() }) { Text("取消登录") }
-                    }
-                    if (!login.busy) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(onClick = { loginViewModel.clearLogin(false) }) { Text("退出用电登录") }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(onClick = { loginViewModel.clearLogin(true) }) { Text("移除运行时") }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // LSPosed 模块 / 电机一卡通 令牌状态（M9b）
-                ModuleStatusCard(
-                    state = state,
-                    onOpenWeixin = { openWeixinElectricity(context) },
+                    },
                 )
-                return@PageContent
-            }
-
-            // 房间号为空：只给引导，不发起查询、不报错
-            if (state.roomNo.isBlank()) {
-                SectionCard {
+            },
+        ) { innerPadding ->
+            PageContent(insets = innerPadding, scrollState = if (showingConfig) configScroll else readingsScroll) {
+                state.error?.let { error ->
                     Text(
-                        text = "还没有填写宿舍房间号",
-                        style = MiuixTheme.textStyles.title3,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "配置房间号后即可查询宿舍用电。",
+                        text = error,
                         style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = MiuixTheme.colorScheme.error,
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(onClick = { configuring = true }) { Text("配置房间号") }
-                }
-                return@PageContent
-            }
-
-            if (!data.available) {
-                // debug 入口：连点「数据接入中」卡片 5 次才解锁（避免误触污染真实数据）
-                var debugTapCount by remember { mutableStateOf(0) }
-                var debugUnlocked by remember { mutableStateOf(false) }
-                EmptyCard(
-                    message = if (state.loading && !data.available) {
-                        "正在读取用电数据…（优先读本地缓存）"
-                    } else {
-                        data.message ?: "接口尚未打通，接入后自动展示"
-                    },
-                    modifier = Modifier.clickable {
-                        if (!debugUnlocked) {
-                            debugTapCount++
-                            if (debugTapCount >= 5) debugUnlocked = true
-                        }
-                    },
-                )
-                if (BuildConfig.DEBUG && debugUnlocked) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = { viewModel.seedSampleData() }) {
-                        Text("填入示例数据（调试）")
-                    }
                     Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                if (showingConfig) {
+                    SectionCard {
+                        FeatureCardHeader("宿舍房间号", MiuixIcons.Location)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "请输入 6 位房间号，例如 131602。",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextField(
+                                value = roomField,
+                                onValueChange = { value ->
+                                    roomField = value
+                                    viewModel.onRoomNoChange(value.text)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = "如 131602",
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            )
+                            Button(
+                                onClick = { if (viewModel.saveRoomNo()) configuring = false },
+                                enabled = !login.busy && !importing,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("保存并查询")
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    SectionCard {
+                        FeatureCardHeader("微信登录", MiuixIcons.Scan)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "选择 WeAppDev 安装包以检查兼容性。",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !importing && !login.busy) {
+                            Text(if (importing) "正在检查…" else "选择安装包")
+                        }
+                        importMessage?.let {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(it, style = MiuixTheme.textStyles.footnote2)
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(onClick = { loginViewModel.start() }, enabled = !login.busy && !importing) {
+                            Text("微信扫码登录")
+                        }
+                        login.qr?.let { bitmap ->
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Image(bitmap.asImageBitmap(), contentDescription = "微信登录二维码", modifier = Modifier.fillMaxWidth().height(220.dp))
+                            Text("二维码剩余 ${remainingSeconds} 秒", style = MiuixTheme.textStyles.footnote2)
+                        }
+                        if (login.message.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(login.message, style = MiuixTheme.textStyles.footnote2)
+                        }
+                        if (login.busy) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(onClick = { loginViewModel.cancel() }) { Text("取消登录") }
+                        }
+                        if (!login.busy) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(onClick = { loginViewModel.clearLogin(false) }) { Text("退出用电登录") }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(onClick = { loginViewModel.clearLogin(true) }) { Text("移除运行时") }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // LSPosed 模块 / 电机一卡通 令牌状态（M9b）
+                    ModuleStatusCard(
+                        state = state,
+                        onOpenWeixin = { openWeixinElectricity(context) },
+                    )
+                    return@PageContent
+                }
+
+                // 房间号为空：只给引导，不发起查询、不报错
+                if (state.roomNo.isBlank()) {
+                    SectionCard {
+                        Text(
+                            text = "还没有填写宿舍房间号",
+                            style = MiuixTheme.textStyles.title3,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "配置房间号后即可查询宿舍用电。",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(onClick = { configuring = true }) { Text("配置房间号") }
+                    }
+                    return@PageContent
+                }
+
+                if (!data.available) {
+                    // debug 入口：连点「数据接入中」卡片 5 次才解锁（避免误触污染真实数据）
+                    var debugTapCount by remember { mutableStateOf(0) }
+                    var debugUnlocked by remember { mutableStateOf(false) }
+                    EmptyCard(
+                        message = if (state.loading && !data.available) {
+                            "正在读取用电数据…（优先读本地缓存）"
+                        } else {
+                            data.message ?: "接口尚未打通，接入后自动展示"
+                        },
+                        modifier = Modifier.clickable {
+                            if (!debugUnlocked) {
+                                debugTapCount++
+                                if (debugTapCount >= 5) debugUnlocked = true
+                            }
+                        },
+                    )
+                    if (BuildConfig.DEBUG && debugUnlocked) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(onClick = { viewModel.seedSampleData() }) {
+                            Text("填入示例数据（调试）")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "清空本地数据（调试）",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.clickable { viewModel.clearLocalData() },
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "仅 debug 包可见；用于验证图表与聚合逻辑",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    // 三张图表保留空态（有房间号但接口没给电量时，页面结构不突变）
+                    Spacer(modifier = Modifier.height(12.dp))
+                    EmptyChartCard("用电趋势", MiuixIcons.ListView)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    EmptyChartCard("当月用电", TabScheduleIcon)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    EmptyChartCard("余额变化", MiuixIcons.BankCards)
+                    return@PageContent
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    InfoCard(
+                        modifier = Modifier.weight(1f),
+                        label = "剩余电量",
+                        icon = ElectricityIcon,
+                        value = format1(data.remainingKwh) + " 度",
+                        hint = data.estimatedDays?.let { "按 7 天用量还能用 " + format1(it) + " 天" }
+                            ?: "数据不足，无法估算",
+                    )
+                    InfoCard(
+                        modifier = Modifier.weight(1f),
+                        label = "昨日用电",
+                        icon = MiuixIcons.Recent,
+                        value = data.yesterdayUsage?.let { format1(it) + " 度" } ?: "—",
+                        hint = data.yesterdayCost?.let { "约 " + formatMoney(it) + "（" + format1(data.pricePerKwh) + " 元/度）" }
+                            ?: "暂无昨日数据",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 用电趋势（日月周）
+                SectionCard {
+                    FeatureCardHeader("用电趋势", MiuixIcons.ListView)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SegmentedTextSwitch(
+                        options = BarRange.entries.map { it.label },
+                        selectedIndex = BarRange.entries.indexOf(state.barRange),
+                        onSelect = { index -> viewModel.setBarRange(BarRange.entries[index]) },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val series = when (state.barRange) {
+                        BarRange.Day -> data.dailySeries
+                        BarRange.Week -> data.weeklySeries
+                        BarRange.Month -> data.monthlySeries
+                    }
+                    BarChart(
+                        points = series.map { ChartPoint(it.label, it.value) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp),
+                        valueSuffix = " 度",
+                    )
                     Text(
-                        text = "清空本地数据（调试）",
-                        style = MiuixTheme.textStyles.footnote1,
+                        text = "点击柱子查看该时段用电量",
+                        style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.clickable { viewModel.clearLocalData() },
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 日历热力图
+                SectionCard {
+                    FeatureCardHeader("当月用电", TabScheduleIcon)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = data.heatmapMonthLabel,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val now = LocalDate.now()
+                    CalendarHeatmap(
+                        year = now.year,
+                        month = now.monthValue,
+                        values = data.monthHeatmap,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "仅 debug 包可见；用于验证图表与聚合逻辑",
+                        text = "颜色越深表示当天用电越多",
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
-                // 三张图表保留空态（有房间号但接口没给电量时，页面结构不突变）
-                Spacer(modifier = Modifier.height(12.dp))
-                EmptyChartCard("用电趋势", MiuixIcons.ListView)
-                Spacer(modifier = Modifier.height(12.dp))
-                EmptyChartCard("当月用电", TabScheduleIcon)
-                Spacer(modifier = Modifier.height(12.dp))
-                EmptyChartCard("余额变化", MiuixIcons.BankCards)
-                return@PageContent
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                InfoCard(
-                    modifier = Modifier.weight(1f),
-                    label = "剩余电量",
-                    icon = ElectricityIcon,
-                    value = format1(data.remainingKwh) + " 度",
-                    hint = data.estimatedDays?.let { "按 7 天用量还能用 " + format1(it) + " 天" }
-                        ?: "数据不足，无法估算",
-                )
-                InfoCard(
-                    modifier = Modifier.weight(1f),
-                    label = "昨日用电",
-                    icon = MiuixIcons.Recent,
-                    value = data.yesterdayUsage?.let { format1(it) + " 度" } ?: "—",
-                    hint = data.yesterdayCost?.let { "约 " + formatMoney(it) + "（" + format1(data.pricePerKwh) + " 元/度）" }
-                        ?: "暂无昨日数据",
-                )
-            }
+                Spacer(modifier = Modifier.height(12.dp))
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 用电趋势（日月周）
-            SectionCard {
-                FeatureCardHeader("用电趋势", MiuixIcons.ListView, FeatureAccent.Electricity)
-                Spacer(modifier = Modifier.height(8.dp))
-                SegmentedTextSwitch(
-                    options = BarRange.entries.map { it.label },
-                    selectedIndex = BarRange.entries.indexOf(state.barRange),
-                    onSelect = { index -> viewModel.setBarRange(BarRange.entries[index]) },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                val series = when (state.barRange) {
-                    BarRange.Day -> data.dailySeries
-                    BarRange.Week -> data.weeklySeries
-                    BarRange.Month -> data.monthlySeries
+                // 余额折线
+                SectionCard {
+                    FeatureCardHeader("余额变化", MiuixIcons.BankCards)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SegmentedTextSwitch(
+                        options = BalanceRange.entries.map { it.label },
+                        selectedIndex = BalanceRange.entries.indexOf(state.balanceRange),
+                        onSelect = { index -> viewModel.setBalanceRange(BalanceRange.entries[index]) },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val filtered = data.balanceSeries.takeLast(state.balanceRange.days)
+                    LineChart(
+                        values = filtered.map { it.balance.toFloat() },
+                        labels = filtered.map { it.date },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(130.dp),
+                    )
+                    Text(
+                        text = "点击或拖动曲线查看当天剩余电量",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
-                BarChart(
-                    points = series.map { ChartPoint(it.label, it.value) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp),
-                    valueSuffix = " 度",
-                )
+
+                Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "点击柱子查看该时段用电量",
+                    text = "数据更新于 " + data.updatedAt + " · 房间 " + data.roomId,
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 日历热力图
-            SectionCard {
-                FeatureCardHeader("当月用电", TabScheduleIcon, FeatureAccent.Electricity)
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = data.heatmapMonthLabel,
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                val now = LocalDate.now()
-                CalendarHeatmap(
-                    year = now.year,
-                    month = now.monthValue,
-                    values = data.monthHeatmap,
-                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "颜色越深表示当天用电越多",
+                    text = when (state.source) {
+                        ElectricityRepository.Source.ELEC_API -> "数据源：电费服务"
+                        ElectricityRepository.Source.EPAY -> "数据源：校园一卡通 epay（备用）"
+                        else -> "数据源：本地缓存（打开电机一卡通电费页可刷新实时数据）"
+                    },
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                Spacer(modifier = Modifier.height(16.dp))
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 余额折线
-            SectionCard {
-                FeatureCardHeader("余额变化", MiuixIcons.BankCards, FeatureAccent.Electricity)
-                Spacer(modifier = Modifier.height(8.dp))
-                SegmentedTextSwitch(
-                    options = BalanceRange.entries.map { it.label },
-                    selectedIndex = BalanceRange.entries.indexOf(state.balanceRange),
-                    onSelect = { index -> viewModel.setBalanceRange(BalanceRange.entries[index]) },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                val filtered = data.balanceSeries.takeLast(state.balanceRange.days)
-                LineChart(
-                    values = filtered.map { it.balance.toFloat() },
-                    labels = filtered.map { it.date },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(130.dp),
-                )
-                Text(
-                    text = "点击或拖动曲线查看当天剩余电量",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "数据更新于 " + data.updatedAt + " · 房间 " + data.roomId,
-                style = MiuixTheme.textStyles.footnote2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = when (state.source) {
-                    ElectricityRepository.Source.ELEC_API -> "数据源：电费服务"
-                    ElectricityRepository.Source.EPAY -> "数据源：校园一卡通 epay（备用）"
-                    else -> "数据源：本地缓存（打开电机一卡通电费页可刷新实时数据）"
-                },
-                style = MiuixTheme.textStyles.footnote2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -465,8 +474,8 @@ private fun InfoCard(
     value: String,
     hint: String,
 ) {
-    Card(modifier = modifier, insideMargin = PaddingValues(14.dp)) {
-        FeatureCardHeader(label, icon, FeatureAccent.Electricity)
+    AppCard(modifier = modifier, insideMargin = PaddingValues(14.dp)) {
+        FeatureCardHeader(label, icon)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = value,
@@ -484,7 +493,7 @@ private fun InfoCard(
 
 @Composable
 private fun SectionCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(14.dp)) {
+    AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(14.dp)) {
         content()
     }
 }
@@ -581,7 +590,7 @@ private fun remainingTokenText(remainingMillis: Long): String {
 @Composable
 private fun EmptyChartCard(title: String, icon: ImageVector) {
     SectionCard {
-        FeatureCardHeader(title, icon, FeatureAccent.Electricity)
+        FeatureCardHeader(title, icon)
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = "暂无数据",
@@ -593,7 +602,7 @@ private fun EmptyChartCard(title: String, icon: ImageVector) {
 
 @Composable
 private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+    AppCard(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = "数据接入中",

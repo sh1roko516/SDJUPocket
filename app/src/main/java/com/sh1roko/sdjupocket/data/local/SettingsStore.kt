@@ -19,11 +19,17 @@ enum class ThemeMode {
     Dark,
 }
 
+enum class ThemeColorMode { Default, Manual, Wallpaper }
+
 /** 全部用户可调设置项。默认值即「首次安装」的状态。 */
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.System,
+    val themeColorMode: ThemeColorMode = ThemeColorMode.Default,
+    val manualThemeColor: Int = DEFAULT_MANUAL_COLOR,
     /** 未手动设置时沿用深浅主题各自的默认不透明度。 */
     val wallpaperOpacity: Int? = null,
+    val blurCards: Boolean = false,
+    val cardBlurRadiusDp: Int = DEFAULT_CARD_BLUR_RADIUS_DP,
     /** 模糊顶栏（半透明磨砂，低版本降级为半透明） */
     val blurTopBar: Boolean = false,
     /** 模糊底栏 */
@@ -36,6 +42,12 @@ data class UserSettings(
     val biometricUnlock: Boolean = false,
 ) {
     fun wallpaperOpacityPercent(isDark: Boolean): Int = wallpaperOpacity ?: if (isDark) 24 else 18
+
+    internal companion object {
+        val DEFAULT_MANUAL_COLOR = 0xFF3482FF.toInt()
+        const val DEFAULT_CARD_BLUR_RADIUS_DP = 20
+        val CARD_BLUR_RADIUS_RANGE_DP = 2..48
+    }
 }
 
 /**
@@ -66,7 +78,19 @@ class SettingsStore private constructor(context: Context) {
 
     fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
 
+    fun setThemeColorMode(mode: ThemeColorMode) = update { it.copy(themeColorMode = mode) }
+
+    fun setManualThemeColor(argb: Int) = update {
+        it.copy(themeColorMode = ThemeColorMode.Manual, manualThemeColor = argb or 0xFF000000.toInt())
+    }
+
     fun setWallpaperOpacity(percent: Int?) = update { it.copy(wallpaperOpacity = percent?.coerceIn(0, 100)) }
+
+    fun setBlurCards(enabled: Boolean) = update { it.copy(blurCards = enabled) }
+
+    fun setCardBlurRadius(radiusDp: Int) = update {
+        it.copy(cardBlurRadiusDp = radiusDp.coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP))
+    }
 
     fun setBlurTopBar(enabled: Boolean) = update { it.copy(blurTopBar = enabled) }
 
@@ -97,7 +121,14 @@ class SettingsStore private constructor(context: Context) {
         }.getOrDefault(ThemeMode.System)
         return UserSettings(
             themeMode = mode,
+            themeColorMode = runCatching {
+                ThemeColorMode.valueOf(prefs.getString(KEY_THEME_COLOR_MODE, "").orEmpty())
+            }.getOrDefault(ThemeColorMode.Default),
+            manualThemeColor = prefs.getInt(KEY_MANUAL_THEME_COLOR, UserSettings.DEFAULT_MANUAL_COLOR),
             wallpaperOpacity = prefs.getInt(KEY_WALLPAPER_OPACITY, -1).takeIf { it in 0..100 },
+            blurCards = prefs.getBoolean(KEY_BLUR_CARDS, false),
+            cardBlurRadiusDp = prefs.getInt(KEY_CARD_BLUR_RADIUS, UserSettings.DEFAULT_CARD_BLUR_RADIUS_DP)
+                .coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP),
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
             blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
             floatingBottomBar = prefs.getBoolean(KEY_FLOATING_BAR, false),
@@ -109,6 +140,10 @@ class SettingsStore private constructor(context: Context) {
     private fun persist(s: UserSettings) {
         prefs.edit {
             putString(KEY_THEME_MODE, s.themeMode.name)
+            putString(KEY_THEME_COLOR_MODE, s.themeColorMode.name)
+            putInt(KEY_MANUAL_THEME_COLOR, s.manualThemeColor)
+            putBoolean(KEY_BLUR_CARDS, s.blurCards)
+            putInt(KEY_CARD_BLUR_RADIUS, s.cardBlurRadiusDp)
             putBoolean(KEY_BLUR_TOP, s.blurTopBar)
             putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
             putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
@@ -175,7 +210,11 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_LENGTH_BITS = 256
 
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_THEME_COLOR_MODE = "theme_color_mode"
+        private const val KEY_MANUAL_THEME_COLOR = "manual_theme_color"
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity_percent"
+        private const val KEY_BLUR_CARDS = "blur_cards"
+        private const val KEY_CARD_BLUR_RADIUS = "card_blur_radius_dp"
         private const val KEY_BLUR_TOP = "blur_top_bar"
         private const val KEY_BLUR_BOTTOM = "blur_bottom_bar"
         private const val KEY_FLOATING_BAR = "floating_bottom_bar"

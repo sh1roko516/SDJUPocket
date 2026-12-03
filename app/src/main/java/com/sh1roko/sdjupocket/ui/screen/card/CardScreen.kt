@@ -24,14 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.ui.component.BackAction
-import com.sh1roko.sdjupocket.ui.component.FeatureAccent
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
 import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -122,8 +121,8 @@ fun CardScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
-                FeatureCardHeader("校园卡余额", MiuixIcons.BankCards, FeatureAccent.Wallet)
+            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
+                FeatureCardHeader("校园卡余额", MiuixIcons.BankCards)
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "¥" + formatMoney(data.balance),
@@ -141,8 +140,8 @@ fun CardScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             // 四个消费数字
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                FeatureCardHeader("消费统计", MiuixIcons.GridView, FeatureAccent.Wallet)
+            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                FeatureCardHeader("消费统计", MiuixIcons.GridView)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "统计基于本机保存的流水，每次更新最多获取最近 40 笔，金额可能不完整",
@@ -164,8 +163,8 @@ fun CardScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             // 常消费商户
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                FeatureCardHeader("常消费商户", MiuixIcons.Store, FeatureAccent.Wallet)
+            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                FeatureCardHeader("常消费商户", MiuixIcons.Store)
                 Spacer(modifier = Modifier.height(10.dp))
                 if (data.topMerchants.isEmpty()) {
                     Text(
@@ -187,8 +186,8 @@ fun CardScreen(
 
             if (data.recentTransactions.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                    FeatureCardHeader("最近流水", MiuixIcons.Recent, FeatureAccent.Wallet)
+                AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                    FeatureCardHeader("最近流水", MiuixIcons.Recent)
                     Spacer(modifier = Modifier.height(10.dp))
                     data.recentTransactions.forEach { tx ->
                         Row(
@@ -258,7 +257,7 @@ private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Doubl
 
 @Composable
 private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+    AppCard(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = "数据接入中",

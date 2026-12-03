@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,42 +30,49 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
-import com.sh1roko.sdjupocket.ui.component.FeatureAccent
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
+import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
+import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
+import com.sh1roko.sdjupocket.ui.screen.study.rememberStudyTime
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
+import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.Refresh
+import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 
 /**
- * 概览页（M6）：姓名/学号 + 今日课表 + 宿舍电量 + 校园卡，全部真实数据。
- * 刷新按钮并行刷新四块，任一失败只显示在该卡片里。
+ * 概览聚合今日课表、作业、宿舍电量和校园卡，各卡片独立呈现错误。
  */
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 fun OverviewScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: () -> Unit = {},
+    onOpenHomework: () -> Unit = {},
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
     scrollUnderTopBar: Boolean = false,
     viewModel: OverviewViewModel = viewModel(),
+    studyViewModel: StudyViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val study by studyViewModel.state.collectAsState()
 
     LaunchedEffect(Unit) {
         viewModel.onScreenShown()
+        studyViewModel.loadIfNeeded()
     }
 
     Column(
@@ -95,7 +100,10 @@ fun OverviewScreen(
                 if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
             }
             Button(
-                onClick = { viewModel.refresh() },
+                onClick = {
+                    viewModel.refresh()
+                    studyViewModel.refresh()
+                },
                 enabled = !state.loading,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -114,16 +122,18 @@ fun OverviewScreen(
         }
 
         TodayScheduleCard(state, onOpenSchedule)
+        HomeworkSummary(study, onOpenHomework)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = if (maxWidth >= 580.dp && LocalDensity.current.fontScale <= 1.25f) 2 else 1
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                maxItemsInEachRow = columns,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ElectricitySummary(Modifier.weight(1f).fillMaxRowHeight(), state, onOpenElectricity)
-                CampusCardSummary(Modifier.weight(1f).fillMaxRowHeight(), state, onOpenCard)
+            if (maxWidth >= 580.dp && LocalDensity.current.fontScale <= 1.25f) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ElectricitySummary(Modifier.weight(1f), state, onOpenElectricity)
+                    CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ElectricitySummary(Modifier, state, onOpenElectricity)
+                    CampusCardSummary(Modifier, state, onOpenCard)
+                }
             }
         }
         Spacer(Modifier.height(contentPadding.calculateBottomPadding()))
@@ -131,8 +141,31 @@ fun OverviewScreen(
 }
 
 @Composable
+private fun HomeworkSummary(state: StudyUiState, onOpen: () -> Unit) {
+    val now by rememberStudyTime()
+    val pending = state.pendingAssignments(now)
+    val next = pending?.minByOrNull { it.deadline }
+    OverviewCard("作业", MiuixIcons.Tasks, onOpen) {
+        when {
+            !state.connected -> OverviewDetail(state.accountMessage ?: "登录学习通后查看待交作业")
+            next != null -> {
+                Text(next.title, style = MiuixTheme.textStyles.title3)
+                if (next.course.isNotBlank()) OverviewDetail(next.course)
+                AssignmentCountdown(next, now)
+                OverviewDetail(next.deadlineLabel())
+                OverviewDetail("${pending.size} 项待交")
+                state.assignmentError?.let { OverviewDetail(it) }
+            }
+            state.assignmentError != null -> OverviewDetail(state.assignmentError)
+            pending != null -> OverviewDetail("暂无待交作业")
+            else -> OverviewDetail("正在读取作业…")
+        }
+    }
+}
+
+@Composable
 private fun TodayScheduleCard(state: OverviewUiState, onOpen: () -> Unit) {
-    OverviewCard("今日课表", TabScheduleIcon, FeatureAccent.Study, onOpen) {
+    OverviewCard("今日课表", TabScheduleIcon, onOpen) {
         if (state.todayTitle != "今日课表") Text(state.todayTitle, style = MiuixTheme.textStyles.title3)
         if (state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
         if (state.scheduleFromCache && state.scheduleUpdatedAt > 0L) {
@@ -174,7 +207,7 @@ private fun CourseTimelineRow(course: ScheduleEntry) {
 
 @Composable
 private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpen: () -> Unit) {
-    OverviewCard("宿舍电量", ElectricityIcon, FeatureAccent.Electricity, onOpen, modifier) {
+    OverviewCard("宿舍电量", ElectricityIcon, onOpen, modifier) {
         when {
             state.roomNo.isBlank() -> {
                 Text("填写房间号", style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.primary)
@@ -195,7 +228,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
 
 @Composable
 private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, onOpen: () -> Unit) {
-    OverviewCard("校园卡", MiuixIcons.BankCards, FeatureAccent.Wallet, onOpen, modifier) {
+    OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
             Text("¥${format2(state.cardBalance)}", style = MiuixTheme.textStyles.title2)
             OverviewDetail("今日消费 ¥${format2(state.todaySpend)}")
@@ -210,17 +243,16 @@ private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, onOpen
 private fun OverviewCard(
     title: String,
     icon: ImageVector,
-    accent: FeatureAccent,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
+    AppCard(
         modifier = modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen),
         insideMargin = PaddingValues(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FeatureCardHeader(title, icon, accent, navigates = true)
+            FeatureCardHeader(title, icon, navigates = true)
             Spacer(Modifier.height(2.dp))
             content()
         }

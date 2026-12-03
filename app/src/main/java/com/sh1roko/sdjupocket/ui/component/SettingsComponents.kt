@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -50,7 +49,7 @@ fun SettingsSection(
             color = MiuixTheme.colorScheme.onBackground,
             modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
         )
-        Card(
+        AppCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
@@ -208,15 +207,17 @@ fun SettingChoiceRow(
     )
 }
 
-/** 纯展示行（关于页、登录信息页用）。 */
+/** 带右侧值的设置行。 */
 @Composable
 fun SettingValueRow(
     title: String,
     value: String,
     valueColor: Color? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     SettingsRow(
         title = title,
+        onClick = onClick,
         trailing = {
             Text(
                 text = value,
