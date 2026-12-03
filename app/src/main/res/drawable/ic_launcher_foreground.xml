@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- The campus card above the pocket opening. -->
+    <path
+        android:fillColor="#F3B29D"
+        android:pathData="M39,37 V34 Q39,29 44,29 H64 Q69,29 69,34 V37
+            H62 L55.4,42.3 Q54,43.5 52.6,42.3 L46,37 Z" />
+
+    <!-- The cutouts echo the rotor in the school emblem and stay visible in themed icons. -->
+    <path
+        android:fillColor="#FFF8EC"
+        android:fillType="evenOdd"
+        android:pathData="M34,41 H45 L51,46 Q54,48.5 57,46 L63,41 H74 Q80,41 80,47
+            V63 Q80,67 76.5,69.5 L59,81 Q54,84.5 49,81 L31.5,69.5 Q28,67 28,63 V47 Q28,41 34,41 Z
+            M42,52 H48 V70 H42 Q40,70 40,68 V54 Q40,52 42,52 Z
+            M51,55 L57,49 L60.5,52 L54.7,59 Z
+            M55,60 L65.5,56 L67.5,60.5 L56.8,64.4 Z
+            M56,65.8 L68,67.4 L67.2,72 L55.1,69.8 Z" />
+</vector>
