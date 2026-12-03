@@ -398,7 +398,7 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 - 每日 5 个节次时段（90 分钟/节）：
   `08:10-09:40`、`10:00-11:30`、`12:30-14:00`、`14:20-15:50`、`17:30-19:05`。
 - 本学期 13 门课、182 条课表记录（含 `高等数学A(1)`、`大学英语(1)`、`高级语言程序设计` 等）。
-- 归一化结果示例：`tools/recon/atrust/samples/jwgl_schedule_sample.json`（脱敏，仅前 2 教学周）。
+- 归一化结果见本节字段说明。本机生成的课表样本存放于忽略目录 `tools/recon/atrust/samples/`。
 
 ### 4.6 归一化算法（jwgl_schedule.py 已实现）
 
@@ -450,7 +450,7 @@ uniapp 静态配置（`/uniapp/static/js/index.c0c950ea.js` 模块 e919）：
 `peer`（商户/对方）、`amount`（元）、`payway`（现金/…）、`status`（交易成功/…）。
 
 实测 2026-10-21：余额 **18.20 元**，最近 20 笔（POS 消费 15~18 元、微信充值 20 元）。
-脱敏样例：`tools/recon/atrust/samples/card_epay_sample.json`。
+测试使用合成的校园卡交易与电费响应样本。
 
 ### 5.3 宿舍电费
 

@@ -24,6 +24,8 @@ Thumbs.db
 # Recon artifacts (wxapkg captures etc.)
 _recon/
 *.wxapkg
+/docs/screenshots/
+/tools/recon/atrust/samples/
 
 # Python
 __pycache__/

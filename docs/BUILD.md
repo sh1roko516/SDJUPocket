@@ -2,8 +2,7 @@
 
 > 这是从 M0 开始累计的历史构建与验证记录。当前版本矩阵、工程入口和回归命令见[开发手册](DEVELOPMENT.md)。
 >
-> 真机验证环境：MEIZU 20（Android 16，1080x2400，adb 192.0.2.10:5555），Windows 11 + MSYS bash。
-> 截图见 docs/screenshots。
+> 历史真机验证环境为 MEIZU 20（Android 16，1080x2400），开发环境为 Windows 11 + MSYS bash。当前界面预览见 [README](../README.md#界面预览)。
 
 ## 1. 最终版本矩阵
 
@@ -53,19 +52,18 @@ gradlew.bat :app:assembleDebug
 ```bash
 cd /i/SDJUPocket/SDJUPocket
 
-adb connect 192.0.2.10:5555                       # 无线调试设备，已连接可跳过
+adb devices -l
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.sh1roko.sdjupocket/.MainActivity
 
-adb exec-out screencap -p > docs/screenshots/01-main.png
-adb shell input tap 675 2300                          # 第 3 个 tab「课表」(1080x2400)
-adb exec-out screencap -p > docs/screenshots/02-tab-schedule.png
+mkdir -p build/screenshots
+adb exec-out screencap -p > build/screenshots/current.png
 
 adb shell pidof com.sh1roko.sdjupocket                # 非空 = 进程活着
 adb logcat -d -t 300 | grep -E "FATAL EXCEPTION|AndroidRuntime"   # 崩溃排查
 ```
 
-底部 tab 的点击坐标（横屏 1080 宽，4 等分）：概览 x=135、达达码 x=405、课表 x=675、更多 x=945，y≈2300。
+按当前界面的菜单名称操作，设备分辨率、标签数量和外观设置都会改变坐标。分享截图前按[贡献指南](../CONTRIBUTION.md)检查并隐藏个人信息。
 
 ## 4. 坑与绕过（按踩坑顺序）
 

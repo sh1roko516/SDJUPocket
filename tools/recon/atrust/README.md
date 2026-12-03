@@ -25,7 +25,7 @@ python card_epay.py              # aTrust -> epay：余额 + 交易流水（可�
 输出（均不入库，见 .gitignore）：
 - `raw/jwgl/schedule_raw.json`：接口原始返回（整学年按天）
 - `raw/jwgl/schedule_normalized.json`：规整后的学期课表
-- `samples/jwgl_schedule_sample.json`：**脱敏样例**（仅前 2 个教学周，可提交）
+- `samples/jwgl_schedule_sample.json`：本机生成的前两个教学周样本，保留在忽略目录。提交测试时使用合成数据。
 
 ## 文件
 
