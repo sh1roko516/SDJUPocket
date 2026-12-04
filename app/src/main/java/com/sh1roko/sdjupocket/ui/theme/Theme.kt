@@ -28,9 +28,9 @@ import com.materialkolor.score.Score
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
-import com.sh1roko.sdjupocket.ui.component.CardBlurStyle
+import com.sh1roko.sdjupocket.ui.component.CardStyle
 import com.sh1roko.sdjupocket.ui.component.CardWallpaper
-import com.sh1roko.sdjupocket.ui.component.LocalCardBlurStyle
+import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.supportsCardBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,15 +109,17 @@ fun SdjupocketTheme(
         ThemeColorMode.Wallpaper -> wallpaperSeed
     }
     val wallpaperOpacity = settings.wallpaperOpacityPercent(isDark) / 100f
-    val cardBlurStyle = if (settings.blurCards && supportsCardBlur && wallpaper != null && wallpaperOpacity > 0f) {
-        CardBlurStyle(settings.cardBlurRadiusDp.dp, wallpaperOpacity)
+    val cardBlurRadius = if (settings.blurCards && supportsCardBlur && wallpaper != null && wallpaperOpacity > 0f) {
+        settings.cardBlurRadiusDp.dp
     } else null
+    val cardOpacity = settings.cardOpacity?.div(100f)
+        ?: if (cardBlurRadius == null) 1f else 0.46f + wallpaperOpacity * 0.32f
 
     CompositionLocalProvider(
         LocalIsDarkTheme provides isDark,
         LocalWallpaper provides remember(wallpaper) { wallpaper?.asImageBitmap() },
         LocalWallpaperOpacity provides wallpaperOpacity,
-        LocalCardBlurStyle provides cardBlurStyle,
+        LocalCardStyle provides CardStyle(opacity = cardOpacity, blurRadius = cardBlurRadius),
     ) {
         MiuixTheme(colors = accentColors(themeSeed, isDark)) {
             Box(Modifier.fillMaxSize()) {

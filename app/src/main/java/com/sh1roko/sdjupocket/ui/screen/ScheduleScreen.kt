@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
@@ -29,9 +30,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.cardSurface
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import kotlinx.coroutines.launch
@@ -216,6 +221,8 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
     val monday = Semester.mondayOf(week)
     val today = LocalDate.now()
     val byDate = remember(entries) { entries.groupBy { it.date } }
+    val colors = MiuixTheme.colorScheme
+    val todayShape = RoundedCornerShape(10.dp)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -227,24 +234,29 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
         val cellHeight = (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp)
 
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
                 for (dayIndex in 0 until 7) {
                     val date = monday.plusDays(dayIndex.toLong())
                     val isToday = date == today
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
+                            .clip(todayShape)
+                            .background(if (isToday) colors.primary else Color.Transparent)
+                            .heightIn(min = HEADER_HEIGHT).padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = WEEK_LABELS[dayIndex],
+                            text = if (isToday) "今天" else WEEK_LABELS[dayIndex],
                             style = MiuixTheme.textStyles.footnote2,
-                            color = if (isToday) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isToday) colors.onPrimary else colors.onSurfaceVariantSummary,
                         )
                         Text(
                             text = date.format(DAY_FORMAT),
                             style = MiuixTheme.textStyles.footnote2,
-                            color = if (isToday) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = if (isToday) colors.onPrimary else colors.onSurfaceVariantSummary,
                         )
                     }
                 }
@@ -282,10 +294,12 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
                     val date = monday.plusDays(dayIndex.toLong())
                     val dayEntries = byDate[date.toString()].orEmpty()
                     val bySlot = dayEntries.groupBy { it.slot }
+                    val isToday = date == today
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape),
                     ) {
                         var slot = 1
                         while (slot <= ScheduleEntry.TIME_SLOTS.size) {
@@ -296,6 +310,7 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
                                     entry = entry,
                                     cellHeight = cellHeight,
                                     span = span,
+                                    isToday = isToday,
                                 )
                                 slot += span
                             } else {
@@ -319,19 +334,24 @@ private fun EmptyCell(cellHeight: Dp) {
             .height(cellHeight)
             .padding(1.dp)
             .clip(RoundedCornerShape(6.dp))
-            .border(0.5.dp, MiuixTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
+            .border(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(6.dp)),
     )
 }
 
 @Composable
-private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int) {
+private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int, isToday: Boolean) {
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(6.dp)
+    val fill = lerp(colors.surfaceContainer, colors.primary, if (isToday) 0.26f else 0.14f)
+    val titleColor = lerp(colors.onSurface, colors.primary, 0.30f)
+    val roomColor = lerp(colors.onSurfaceVariantSummary, colors.primary, 0.24f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .height(cellHeight * span)
             .padding(1.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(MiuixTheme.colorScheme.tertiaryContainer)
+            .cardSurface(fill, shape)
+            .border(0.5.dp, colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f), shape)
             .padding(horizontal = 2.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -339,7 +359,7 @@ private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int) {
         Text(
             text = entry.name,
             fontSize = 10.sp,
-            color = MiuixTheme.colorScheme.onTertiaryContainer,
+            color = titleColor,
             textAlign = TextAlign.Center,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
@@ -348,7 +368,7 @@ private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int) {
             Text(
                 text = shortPlace(entry.place),
                 fontSize = 8.sp,
-                color = MiuixTheme.colorScheme.onTertiaryContainer,
+                color = roomColor,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

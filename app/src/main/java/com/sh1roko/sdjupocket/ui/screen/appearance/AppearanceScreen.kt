@@ -39,6 +39,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
+import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
@@ -148,6 +149,27 @@ fun AppearanceScreen(
             }
         }
         SettingsSection("卡片") {
+            val opacity = (LocalCardStyle.current.opacity * 100).roundToInt()
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("卡片背景不透明度", modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.footnote1)
+                    Text("$opacity%", style = MiuixTheme.textStyles.footnote1)
+                    TopBarAction("恢复默认", enabled = settings.cardOpacity != null) { viewModel.setCardOpacity(null) }
+                }
+                Slider(
+                    value = opacity.toFloat(),
+                    valueRange = 0f..100f,
+                    onValueChange = { viewModel.setCardOpacity(it.roundToInt()) },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "卡片背景不透明度滑块" },
+                )
+            }
+            SettingsRowDivider()
             SettingSwitchRow(
                 title = "卡片背景模糊",
                 subtitle = when {

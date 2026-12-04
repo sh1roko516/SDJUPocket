@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.component
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +11,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import com.sh1roko.sdjupocket.ui.theme.WallpaperSurface
 import top.yukonga.miuix.kmp.basic.Card
@@ -24,9 +26,9 @@ import top.yukonga.miuix.kmp.squircle.squircleClip
 internal val supportsCardBlur: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-internal data class CardBlurStyle(val radius: Dp, val wallpaperOpacity: Float)
+internal data class CardStyle(val opacity: Float = 1f, val blurRadius: Dp? = null)
 
-internal val LocalCardBlurStyle = compositionLocalOf<CardBlurStyle?> { null }
+internal val LocalCardStyle = compositionLocalOf { CardStyle() }
 private val LocalCardBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 
 /** Capture only the wallpaper. Cards and navigation chrome can then each sample their own layers. */
@@ -35,7 +37,8 @@ internal fun BoxScope.CardWallpaper(
     visible: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val wallpaperBackdrop = if (visible && LocalCardBlurStyle.current != null) rememberLayerBackdrop() else null
+    val style = LocalCardStyle.current
+    val wallpaperBackdrop = if (visible && style.blurRadius != null && style.opacity < 1f) rememberLayerBackdrop() else null
     if (visible) {
         val modifier = Modifier.matchParentSize()
         WallpaperSurface(if (wallpaperBackdrop == null) modifier else modifier.layerBackdrop(wallpaperBackdrop))
@@ -52,27 +55,38 @@ internal fun AppCard(
     insideMargin: PaddingValues = CardDefaults.InsideMargin,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val style = LocalCardBlurStyle.current
-    val backdrop = LocalCardBackdrop.current
     val defaultColors = CardDefaults.defaultColors()
-    val blurModifier = if (backdrop != null && style != null) {
-        val tint = defaultColors.color.copy(alpha = 0.46f + style.wallpaperOpacity * 0.32f)
-        Modifier
-            .squircleClip(cornerRadius = CardDefaults.CornerRadius)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RectangleShape },
-                effects = { blur(style.radius.toPx(), style.radius.toPx()) },
-                onDrawSurface = { drawRect(tint) },
-            )
-    } else null
+    val fill = defaultColors.color.copy(alpha = LocalCardStyle.current.opacity)
+    val blurModifier = cardBackdrop(RectangleShape, fill)
 
     Card(
-        modifier = if (blurModifier == null) modifier else modifier.then(blurModifier),
-        insideMargin = insideMargin,
-        colors = if (blurModifier == null) defaultColors else {
-            CardDefaults.defaultColors(color = Color.Transparent, contentColor = defaultColors.contentColor)
+        modifier = if (blurModifier == null) modifier else {
+            modifier.squircleClip(cornerRadius = CardDefaults.CornerRadius).then(blurModifier)
         },
+        insideMargin = insideMargin,
+        colors = CardDefaults.defaultColors(
+            color = if (blurModifier == null) fill else Color.Transparent,
+            contentColor = defaultColors.contentColor,
+        ),
         content = content,
+    )
+}
+
+/** The same background treatment as a card for compact surfaces with a different shape. */
+@Composable
+internal fun Modifier.cardSurface(color: Color, shape: Shape): Modifier {
+    val fill = color.copy(alpha = LocalCardStyle.current.opacity)
+    return then(cardBackdrop(shape, fill) ?: Modifier.background(fill, shape))
+}
+
+@Composable
+private fun cardBackdrop(shape: Shape, fill: Color): Modifier? {
+    val radius = LocalCardStyle.current.blurRadius ?: return null
+    val backdrop = LocalCardBackdrop.current ?: return null
+    return Modifier.drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = { blur(radius.toPx(), radius.toPx()) },
+        onDrawSurface = { drawRect(fill) },
     )
 }

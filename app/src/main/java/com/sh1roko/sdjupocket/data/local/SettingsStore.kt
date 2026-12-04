@@ -30,6 +30,7 @@ data class UserSettings(
     val wallpaperOpacity: Int? = null,
     val blurCards: Boolean = false,
     val cardBlurRadiusDp: Int = DEFAULT_CARD_BLUR_RADIUS_DP,
+    val cardOpacity: Int? = null,
     /** 模糊顶栏（半透明磨砂，低版本降级为半透明） */
     val blurTopBar: Boolean = false,
     /** 模糊底栏 */
@@ -88,6 +89,8 @@ class SettingsStore private constructor(context: Context) {
 
     fun setBlurCards(enabled: Boolean) = update { it.copy(blurCards = enabled) }
 
+    fun setCardOpacity(percent: Int?) = update { it.copy(cardOpacity = percent?.coerceIn(0, 100)) }
+
     fun setCardBlurRadius(radiusDp: Int) = update {
         it.copy(cardBlurRadiusDp = radiusDp.coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP))
     }
@@ -127,6 +130,7 @@ class SettingsStore private constructor(context: Context) {
             manualThemeColor = prefs.getInt(KEY_MANUAL_THEME_COLOR, UserSettings.DEFAULT_MANUAL_COLOR),
             wallpaperOpacity = prefs.getInt(KEY_WALLPAPER_OPACITY, -1).takeIf { it in 0..100 },
             blurCards = prefs.getBoolean(KEY_BLUR_CARDS, false),
+            cardOpacity = prefs.getInt(KEY_CARD_OPACITY, -1).takeIf { it in 0..100 },
             cardBlurRadiusDp = prefs.getInt(KEY_CARD_BLUR_RADIUS, UserSettings.DEFAULT_CARD_BLUR_RADIUS_DP)
                 .coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP),
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
@@ -144,6 +148,8 @@ class SettingsStore private constructor(context: Context) {
             putInt(KEY_MANUAL_THEME_COLOR, s.manualThemeColor)
             putBoolean(KEY_BLUR_CARDS, s.blurCards)
             putInt(KEY_CARD_BLUR_RADIUS, s.cardBlurRadiusDp)
+            val cardOpacity = s.cardOpacity
+            if (cardOpacity == null) remove(KEY_CARD_OPACITY) else putInt(KEY_CARD_OPACITY, cardOpacity)
             putBoolean(KEY_BLUR_TOP, s.blurTopBar)
             putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
             putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
@@ -215,6 +221,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity_percent"
         private const val KEY_BLUR_CARDS = "blur_cards"
         private const val KEY_CARD_BLUR_RADIUS = "card_blur_radius_dp"
+        private const val KEY_CARD_OPACITY = "card_opacity_percent"
         private const val KEY_BLUR_TOP = "blur_top_bar"
         private const val KEY_BLUR_BOTTOM = "blur_bottom_bar"
         private const val KEY_FLOATING_BAR = "floating_bottom_bar"

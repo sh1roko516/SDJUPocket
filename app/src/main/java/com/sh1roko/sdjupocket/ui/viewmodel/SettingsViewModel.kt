@@ -64,6 +64,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setBlurCards(enabled: Boolean) = store.setBlurCards(enabled)
 
+    fun setCardOpacity(percent: Int?) = store.setCardOpacity(percent)
+
     fun setCardBlurRadius(radiusDp: Int) = store.setCardBlurRadius(radiusDp)
 
     fun setBlurTopBar(enabled: Boolean) = store.setBlurTopBar(enabled)
