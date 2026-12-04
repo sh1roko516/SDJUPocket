@@ -49,6 +49,7 @@ import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.screen.about.AboutScreen
+import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
 import com.sh1roko.sdjupocket.ui.screen.account.AccountInfoScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.appearance.AppearanceScreen
@@ -147,6 +148,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 )
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
                 Destination.Card -> CardScreen(onBack = back)
+                Destination.CampusMap -> CampusMapScreen(onBack = back)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)

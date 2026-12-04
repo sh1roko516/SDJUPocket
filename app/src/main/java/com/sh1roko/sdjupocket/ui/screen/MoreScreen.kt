@@ -24,10 +24,11 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
 import top.yukonga.miuix.kmp.icon.extended.Info
+import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Theme
 
-internal enum class Destination { Electricity, Card, Appearance, Account, Security, About, StudyAccount }
+internal enum class Destination { Electricity, Card, CampusMap, Appearance, Account, Security, About, StudyAccount }
 
 @Composable
 internal fun MoreScreen(
@@ -59,6 +60,12 @@ internal fun MoreScreen(
                 subtitle = "余额与交易明细",
                 leading = { FeatureIcon(MiuixIcons.BankCards) },
             ) { onOpen(Destination.Card) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                "校园地图",
+                subtitle = "校区切换、定位和离线底图",
+                leading = { FeatureIcon(MiuixIcons.Location) },
+            ) { onOpen(Destination.CampusMap) }
         }
         SettingsSection("个性化") {
             SettingNavRow(
