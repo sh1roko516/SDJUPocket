@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -55,6 +57,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val MAX_ZOOM = 8f
+private const val LOCATION_ZOOM = 2.65f
 
 private data class Camera(val center: MapPoint, val zoom: Float) {
     fun move(bounds: CampusBounds, viewport: Size, pivot: Offset, pan: Offset, factor: Float): Camera {
@@ -81,23 +84,24 @@ internal fun CampusMapCanvas(
     places: List<CampusPlace>,
     position: MapPoint?,
     accuracy: Float,
-    heading: Float?,
+    heading: State<Float?>,
+    onSwitchToLocatedCampus: (() -> Unit)?,
 ) {
     val dark = LocalIsDarkTheme.current
     val colors = MiuixTheme.colorScheme
     val labelStyle = MiuixTheme.textStyles.footnote2.copy(fontSize = 11.sp)
     val placeStyle = labelStyle.copy(fontSize = 12.sp)
     val measure = rememberTextMeasurer(cacheSize = 160)
+    val treeIndex = remember(map) { CampusTreeIndex(map.trees) }
     var camera by remember(map) { mutableStateOf(Camera(map.bounds.center, 1f)) }
     var followedFirstFix by remember(map) { mutableStateOf(false) }
     val livePosition by rememberUpdatedState(position)
     val liveAccuracy by rememberUpdatedState(accuracy)
-    val liveHeading by rememberUpdatedState(heading)
     LaunchedEffect(map, position != null) {
         val fix = livePosition
         if (fix != null && !followedFirstFix) {
             followedFirstFix = true
-            camera = Camera(fix, maxOf(camera.zoom, 2.65f))
+            camera = Camera(fix, maxOf(camera.zoom, LOCATION_ZOOM))
         }
     }
 
@@ -126,7 +130,7 @@ internal fun CampusMapCanvas(
                                     for (i in 1 until line.size) lineTo(line[i].x, line[i].y)
                                     if (layer.filled) close()
                                 }
-                            }
+                            }.let { it to it.getBounds() }
                         }.toList()
                     }
                     val labels = map.labels.map { label -> label to measure.measure(label.title, style = labelStyle) }
@@ -141,6 +145,9 @@ internal fun CampusMapCanvas(
                         val scale = fit * current.zoom
                         val origin = size.center - Offset(current.center.x, current.center.y) * scale
                         fun screen(point: MapPoint) = origin + Offset(point.x, point.y) * scale
+                        val viewport = Rect(0f, 0f, size.width, size.height)
+                        val worldView = Rect(-origin / scale, Size(size.width / scale, size.height / scale))
+                        val groundView = worldView.inflate(maxOf(8f, 3.dp.toPx() / scale))
 
                         withTransform({
                             translate(origin.x, origin.y)
@@ -148,17 +155,19 @@ internal fun CampusMapCanvas(
                         }) {
                             MapLayer.entries.forEach { layer ->
                                 if (current.zoom < 1.65f && (layer == MapLayer.Steps || layer == MapLayer.ParkingStall)) return@forEach
-                                drawGroundLayer(layer, paths.getValue(layer), palette.getValue(layer), scale, dark)
+                                val visiblePaths = paths.getValue(layer).asSequence()
+                                    .filter { (_, bounds) -> groundView.overlaps(bounds) }
+                                    .map { (path, _) -> path }
+                                    .toList()
+                                drawGroundLayer(layer, visiblePaths, palette.getValue(layer), scale, dark)
                             }
                         }
 
-                        val viewport = Rect(0f, 0f, size.width, size.height)
                         if (current.zoom >= 1.30f) {
                             val radius = (current.zoom * 1.08f).coerceIn(2.4f, 4.5f).dp.toPx()
-                            for (tree in map.trees) {
-                                val point = screen(tree)
-                                if (viewport.contains(point)) drawTree(point, radius, dark)
-                            }
+                            val treesInView = CampusBounds(worldView.left, worldView.top, worldView.right, worldView.bottom)
+                            treeIndex.visibleTrees(treesInView, 20.dp.toPx() / scale)
+                                .forEach { drawTree(screen(it), radius, dark) }
                         }
 
                         val occupied = ArrayList<Rect>()
@@ -191,11 +200,23 @@ internal fun CampusMapCanvas(
                             occupied += box
                         }
 
-                        if (fix != null) drawMyPosition(fix, liveAccuracy * scale, liveHeading)
                         val scaleMeters = scaleLabels.lastOrNull { it * scale <= 74.dp.toPx() } ?: scaleLabels.first()
                         drawScale(scaleText.getValue(scaleMeters), scaleMeters * scale, labelBackground, text)
                     }
                 },
+        )
+        // Compass updates invalidate the marker layer without redrawing the basemap.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer().drawWithCache {
+                val fit = map.bounds.fit(size)
+                onDrawBehind {
+                    val fix = livePosition ?: return@onDrawBehind
+                    val current = camera
+                    val scale = fit * current.zoom
+                    val center = size.center + Offset(fix.x - current.center.x, fix.y - current.center.y) * scale
+                    drawMyPosition(center, liveAccuracy * scale, heading.value)
+                }
+            },
         )
         Column(
             Modifier.align(Alignment.BottomEnd).padding(10.dp),
@@ -213,6 +234,32 @@ internal fun CampusMapCanvas(
                 enabled = camera.zoom > 1f,
                 onClick = { camera = camera.copy(zoom = (camera.zoom / 1.5f).coerceAtLeast(1f)) },
             ) { Text("−", color = colors.onSurface) }
+            val canRecenter = position != null || onSwitchToLocatedCampus != null
+            Button(
+                modifier = Modifier.size(50.dp).semantics { contentDescription = "回到当前位置" },
+                insideMargin = PaddingValues(0.dp),
+                enabled = canRecenter,
+                onClick = {
+                    val fix = livePosition
+                    if (fix == null) onSwitchToLocatedCampus?.invoke()
+                    else camera = Camera(fix, maxOf(camera.zoom, LOCATION_ZOOM))
+                },
+            ) {
+                val tint = if (canRecenter) colors.primary else colors.onSurfaceVariantSummary
+                Box(Modifier.size(23.dp).drawWithCache {
+                    val radius = size.minDimension * .31f
+                    val stroke = 1.6.dp.toPx()
+                    val arm = size.minDimension * .46f
+                    onDrawBehind {
+                        val midpoint = size.center
+                        drawCircle(tint, radius, midpoint, style = Stroke(stroke))
+                        drawCircle(tint, radius * .38f, midpoint)
+                        for (axis in listOf(Offset(1f, 0f), Offset(-1f, 0f), Offset(0f, 1f), Offset(0f, -1f))) {
+                            drawLine(tint, midpoint + axis * radius, midpoint + axis * arm, stroke, StrokeCap.Round)
+                        }
+                    }
+                })
+            }
         }
     }
 }

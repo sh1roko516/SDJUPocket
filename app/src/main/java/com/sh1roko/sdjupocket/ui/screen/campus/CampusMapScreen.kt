@@ -24,12 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -130,7 +132,7 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
     var resumed by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
     var fix by remember { mutableStateOf<Location?>(null) }
-    var magneticHeading by remember { mutableStateOf<Float?>(null) }
+    val magneticHeading = remember { mutableStateOf<Float?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = context.readLocationAccess()
     }
@@ -161,27 +163,40 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
         }
     }
     LaunchedEffect(active, resumed, access, displayRotation) {
-        magneticHeading = null
+        magneticHeading.value = null
         if (active && resumed && access != LocationAccess.None) {
-            campusMagneticHeading(context, displayRotation).collect { magneticHeading = it }
+            campusMagneticHeading(context, displayRotation).collect { magneticHeading.value = it }
         }
     }
 
     val ready = states[campus] as? CampusMapState.Ready
-    val currentFix = fix
+    val currentFix = fix.takeIf { enabled && access != LocationAccess.None }
     val pos = currentFix?.let { campus.project(it.longitude, it.latitude) }
     val marker = pos?.takeIf { ready?.result?.map?.bounds?.distanceTo(it) == 0f }
-    val heading = currentFix?.let { trueCampusHeading(it, magneticHeading) }
+    val locatedCampus = if (currentFix != null && marker == null) {
+        states.entries.firstOrNull { (candidate, state) ->
+            candidate != campus && state is CampusMapState.Ready &&
+                state.result.map.bounds.distanceTo(candidate.project(currentFix.longitude, currentFix.latitude)) == 0f
+        }?.key
+    } else null
+    val heading = remember(currentFix) {
+        derivedStateOf { currentFix?.let { trueCampusHeading(it, magneticHeading.value) } }
+    }
+    val cardinalDirection by remember(heading) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            heading.value?.let {
+                val directions = listOf("北", "东北", "东", "东南", "南", "西南", "西", "西北")
+                directions[(it / 45f).roundToInt() % directions.size]
+            }
+        }
+    }
     val stateDescription = when {
         access == LocationAccess.None -> "允许位置权限即可显示当前位置"
         !enabled -> "请在系统设置中开启定位"
         currentFix == null -> "正在获取设备位置…"
         ready != null && marker == null -> "当前位置在${campus.title}地图范围外"
         marker != null -> {
-            val direction = heading?.let {
-                val directions = listOf("北", "东北", "东", "东南", "南", "西南", "西", "西北")
-                " · 朝向${directions[(it / 45f).roundToInt() % directions.size]}"
-            }.orEmpty()
+            val direction = cardinalDirection?.let { " · 朝向$it" }.orEmpty()
             "已定位，精度约 ${currentFix.accuracy.roundToInt()} 米$direction"
         }
         else -> ""
@@ -216,6 +231,7 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                         position = marker,
                         accuracy = currentFix?.accuracy ?: 0f,
                         heading = heading,
+                        onSwitchToLocatedCampus = locatedCampus?.let { destination -> { campus = destination } },
                     )
                 } else {
                     Column(
