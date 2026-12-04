@@ -148,7 +148,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 )
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
                 Destination.Card -> CardScreen(onBack = back)
-                Destination.CampusMap -> CampusMapScreen(onBack = back)
+                Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)
