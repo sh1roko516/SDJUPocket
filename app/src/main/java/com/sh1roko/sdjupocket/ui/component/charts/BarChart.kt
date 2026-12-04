@@ -97,12 +97,16 @@ fun BarChart(
             val top = topH + chartH - h
             val isLast = highlightLast && index == points.lastIndex
             val isSelected = selectedIndex == index
+            // 数据不全的柱子（时段里缺几天）整体调淡，和完整的柱子区分开
+            val alphaScale = if (point.partial) 0.45f else 1f
             drawRoundRect(
                 brush = if (isLast || isSelected) {
-                    Brush.verticalGradient(listOf(barColor, barColor.copy(alpha = 0.6f)))
+                    Brush.verticalGradient(
+                        listOf(barColor.copy(alpha = alphaScale), barColor.copy(alpha = 0.6f * alphaScale)),
+                    )
                 } else {
                     Brush.verticalGradient(
-                        listOf(barColor.copy(alpha = 0.5f), barColor.copy(alpha = 0.28f)),
+                        listOf(barColor.copy(alpha = 0.5f * alphaScale), barColor.copy(alpha = 0.28f * alphaScale)),
                     )
                 },
                 topLeft = Offset(left, top),
@@ -126,7 +130,7 @@ fun BarChart(
         val sel = selectedIndex
         if (sel != null && sel in points.indices) {
             val point = points[sel]
-            val text = point.label + "  " + ChartPaints.format(point.value) + tooltipSuffix
+            val text = (point.detail ?: point.label) + "  " + ChartPaints.format(point.value) + tooltipSuffix
             val textW = tooltipPaint.measureText(text)
             val padX = 7.dp.toPx()
             val boxW = textW + padX * 2

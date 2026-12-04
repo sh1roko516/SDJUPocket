@@ -56,10 +56,9 @@ import com.sh1roko.sdjupocket.data.map.Campus
 import com.sh1roko.sdjupocket.data.map.CampusMapResult
 import com.sh1roko.sdjupocket.data.map.CampusMapStore
 import com.sh1roko.sdjupocket.data.map.CampusPlaceLayer
-import com.sh1roko.sdjupocket.ui.component.BackAction
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
-import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -67,8 +66,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONException
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.IOException
@@ -202,18 +199,12 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
         else -> ""
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = pageBackgroundColor(),
-        topBar = {
-            SmallTopAppBar(
-                title = "校园地图",
-                color = pageBackgroundColor(),
-                navigationIcon = { BackAction(onBack) },
-                actions = { CampusMenu(campus) { campus = it } },
-            )
-        },
+    InkScaffold(
+        title = "校园地图",
+        onBack = onBack,
+        actions = { CampusMenu(campus) { campus = it } },
     ) { insets ->
+        // Keep the map viewport and its controls entirely between the bars.
         Column(
             Modifier.fillMaxSize().padding(insets).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),

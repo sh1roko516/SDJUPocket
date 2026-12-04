@@ -8,6 +8,7 @@ import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
+import com.sh1roko.sdjupocket.data.local.WallpaperCropRect
 import com.sh1roko.sdjupocket.data.local.WallpaperStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val settings: StateFlow<UserSettings> = store.settings
     val pinEnabled: StateFlow<Boolean> = store.pinEnabled
     val wallpaper = store.wallpaper.image
+    /** 正在进行的壁纸裁剪；非空时外观页显示裁剪界面 */
+    val wallpaperCrop = store.wallpaper.crop
+    /** 当前壁纸是否留有原图（有才可以不重新选图直接调整区域） */
+    val wallpaperHasSource = store.wallpaper.hasSource
     private val _wallpaperStatus = MutableStateFlow(WallpaperUiState())
     val wallpaperStatus = _wallpaperStatus.asStateFlow()
 
@@ -74,13 +79,34 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setFloatingBottomBar(enabled: Boolean) = store.setFloatingBottomBar(enabled)
 
+    fun setFloatingTopBar(enabled: Boolean) = store.setFloatingTopBar(enabled)
+
     fun setLiquidGlass(enabled: Boolean) = store.setLiquidGlass(enabled)
 
 
     fun setBiometricUnlock(enabled: Boolean) = store.setBiometricUnlock(enabled)
 
+    /** 选图后先进入裁剪，确认区域后才替换当前壁纸。 */
     fun setWallpaper(uri: Uri) = changeWallpaper("无法使用这张图片，请选择其他图片") {
         store.wallpaper.import(uri)
+    }
+
+    /** 不重新选图，直接调整当前壁纸使用的区域。 */
+    fun startWallpaperRecrop() = changeWallpaper("无法读取当前壁纸的原图，请重新选择图片") {
+        store.wallpaper.startRecrop()
+    }
+
+    fun applyWallpaperCrop(rect: WallpaperCropRect) = changeWallpaper("无法保存壁纸，请重试") {
+        store.wallpaper.applyCrop(rect)
+    }
+
+    /** 取消裁剪：丢掉刚选的图；如果是在调整当前壁纸，壁纸保持不变。 */
+    fun cancelWallpaperCrop() {
+        if (_wallpaperStatus.value.busy) return
+        _wallpaperStatus.value = WallpaperUiState()
+        viewModelScope.launch {
+            runCatching { store.wallpaper.cancelCrop() }
+        }
     }
 
     fun clearWallpaper() = changeWallpaper("无法恢复默认背景，请重试") {

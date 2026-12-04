@@ -62,6 +62,8 @@ fun AppearanceScreen(
     val settings by viewModel.settings.collectAsState()
     val wallpaper by viewModel.wallpaper.collectAsState()
     val wallpaperStatus by viewModel.wallpaperStatus.collectAsState()
+    val crop by viewModel.wallpaperCrop.collectAsState()
+    val hasWallpaperSource by viewModel.wallpaperHasSource.collectAsState()
     var paletteOpen by rememberSaveable { mutableStateOf(false) }
     val wallpaperOpacity = settings.wallpaperOpacityPercent(LocalIsDarkTheme.current)
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -96,7 +98,7 @@ fun AppearanceScreen(
             ) {
                 if (wallpaper == null) {
                     Text(
-                        "选择图片作为应用内背景。",
+                        "选择图片作为应用内背景；选图后可缩放、拖动，圈定要使用的区域。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -133,11 +135,27 @@ fun AppearanceScreen(
                     })
                 }
                 if (wallpaper != null) {
-                    Button(
-                        onClick = viewModel::clearWallpaper,
-                        enabled = !wallpaperStatus.busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("恢复默认背景") }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (hasWallpaperSource) {
+                            Button(
+                                onClick = viewModel::startWallpaperRecrop,
+                                enabled = !wallpaperStatus.busy,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("调整区域") }
+                        }
+                        Button(
+                            onClick = viewModel::clearWallpaper,
+                            enabled = !wallpaperStatus.busy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("恢复默认背景") }
+                    }
+                    if (!hasWallpaperSource) {
+                        Text(
+                            "这张壁纸是旧版本设置的；重新选择一次图片后，就能缩放、拖动圈定使用的区域。",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
                 }
                 wallpaperStatus.error?.let { message ->
                     Text(
@@ -206,12 +224,21 @@ fun AppearanceScreen(
                 }
             }
         }
-        SettingsSection("导航栏") {
+        // 顶栏和底栏的选项一一对应：各自是「模糊」或「悬浮」二选一，液态玻璃同时作用于两个悬浮栏。
+        SettingsSection("顶栏与底栏") {
+            if (!settings.floatingTopBar) {
+                SettingSwitchRow(
+                    title = "模糊顶栏",
+                    subtitle = "模糊主页面顶栏下方的内容",
+                    checked = settings.blurTopBar,
+                    onCheckedChange = viewModel::setBlurTopBar,
+                )
+                SettingsRowDivider()
+            }
             SettingSwitchRow(
-                title = "模糊顶栏",
-                subtitle = "模糊主页面顶栏下方的内容",
-                checked = settings.blurTopBar,
-                onCheckedChange = viewModel::setBlurTopBar,
+                title = "悬浮顶栏",
+                checked = settings.floatingTopBar,
+                onCheckedChange = viewModel::setFloatingTopBar,
             )
             SettingsRowDivider()
             if (!settings.floatingBottomBar) {
@@ -228,10 +255,11 @@ fun AppearanceScreen(
                 checked = settings.floatingBottomBar,
                 onCheckedChange = viewModel::setFloatingBottomBar,
             )
-            if (settings.floatingBottomBar) {
+            if (settings.floatingTopBar || settings.floatingBottomBar) {
                 SettingsRowDivider()
                 SettingSwitchRow(
                     title = "液态玻璃效果",
+                    subtitle = "同时作用于悬浮顶栏和悬浮底栏",
                     checked = settings.liquidGlass,
                     onCheckedChange = viewModel::setLiquidGlass,
                 )
@@ -246,6 +274,15 @@ fun AppearanceScreen(
                 viewModel.setManualThemeColor(color)
                 paletteOpen = false
             },
+        )
+    }
+    crop?.let { session ->
+        WallpaperCropDialog(
+            preview = remember(session.preview) { session.preview.asImageBitmap() },
+            busy = wallpaperStatus.busy,
+            error = wallpaperStatus.error,
+            onCancel = viewModel::cancelWallpaperCrop,
+            onConfirm = viewModel::applyWallpaperCrop,
         )
     }
 }

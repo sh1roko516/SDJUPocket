@@ -2,16 +2,16 @@ package com.sh1roko.sdjupocket.ui.screen.electricity
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -42,9 +42,9 @@ import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter
-import com.sh1roko.sdjupocket.ui.component.BackAction
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
@@ -52,8 +52,8 @@ import com.sh1roko.sdjupocket.ui.component.charts.BarChart
 import com.sh1roko.sdjupocket.ui.component.charts.CalendarHeatmap
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.LineChart
-import com.sh1roko.sdjupocket.ui.viewmodel.BalanceRange
-import com.sh1roko.sdjupocket.ui.viewmodel.BarRange
+import com.sh1roko.sdjupocket.data.repository.BarRange
+import com.sh1roko.sdjupocket.data.repository.BalanceRange
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityLoginViewModel
@@ -62,9 +62,6 @@ import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
-import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -74,7 +71,6 @@ import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Recent
 import top.yukonga.miuix.kmp.icon.extended.Scan
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.time.LocalDate
 import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -82,9 +78,10 @@ import kotlinx.coroutines.delay
 /**
  * 宿舍用电页（M4）：
  * - 顶部两卡：剩余电量 + 还能用几天 / 昨日用电 + 约多少钱
- * - 柱状图卡：日 / 周 / 月
- * - 日历热力图卡：当月每天用电量
- * - 余额折线卡：7 / 30 / 90 天
+ * - 趋势图：日 / 周 / 月，可以一段一段往前翻看更早的数据
+ * - 日历热力图：每天的用电量，可以往前翻月
+ * - 余额折线：7 天 ~ 1 年、全部历史
+ * 本地保存全部历史；接口只给最近几个月，更早的月份在拿到令牌后后台补全。
  * 数据源未接入时显示空态（不崩溃），debug 下可注入示例数据验证图表。
  */
 @Composable
@@ -102,7 +99,6 @@ fun ElectricityScreen(
     var configuring by rememberSaveable { mutableStateOf(false) }
     val readingsScroll = rememberScrollState()
     val configScroll = rememberScrollState()
-    BackHandler(enabled = active && configuring) { configuring = false }
     val configuringActive = active && configuring
     DisposableEffect(configuringActive) {
         onDispose { if (configuringActive) loginViewModel.cancel() }
@@ -156,23 +152,19 @@ fun ElectricityScreen(
         target = configuring,
         isDetail = { it },
         label = "electricity settings",
+        previousPage = { false },
+        predictiveBackEnabled = active,
+        onBack = { configuring = false },
         modifier = modifier,
     ) { showingConfig ->
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = pageBackgroundColor(),
-            topBar = {
-                SmallTopAppBar(
-                    title = if (showingConfig) "用电配置" else "宿舍用电",
-                    color = pageBackgroundColor(),
-                    navigationIcon = { BackAction { if (showingConfig) configuring = false else onBack() } },
-                    actions = {
-                        if (!showingConfig) {
-                            RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
-                            TopBarAction("配置") { configuring = true }
-                        }
-                    },
-                )
+        InkScaffold(
+            title = if (showingConfig) "用电配置" else "宿舍用电",
+            onBack = { if (showingConfig) configuring = false else onBack() },
+            actions = {
+                if (!showingConfig) {
+                    RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+                    TopBarAction("配置") { configuring = true }
+                }
             },
         ) { innerPadding ->
             PageContent(insets = innerPadding, scrollState = if (showingConfig) configScroll else readingsScroll) {
@@ -329,7 +321,7 @@ fun ElectricityScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     EmptyChartCard("用电趋势", MiuixIcons.ListView)
                     Spacer(modifier = Modifier.height(12.dp))
-                    EmptyChartCard("当月用电", TabScheduleIcon)
+                    EmptyChartCard("每日用电", TabScheduleIcon)
                     Spacer(modifier = Modifier.height(12.dp))
                     EmptyChartCard("余额变化", MiuixIcons.BankCards)
                     return@PageContent
@@ -359,9 +351,15 @@ fun ElectricityScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 用电趋势（日月周）
+                // 用电趋势（日/周/月）：本地保存了全部历史，可以一段一段往前翻
                 SectionCard {
-                    FeatureCardHeader("用电趋势", MiuixIcons.ListView)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            FeatureCardHeader("用电趋势", MiuixIcons.ListView)
+                        }
+                        TopBarAction("更早", enabled = state.trend.canGoEarlier) { viewModel.showEarlierBars() }
+                        TopBarAction("最近", enabled = state.barOffset > 0) { viewModel.showLaterBars() }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     SegmentedTextSwitch(
                         options = BarRange.entries.map { it.label },
@@ -369,48 +367,68 @@ fun ElectricityScreen(
                         onSelect = { index -> viewModel.setBarRange(BarRange.entries[index]) },
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    val series = when (state.barRange) {
-                        BarRange.Day -> data.dailySeries
-                        BarRange.Week -> data.weeklySeries
-                        BarRange.Month -> data.monthlySeries
-                    }
-                    BarChart(
-                        points = series.map { ChartPoint(it.label, it.value) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(150.dp),
-                        valueSuffix = " 度",
-                    )
                     Text(
-                        text = "点击柱子查看该时段用电量",
+                        text = state.trend.title,
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(top = 6.dp),
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    if (state.trend.points.isEmpty()) {
+                        Text(
+                            text = "这段时间暂无用电数据",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        BarChart(
+                            points = state.trend.points.map {
+                                ChartPoint(it.label, it.value, partial = it.partial, detail = it.detail)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp),
+                            valueSuffix = " 度",
+                        )
+                        Text(
+                            text = if (state.trend.points.any { it.partial }) {
+                                "点击柱子查看该时段用电量；颜色较浅的柱子表示该时段缺部分数据"
+                            } else {
+                                "点击柱子查看该时段用电量"
+                            },
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 日历热力图
+                // 日历热力图，可以往前翻月
                 SectionCard {
-                    FeatureCardHeader("当月用电", TabScheduleIcon)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            FeatureCardHeader("每日用电", TabScheduleIcon)
+                        }
+                        TopBarAction("上月", enabled = state.heatmap.canGoEarlier) { viewModel.showEarlierMonth() }
+                        TopBarAction("下月", enabled = state.heatmapOffset > 0) { viewModel.showLaterMonth() }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = data.heatmapMonthLabel,
+                        text = state.heatmap.year.toString() + " 年 " + state.heatmap.month + " 月",
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    val now = LocalDate.now()
                     CalendarHeatmap(
-                        year = now.year,
-                        month = now.monthValue,
-                        values = data.monthHeatmap,
+                        year = state.heatmap.year,
+                        month = state.heatmap.month,
+                        values = state.heatmap.values,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "颜色越深表示当天用电越多",
+                        text = if (state.heatmap.values.isEmpty()) "这个月暂无用电记录" else "颜色越深表示当天用电越多",
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -422,20 +440,29 @@ fun ElectricityScreen(
                 SectionCard {
                     FeatureCardHeader("余额变化", MiuixIcons.BankCards)
                     Spacer(modifier = Modifier.height(8.dp))
+                    // 选项比较多，窄屏下这一行可以横向滑动
                     SegmentedTextSwitch(
                         options = BalanceRange.entries.map { it.label },
                         selectedIndex = BalanceRange.entries.indexOf(state.balanceRange),
                         onSelect = { index -> viewModel.setBalanceRange(BalanceRange.entries[index]) },
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    val filtered = data.balanceSeries.takeLast(state.balanceRange.days)
-                    LineChart(
-                        values = filtered.map { it.balance.toFloat() },
-                        labels = filtered.map { it.date },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(130.dp),
-                    )
+                    if (state.balance.size < 2) {
+                        Text(
+                            text = "这段时间暂无余额记录",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        LineChart(
+                            values = state.balance.map { it.balance.toFloat() },
+                            labels = state.balance.map { it.date },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp),
+                        )
+                    }
                     Text(
                         text = "点击或拖动曲线查看当天剩余电量",
                         style = MiuixTheme.textStyles.footnote2,
@@ -445,11 +472,27 @@ fun ElectricityScreen(
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+                if (state.backfilling) {
+                    Text(
+                        text = "正在补全更早的用电记录…",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
                 Text(
                     text = "数据更新于 " + data.updatedAt + " · 房间 " + data.roomId,
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                if (data.earliestDate.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "已保存 " + data.usageByDate.size + " 天用电记录，最早到 " + data.earliestDate,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = when (state.source) {

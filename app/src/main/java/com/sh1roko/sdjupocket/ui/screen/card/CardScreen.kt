@@ -2,39 +2,46 @@ package com.sh1roko.sdjupocket.ui.screen.card
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.BuildConfig
-import com.sh1roko.sdjupocket.ui.component.BackAction
+import com.sh1roko.sdjupocket.data.model.CardTx
+import com.sh1roko.sdjupocket.data.repository.CardRange
+import com.sh1roko.sdjupocket.data.repository.groupByDay
+import com.sh1roko.sdjupocket.data.repository.isSpend
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
+import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
 import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
 import top.yukonga.miuix.kmp.basic.Button
-import com.sh1roko.sdjupocket.ui.component.AppCard
-import com.sh1roko.sdjupocket.ui.component.PageContent
-import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
@@ -42,14 +49,19 @@ import top.yukonga.miuix.kmp.icon.extended.GridView
 import top.yukonga.miuix.kmp.icon.extended.Recent
 import top.yukonga.miuix.kmp.icon.extended.Store
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 
 /**
  * 校园卡页（M4）：
  * - 余额卡 + 更新时间
- * - 本周 / 本月 / 本年 / 累计 四个数字（本地流水聚合）
+ * - 本周 / 本月 / 本年 / 累计 四个数字（按本机保存的全部流水聚合）
  * - 常消费商户 Top N 横向条形图（Canvas）
- * 数据源未接入时显示空态（不崩溃），debug 下可注入示例数据。
+ * - 交易流水：按本周 / 上周 / 本月 / 上月 / 全部切换；「全部」滚到底部自动继续加载
+ * 流水全部保存在本机，更早的由仓库在后台补全。数据源未接入时显示空态（不崩溃），debug 下可注入示例数据。
  */
 @Composable
 fun CardScreen(
@@ -59,22 +71,28 @@ fun CardScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val data = state.data
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = pageBackgroundColor(),
-        topBar = {
-            SmallTopAppBar(
-                title = "校园卡",
-                color = pageBackgroundColor(),
-                navigationIcon = { BackAction(onBack) },
-                actions = {
-                    RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
-                },
-            )
+    // 流水还没显示完时，滚到接近底部就自动加载下一批
+    LaunchedEffect(state.transactions.hasMore, density) {
+        if (!state.transactions.hasMore) return@LaunchedEffect
+        val threshold = with(density) { 320.dp.toPx() }
+        snapshotFlow { scrollState.maxValue > 0 && scrollState.value >= scrollState.maxValue - threshold }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { viewModel.loadMore() }
+    }
+
+    InkScaffold(
+        title = "校园卡",
+        onBack = onBack,
+        modifier = modifier,
+        actions = {
+            RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
         },
     ) { innerPadding ->
-        PageContent(insets = innerPadding) {
+        PageContent(insets = innerPadding, scrollState = scrollState) {
             state.error?.let { error ->
                 Text(
                     text = error,
@@ -144,7 +162,14 @@ fun CardScreen(
                 FeatureCardHeader("消费统计", MiuixIcons.GridView)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "统计基于本机保存的流水，每次更新最多获取最近 40 笔，金额可能不完整",
+                    text = buildString {
+                        append("统计基于本机保存的流水")
+                        if (data.transactionCount > 0) {
+                            append("：已保存 " + data.transactionCount + " 笔，最早 " + data.earliestTransaction.take(10))
+                        }
+                        append("。")
+                        if (!state.historyComplete) append("更早的流水还在补全，补全前金额可能偏小。")
+                    },
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
@@ -184,47 +209,88 @@ fun CardScreen(
                 }
             }
 
-            if (data.recentTransactions.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                    FeatureCardHeader("最近流水", MiuixIcons.Recent)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    data.recentTransactions.forEach { tx ->
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 交易流水：按时间范围查看
+            val transactions = state.transactions
+            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                FeatureCardHeader("交易流水", MiuixIcons.Recent)
+                Spacer(modifier = Modifier.height(8.dp))
+                // 五个选项在窄屏上放不下，这一行可以横向滑动
+                SegmentedTextSwitch(
+                    options = CardRange.entries.map { it.label },
+                    selectedIndex = CardRange.entries.indexOf(state.range),
+                    onSelect = { index -> viewModel.setRange(CardRange.entries[index]) },
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = listOfNotNull(
+                        transactions.rangeTitle.takeIf { it.isNotBlank() },
+                        "支出 ¥" + formatMoney(transactions.totals.spend),
+                        ("充值 ¥" + formatMoney(transactions.totals.recharge)).takeIf { transactions.totals.recharge > 0 },
+                        transactions.total.toString() + " 笔",
+                    ).joinToString(" · "),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                if (transactions.rows.isEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (state.loading) {
+                            "正在读取…"
+                        } else if (state.range == CardRange.All) {
+                            "还没有流水"
+                        } else {
+                            "这段时间没有流水"
+                        },
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    val days = remember(transactions.rows) { transactions.rows.groupByDay() }
+                    days.forEach { day ->
+                        Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tx.merchant,
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = tx.time,
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                            }
                             Text(
-                                text = if (tx.type == "充值") {
-                                    "+¥" + formatMoney(java.lang.Math.abs(tx.amount))
-                                } else {
-                                    "-¥" + formatMoney(tx.amount)
-                                },
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = if (tx.type == "充值") MiuixTheme.colorScheme.primary
-                                else MiuixTheme.colorScheme.onSurface,
+                                text = dayTitle(day.date),
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Text(
+                                text = "-¥" + formatMoney(day.spend),
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        day.rows.forEach { tx -> TransactionRow(tx) }
+                    }
+                    if (transactions.hasMore) {
+                        Text(
+                            text = "加载更多（还有 " + (transactions.total - transactions.rows.size) + " 笔）",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { viewModel.loadMore() }
+                                .padding(vertical = 12.dp),
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+            if (state.backfilling) {
+                Text(
+                    text = "正在补全更早的流水…",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
             Text(
                 text = "数据源：校园一卡通 epay（经 aTrust 零信任网关访问）",
                 style = MiuixTheme.textStyles.footnote2,
@@ -232,6 +298,40 @@ fun CardScreen(
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+}
+
+/** 一笔流水：左边商户和时间，右边金额（消费为负、充值为正） */
+@Composable
+private fun TransactionRow(tx: CardTx) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tx.merchant,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = tx.time.substringAfter(' ', ""),
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Text(
+            text = if (tx.isSpend()) {
+                "-¥" + formatMoney(tx.amount)
+            } else {
+                "+¥" + formatMoney(kotlin.math.abs(tx.amount))
+            },
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (tx.isSpend()) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.primary,
+        )
     }
 }
 
@@ -273,5 +373,11 @@ private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
         }
     }
 }
+
+private val DAY_TITLE = DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA)
+
+/** 「2026-12-04」->「12月4日 星期五」 */
+private fun dayTitle(date: String): String =
+    runCatching { LocalDate.parse(date).format(DAY_TITLE) }.getOrDefault(date)
 
 private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "%.2f", value)

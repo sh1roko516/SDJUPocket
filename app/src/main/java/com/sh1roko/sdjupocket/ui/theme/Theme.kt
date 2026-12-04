@@ -1,8 +1,6 @@
 package com.sh1roko.sdjupocket.ui.theme
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,12 +13,17 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.scale
 import com.materialkolor.quantize.QuantizerCelebi
@@ -56,22 +59,47 @@ fun pageBackgroundColor(): Color =
     if (LocalWallpaper.current != null && LocalWallpaperOpacity.current > 0f) Color.Transparent
     else MiuixTheme.colorScheme.background
 
-/** Full-window background, also drawn inside the captured layer when a bar uses a backdrop. */
+/** 页面底色 + 居中裁切铺满的壁纸。屏幕上的根背景和画进采样层的副本共用这一份绘制，保证两处像素一致。 */
+internal fun DrawScope.drawWallpaperBackground(bitmap: ImageBitmap?, opacity: Float, backgroundColor: Color) {
+    drawRect(backgroundColor)
+    if (bitmap != null && opacity > 0f) {
+        val source = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+        val scale = ContentScale.Crop.computeScaleFactor(source, size)
+        val scaledSize = IntSize(
+            (source.width * scale.scaleX).roundToInt(),
+            (source.height * scale.scaleY).roundToInt(),
+        )
+        drawImage(
+            image = bitmap,
+            dstOffset = Alignment.Center.align(scaledSize, IntSize(size.width.roundToInt(), size.height.roundToInt()), layoutDirection),
+            dstSize = scaledSize,
+            alpha = opacity,
+        )
+    }
+}
+
+/** Full-window background behind every page. */
 @Composable
 internal fun WallpaperSurface(modifier: Modifier = Modifier) {
     val bitmap = LocalWallpaper.current
     val opacity = LocalWallpaperOpacity.current
-    Box(modifier.background(MiuixTheme.colorScheme.background)) {
-        if (bitmap != null && opacity > 0f) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = opacity,
-                modifier = Modifier.matchParentSize(),
-            )
-        }
-    }
+    val backgroundColor = MiuixTheme.colorScheme.background
+    Box(modifier.drawBehind { drawWallpaperBackground(bitmap, opacity, backgroundColor) })
+}
+
+/** 当前主题的壁纸与底色，供需要把同一份背景画进采样层的调用方使用。 */
+internal data class WallpaperBackground(
+    val bitmap: ImageBitmap?,
+    val opacity: Float,
+    val backgroundColor: Color,
+)
+
+@Composable
+internal fun rememberWallpaperBackground(): WallpaperBackground {
+    val bitmap = LocalWallpaper.current
+    val opacity = LocalWallpaperOpacity.current
+    val backgroundColor = MiuixTheme.colorScheme.background
+    return remember(bitmap, opacity, backgroundColor) { WallpaperBackground(bitmap, opacity, backgroundColor) }
 }
 
 /**

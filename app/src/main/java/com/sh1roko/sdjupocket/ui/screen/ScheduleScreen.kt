@@ -62,8 +62,8 @@ private val DAY_FORMAT = DateTimeFormatter.ofPattern("M/d")
  * 课表页（M2）：
  * - 顶部周选择显示周次和日期区间，点周次回到本周
  * - HorizontalPager 左右滑动切周（默认 18 教学周）
- * - 7 列网格（周一~周日）+ 左侧 5 个节次时间列，格内「课程名 - 教室」
- * - 跨节次课程按 span 占多行
+ * - 网格（周一~周五 + 有课的周末）+ 左侧 5 个节次时间列，格内「课程名 - 教室」
+ * - 周六、周日当周没课时整列隐藏，跨节次课程按 span 占多行
  */
 @Composable
 fun ScheduleScreen(
@@ -212,6 +212,8 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
     val monday = Semester.mondayOf(week)
     val today = LocalDate.now()
     val byDate = remember(entries) { entries.groupBy { it.date } }
+    // 周六、周日没课的周整列收起，其余各列分到更宽的格子
+    val dayIndexes = remember(entries, monday) { ScheduleEntry.visibleWeekDays(entries, monday) }
     val colors = MiuixTheme.colorScheme
     val todayShape = RoundedCornerShape(10.dp)
 
@@ -227,7 +229,7 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
-                for (dayIndex in 0 until 7) {
+                for (dayIndex in dayIndexes) {
                     val date = monday.plusDays(dayIndex.toLong())
                     val isToday = date == today
                     Column(
@@ -281,7 +283,7 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
                     }
                 }
 
-                for (dayIndex in 0 until 7) {
+                for (dayIndex in dayIndexes) {
                     val date = monday.plusDays(dayIndex.toLong())
                     val dayEntries = byDate[date.toString()].orEmpty()
                     val bySlot = dayEntries.groupBy { it.slot }

@@ -353,6 +353,26 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         return cardTransactions(accountId, "0000-00-00 00:00", "9999-99-99 99:99")
     }
 
+    /** 该账号已保存的流水笔数（补全历史时用它推算下一页在哪） */
+    @Synchronized
+    fun cardTransactionCount(accountId: Long): Int {
+        if (accountId < 0L) return 0
+        return readableDatabase.query(
+            "card_tx", arrayOf("COUNT(*)"), "accountId = ?", arrayOf(accountId.toString()),
+            null, null, null,
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+    }
+
+    /** 该账号最早一笔流水的时间（yyyy-MM-dd HH:mm），没有流水时为 null */
+    @Synchronized
+    fun earliestCardTransaction(accountId: Long): String? {
+        if (accountId < 0L) return null
+        return readableDatabase.query(
+            "card_tx", arrayOf("MIN(time)"), "accountId = ?", arrayOf(accountId.toString()),
+            null, null, null,
+        ).use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null }
+    }
+
     // ---------------- balance_snapshot ----------------
 
     @Synchronized

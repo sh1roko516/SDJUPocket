@@ -31,13 +31,15 @@ data class UserSettings(
     val blurCards: Boolean = false,
     val cardBlurRadiusDp: Int = DEFAULT_CARD_BLUR_RADIUS_DP,
     val cardOpacity: Int? = null,
-    /** 模糊顶栏（半透明磨砂，低版本降级为半透明） */
+    /** 模糊顶栏（半透明磨砂，低版本降级为半透明）；悬浮顶栏开启时不生效 */
     val blurTopBar: Boolean = false,
-    /** 模糊底栏 */
+    /** 模糊底栏；悬浮底栏开启时不生效 */
     val blurBottomBar: Boolean = false,
     /** 类 Apple 风格悬浮底栏（圆角 + 外边距 + 阴影） */
     val floatingBottomBar: Boolean = false,
-    /** 悬浮底栏的液态玻璃效果（依赖悬浮底栏） */
+    /** 悬浮顶栏（与悬浮底栏同款的胶囊玻璃栏） */
+    val floatingTopBar: Boolean = false,
+    /** 悬浮栏（顶栏或底栏）的液态玻璃效果（依赖任一悬浮栏） */
     val liquidGlass: Boolean = false,
     /** 生物识别解锁（启动时） */
     val biometricUnlock: Boolean = false,
@@ -99,14 +101,22 @@ class SettingsStore private constructor(context: Context) {
 
     fun setBlurBottomBar(enabled: Boolean) = update { it.copy(blurBottomBar = enabled) }
 
-    /** 关闭悬浮底栏时同步关闭液态玻璃，避免出现「玻璃但没底栏」的悬挂状态。 */
+    /** 关闭悬浮底栏时，若悬浮顶栏也关着则同步关闭液态玻璃，避免出现「玻璃但没有悬浮栏」的悬挂状态。 */
     fun setFloatingBottomBar(enabled: Boolean) = update {
-        it.copy(floatingBottomBar = enabled, liquidGlass = if (enabled) it.liquidGlass else false)
+        it.copy(floatingBottomBar = enabled, liquidGlass = liquidGlassIfFloating(enabled, it.floatingTopBar, it.liquidGlass))
+    }
+
+    /** 与 [setFloatingBottomBar] 对称：悬浮顶栏和悬浮底栏都关着时才收起液态玻璃。 */
+    fun setFloatingTopBar(enabled: Boolean) = update {
+        it.copy(floatingTopBar = enabled, liquidGlass = liquidGlassIfFloating(enabled, it.floatingBottomBar, it.liquidGlass))
     }
 
     fun setLiquidGlass(enabled: Boolean) = update {
-        if (!it.floatingBottomBar) it else it.copy(liquidGlass = enabled)
+        if (!it.floatingBottomBar && !it.floatingTopBar) it else it.copy(liquidGlass = enabled)
     }
+
+    private fun liquidGlassIfFloating(floatingA: Boolean, floatingB: Boolean, current: Boolean): Boolean =
+        if (floatingA || floatingB) current else false
 
     fun setBiometricUnlock(enabled: Boolean) = update { it.copy(biometricUnlock = enabled) }
 
@@ -136,6 +146,7 @@ class SettingsStore private constructor(context: Context) {
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
             blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
             floatingBottomBar = prefs.getBoolean(KEY_FLOATING_BAR, false),
+            floatingTopBar = prefs.getBoolean(KEY_FLOATING_TOP, false),
             liquidGlass = prefs.getBoolean(KEY_LIQUID_GLASS, false),
             biometricUnlock = prefs.getBoolean(KEY_BIOMETRIC, false),
         )
@@ -153,6 +164,7 @@ class SettingsStore private constructor(context: Context) {
             putBoolean(KEY_BLUR_TOP, s.blurTopBar)
             putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
             putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
+            putBoolean(KEY_FLOATING_TOP, s.floatingTopBar)
             putBoolean(KEY_LIQUID_GLASS, s.liquidGlass)
             putBoolean(KEY_BIOMETRIC, s.biometricUnlock)
             val opacity = s.wallpaperOpacity
@@ -225,6 +237,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_BLUR_TOP = "blur_top_bar"
         private const val KEY_BLUR_BOTTOM = "blur_bottom_bar"
         private const val KEY_FLOATING_BAR = "floating_bottom_bar"
+        private const val KEY_FLOATING_TOP = "floating_top_bar"
         private const val KEY_LIQUID_GLASS = "liquid_glass"
         private const val KEY_BIOMETRIC = "biometric_unlock"
         private const val KEY_PIN_SALT = "pin_salt"

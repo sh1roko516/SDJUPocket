@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 
 @Composable
 fun PageContent(
@@ -29,25 +30,33 @@ fun PageContent(
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     scrollState: ScrollState = rememberScrollState(),
     scrollUnderBottomBar: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scrollBottomPadding = if (scrollUnderBottomBar) insets.calculateBottomPadding() else 0.dp
+    val bars = LocalInkBars.current
+    // The payment tab can also scroll under its floating bar independently of ink.
+    val scrollBottom = bars.bottom || scrollUnderBottomBar
     val direction = LocalLayoutDirection.current
     Box(
         modifier = Modifier.fillMaxSize().padding(
             start = insets.calculateStartPadding(direction),
-            top = insets.calculateTopPadding(),
+            top = if (bars.top) 0.dp else insets.calculateTopPadding(),
             end = insets.calculateEndPadding(direction),
-            bottom = insets.calculateBottomPadding() - scrollBottomPadding,
+            bottom = if (scrollBottom) 0.dp else insets.calculateBottomPadding(),
         ),
         contentAlignment = alignment,
     ) {
         Column(
             modifier = Modifier.widthIn(max = maxWidth).fillMaxWidth()
                 .verticalScroll(scrollState)
-                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + scrollBottomPadding),
+                .padding(
+                    top = if (bars.top) insets.calculateTopPadding() else 0.dp,
+                    bottom = if (scrollBottom) insets.calculateBottomPadding() else 0.dp,
+                )
+                .padding(contentPadding),
             horizontalAlignment = horizontalAlignment,
-            verticalArrangement = Arrangement.Top,
+            verticalArrangement = verticalArrangement,
             content = content,
         )
     }
