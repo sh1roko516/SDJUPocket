@@ -9,7 +9,7 @@
 <p align="center">今日课表、待交作业、校园付款码和宿舍电量，打开一个 App 就能查看。</p>
 
 <p align="center">
-  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.0-90263C?style=flat-square" alt="Release v0.1.0"></a>
+  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.1-90263C?style=flat-square" alt="Release v0.1.1"></a>
   <a href="#开始使用"><img src="https://img.shields.io/badge/Android-8.0%2B-3D755D?style=flat-square&amp;logo=android&amp;logoColor=white" alt="Android 8.0 及以上"></a>
   <a href="https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml"><img src="https://img.shields.io/badge/Build-Android%20CI-416986?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="Android CI 构建"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-787774?style=flat-square" alt="MIT License"></a>
@@ -24,7 +24,7 @@
 
 ## 开始使用
 
-1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.0.apk`。最低支持 Android 8.0。
+1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.1.apk`。最低支持 Android 8.0。
 2. 启动应用后，使用校园统一身份认证账号登录，即可使用课表、达达码和校园卡等功能。
 3. 在「学习 → 账号」单独登录学习通，即可查看作业与考试。在「更多 → 宿舍用电 → 配置」填写房间号，即可进入对应房间的电量查询。
 
@@ -42,8 +42,8 @@
 | **达达码** | 展示校园卡付款码，支持手动和自动刷新 |
 | **宿舍用电** | 查看剩余电量、用电趋势和余额变化，支持读取当前房间的本地记录 |
 | **校园卡** | 查看余额、消费流水、近期统计和常消费商户 |
-| **校园地图（开发版）** | 浏览临港和闵行校区的室外底图，首次加载成功后可离线查看，按需显示设备位置 |
-| **外观设置** | 调节深浅色、主题色、壁纸不透明度、卡片背景模糊和悬浮玻璃底栏 |
+| **校园地图** | 查看临港、闵行两校区的室外底图与地点，支持离线浏览、实时定位与回到当前位置 |
+| **外观设置** | 调节深浅色、主题色、壁纸不透明度、卡片背景模糊与不透明度，切换悬浮玻璃底栏 |
 
 ## 界面预览
 

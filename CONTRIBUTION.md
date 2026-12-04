@@ -34,6 +34,7 @@ Windows PowerShell 使用 `.\gradlew.bat`。本机 JDK 路径不同或初次配�
 - 每个提交围绕一个可以说明和验证的目的。功能、复现测试和相关文档放在一起；互不依赖的改动可拆成独立提交。
 - 提交信息建议使用 `feat`、`fix`、`refactor`、`style`、`test` 或 `docs`，后面用短句说明实际变化，例如 `fix(study): 过滤已截止的作业`。
 - 暂存前检查差异。提交源码、配置与脱敏样本。个人的 `local.properties`、缓存、构建产物、签名材料、外部安装包和真实服务日志留在本机。
+- 每次提交后直接推送当前分支，在 GitHub Actions 中确认对应提交已触发 Android CI。若已有多个待推送提交，按提交顺序逐个推进远程分支，让每个提交各自触发测试、Lint 和 APK 构建。
 - 打开 PR 时写明入口、影响、已经通过的验证以及仍待验证的设备或服务条件。升级应用、SQLite 表或认证相关改动时，补上相应回归结果。纯文档变更检查链接和命令即可。
 
 ```bash
@@ -41,6 +42,12 @@ git status --short
 git diff --check
 git diff --cached --stat
 git diff --cached --check
+```
+
+提交后推送当前分支。
+
+```bash
+git push -u origin HEAD
 ```
 
 ### PR 描述模板
