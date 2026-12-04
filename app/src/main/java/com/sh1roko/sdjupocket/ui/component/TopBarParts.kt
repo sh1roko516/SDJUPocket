@@ -24,7 +24,7 @@ fun BackAction(onBack: () -> Unit) {
     }
 }
 
-/** 二级页面刷新按钮（TopAppBar 的 actions 槽位用） */
+/** 标题栏刷新按钮（TopAppBar 的 actions 槽位用） */
 @Composable
 fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
     TopBarAction(if (refreshing) "刷新中" else "刷新", enabled = !refreshing, onClick = onClick)

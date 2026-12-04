@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,13 +40,10 @@ import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
-import top.yukonga.miuix.kmp.basic.Button
 import com.sh1roko.sdjupocket.ui.component.AppCard
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
-import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
@@ -86,31 +82,16 @@ fun OverviewScreen(
         if (scrollUnderTopBar) {
             Spacer(Modifier.height((contentPadding.calculateTopPadding() - 12.dp).coerceAtLeast(0.dp)))
         }
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (state.userName.isEmpty()) "同学你好" else "你好，" + state.userName,
-                    style = MiuixTheme.textStyles.title2,
-                    color = MiuixTheme.colorScheme.onBackground,
-                )
-                if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
-            }
-            Button(
-                onClick = {
-                    viewModel.refresh()
-                    studyViewModel.refresh()
-                },
-                enabled = !state.loading,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(MiuixIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(if (state.loading) "刷新中" else "刷新")
-                }
-            }
+            Text(
+                text = if (state.userName.isEmpty()) "同学你好" else "你好，" + state.userName,
+                style = MiuixTheme.textStyles.title2,
+                color = MiuixTheme.colorScheme.onBackground,
+            )
+            if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
         }
 
         state.error?.let { error ->

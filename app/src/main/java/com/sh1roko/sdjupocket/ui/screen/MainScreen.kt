@@ -45,6 +45,7 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
@@ -66,6 +67,8 @@ import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.WallpaperSurface
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.BlurredBar
+import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
@@ -216,14 +219,31 @@ private fun HomeScreen(
                         modifier = Modifier.fillMaxWidth().pageInteraction(active && page == tab),
                         color = if (blurTop) Color.Transparent else pageBackgroundColor(),
                         actions = {
-                            if (page == MainTab.Study) {
-                                val studyState by studyViewModel.state.collectAsState()
-                                TopBarAction(
-                                    label = if (studyState.refreshing) "刷新中" else "刷新",
-                                    enabled = studyState.connected && !studyState.refreshing,
-                                    onClick = studyViewModel::refresh,
-                                )
-                                TopBarAction("账号") { onOpen(Destination.StudyAccount) }
+                            when (page) {
+                                MainTab.Overview -> {
+                                    val overview: OverviewViewModel = viewModel()
+                                    val state by overview.uiState.collectAsState()
+                                    val studyState by studyViewModel.state.collectAsState()
+                                    RefreshAction(refreshing = state.loading || studyState.refreshing) {
+                                        overview.refresh()
+                                        studyViewModel.refresh()
+                                    }
+                                }
+                                MainTab.Schedule -> {
+                                    val schedule: ScheduleViewModel = viewModel()
+                                    val state by schedule.uiState.collectAsState()
+                                    RefreshAction(refreshing = state.loading || state.refreshing) { schedule.load(true) }
+                                }
+                                MainTab.Study -> {
+                                    val studyState by studyViewModel.state.collectAsState()
+                                    TopBarAction(
+                                        label = if (studyState.refreshing) "刷新中" else "刷新",
+                                        enabled = studyState.connected && !studyState.refreshing,
+                                        onClick = studyViewModel::refresh,
+                                    )
+                                    TopBarAction("账号") { onOpen(Destination.StudyAccount) }
+                                }
+                                else -> Unit
                             }
                         },
                     )

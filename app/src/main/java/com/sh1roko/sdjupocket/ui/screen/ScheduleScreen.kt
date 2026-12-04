@@ -47,7 +47,6 @@ import com.sh1roko.sdjupocket.ui.component.cardSurface
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
@@ -61,7 +60,7 @@ private val DAY_FORMAT = DateTimeFormatter.ofPattern("M/d")
 
 /**
  * 课表页（M2）：
- * - 顶部周选择（第 N 周 + 该周日期区间 + 刷新），点标题回到本周
+ * - 顶部周选择显示周次和日期区间，点周次回到本周
  * - HorizontalPager 左右滑动切周（默认 18 教学周）
  * - 7 列网格（周一~周日）+ 左侧 5 个节次时间列，格内「课程名 - 教室」
  * - 跨节次课程按 span 占多行
@@ -99,7 +98,6 @@ fun ScheduleScreen(
                     )
                 }
             },
-            onRefresh = { viewModel.load(true) },
         )
 
         // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
@@ -178,7 +176,6 @@ private fun WeekHeader(
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit,
     onBackToToday: () -> Unit,
-    onRefresh: () -> Unit,
 ) {
     val monday = Semester.mondayOf(state.currentWeek)
     val sunday = monday.plusDays(6)
@@ -207,12 +204,6 @@ private fun WeekHeader(
             )
         }
         TopBarAction("下周", enabled = state.currentWeek < state.totalWeeks, onClick = onNextPage)
-        Button(
-            onClick = onRefresh,
-            enabled = !state.refreshing && !state.loading,
-        ) {
-            Text(if (state.refreshing) "刷新中" else "刷新")
-        }
     }
 }
 
