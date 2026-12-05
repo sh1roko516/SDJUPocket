@@ -27,11 +27,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +48,8 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.cardSurface
+import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
+import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import kotlinx.coroutines.launch
@@ -74,11 +80,46 @@ fun ScheduleScreen(
     val state by viewModel.uiState.collectAsState()
     val totalWeeks = state.totalWeeks.coerceAtLeast(1)
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var headerHeight by remember { mutableIntStateOf(0) }
+    val bars = LocalInkBars.current
+    val topInset = contentPadding.calculateTopPadding()
+    val bottomInset = contentPadding.calculateBottomPadding()
+    val fixedHeaderHeight = with(density) { headerHeight.toDp() }
     val pagerState = rememberPagerState(
         initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
     ) { totalWeeks }
 
-    Column(modifier = modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
+    Box(modifier = modifier.fillMaxSize()) {
+        when {
+            state.loaded -> {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize().padding(
+                        top = if (bars.top) 0.dp else topInset + fixedHeaderHeight,
+                    ),
+                ) { page ->
+                    WeekGrid(
+                        week = page + 1,
+                        entries = state.weeks[page + 1].orEmpty(),
+                        topPadding = if (bars.top) topInset + fixedHeaderHeight else 0.dp,
+                        bottomPadding = bottomInset,
+                    )
+                }
+            }
+            state.loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("课表加载中…", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+            else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无课表数据", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+        }
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(top = contentPadding.calculateTopPadding())
+                .background(if (bars.top) pageBackgroundColor() else Color.Transparent)
+                .onSizeChanged { headerHeight = it.height },
+        ) {
         WeekHeader(
             state = state.copy(currentWeek = pagerState.currentPage + 1),
             onPrevPage = {
@@ -140,32 +181,6 @@ fun ScheduleScreen(
             }
         }
 
-        when {
-            state.loaded -> {
-                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
-                    WeekGrid(
-                        week = page + 1,
-                        entries = state.weeks[page + 1].orEmpty(),
-                        bottomPadding = contentPadding.calculateBottomPadding(),
-                    )
-                }
-            }
-
-            state.loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "课表加载中…",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-
-            else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "暂无课表数据",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
         }
     }
 }
@@ -208,7 +223,7 @@ private fun WeekHeader(
 }
 
 @Composable
-private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp) {
+private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, topPadding: Dp, bottomPadding: Dp) {
     val monday = Semester.mondayOf(week)
     val today = LocalDate.now()
     val byDate = remember(entries) { entries.groupBy { it.date } }
@@ -223,10 +238,11 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, bottomPadding: Dp)
             .padding(horizontal = 6.dp),
     ) {
         // 让网格尽量撑满可视高度（5 节）
-        val available = maxHeight - HEADER_HEIGHT
+        val available = maxHeight - topPadding - bottomPadding - HEADER_HEIGHT
         val cellHeight = (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp)
 
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(topPadding))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
                 for (dayIndex in dayIndexes) {

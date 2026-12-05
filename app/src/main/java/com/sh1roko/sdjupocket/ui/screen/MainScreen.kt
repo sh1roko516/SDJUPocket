@@ -97,6 +97,8 @@ import com.sh1roko.sdjupocket.ui.util.BarBackdrops
 import com.sh1roko.sdjupocket.ui.util.BarEdge
 import com.sh1roko.sdjupocket.ui.util.BlurredBar
 import com.sh1roko.sdjupocket.ui.util.InkContentHost
+import com.sh1roko.sdjupocket.ui.util.InkBars
+import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.util.rememberBarBackdrops
 import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 
@@ -282,6 +284,7 @@ private fun HomeScreen(
             )
         },
     ) { padding ->
+        CompositionLocalProvider(LocalInkBars provides InkBars(top = blurTop, bottom = blurBottom)) {
         InkContentHost(backdrops) {
             HorizontalPager(
                 state = pager,
@@ -331,6 +334,7 @@ private fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }

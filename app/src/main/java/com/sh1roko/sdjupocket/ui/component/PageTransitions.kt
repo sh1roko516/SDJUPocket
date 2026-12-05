@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
 // Reserve the last part of the animation for the fade after the user lifts their finger.
@@ -84,7 +86,19 @@ internal fun <T> AnimatedDetailPage(
         val pop = onBack ?: return@PredictiveBackHandler
         val resolvePrevious = previousPage ?: return@PredictiveBackHandler
         val previous = resolvePrevious()
-        restoreJob?.cancel()
+        restoreJob?.cancelAndJoin()
+        restoreJob = null
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            state.snapTo(target)
+            previewing = false
+            progress = 0f
+            events.collect { }
+            pop()
+            return@PredictiveBackHandler
+        }
+        // A new gesture can start while the previous cancellation is still settling.
+        // Continue from the visible position instead of jumping back to the start.
+        val initialProgress = if (previewing) progress else 0f
         try {
             events.collect { event ->
                 if (!previewing) {
@@ -92,7 +106,8 @@ internal fun <T> AnimatedDetailPage(
                     previewing = true
                     state.seekTo(0.001f, previous)
                 }
-                progress = event.progress.coerceIn(0f, 1f) * BackPreviewLimit
+                val gestureProgress = event.progress.coerceIn(0f, 1f)
+                progress = initialProgress + (BackPreviewLimit - initialProgress) * gestureProgress
             }
             if (previewing) {
                 Animatable(progress).animateTo(1f, tween(280, easing = FastOutSlowInEasing)) {
@@ -144,7 +159,7 @@ internal fun <T> AnimatedDetailPage(
 
 private fun Modifier.backPreviewLayer(progress: () -> Float): Modifier = graphicsLayer {
     val amount = progress()
-    scaleX = 1f - 0.22f * amount
+    scaleX = 1f - 0.16f * amount
     scaleY = scaleX
     alpha = 1f - amount * amount * amount
     if (amount > 0f) compositingStrategy = CompositingStrategy.Offscreen

@@ -123,15 +123,14 @@ fun rememberBarBackdrops(
 /** 磨砂带（模糊壁纸）最强处的高斯 sigma，在贴着屏幕边缘的那一侧。 */
 private val InkMaxSigma = 9.dp
 
-/** 墨水从分界线开始扩散，淡出段向屏幕边缘平移半程。 */
-private val InkBlurSpan = 10.dp
-private val InkFadeSpan = 24.dp
-private val InkFadeOffset = InkFadeSpan / 2
+/** 页面内容先散开，再随靠近屏幕边缘逐渐减淡，保留颜色和大体轮廓。 */
+private val InkBlurSpan = 18.dp
+private val InkFadeOffset = 8.dp
 
 /**
  * 栏的模糊着色器，横向、纵向各跑一遍。
  *
- * v 是从分界线到屏幕边缘的归一化距离。磨砂带在整个栏高内加深模糊；墨水层在栏内较短的距离内散开并淡到 0。
+ * v 是从分界线到屏幕边缘的归一化距离。磨砂带在整个栏高内加深模糊；页面内容先散开，再渐淡但保留一部分颜色。
  *
  * 取样范围是墨水层加上它外侧的一圈真实内容（[u_minSample]、[u_maxSample]）。超出范围的地方（贴着屏幕边缘的一侧、屏幕左右两沿）
  * 没有内容可取，按镜像延展：直接夹紧到边界的话，模糊核的离散取样会逐级撞线跳变，出来是一道道横纹；
@@ -167,9 +166,12 @@ half4 main(float2 coord) {
     float4 c = float4(content.eval(coord));
     if (sigma >= 0.5) {
         float reach = 2.6 * sigma;
-        float total = 1.0;
-        for (int i = 0; i < 8; i++) {
-            float d = (float(i) + 0.5) * reach / 8.0;
+        // Use midpoint samples on both sides. A separate centre sample would
+        // over-weight the unblurred image and leave a sharp ghost behind.
+        c = float4(0.0);
+        float total = 0.0;
+        for (int i = 0; i < 32; i++) {
+            float d = (float(i) + 0.5) * reach / 32.0;
             float w = exp(-d * d / (2.0 * sigma * sigma));
             float2 ahead = mirror(coord + u_axis * d);
             float2 behind = mirror(coord - u_axis * d);
@@ -180,9 +182,9 @@ half4 main(float2 coord) {
     }
     if (u_finish > 0.5 && u_fadeEnd > 0.0) {
         float f = smoothstep(u_fadeStart, u_fadeEnd, v);
-        float alpha = 1.0 - f * f * (3.0 - 2.0 * f);
+        float alpha = 1.0 - 0.45 * f;
         float dither = fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-        c = float4((c.rgb + dither / 255.0) * alpha, c.a * alpha);
+        c = float4((c.rgb + dither * c.a / 255.0) * alpha, c.a * alpha);
     }
     return half4(c);
 }
@@ -235,7 +237,7 @@ private fun Modifier.barBlur(backdrop: LayerBackdrop, edge: BarEdge, isContent: 
         padding = kotlin.math.ceil(2.6f * sigma + 1f)
         val height = size.height.coerceAtLeast(1f)
         val blurEnd = if (isContent) (InkBlurSpan.toPx() / height).coerceAtMost(1f) else 1f
-        val fadeEnd = if (isContent) ((InkFadeOffset + InkFadeSpan).toPx() / height).coerceAtMost(0.95f) else 0f
+        val fadeEnd = if (isContent) 1f else 0f
         val fadeStart = (InkFadeOffset.toPx() / height).coerceAtMost(fadeEnd / 2f)
         val minY = if (edge == BarEdge.Bottom) 0.5f else padding + 0.5f
         val maxY = padding + size.height + (if (edge == BarEdge.Top) padding else 0f) - 0.5f
