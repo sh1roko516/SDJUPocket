@@ -275,7 +275,9 @@ private fun HomeScreen(
         bottomBar = {
             BottomBar(
                 settings = settings,
-                selectedIndex = selectedIndex,
+                // Keep the floating indicator on its chosen target while a multi-page
+                // scroll passes intermediate pages. Sync external swipes once settled.
+                selectedIndex = if (settings.floatingBottomBar) pager.settledPage else selectedIndex,
                 onSelected = { onSelect(MainTab.entries[it]) },
                 ink = backdrops.takeIf { blurBottom },
                 glass = backdrops?.glass,
