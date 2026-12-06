@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -30,6 +31,7 @@ internal data class CardStyle(val opacity: Float = 1f, val blurRadius: Dp? = nul
 
 internal val LocalCardStyle = compositionLocalOf { CardStyle() }
 private val LocalCardBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+internal val LocalCardMotion = staticCompositionLocalOf<Modifier> { Modifier }
 
 /** Capture only the wallpaper. Cards and navigation chrome can then each sample their own layers. */
 @Composable
@@ -58,10 +60,11 @@ internal fun AppCard(
     val defaultColors = CardDefaults.defaultColors()
     val fill = defaultColors.color.copy(alpha = LocalCardStyle.current.opacity)
     val blurModifier = cardBackdrop(RectangleShape, fill)
+    val surface = modifier.then(LocalCardMotion.current)
 
     Card(
-        modifier = if (blurModifier == null) modifier else {
-            modifier.squircleClip(cornerRadius = CardDefaults.CornerRadius).then(blurModifier)
+        modifier = if (blurModifier == null) surface else {
+            surface.squircleClip(cornerRadius = CardDefaults.CornerRadius).then(blurModifier)
         },
         insideMargin = insideMargin,
         colors = CardDefaults.defaultColors(

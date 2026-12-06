@@ -3,36 +3,28 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
+import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus
+import com.sh1roko.sdjupocket.data.repository.BarRange
+import com.sh1roko.sdjupocket.data.repository.BalanceRange
+import com.sh1roko.sdjupocket.data.repository.ElectricityCharts
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
+import com.sh1roko.sdjupocket.data.repository.HeatmapWindow
+import com.sh1roko.sdjupocket.data.repository.TrendWindow
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
-
-/** 柱状图时间档位 */
-enum class BarRange(val label: String) {
-    Day("日"),
-    Week("周"),
-    Month("月"),
-}
-
-/** 余额折线时间档位 */
-enum class BalanceRange(val label: String, val days: Int) {
-    D7("7天", 7),
-    D30("30天", 30),
-    D90("90天", 90),
-}
 
 data class ElectricityUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val data: ElectricityRepository.ElectricityData = ElectricityRepository.ElectricityData(),
-    val barRange: BarRange = BarRange.Day,
-    val balanceRange: BalanceRange = BalanceRange.D30,
     val error: String? = null,
     /** 已保存的房间号 */
     val roomNo: String = "",
@@ -44,13 +36,32 @@ data class ElectricityUiState(
     val tokenExpiresInMillis: Long = 0L,
     val source: ElectricityRepository.Source = ElectricityRepository.Source.NONE,
     val elecError: String? = null,
-)
+    /** 趋势图的档位、往前翻了几段（0 = 最近一段），以及当前这段的数据 */
+    val barRange: BarRange = BarRange.Day,
+    val barOffset: Int = 0,
+    val trend: TrendWindow = TrendWindow(),
+    /** 日历往前翻了几个月（0 = 当月） */
+    val heatmapOffset: Int = 0,
+    val heatmap: HeatmapWindow = HeatmapWindow(year = 0, month = 1),
+    val balanceRange: BalanceRange = BalanceRange.D30,
+    val balance: List<BalanceSnapshot> = emptyList(),
+    /** 后台正在补全更早的历史数据 */
+    val backfilling: Boolean = false,
+) {
+    /** 按当前的历史数据和翻页位置重算三张图 */
+    fun withCharts(today: LocalDate = LocalDate.now()): ElectricityUiState = copy(
+        trend = ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today, data.earliestDate),
+        heatmap = ElectricityCharts.heatmap(data.usageByDate, heatmapOffset, today, data.earliestDate),
+        balance = ElectricityCharts.balance(data.balanceSeries, balanceRange),
+    )
+}
 
 /**
  * 宿舍用电 MVVM（M9b）：
- * - 数据来源优先级：电机一卡通（LSPosed 模块桥接 token） -> aTrust/epay 备用 -> 本地缓存；
+ * - 数据来源优先级：电机一卡通（LSPosed 模块桥接 token）-> aTrust/epay 备用 -> 本地缓存；
  * - 收到模块广播（token/heartbeat）自动刷新；
- * - 模块未激活/令牌缺失时展示对应引导。
+ * - 模块未激活/令牌缺失时展示对应引导；
+ * - 本地保存全部历史，趋势图、日历和余额曲线可以往前翻看更早的数据。
  */
 class ElectricityViewModel : ViewModel() {
 
@@ -67,6 +78,7 @@ class ElectricityViewModel : ViewModel() {
         _uiState.update { it.copy(roomNo = savedRoom, roomNoDraft = savedRoom) }
         syncModuleState()
         observeModuleBroadcasts()
+        observeHistoryBackfill()
         load()
     }
 
@@ -95,6 +107,31 @@ class ElectricityViewModel : ViewModel() {
         }
     }
 
+    /** 后台补进更早的历史后只重读本地库，并更新三张图 */
+    private fun observeHistoryBackfill() {
+        viewModelScope.launch {
+            repository.historyState.collect { history ->
+                _uiState.update { it.copy(backfilling = history.backfilling) }
+            }
+        }
+        viewModelScope.launch {
+            repository.historyUpdates.drop(1).collect {
+                val fresh = runCatching { repository.load(localOnly = true) }.getOrNull() ?: return@collect
+                if (!fresh.available) return@collect
+                _uiState.update { state ->
+                    // 补全只增加更早的日期：只换历史部分，数据来源和提示保持不变
+                    state.copy(
+                        data = state.data.copy(
+                            usageByDate = fresh.usageByDate,
+                            earliestDate = fresh.earliestDate,
+                            balanceSeries = fresh.balanceSeries,
+                        ),
+                    ).withCharts()
+                }
+            }
+        }
+    }
+
     fun onRoomNoChange(value: String) {
         _uiState.update { it.copy(roomNoDraft = value) }
     }
@@ -109,7 +146,17 @@ class ElectricityViewModel : ViewModel() {
         loadJob?.cancel()
         loadGeneration++
         repository.saveRoomNo(value)
-        _uiState.update { it.copy(roomNo = value, data = ElectricityRepository.ElectricityData(), loading = false, refreshing = false, error = null) }
+        _uiState.update {
+            it.copy(
+                roomNo = value,
+                data = ElectricityRepository.ElectricityData(),
+                loading = false,
+                refreshing = false,
+                error = null,
+                barOffset = 0,
+                heatmapOffset = 0,
+            ).withCharts()
+        }
         load(force = true)
         return true
     }
@@ -134,7 +181,7 @@ class ElectricityViewModel : ViewModel() {
                                 tokenExpiresInMillis = cached.tokenExpiresInMillis,
                                 source = cached.source,
                                 elecError = cached.elecError,
-                            )
+                            ).withCharts()
                         }
                     }
             }
@@ -151,7 +198,7 @@ class ElectricityViewModel : ViewModel() {
                             tokenExpiresInMillis = data.tokenExpiresInMillis,
                             source = data.source,
                             elecError = data.elecError,
-                        )
+                        ).withCharts()
                     }
                 }
                 .onFailure { error ->
@@ -169,17 +216,42 @@ class ElectricityViewModel : ViewModel() {
     }
 
     fun setBarRange(range: BarRange) {
-        _uiState.update { it.copy(barRange = range) }
+        _uiState.update { it.copy(barRange = range, barOffset = 0).withCharts() }
+    }
+
+    /** 趋势图往前翻一段（更早） */
+    fun showEarlierBars() {
+        val current = _uiState.value
+        if (!current.trend.canGoEarlier) return
+        _uiState.update { it.copy(barOffset = it.barOffset + 1).withCharts() }
+    }
+
+    /** 趋势图往后翻一段（更近），到最近一段为止 */
+    fun showLaterBars() {
+        if (_uiState.value.barOffset == 0) return
+        _uiState.update { it.copy(barOffset = it.barOffset - 1).withCharts() }
+    }
+
+    fun showEarlierMonth() {
+        val current = _uiState.value
+        if (!current.heatmap.canGoEarlier) return
+        _uiState.update { it.copy(heatmapOffset = it.heatmapOffset + 1).withCharts() }
+    }
+
+    fun showLaterMonth() {
+        if (_uiState.value.heatmapOffset == 0) return
+        _uiState.update { it.copy(heatmapOffset = it.heatmapOffset - 1).withCharts() }
     }
 
     fun setBalanceRange(range: BalanceRange) {
-        _uiState.update { it.copy(balanceRange = range) }
+        _uiState.update { it.copy(balanceRange = range).withCharts() }
     }
 
     /** 调试：清空本地数据后重新加载（回到空态） */
     fun clearLocalData() {
         viewModelScope.launch {
             runCatching { repository.clearLocalData() }
+            _uiState.update { it.copy(barOffset = 0, heatmapOffset = 0) }
             load(force = true)
         }
     }

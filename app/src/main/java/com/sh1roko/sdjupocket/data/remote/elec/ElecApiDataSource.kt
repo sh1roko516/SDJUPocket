@@ -14,6 +14,8 @@ import java.time.YearMonth
  *
  * 令牌由 LSPosed 模块经广播提供（[ElecCredentialReceiver]），有效期约 2 小时；
  * 令牌缺失/过期时抛 [DataSourceUnavailableException]，由仓库回落到 epay 数据源或展示模块提示。
+ *
+ * 每次拉取只取最近 [RECENT_MONTHS] 个月；更早的月份由仓库用 [fetchHistoryMonth] 在后台逐月补全。
  */
 class ElecApiDataSource(
     private val client: ElecWxClient,
@@ -21,8 +23,12 @@ class ElecApiDataSource(
     private val roomNoProvider: () -> String,
 ) : ElectricityDataSource {
 
-    /** 最近一次成功查询的 ssdm（楼栋#房间），用于 UI/日志 */
+    /** 最近一次成功查询的 ssdm（楼栋#房间），补全历史时沿用 */
     var lastSsdm: String = ""
+        private set
+
+    /** 最近一次的抄表读数是否和接口剩余电量对得上；对不上时历史记录不写余额 */
+    var trustMeterBalances: Boolean = false
         private set
 
     override suspend fun fetch(account: Account): ElectricityPayload? {
@@ -47,41 +53,46 @@ class ElecApiDataSource(
         tokenStore.lastSsdm = room.ssdm
 
         val today = LocalDate.now()
-        val usages = LinkedHashMap<String, Double>()
-        // 拉当前月和前两个月，够日/周/月柱状图与热力图使用
-        for (offset in 0L..2L) {
+        val points = LinkedHashMap<String, ElecFlowPoint>()
+        // 拉当前月和前两个月，够首屏的日/周/月柱状图与热力图使用
+        for (offset in 0L until RECENT_MONTHS) {
             val month = YearMonth.from(today).minusMonths(offset)
             runCatching { client.elecFlow(room.ssdm, month, token) }
-                .onSuccess { points -> points.forEach { usages[it.date] = it.usage } }
+                .onSuccess { list -> list.forEach { points[it.date] = it } }
         }
-
-        val todayKey = today.toString()
-        val balances = mutableMapOf(todayKey to room.restElecDegree)
-        // 仅在连续用电数据存在时推算前一天余额。
-        var balance = room.restElecDegree
-        var date = today
-        while (true) {
-            val dateKey = date.toString()
-            val usage = usages[dateKey] ?: break
-            balance += usage
-            date = date.minusDays(1)
-            if (!usages.containsKey(date.toString())) break
-            balances[date.toString()] = balance
-        }
-        val readings = (usages.keys + todayKey).distinct().sorted().map { dateKey ->
-            ElecReading(
-                roomId = roomNo,
-                date = dateKey,
-                usage = usages[dateKey] ?: -1.0,
-                balance = balances[dateKey],
-            )
-        }
+        val recent = points.values.toList()
+        trustMeterBalances = meterBalancesTrusted(recent, room.restElecDegree)
+        val readings = buildElecReadings(roomNo, today, room.restElecDegree, recent)
 
         return ElectricityPayload(
             roomId = roomNo,
             readings = readings,
             balance = room.restElecDegree,
-            snapshotDate = todayKey,
+            snapshotDate = today.toString(),
         )
+    }
+
+    /** 取某一个月的抄表记录（补全历史用）。还没查询过房间或令牌不在时抛 [DataSourceUnavailableException]。 */
+    suspend fun fetchHistoryMonth(month: YearMonth): List<ElecFlowPoint> {
+        val ssdm = lastSsdm
+        val token = tokenStore.token
+        if (ssdm.isBlank() || token.isBlank()) {
+            throw DataSourceUnavailableException("尚未查询到房间信息，无法补全历史")
+        }
+        return client.elecFlow(ssdm, month, token)
+    }
+
+    /** 把补全得到的抄表记录变成每日读数；抄表读数可信时带上当天的剩余电量 */
+    fun historyReadings(roomNo: String, points: List<ElecFlowPoint>): List<ElecReading> = points.map { point ->
+        ElecReading(
+            roomId = roomNo,
+            date = point.date,
+            usage = point.usage,
+            balance = if (trustMeterBalances) meterBalance(point) else null,
+        )
+    }
+
+    private companion object {
+        const val RECENT_MONTHS = 3L
     }
 }

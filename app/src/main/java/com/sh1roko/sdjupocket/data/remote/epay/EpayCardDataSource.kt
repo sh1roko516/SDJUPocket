@@ -14,18 +14,26 @@ class EpayCardDataSource(
     private val session: EpaySession,
 ) : CardDataSource {
 
+    override val pageSize: Int get() = EpayClient.TRANSACTIONS_PER_PAGE
+
     override suspend fun fetch(account: Account): CardPayload? {
         if (!session.isReady()) {
             android.util.Log.w("EpayCard", "session not ready")
             throw DataSourceUnavailableException("校园卡会话未建立")
         }
         val balance = epayClient.fetchBalance()
+        // 这里只取最前面几页保证刷新够快；更早的流水由仓库在后台逐页补全
         val transactions = runCatching { epayClient.fetchTransactions(2) }.getOrDefault(emptyList())
         return CardPayload(
             balance = balance.balance,
             updatedAt = LocalDate.now().toString(),
             transactions = transactions.map { it.toCardTx() },
         )
+    }
+
+    override suspend fun fetchPage(page: Int): List<CardTx> {
+        if (!session.isReady()) throw DataSourceUnavailableException("校园卡会话未建立")
+        return epayClient.fetchTransactionPage(page).map { it.toCardTx() }
     }
 
     private fun EpayTransaction.toCardTx(): CardTx {

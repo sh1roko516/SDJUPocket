@@ -4,6 +4,7 @@ import android.content.Context
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
+import com.sh1roko.sdjupocket.data.local.HistorySyncStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
@@ -173,6 +174,8 @@ object ServiceLocator {
         EpayCardDataSource(epayClient, epaySession)
     }
 
+    private val historySyncStore by lazy { HistorySyncStore(appContext) }
+
     val electricityRepository: ElectricityRepository by lazy {
         ElectricityRepository(
             db = appDatabase,
@@ -182,11 +185,12 @@ object ServiceLocator {
             epaySession = epaySession,
             tokenStore = elecTokenStore,
             wxClient = elecWxClient,
+            historyStore = historySyncStore,
             runtimeFactory = { com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime(appContext) },
         ) { sessionManager }
     }
 
     val cardRepository: CardRepository by lazy {
-        CardRepository(appDatabase, cardDataSource, sessionStore) { sessionManager }
+        CardRepository(appDatabase, cardDataSource, sessionStore, historySyncStore) { sessionManager }
     }
 }

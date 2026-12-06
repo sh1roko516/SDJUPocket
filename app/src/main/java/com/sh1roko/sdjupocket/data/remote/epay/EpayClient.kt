@@ -99,13 +99,18 @@ class EpayClient(
     suspend fun fetchTransactions(pages: Int = 2): List<EpayTransaction> = withContext(Dispatchers.IO) {
         val all = ArrayList<EpayTransaction>()
         for (page in 1..pages.coerceIn(1, 10)) {
-            val html = getHtml("/epay/consume/query?pageNo=" + page + "&tabNo=1")
-            val pageItems = EpayHtmlParser.parseTransactions(html)
+            val pageItems = fetchTransactionPage(page)
             if (pageItems.isEmpty()) break
             all.addAll(pageItems)
-            if (pageItems.size < 20) break
+            if (pageItems.size < TRANSACTIONS_PER_PAGE) break
         }
         all
+    }
+
+    /** 交易流水的某一页（按时间倒序，每页 [TRANSACTIONS_PER_PAGE] 条；不满一页就是最后一页） */
+    @Throws(EpayException::class)
+    suspend fun fetchTransactionPage(page: Int): List<EpayTransaction> = withContext(Dispatchers.IO) {
+        EpayHtmlParser.parseTransactions(getHtml("/epay/consume/query?pageNo=$page&tabNo=1"))
     }
 
     /** 宿舍剩余电量（queryelectricbill） */
@@ -211,9 +216,11 @@ class EpayClient(
         private const val ATRUST_PORTAL_MARKER = "portal/shortcut.html"
         private const val VERIFY_PATH = "controller/v1/public/verify"
         private const val MAX_VERIFY_FOLLOWS = 3
-
         /** aTrust 拦截页里的 JS 跳转地址：locationUrl = "https://..." */
         private val VERIFY_JS_REGEX = Regex("locationUrl\\s*=\\s*\"([^\"]+)\"")
+
+        /** epay 流水页每页的条数 */
+        const val TRANSACTIONS_PER_PAGE = 20
 
         const val CARD_BASE = "https://card.sdju.edu.cn"
         private const val CARD_HOST = "card.sdju.edu.cn"

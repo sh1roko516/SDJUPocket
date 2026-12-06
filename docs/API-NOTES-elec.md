@@ -101,6 +101,9 @@ POST https://xncard.sdju.edu.cn/openservice/miniprogram/elecflow/list
 
 - 收到 `code` -> POST `/openservice/wechatauth/token` 换 JWT（2h）并保存（`ElecTokenStore`）；
 - 有 JWT -> `queryroominfo` + `elecflow/list`（当前月 + 前两个月）-> 写 `elec_reading` / `balance_snapshot`；
+- 更早的月份由 `ElecHistoryBackfill` 在后台逐月补全（同一天逐月请求，进度按账号和房间保存）；
+  抄表记录里的 `zdl - yydl` 就是当时的剩余电量（与 `queryroominfo` 的 `restElecDegree` 一致，
+  §3 样例 5995.18 − 5858.90 = 136.28），所以历史记录每天都能带余额；最近一条与接口返回对不上时才不信任读数；
 - 无 JWT/模块未激活 -> 回落到 aTrust/epay 电费数据源；两者都无 -> 空态并提示启用模块；
 - JWT 过期 -> 页面提示「令牌已过期，点此打开 i电机 刷新」，微信打开小程序后模块会再次广播；
 - 签名错误/时间戳过期/重放：丢弃并记录 `last_error`（细节只进 debug trace）。

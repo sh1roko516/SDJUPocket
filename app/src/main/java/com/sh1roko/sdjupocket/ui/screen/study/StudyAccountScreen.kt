@@ -7,7 +7,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -45,11 +44,13 @@ internal fun StudyAccountScreen(
     active: Boolean = true,
 ) {
     val state by viewModel.state.collectAsState()
-    BackHandler(enabled = active && state.signingIn) { viewModel.cancelSignIn() }
     AnimatedDetailPage(
         target = state.signingIn,
         isDetail = { it },
         label = "study sign-in",
+        previousPage = { false },
+        predictiveBackEnabled = active,
+        onBack = viewModel::cancelSignIn,
         modifier = modifier,
     ) { showingSignIn ->
         if (showingSignIn) {

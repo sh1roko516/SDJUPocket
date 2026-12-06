@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
+import com.sh1roko.sdjupocket.data.local.HistorySyncStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.Account
@@ -15,25 +16,32 @@ import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import java.time.YearMonth
 
 /**
  * 宿舍用电仓库（M9b）：
  * - 主数据源：电机一卡通 小程序接口（token 由 LSPosed 模块桥接，见 [ElecApiDataSource]）；
  * - 回落：aTrust + epay 电费接口（部分房间未接入电控系统时无数据）；
- * - 本地 SQLite 缓存（elec_reading / balance_snapshot）优先保证离线可见。
+ * - 本地 SQLite 缓存（elec_reading / balance_snapshot）保留全部历史，优先保证离线可见。
+ *
+ * 接口每次只返回最近几个月；更早的月份在拿到令牌后由 [scheduleHistoryBackfill] 在后台逐月补齐，
+ * 页面通过 [historyUpdates] 得知有新数据后重新读本地库。
  */
 class ElectricityRepository(
     private val db: AppDatabase,
@@ -43,6 +51,7 @@ class ElectricityRepository(
     private val epaySession: EpaySession,
     private val tokenStore: ElecTokenStore,
     private val wxClient: ElecWxClient,
+    private val historyStore: HistorySyncStore,
     private val runtimeFactory: () -> ImportedElectricityRuntime,
     private val sessionProvider: () -> SessionManager,
 ) {
@@ -59,7 +68,17 @@ class ElectricityRepository(
     /** 数据来源：电机一卡通 / epay 备用 / 仅本地缓存 */
     enum class Source { NONE, ELEC_API, EPAY }
 
-    data class BarPoint(val label: String, val value: Float)
+    /** 后台补全历史的状态 */
+    data class HistoryState(val backfilling: Boolean = false)
+
+    private val _historyState = MutableStateFlow(HistoryState())
+    val historyState: StateFlow<HistoryState> = _historyState.asStateFlow()
+
+    /** 每补进一批历史数据就加一；页面据此重新读本地库 */
+    private val _historyUpdates = MutableStateFlow(0L)
+    val historyUpdates: StateFlow<Long> = _historyUpdates.asStateFlow()
+    private var historyJob: Job? = null
+    private var historyKey: String? = null
 
     data class ElectricityData(
         val available: Boolean = false,
@@ -70,14 +89,11 @@ class ElectricityRepository(
         val yesterdayUsage: Double? = null,
         val yesterdayCost: Double? = null,
         val todayUsage: Double? = null,
-        /** 日/周/月三档柱状图（数据在本地先算好，UI 直接切） */
-        val dailySeries: List<BarPoint> = emptyList(),
-        val weeklySeries: List<BarPoint> = emptyList(),
-        val monthlySeries: List<BarPoint> = emptyList(),
-        /** 当月热力图：dayOfMonth -> 用电量 */
-        val monthHeatmap: Map<Int, Double> = emptyMap(),
-        val heatmapMonthLabel: String = "",
-        /** 近 90 天余额快照（UI 里按 7/30/90 过滤） */
+        /** 全部历史：日期（yyyy-MM-dd）-> 当日用电量，只含有数据的日期 */
+        val usageByDate: Map<String, Double> = emptyMap(),
+        /** 最早一条有用电量的日期 */
+        val earliestDate: String = "",
+        /** 全部历史的剩余电量（有余额的日期各一个点，按日期升序） */
         val balanceSeries: List<BalanceSnapshot> = emptyList(),
         val updatedAt: String = "",
         val message: String? = null,
@@ -167,6 +183,7 @@ class ElectricityRepository(
             if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo &&
                 epaySession.roomNo == roomNo && payload.roomId == roomNo) {
                 db.upsertElecReadings(account.id, payload.readings)
+                if (source == Source.ELEC_API) scheduleHistoryBackfill(account, roomNo, generation)
             }
         }
 
@@ -175,7 +192,8 @@ class ElectricityRepository(
         }
 
         val today = LocalDate.now()
-        val readings = db.elecReadings(account.id, roomNo, today.minusDays(400).toString(), today.toString())
+        // 读全部历史：更早的周、月和余额曲线都从这里切出来
+        val readings = db.elecReadings(account.id, roomNo, "", "9999-12-31")
         val latest = db.latestElecReading(account.id, roomNo)
         val state = ModuleState(moduleActive, tokenStatus, tokenExpiresIn, elecError)
         if (latest == null || readings.isEmpty()) {
@@ -208,13 +226,10 @@ class ElectricityRepository(
             yesterdayUsage = yesterdayUsage,
             yesterdayCost = yesterdayUsage?.times(DEFAULT_PRICE_PER_KWH),
             todayUsage = todayUsage,
-            dailySeries = buildDailySeries(usageByDate, today),
-            weeklySeries = buildWeeklySeries(usageByDate, today),
-            monthlySeries = buildMonthlySeries(usageByDate, today),
-            monthHeatmap = buildHeatmap(usageByDate, today),
-            heatmapMonthLabel = today.format(DateTimeFormatter.ofPattern("yyyy 年 M 月", Locale.CHINA)),
-            // 余额（剩余电量）曲线直接用每日读数的 balance：elec_reading 每天一条，1/7/30/90 天都有数据；
-            // balance_snapshot 只在数据源只给余额时才用（这里作为兜底合并）。
+            usageByDate = usageByDate,
+            earliestDate = usageByDate.keys.minOrNull().orEmpty(),
+            // 余额（剩余电量）曲线直接用每日读数的 balance：接口可信时每天一条；
+            // 数据源只给余额（usage = -1）时同样带 balance，所以不需要再合并 balance_snapshot。
             balanceSeries = readings.mapNotNull { reading ->
                 reading.balance?.let { BalanceSnapshot(reading.date, it) }
             }.sortedBy { it.date },
@@ -226,6 +241,67 @@ class ElectricityRepository(
             tokenExpiresInMillis = tokenExpiresIn,
             elecError = elecError,
         )
+    }
+
+    /**
+     * 拿到令牌后，在后台把更早月份的历史补齐。同账号同房间只跑一个任务，换账号或房间时取消旧任务。
+     * 写入带着发起时的账号和房间，进度按同一组键保存，不会串到别的归属上。
+     */
+    private fun scheduleHistoryBackfill(account: Account, roomNo: String, generation: Long) {
+        val key = account.studentNo + "|" + roomNo + "|" + generation
+        synchronized(this) {
+            if (historyKey == key && historyJob?.isActive == true) return
+            historyJob?.cancel()
+            val job = refreshScope.launch(start = CoroutineStart.LAZY) {
+                val self = currentCoroutineContext()[Job]
+                try {
+                    _historyState.value = HistoryState(backfilling = true)
+                    backfillHistory(account, roomNo, generation)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // 进度已保存；网络或令牌问题留到下次有令牌时继续。
+                } finally {
+                    synchronized(this@ElectricityRepository) {
+                        // 被新的任务顶替时不碰状态，由新任务负责
+                        if (historyJob === self) {
+                            historyJob = null
+                            historyKey = null
+                            _historyState.value = HistoryState(backfilling = false)
+                        }
+                    }
+                }
+            }
+            historyKey = key
+            historyJob = job
+            job.start()
+        }
+    }
+
+    private suspend fun backfillHistory(account: Account, roomNo: String, generation: Long) {
+        val backfill = ElecHistoryBackfill(
+            today = { LocalDate.now() },
+            loadCursor = {
+                historyStore.elecCursor(account.studentNo, roomNo)?.let {
+                    ElecHistoryCursor(YearMonth.parse(it.nextMonth), it.emptyStreak, it.errors, it.done)
+                }
+            },
+            saveCursor = {
+                historyStore.saveElecCursor(
+                    account.studentNo,
+                    roomNo,
+                    HistorySyncStore.ElecCursor(it.nextMonth.toString(), it.emptyStreak, it.errors, it.done),
+                )
+            },
+            fetchMonth = { elecApiDataSource.fetchHistoryMonth(it) },
+        )
+        val isCurrent = { sessionStore.generation == generation && epaySession.roomNo == roomNo }
+        backfill.run { _, points ->
+            if (isCurrent()) {
+                db.upsertElecReadings(account.id, elecApiDataSource.historyReadings(roomNo, points))
+                _historyUpdates.value++
+            }
+        }
     }
 
     private suspend fun renewToken(account: String, sessionGeneration: Long) = renewalMutex.withLock {
@@ -346,52 +422,6 @@ class ElectricityRepository(
             previous = reading
         }
         return result
-    }
-
-    private fun buildDailySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
-        val formatter = DateTimeFormatter.ofPattern("M/d")
-        return (13 downTo 0).mapNotNull { offset ->
-            val date = today.minusDays(offset.toLong())
-            val usage = usageByDate[date.toString()] ?: return@mapNotNull null
-            BarPoint(
-                label = date.format(formatter),
-                value = usage.toFloat(),
-            )
-        }
-    }
-
-    private fun buildWeeklySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
-        val thisMonday = today.with(DayOfWeek.MONDAY)
-        return (7 downTo 0).mapNotNull { weekOffset ->
-            val monday = thisMonday.minusWeeks(weekOffset.toLong())
-            var sum = 0.0
-            val days = if (weekOffset == 0) today.dayOfWeek.value else 7
-            for (day in 0 until days) {
-                val key = monday.plusDays(day.toLong()).toString()
-                sum += usageByDate[key] ?: return@mapNotNull null
-            }
-            BarPoint(label = monday.format(DateTimeFormatter.ofPattern("M/d")), value = sum.toFloat())
-        }
-    }
-
-    private fun buildMonthlySeries(usageByDate: Map<String, Double>, today: LocalDate): List<BarPoint> {
-        return (5 downTo 0).mapNotNull { monthOffset ->
-            val month = today.minusMonths(monthOffset.toLong())
-            val days = if (monthOffset == 0) today.dayOfMonth else month.lengthOfMonth()
-            var sum = 0.0
-            for (day in 1..days) {
-                val key = month.withDayOfMonth(day).toString()
-                sum += usageByDate[key] ?: return@mapNotNull null
-            }
-            BarPoint(label = month.format(DateTimeFormatter.ofPattern("M月")), value = sum.toFloat())
-        }
-    }
-
-    private fun buildHeatmap(usageByDate: Map<String, Double>, today: LocalDate): Map<Int, Double> {
-        val prefix = today.format(DateTimeFormatter.ofPattern("yyyy-MM"))
-        return usageByDate.entries
-            .filter { it.key.startsWith(prefix) }
-            .associate { entry -> entry.key.takeLast(2).toInt() to entry.value }
     }
 
     companion object {

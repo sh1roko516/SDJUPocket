@@ -6,6 +6,7 @@
         <exclude domain="sharedpref" path="sdjupocket_session.xml" />
         <exclude domain="sharedpref" path="sdjupocket_epay.xml" />
         <exclude domain="sharedpref" path="sdjupocket_jwgl.xml" />
+    <exclude domain="sharedpref" path="sdjupocket_history_sync.xml" />
         <exclude domain="sharedpref" path="sdjupocket_credentials.xml" />
         <exclude domain="file" path="session_debug.log" />
     </cloud-backup>
@@ -15,6 +16,7 @@
         <exclude domain="sharedpref" path="sdjupocket_session.xml" />
         <exclude domain="sharedpref" path="sdjupocket_epay.xml" />
         <exclude domain="sharedpref" path="sdjupocket_jwgl.xml" />
+    <exclude domain="sharedpref" path="sdjupocket_history_sync.xml" />
         <exclude domain="sharedpref" path="sdjupocket_credentials.xml" />
         <exclude domain="file" path="session_debug.log" />
     </device-transfer>
