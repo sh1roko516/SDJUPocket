@@ -189,7 +189,9 @@ class CardRepository(
     }
 
     private fun isHistoryComplete(account: Account): Boolean =
-        dataSource.pageSize <= 0 || historyStore.cardCursor(account.studentNo)?.done == true
+        dataSource.pageSize <= 0 || historyStore.cardCursor(account.studentNo)?.let {
+            CardHistoryCursor(it.errors, it.done).isComplete
+        } == true
 
     /**
      * 在后台把历史流水逐页补齐。同一时间只跑一个任务；

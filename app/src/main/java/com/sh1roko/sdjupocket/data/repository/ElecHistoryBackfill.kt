@@ -16,7 +16,7 @@ data class ElecHistoryCursor(
  * 逐月向前补全用电历史的算法（纯逻辑，不发请求）。
  *
  * 每次拉取都会带上最近 [recentMonths] 个月，所以补全从再往前一个月开始；
- * 连续遇到 [EMPTY_MONTH_LIMIT] 个空月、同一个月份连续出错 [ERROR_LIMIT] 次，或早于 [MONTH_LIMIT] 个月前，就视为结束。
+ * 连续遇到 [EMPTY_MONTH_LIMIT] 个空月或早于 [MONTH_LIMIT] 个月前，就视为结束。
  * 进度在每一步之后保存，令牌过期或进程被杀后，下一次有令牌时从断点继续。
  */
 class ElecHistoryBackfill<T>(
@@ -35,6 +35,12 @@ class ElecHistoryBackfill<T>(
         var cursor = loadCursor()
             ?: ElecHistoryCursor(nextMonth = YearMonth.from(today()).minusMonths(recentMonths))
                 .also { saveCursor(it) }
+        // Older versions treated repeated request errors as completion. Resume
+        // those cursors, while leaving genuinely completed histories untouched.
+        if (cursor.done && cursor.errors >= ERROR_LIMIT) {
+            cursor = cursor.copy(errors = 0, done = false)
+            saveCursor(cursor)
+        }
         if (cursor.done) return Outcome.COMPLETE
         val floor = YearMonth.from(today()).minusMonths(MONTH_LIMIT)
         while (true) {
@@ -48,8 +54,8 @@ class ElecHistoryBackfill<T>(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                val errors = cursor.errors + 1
-                saveCursor(cursor.copy(errors = errors, done = errors >= ERROR_LIMIT))
+                val errors = cursor.errors.coerceIn(0, ERROR_LIMIT - 1) + 1
+                saveCursor(cursor.copy(errors = errors, done = false))
                 return Outcome.FAILED
             }
             if (points.isNotEmpty()) onMonth(month, points)

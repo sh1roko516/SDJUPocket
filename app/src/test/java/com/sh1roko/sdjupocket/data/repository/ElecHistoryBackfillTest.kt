@@ -107,7 +107,7 @@ class ElecHistoryBackfillTest {
     }
 
     @Test
-    fun repeatedFailuresOnTheSameMonthGiveUp() {
+    fun repeatedFailuresRemainRetryableWhenTheNetworkRecovers() {
         var rig = Rig(emptyMap(), failures = setOf(month("2026-09")))
         assertEquals(ElecHistoryBackfill.Outcome.FAILED, rig.run())
         assertFalse(rig.saved!!.done)
@@ -118,7 +118,30 @@ class ElecHistoryBackfillTest {
 
         rig = Rig(emptyMap(), initial = rig.saved, failures = setOf(month("2026-09")))
         assertEquals(ElecHistoryBackfill.Outcome.FAILED, rig.run())
+        assertFalse(rig.saved!!.done)
+        assertEquals(3, rig.saved!!.errors)
+
+        rig = Rig(mapOf(month("2026-09") to listOf("a")), initial = rig.saved)
+        assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(month("2026-09"), rig.fetched.first())
+        assertEquals(listOf(month("2026-09")), rig.delivered)
         assertTrue(rig.saved!!.done)
+        assertEquals(0, rig.saved!!.errors)
+    }
+
+    @Test
+    fun legacyErrorCompletionResumesAtSavedMonth() {
+        val month = month("2026-05")
+        val rig = Rig(
+            mapOf(month to listOf("recovered")),
+            initial = ElecHistoryCursor(nextMonth = month, errors = 3, done = true),
+        )
+
+        assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(month, rig.fetched.first())
+        assertEquals(listOf(month), rig.delivered)
+        assertTrue(rig.saved!!.done)
+        assertEquals(0, rig.saved!!.errors)
     }
 
     @Test
