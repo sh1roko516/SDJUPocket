@@ -3,9 +3,9 @@ package com.sh1roko.sdjupocket.data.remote.epay
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ElectricityPayload
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
-import java.time.LocalDate
 
 /**
  * 真实数据源：epay 电费查询。
@@ -32,7 +32,7 @@ class EpayElectricityDataSource(
             ?: throw DataSourceUnavailableException(
                 "未查询到该房间的用电数据（接口已连接，该房间可能未接入电控系统）",
             )
-        val today = LocalDate.now().toString()
+        val today = ElectricityHistory.today().toString()
         return ElectricityPayload(
             roomId = roomNo,
             readings = listOf(

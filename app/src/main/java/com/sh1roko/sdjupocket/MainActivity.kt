@@ -8,8 +8,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
-import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
+import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
 
 /**
  * 应用唯一 Activity。

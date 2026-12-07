@@ -204,7 +204,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
             }
             state.electricityAvailable -> {
                 Text("${format1(state.remainingKwh)} 度", style = MiuixTheme.textStyles.title2)
-                OverviewDetail(state.estimatedDays?.let { "按 7 天用量还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
+                OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
             }
             else -> {
                 Text(if (state.loading) "正在读取…" else "暂无用电数据", style = MiuixTheme.textStyles.title3)

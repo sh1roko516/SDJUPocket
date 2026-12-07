@@ -37,16 +37,20 @@ internal val LocalCardMotion = staticCompositionLocalOf<Modifier> { Modifier }
 @Composable
 internal fun BoxScope.CardWallpaper(
     visible: Boolean = true,
+    reuseParentBackdrop: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val style = LocalCardStyle.current
-    val wallpaperBackdrop = if (visible && style.blurRadius != null && style.opacity < 1f) rememberLayerBackdrop() else null
+    val parentBackdrop = LocalCardBackdrop.current
+    val wallpaperBackdrop = if (visible && style.blurRadius != null && style.opacity < 1f &&
+        !(reuseParentBackdrop && parentBackdrop != null)
+    ) rememberLayerBackdrop() else null
     if (visible) {
         val modifier = Modifier.matchParentSize()
         WallpaperSurface(if (wallpaperBackdrop == null) modifier else modifier.layerBackdrop(wallpaperBackdrop))
     }
     CompositionLocalProvider(
-        LocalCardBackdrop provides (wallpaperBackdrop ?: LocalCardBackdrop.current),
+        LocalCardBackdrop provides (wallpaperBackdrop ?: parentBackdrop),
         content = content,
     )
 }

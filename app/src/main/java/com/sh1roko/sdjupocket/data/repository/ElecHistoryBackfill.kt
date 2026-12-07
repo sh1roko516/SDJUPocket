@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
@@ -16,7 +17,7 @@ data class ElecHistoryCursor(
  * 逐月向前补全用电历史的算法（纯逻辑，不发请求）。
  *
  * 每次拉取都会带上最近 [recentMonths] 个月，所以补全从再往前一个月开始；
- * 连续遇到 [EMPTY_MONTH_LIMIT] 个空月或早于 [MONTH_LIMIT] 个月前，就视为结束。
+ * 一直补到 2026 年 9 月，空月跳过并继续。
  * 进度在每一步之后保存，令牌过期或进程被杀后，下一次有令牌时从断点继续。
  */
 class ElecHistoryBackfill<T>(
@@ -35,20 +36,14 @@ class ElecHistoryBackfill<T>(
         var cursor = loadCursor()
             ?: ElecHistoryCursor(nextMonth = YearMonth.from(today()).minusMonths(recentMonths))
                 .also { saveCursor(it) }
-        // Older versions treated repeated request errors as completion. Resume
-        // those cursors, while leaving genuinely completed histories untouched.
-        if (cursor.done && cursor.errors >= ERROR_LIMIT) {
+        // Older versions could mark a cursor completed before reaching the start month.
+        if (cursor.done && cursor.nextMonth >= ElectricityHistory.firstMonth) {
             cursor = cursor.copy(errors = 0, done = false)
             saveCursor(cursor)
         }
         if (cursor.done) return Outcome.COMPLETE
-        val floor = YearMonth.from(today()).minusMonths(MONTH_LIMIT)
-        while (true) {
+        while (cursor.nextMonth >= ElectricityHistory.firstMonth) {
             val month = cursor.nextMonth
-            if (month < floor) {
-                saveCursor(cursor.copy(done = true))
-                return Outcome.COMPLETE
-            }
             val points = try {
                 fetchMonth(month)
             } catch (cancelled: CancellationException) {
@@ -59,21 +54,17 @@ class ElecHistoryBackfill<T>(
                 return Outcome.FAILED
             }
             if (points.isNotEmpty()) onMonth(month, points)
-            val emptyStreak = if (points.isEmpty()) cursor.emptyStreak + 1 else 0
-            cursor = ElecHistoryCursor(
-                nextMonth = month.minusMonths(1),
-                emptyStreak = emptyStreak,
-                done = emptyStreak >= EMPTY_MONTH_LIMIT,
-            )
+            val nextMonth = month.minusMonths(1)
+            cursor = ElecHistoryCursor(nextMonth = nextMonth, done = nextMonth < ElectricityHistory.firstMonth)
             saveCursor(cursor)
             if (cursor.done) return Outcome.COMPLETE
         }
+        saveCursor(cursor.copy(done = true))
+        return Outcome.COMPLETE
     }
 
     companion object {
         const val RECENT_MONTHS = 3L
-        const val MONTH_LIMIT = 72L
-        const val EMPTY_MONTH_LIMIT = 4
         const val ERROR_LIMIT = 3
     }
 }

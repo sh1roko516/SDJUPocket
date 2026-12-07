@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -74,6 +75,7 @@ object ElectricityCharts {
         today: LocalDate,
         earliest: String,
     ): TrendWindow {
+        if (today < ElectricityHistory.firstDate) return TrendWindow()
         val back = offset.coerceAtLeast(0).toLong()
         return when (range) {
             BarRange.Day -> days(usageByDate, today.minusDays(back * DAYS_PER_WINDOW), today, earliest)
@@ -84,7 +86,10 @@ object ElectricityCharts {
 
     /** [offset] 是往前翻了几个月，0 表示当月 */
     fun heatmap(usageByDate: Map<String, Double>, offset: Int, today: LocalDate, earliest: String): HeatmapWindow {
-        val month = YearMonth.from(today).minusMonths(offset.coerceAtLeast(0).toLong())
+        val month = maxOf(
+            YearMonth.from(today).minusMonths(offset.coerceAtLeast(0).toLong()),
+            ElectricityHistory.firstMonth,
+        )
         val prefix = month.toString() + "-"
         val values = usageByDate
             .filterKeys { it.startsWith(prefix) }
@@ -93,18 +98,22 @@ object ElectricityCharts {
             year = month.year,
             month = month.monthValue,
             values = values,
-            canGoEarlier = earliest.isNotEmpty() && YearMonth.parse(earliest.take(7)) < month,
+            canGoEarlier = earliest.isNotEmpty() && month > ElectricityHistory.firstMonth &&
+                YearMonth.parse(earliest.take(7)) < month,
         )
     }
 
     fun balance(series: List<BalanceSnapshot>, range: BalanceRange): List<BalanceSnapshot> {
-        val days = range.days ?: return series
-        return series.takeLast(days)
+        val history = series.filter { it.date >= ElectricityHistory.firstDateKey }
+        val days = range.days ?: return history
+        return history.takeLast(days)
     }
 
     private fun days(usage: Map<String, Double>, end: LocalDate, today: LocalDate, earliest: String): TrendWindow {
-        val start = end.minusDays((DAYS_PER_WINDOW - 1).toLong())
-        val points = (0 until DAYS_PER_WINDOW).mapNotNull { index ->
+        val start = maxOf(end.minusDays((DAYS_PER_WINDOW - 1).toLong()), ElectricityHistory.firstDate)
+        if (end < start) return TrendWindow()
+        val length = (end.toEpochDay() - start.toEpochDay() + 1).toInt()
+        val points = (0 until length).mapNotNull { index ->
             val date = start.plusDays(index.toLong())
             val value = usage[date.toString()] ?: return@mapNotNull null
             val label = date.format(if (date.year != today.year) DAY_WITH_YEAR_FORMAT else DAY_FORMAT)
@@ -114,38 +123,43 @@ object ElectricityCharts {
     }
 
     private fun weeks(usage: Map<String, Double>, endMonday: LocalDate, today: LocalDate, earliest: String): TrendWindow {
+        val end = minOf(endMonday.plusDays(6), today)
+        if (end < ElectricityHistory.firstDate) return TrendWindow()
         // 从最早的一周排到最近的一周，和柱状图从左到右的方向一致
         val points = (WEEKS_PER_WINDOW - 1 downTo 0).mapNotNull { index ->
             val monday = endMonday.minusWeeks(index.toLong())
-            // 本周只统计到今天，避免把还没到的几天算成缺数据
-            val days = if (monday <= today && today <= monday.plusDays(6)) today.dayOfWeek.value else 7
+            val start = maxOf(monday, ElectricityHistory.firstDate)
+            // 起始日之前与今天之后的日期都不算缺数据。
+            val last = minOf(monday.plusDays(6), today)
+            val days = (last.toEpochDay() - start.toEpochDay() + 1).toInt()
             var sum = 0.0
             var covered = 0
             for (day in 0 until days) {
-                val value = usage[monday.plusDays(day.toLong()).toString()]
+                val value = usage[start.plusDays(day.toLong()).toString()]
                 if (value != null) {
                     sum += value
                     covered++
                 }
             }
             if (covered == 0) return@mapNotNull null
-            val sunday = monday.plusDays((days - 1).toLong())
             TrendPoint(
-                label = monday.format(DAY_FORMAT),
+                label = start.format(DAY_FORMAT),
                 value = sum.toFloat(),
                 coveredDays = covered,
                 totalDays = days,
-                detail = rangeLabel(monday, sunday, today) + missing(covered, days),
+                detail = rangeLabel(start, last, today) + missing(covered, days),
             )
         }
-        val start = endMonday.minusWeeks((WEEKS_PER_WINDOW - 1).toLong())
-        return TrendWindow(points, rangeLabel(start, minOf(endMonday.plusDays(6), today), today), hasEarlier(earliest, start))
+        val start = maxOf(endMonday.minusWeeks((WEEKS_PER_WINDOW - 1).toLong()), ElectricityHistory.firstDate)
+        return TrendWindow(points, rangeLabel(start, end, today), hasEarlier(earliest, start))
     }
 
     private fun months(usage: Map<String, Double>, endMonth: YearMonth, today: LocalDate, earliest: String): TrendWindow {
+        if (endMonth < ElectricityHistory.firstMonth) return TrendWindow()
         val currentMonth = YearMonth.from(today)
         val points = (MONTHS_PER_WINDOW - 1 downTo 0).mapNotNull { index ->
             val month = endMonth.minusMonths(index.toLong())
+            if (month < ElectricityHistory.firstMonth) return@mapNotNull null
             val days = if (month == currentMonth) today.dayOfMonth else month.lengthOfMonth()
             var sum = 0.0
             var covered = 0
@@ -165,15 +179,15 @@ object ElectricityCharts {
                 detail = month.format(MONTH_WITH_YEAR_FORMAT) + missing(covered, days),
             )
         }
-        val start = endMonth.minusMonths((MONTHS_PER_WINDOW - 1).toLong())
+        val start = maxOf(endMonth.minusMonths((MONTHS_PER_WINDOW - 1).toLong()), ElectricityHistory.firstMonth)
         val sameYear = start.year == endMonth.year
         val startText = if (sameYear) start.format(MONTH_FORMAT) else start.format(MONTH_WITH_YEAR_FORMAT)
-        val canGoEarlier = earliest.isNotEmpty() && YearMonth.parse(earliest.take(7)) < start
+        val canGoEarlier = hasEarlier(earliest, start.atDay(1))
         return TrendWindow(points, startText + " - " + endMonth.format(MONTH_WITH_YEAR_FORMAT), canGoEarlier)
     }
 
     private fun hasEarlier(earliest: String, start: LocalDate): Boolean =
-        earliest.isNotEmpty() && LocalDate.parse(earliest) < start
+        earliest.isNotEmpty() && maxOf(LocalDate.parse(earliest), ElectricityHistory.firstDate) < start
 
     private fun rangeLabel(start: LocalDate, end: LocalDate, today: LocalDate): String {
         val format = if (start.year == today.year && end.year == today.year) DAY_FORMAT else DAY_WITH_YEAR_FORMAT

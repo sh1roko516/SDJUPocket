@@ -43,7 +43,7 @@ class ElecHistoryBackfillTest {
     private fun month(value: String) = YearMonth.parse(value)
 
     @Test
-    fun startsAfterTheRecentMonthsAndStopsAfterConsecutiveEmptyMonths() {
+    fun startsAfterTheRecentMonthsAndIncludesSeptemberButNeverAugust() {
         val rig = Rig(
             mapOf(
                 month("2026-09") to listOf("a"),
@@ -54,12 +54,8 @@ class ElecHistoryBackfillTest {
 
         assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
 
-        // 最近 3 个月（10~12 月）每次拉取都带，补全从 9 月开始；连续 4 个空月后结束
-        assertEquals(
-            listOf("2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03").map(::month),
-            rig.fetched,
-        )
-        assertEquals(listOf("2026-09", "2026-08", "2026-07").map(::month), rig.delivered)
+        assertEquals(listOf(month("2026-09")), rig.fetched)
+        assertEquals(listOf(month("2026-09")), rig.delivered)
         assertTrue(rig.saved!!.done)
     }
 
@@ -67,43 +63,40 @@ class ElecHistoryBackfillTest {
     fun resumesFromTheSavedCursor() {
         val rig = Rig(
             emptyMap(),
-            initial = ElecHistoryCursor(nextMonth = month("2026-05"), emptyStreak = 2),
+            initial = ElecHistoryCursor(nextMonth = month("2026-11"), emptyStreak = 2),
         )
 
         assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
 
-        // 之前已经连续空了 2 个月，再空 2 个月就到上限
-        assertEquals(listOf("2026-05", "2026-04").map(::month), rig.fetched)
+        assertEquals(listOf("2026-11", "2026-10", "2026-09").map(::month), rig.fetched)
         assertTrue(rig.saved!!.done)
     }
 
     @Test
-    fun emptyStreakRestartsWhenDataShowsUpAgain() {
+    fun emptyMonthsDoNotPreventReachingSeptember() {
         val rig = Rig(
-            mapOf(
-                month("2026-09") to listOf("a"),
-                month("2026-07") to listOf("b"),
-            ),
+            mapOf(month("2026-09") to listOf("a")),
+            initial = ElecHistoryCursor(nextMonth = month("2027-01")),
         )
 
         rig.run()
 
-        // 9 月有数据，8 月空，7 月又有数据（断档），之后要重新数够 4 个空月
-        assertEquals(
-            listOf("2026-09", "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03").map(::month),
-            rig.fetched,
-        )
+        assertEquals(listOf("2027-01", "2026-12", "2026-11", "2026-10", "2026-09").map(::month), rig.fetched)
+        assertEquals(listOf(month("2026-09")), rig.delivered)
     }
 
     @Test
     fun failureStopsThisRoundAndKeepsTheCursor() {
-        val rig = Rig(mapOf(month("2026-09") to listOf("a")), failures = setOf(month("2026-08")))
+        val rig = Rig(
+            mapOf(month("2026-10") to listOf("a")),
+            initial = ElecHistoryCursor(month("2026-10")),
+            failures = setOf(month("2026-09")),
+        )
 
         assertEquals(ElecHistoryBackfill.Outcome.FAILED, rig.run())
 
-        assertEquals(listOf("2026-09", "2026-08").map(::month), rig.fetched)
-        // 出错的 8 月留在游标里，下次从它继续
-        assertEquals(ElecHistoryCursor(nextMonth = month("2026-08"), errors = 1, done = false), rig.saved)
+        assertEquals(listOf("2026-10", "2026-09").map(::month), rig.fetched)
+        assertEquals(ElecHistoryCursor(nextMonth = month("2026-09"), errors = 1, done = false), rig.saved)
     }
 
     @Test
@@ -131,7 +124,7 @@ class ElecHistoryBackfillTest {
 
     @Test
     fun legacyErrorCompletionResumesAtSavedMonth() {
-        val month = month("2026-05")
+        val month = month("2026-09")
         val rig = Rig(
             mapOf(month to listOf("recovered")),
             initial = ElecHistoryCursor(nextMonth = month, errors = 3, done = true),
@@ -145,6 +138,19 @@ class ElecHistoryBackfillTest {
     }
 
     @Test
+    fun legacyEmptyStreakCompletionResumesAtSavedMonth() {
+        val month = month("2026-09")
+        val rig = Rig(
+            mapOf(month to listOf("recovered")),
+            initial = ElecHistoryCursor(nextMonth = month, emptyStreak = 4, done = true),
+        )
+
+        assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(listOf(month), rig.fetched)
+        assertEquals(listOf(month), rig.delivered)
+    }
+
+    @Test
     fun finishedHistoryIsNotFetchedAgain() {
         val rig = Rig(mapOf(month("2026-09") to listOf("a")), initial = ElecHistoryCursor(month("2026-01"), done = true))
 
@@ -153,9 +159,9 @@ class ElecHistoryBackfillTest {
     }
 
     @Test
-    fun stopsWhenGoingBackFurtherThanTheLimit() {
-        // 恰好 72 个月前还会取，所以这里从再往前一个月开始
-        val rig = Rig(mapOf(month("2020-11") to listOf("a")), initial = ElecHistoryCursor(YearMonth.from(today.minusMonths(73))))
+    fun legacyActiveCursorBeforeSeptemberDoesNotFetch() {
+        val august = month("2026-08")
+        val rig = Rig(mapOf(august to listOf("a")), initial = ElecHistoryCursor(august))
 
         assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
         assertEquals(emptyList<YearMonth>(), rig.fetched)

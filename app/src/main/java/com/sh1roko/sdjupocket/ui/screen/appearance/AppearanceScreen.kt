@@ -233,6 +233,15 @@ fun AppearanceScreen(
                     checked = settings.blurTopBar,
                     onCheckedChange = viewModel::setBlurTopBar,
                 )
+                if (settings.blurTopBar) {
+                    BarBlurSliders(
+                        label = "顶栏",
+                        range = settings.topBarBlurRange,
+                        strength = settings.topBarBlurStrength,
+                        onRangeChange = viewModel::setTopBarBlurRange,
+                        onStrengthChange = viewModel::setTopBarBlurStrength,
+                    )
+                }
                 SettingsRowDivider()
             }
             SettingSwitchRow(
@@ -248,6 +257,15 @@ fun AppearanceScreen(
                     checked = settings.blurBottomBar,
                     onCheckedChange = viewModel::setBlurBottomBar,
                 )
+                if (settings.blurBottomBar) {
+                    BarBlurSliders(
+                        label = "底栏",
+                        range = settings.bottomBarBlurRange,
+                        strength = settings.bottomBarBlurStrength,
+                        onRangeChange = viewModel::setBottomBarBlurRange,
+                        onStrengthChange = viewModel::setBottomBarBlurStrength,
+                    )
+                }
                 SettingsRowDivider()
             }
             SettingSwitchRow(
@@ -283,6 +301,41 @@ fun AppearanceScreen(
             error = wallpaperStatus.error,
             onCancel = viewModel::cancelWallpaperCrop,
             onConfirm = viewModel::applyWallpaperCrop,
+        )
+    }
+}
+
+@Composable
+private fun BarBlurSliders(
+    label: String,
+    range: Int,
+    strength: Int,
+    onRangeChange: (Int) -> Unit,
+    onStrengthChange: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("模糊范围", style = MiuixTheme.textStyles.footnote1)
+            Text("${range}%", style = MiuixTheme.textStyles.footnote1)
+        }
+        Slider(
+            value = range.toFloat(),
+            valueRange = UserSettings.BAR_BLUR_RANGE.first.toFloat()..UserSettings.BAR_BLUR_RANGE.last.toFloat(),
+            onValueChange = { onRangeChange(it.roundToInt()) },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${label}模糊范围" },
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("模糊强度", style = MiuixTheme.textStyles.footnote1)
+            Text("${strength}%", style = MiuixTheme.textStyles.footnote1)
+        }
+        Slider(
+            value = strength.toFloat(),
+            valueRange = UserSettings.BAR_BLUR_STRENGTH.first.toFloat()..UserSettings.BAR_BLUR_STRENGTH.last.toFloat(),
+            onValueChange = { onStrengthChange(it.roundToInt()) },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${label}模糊强度" },
         )
     }
 }

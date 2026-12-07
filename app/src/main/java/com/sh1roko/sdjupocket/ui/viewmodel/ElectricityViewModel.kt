@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus
 import com.sh1roko.sdjupocket.data.repository.BarRange
 import com.sh1roko.sdjupocket.data.repository.BalanceRange
@@ -11,6 +12,7 @@ import com.sh1roko.sdjupocket.data.repository.ElectricityCharts
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.HeatmapWindow
 import com.sh1roko.sdjupocket.data.repository.TrendWindow
+import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,7 +51,7 @@ data class ElectricityUiState(
     val backfilling: Boolean = false,
 ) {
     /** 按当前的历史数据和翻页位置重算三张图 */
-    fun withCharts(today: LocalDate = LocalDate.now()): ElectricityUiState = copy(
+    fun withCharts(today: LocalDate = ElectricityHistory.today()): ElectricityUiState = copy(
         trend = ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today, data.earliestDate),
         heatmap = ElectricityCharts.heatmap(data.usageByDate, heatmapOffset, today, data.earliestDate),
         balance = ElectricityCharts.balance(data.balanceSeries, balanceRange),
@@ -61,7 +63,7 @@ data class ElectricityUiState(
  * - 数据来源优先级：电机一卡通（LSPosed 模块桥接 token）-> aTrust/epay 备用 -> 本地缓存；
  * - 收到模块广播（token/heartbeat）自动刷新；
  * - 模块未激活/令牌缺失时展示对应引导；
- * - 本地保存全部历史，趋势图、日历和余额曲线可以往前翻看更早的数据。
+ * - 本地保存 2026-09-01 起的用电历史，供趋势图、日历和余额曲线使用。
  */
 class ElectricityViewModel : ViewModel() {
 
@@ -116,12 +118,16 @@ class ElectricityViewModel : ViewModel() {
         }
         viewModelScope.launch {
             repository.historyUpdates.drop(1).collect {
+                val generation = loadGeneration
                 val fresh = runCatching { repository.load(localOnly = true) }.getOrNull() ?: return@collect
-                if (!fresh.available) return@collect
+                if (!fresh.available || generation != loadGeneration) return@collect
                 _uiState.update { state ->
-                    // 补全只增加更早的日期：只换历史部分，数据来源和提示保持不变
+                    if (fresh.roomId != state.roomNo) return@update state
                     state.copy(
                         data = state.data.copy(
+                            estimatedDays = if (state.data.available) {
+                                estimateElectricityDays(state.data.remainingKwh, fresh.usageByDate, ElectricityHistory.today())
+                            } else null,
                             usageByDate = fresh.usageByDate,
                             earliestDate = fresh.earliestDate,
                             balanceSeries = fresh.balanceSeries,

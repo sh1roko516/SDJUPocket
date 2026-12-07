@@ -10,17 +10,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.local.SettingsStore
-import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
+import com.sh1roko.sdjupocket.ui.theme.WallpaperBackground
 import com.sh1roko.sdjupocket.ui.theme.drawWallpaperBackground
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.theme.rememberWallpaperBackground
@@ -35,7 +33,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /** 栏贴着屏幕边缘的那一侧：顶栏是上沿，底栏是下沿。另一侧是分界线，那里完全清晰。 */
 enum class BarEdge { Top, Bottom }
 
-/** 当前页面有没有墨水顶栏 / 底栏。有则内容从栏下滚过，页面要给滚动内容留出栏的高度。 */
+/** 页面边缘是否允许内容在栏下滚过。滚动内容要在末尾留出栏的高度。 */
 data class InkBars(val top: Boolean = false, val bottom: Boolean = false)
 
 val LocalInkBars = staticCompositionLocalOf { InkBars() }
@@ -63,11 +61,12 @@ class BarBackdrops(
 /**
  * 页面内容的宿主：把内容录进 [backdrops] 需要的采样层。
  *
- * 磨砂栏下面铺着一层不透明的模糊壁纸，栏下的内容被它盖住，所以内容原样画到屏幕即可，不需要裁剪。
+ * 边缘渐隐作用于内容层。玻璃采样包含渐隐，固定模糊栏仍取原始内容。
  */
 @Composable
 fun InkContentHost(
     backdrops: BarBackdrops?,
+    modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
@@ -79,7 +78,7 @@ fun InkContentHost(
             Box(Modifier.matchParentSize().layerBackdrop(backdrops.inkWallpaper))
         }
         Box(
-            modifier = Modifier.fillMaxSize()
+            modifier = modifier.fillMaxSize()
                 .then(if (backdrops?.inkContent != null) Modifier.layerBackdrop(backdrops.inkContent) else Modifier),
             contentAlignment = Alignment.TopCenter,
             content = content,
@@ -102,8 +101,7 @@ fun rememberBarBackdrops(
     if (!ink && !glass) return null
     val wallpaper = rememberWallpaperBackground()
     val clearWater: DrawScope.() -> Unit = {
-        with(wallpaper) { drawWallpaperBackground(bitmap, opacity, backgroundColor) }
-        water?.invoke(this)
+        drawBarWallpaper(wallpaper, water)
     }
     val inkWallpaper = if (ink) rememberLayerBackdrop(onDraw = clearWater) else null
     val inkContent = if (ink) rememberLayerBackdrop() else null
@@ -120,12 +118,45 @@ fun rememberBarBackdrops(
     return BarBackdrops(inkWallpaper, inkContent, glassLayer)
 }
 
+internal fun DrawScope.drawBarWallpaper(
+    wallpaper: WallpaperBackground,
+    water: (DrawScope.() -> Unit)?,
+) {
+    with(wallpaper) { drawWallpaperBackground(bitmap, opacity, backgroundColor) }
+    water?.invoke(this)
+}
+
 /** 磨砂带（模糊壁纸）最强处的高斯 sigma，在贴着屏幕边缘的那一侧。 */
 private val InkMaxSigma = 9.dp
 
 /** 页面内容先散开，再随靠近屏幕边缘逐渐减淡，保留颜色和大体轮廓。 */
-private val InkBlurSpan = 18.dp
-private val InkFadeOffset = 8.dp
+private val InkBlurSpan = 48.dp
+
+/** Soft tint at the outer edge of a docked blur bar. */
+@Composable
+internal fun Modifier.barEdgeFade(edge: BarEdge, range: Float = 1f, strength: Float = 1f): Modifier {
+    val color = MiuixTheme.colorScheme.background
+    val dark = LocalIsDarkTheme.current
+    val opacity = ((if (dark) 0.64f else 0.55f) * strength).coerceIn(0f, 0.86f)
+    if (opacity == 0f) return this
+    return drawWithCache {
+        val length = (InkBlurSpan.toPx() * range).coerceAtMost(size.height)
+        val outside = if (edge == BarEdge.Top) 0f else size.height
+        val inside = if (edge == BarEdge.Top) length else size.height - length
+        val stops = listOf(
+            color.copy(alpha = opacity),
+            color.copy(alpha = opacity * 0.76f),
+            color.copy(alpha = opacity * 0.26f),
+            color.copy(alpha = 0f),
+        )
+        val brush = if (edge == BarEdge.Top) {
+            Brush.verticalGradient(stops, startY = outside, endY = inside)
+        } else {
+            Brush.verticalGradient(stops.asReversed(), startY = inside, endY = outside)
+        }
+        onDrawBehind { if (length > 0f) drawRect(brush) }
+    }
+}
 
 /**
  * 栏的模糊着色器，横向、纵向各跑一遍。
@@ -147,8 +178,7 @@ uniform float2 u_axis;
 uniform float u_edgeSign;
 uniform float u_maxSigma;
 uniform float u_blurEnd;
-uniform float u_fadeStart;
-uniform float u_fadeEnd;
+uniform float u_fadeStrength;
 uniform float u_finish;
 
 float2 mirror(float2 s) {
@@ -180,9 +210,9 @@ half4 main(float2 coord) {
         }
         c /= total;
     }
-    if (u_finish > 0.5 && u_fadeEnd > 0.0) {
-        float f = smoothstep(u_fadeStart, u_fadeEnd, v);
-        float alpha = 1.0 - 0.45 * f;
+    if (u_finish > 0.5 && u_fadeStrength > 0.0) {
+        float f = smoothstep(0.0, u_blurEnd, v);
+        float alpha = 1.0 - u_fadeStrength * f;
         float dither = fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
         c = float4((c.rgb + dither * c.a / 255.0) * alpha, c.a * alpha);
     }
@@ -195,50 +225,49 @@ half4 main(float2 coord) {
  *
  * 下面两层：不透明的模糊壁纸（整条磨砂带），和进栏后才散开、变淡的墨水（滚到栏边的页面内容）。
  * [ink] 为 null（没开模糊，或设备不支持）时只铺页面底色，栏是不透明的、保持原样。
- * 墨水栏和页面之间没有分界，所以 [hairline] 为 true 时在分界线上画一根极淡的细线，标出栏的范围。
+ * 贴近系统栏的一侧叠加柔和的渐隐，让栏下正文平滑融入壁纸。
  */
 @Composable
 fun BlurredBar(
     ink: BarBackdrops?,
     edge: BarEdge,
     modifier: Modifier = Modifier,
-    hairline: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val wallpaper = ink?.inkWallpaper
     val inkContent = ink?.inkContent
     val blurred = wallpaper != null && inkContent != null
-    val line = if (blurred && hairline) barHairlineColor() else Color.Transparent
-    Box(
-        modifier = modifier.drawWithContent {
-            drawContent()
-            if (line.alpha > 0f) {
-                val y = if (edge == BarEdge.Top) size.height - 1f else 0f
-                drawRect(line, topLeft = Offset(0f, y), size = Size(size.width, 1f))
-            }
-        },
-    ) {
-        if (blurred) {
-            Box(Modifier.matchParentSize().barBlur(wallpaper, edge, isContent = false))
-            Box(Modifier.matchParentSize().barBlur(inkContent, edge, isContent = true))
-        } else {
+    val settings by SettingsStore.get(LocalContext.current).settings.collectAsState()
+    val range = (if (edge == BarEdge.Top) settings.topBarBlurRange else settings.bottomBarBlurRange) / 100f
+    val strength = (if (edge == BarEdge.Top) settings.topBarBlurStrength else settings.bottomBarBlurStrength) / 100f
+    Box(modifier) {
+        if (blurred && strength > 0f) {
+            Box(Modifier.matchParentSize().barBlur(wallpaper, edge, isContent = false, range = range, strength = strength))
+            Box(Modifier.matchParentSize().barBlur(inkContent, edge, isContent = true, range = range, strength = strength))
+            Box(Modifier.matchParentSize().barEdgeFade(edge, range, strength * 0.32f))
+        } else if (!blurred) {
             Box(Modifier.matchParentSize().background(pageBackgroundColor()))
         }
         content()
     }
 }
 
-private fun Modifier.barBlur(backdrop: LayerBackdrop, edge: BarEdge, isContent: Boolean): Modifier = drawBackdrop(
+private fun Modifier.barBlur(
+    backdrop: LayerBackdrop,
+    edge: BarEdge,
+    isContent: Boolean,
+    range: Float,
+    strength: Float,
+): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { RectangleShape },
     effects = {
-        val sigma = InkMaxSigma.toPx()
+        val sigma = InkMaxSigma.toPx() * strength
         // 外侧多录一圈真实内容，模糊核在那边取到的是栏外真正的页面。
         padding = kotlin.math.ceil(2.6f * sigma + 1f)
         val height = size.height.coerceAtLeast(1f)
-        val blurEnd = if (isContent) (InkBlurSpan.toPx() / height).coerceAtMost(1f) else 1f
-        val fadeEnd = if (isContent) 1f else 0f
-        val fadeStart = (InkFadeOffset.toPx() / height).coerceAtMost(fadeEnd / 2f)
+        val blurEnd = (InkBlurSpan.toPx() * range / height).coerceAtMost(1f)
+        val fadeStrength = if (isContent) (0.58f * strength).coerceAtMost(0.82f) else 0f
         val minY = if (edge == BarEdge.Bottom) 0.5f else padding + 0.5f
         val maxY = padding + size.height + (if (edge == BarEdge.Top) padding else 0f) - 0.5f
         for (pass in 0..1) {
@@ -255,26 +284,9 @@ private fun Modifier.barBlur(backdrop: LayerBackdrop, edge: BarEdge, isContent: 
                 setFloatUniform("u_edgeSign", if (edge == BarEdge.Bottom) 1f else -1f)
                 setFloatUniform("u_maxSigma", sigma)
                 setFloatUniform("u_blurEnd", blurEnd)
-                setFloatUniform("u_fadeStart", fadeStart)
-                setFloatUniform("u_fadeEnd", fadeEnd)
+                setFloatUniform("u_fadeStrength", fadeStrength)
                 setFloatUniform("u_finish", if (pass == 0) 0f else 1f)
             }
         }
     },
 )
-
-/**
- * 分界线上那道低对比度细线。实际亮度取决于屏幕、系统亮度和背景。
- * 默认配色时深色模式是淡白线、浅色模式是淡黑线（黑线压在白底上 1–2 个色阶，已经淡到 8 位色的下限附近）；
- * 取了主题色（手动选色或跟随壁纸）就用主题色，深色模式下主题色偏亮，透明度再压低一些。
- */
-@Composable
-fun barHairlineColor(): Color {
-    val dark = LocalIsDarkTheme.current
-    val settings by SettingsStore.get(LocalContext.current).settings.collectAsState()
-    return if (settings.themeColorMode == ThemeColorMode.Default) {
-        (if (dark) Color.White else Color.Black).copy(alpha = if (dark) 0.08f else 0.005f)
-    } else {
-        MiuixTheme.colorScheme.primary.copy(alpha = if (dark) 0.10f else 0.015f)
-    }
-}

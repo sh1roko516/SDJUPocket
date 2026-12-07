@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.data.local.db
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
-import java.time.LocalDate
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Random
@@ -18,7 +18,7 @@ object SampleDataSeeder {
     fun seed(db: AppDatabase, accountId: Long, roomId: String = "D302"): Int {
         if (accountId < 0L) return 0
         val random = Random(20261021L)
-        val today = LocalDate.now()
+        val today = ElectricityHistory.today()
 
         // 45 天用电：1.0~3.9 kWh，余额递减
         val readings = (44 downTo 0).map { back ->
@@ -30,7 +30,7 @@ object SampleDataSeeder {
                 balance = 20.0 + back * 0.8,
             )
         }
-        db.upsertElecReadings(accountId, readings)
+        val writtenReadings = db.upsertElecReadings(accountId, readings)
 
         // 90 天余额快照
         val snapshots = (89 downTo 0).map { back ->
@@ -54,6 +54,6 @@ object SampleDataSeeder {
             )
         }
         db.insertCardTx(accountId, txs)
-        return readings.size + snapshots.size + txs.size
+        return writtenReadings + snapshots.size + txs.size
     }
 }

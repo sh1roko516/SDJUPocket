@@ -143,7 +143,7 @@ fun AboutScreen(
                 SettingsRowDivider()
                 SettingNavRow(title = "加入 Telegram 群组") { openLink(TELEGRAM_URL) }
                 SettingsRowDivider()
-                SettingNavRow(title = "开源许可", value = "MIT") { showLicense = true }
+                SettingNavRow(title = "开源许可", value = "MIT / Apache 2.0") { showLicense = true }
             }
             Text(
                 "面向上海电机学院的非官方校园服务客户端\n数据以各校园服务为准",
@@ -180,11 +180,13 @@ private fun aboutGradient(isDark: Boolean): DrawScope.() -> Unit {
 private fun ProjectLicenseDialog(onDismiss: () -> Unit) {
     val resources = LocalContext.current.resources
     val license = remember(resources) {
-        resources.openRawResource(R.raw.project_license).bufferedReader().use { it.readText() }
+        val project = resources.openRawResource(R.raw.project_license).bufferedReader().use { it.readText() }
+        val miuix = resources.openRawResource(R.raw.miuix_license).bufferedReader().use { it.readText() }
+        project + "\n\nMiuix navigation — Copyright 2026 compose-miuix-ui contributors\n" + miuix
     }
     Dialog(onDismissRequest = onDismiss) {
         Card(insideMargin = PaddingValues(20.dp)) {
-            Text("MIT License", style = MiuixTheme.textStyles.title3)
+            Text("开源许可", style = MiuixTheme.textStyles.title3)
             Text(
                 license,
                 modifier = Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
