@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import com.sh1roko.sdjupocket.data.runtime.LoginStatus
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
@@ -115,6 +116,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                                 if (generation != requestGeneration) return@launch
                                 if (valid) {
                                     completed = true
+                                    ElectricityRenewalScheduler.refresh(getApplication())
                                     mutableState.value = ElectricityLoginState(message = "登录成功", connected = true)
                                 }
                                 else fail(requestGeneration, "校园账号不匹配或登录已失效，请重试")
@@ -167,6 +169,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                 }
             }.getOrDefault(false)
             if (cleared) tokens.clearAuthorizedToken()
+            ElectricityRenewalScheduler.refresh(getApplication())
             mutableState.value = ElectricityLoginState(
                 message = if (cleared) "已清除用电登录" else "清除失败，请重试",
             )

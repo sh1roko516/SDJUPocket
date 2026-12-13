@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.ActivityManager
 import android.os.Build
 import android.os.Process
+import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
 import com.sh1roko.sdjupocket.di.ServiceLocator
 
 class PocketMotorApp : Application() {
@@ -13,6 +14,10 @@ class PocketMotorApp : Application() {
             val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
             manager.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
         }
-        if (processName != "github.ryf5584.weappdev") ServiceLocator.init(this)
+        if (processName != "github.ryf5584.weappdev") {
+            ServiceLocator.init(this)
+            // Keeps the imported runtime session warm while the app is not in use.
+            ElectricityRenewalScheduler.install(this)
+        }
     }
 }

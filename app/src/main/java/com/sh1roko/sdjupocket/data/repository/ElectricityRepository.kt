@@ -327,6 +327,9 @@ class ElectricityRepository(
         val runtime = runtimeFactory()
         try {
             if (runtime.initialize() !is RuntimeResult.Success) return@withLock
+            // Keep the WeAppDev session warm before asking it for a fresh login code;
+            // without this sweep the stored session can expire between app launches.
+            runtime.renewSession()
             val code = (runtime.requestCode() as? RuntimeResult.Success)?.value ?: return@withLock
             val auth = wxClient.exchangeCode(code)
             if (wxClient.accountStudentNo(auth.token) != account ||

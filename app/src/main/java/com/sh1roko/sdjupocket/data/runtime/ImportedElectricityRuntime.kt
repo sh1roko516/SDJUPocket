@@ -23,7 +23,7 @@ class ImportedElectricityRuntime(context: Context) : ElectricityRuntime, AutoClo
         if (!name.startsWith("runtime-") || name.contains('/') || name.contains('\\')) {
             RuntimeResult.Failure(RuntimeFailure.UNAVAILABLE)
         } else {
-            val apk = File(File(directory, name), "base.apk")
+            val apk = RuntimeApkLayout.migrateLegacy(File(directory, name))
             val result = client.request(RuntimeService.INITIALIZE, Bundle().apply { putString("path", apk.absolutePath) })
             if (result == "ready") RuntimeResult.Success(Unit) else RuntimeResult.Failure(RuntimeFailure.INITIALIZATION_FAILED)
         }
@@ -93,6 +93,15 @@ class ImportedElectricityRuntime(context: Context) : ElectricityRuntime, AutoClo
         } catch (cancelled: CancellationException) { throw cancelled }
           catch (_: Exception) { RuntimeResult.Failure(RuntimeFailure.LOGIN_FAILED) }
     }
+    /** Keeps the restored WeAppDev login session warm without opening a new QR login. */
+    suspend fun renewSession(): Boolean = try {
+        client.request(RuntimeService.RENEW_SESSION) == "renewed"
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
     override suspend fun clearSession() {
         cancelled = true
         try {

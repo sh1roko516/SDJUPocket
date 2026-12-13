@@ -32,7 +32,6 @@ internal suspend fun prepareElectricityLogin(
             Result.INVALID_FILE -> "无法读取安装包，请重新选择"
             Result.FILE_TOO_LARGE -> "安装包过大，请重新选择"
             Result.UNRECOGNIZED_PACKAGE -> "未识别的安装包，请检查版本和文件完整性"
-            Result.HOST_RESTRICTED_202 -> "WeAppDev 2.0.2 不支持口袋电机作为宿主，已保留原配置"
             Result.UNSUPPORTED_HOST -> "此版本暂不支持在口袋电机内登录"
             Result.IO_ERROR -> "读取安装包失败，请检查存储空间并重试"
         }

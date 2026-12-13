@@ -10,11 +10,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.RemoteException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import kotlin.coroutines.resume
 
 /** Keeps the service bound while this client is in use. Call close when finished. */
@@ -70,15 +72,68 @@ class RuntimeServiceClient(context: Context) {
     /** SHUTDOWN replies before the worker exits. Don't bind a new login to that dying worker. */
     suspend fun shutdownAfterCheck(): Boolean = withContext(Dispatchers.Main) {
         val binder = service?.binder ?: return@withContext false
-        val stopped = try {
-            request(RuntimeService.SHUTDOWN) == "stopped"
+        // The worker replies and then stops itself; treat the observed process exit as the
+        // authoritative success signal so a late or lost oneway reply cannot fail a valid
+        // import. The service delays its own exit just enough to flush the reply.
+        try {
+            request(RuntimeService.SHUTDOWN)
         } finally {
             close()
         }
-        stopped && withTimeoutOrNull(2_000) {
-            while (binder.isBinderAlive) delay(25)
-            true
-        } == true
+        var died = awaitBinderDeath(binder, 2_000)
+        if (!died) {
+            killOwnedRuntimeProcesses()
+            died = awaitBinderDeath(binder, 2_000)
+        }
+        android.util.Log.i("ElecRuntime", "stage=shutdown-finished died=" + died)
+        died
+    }
+
+    private suspend fun awaitBinderDeath(binder: IBinder, timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) {
+            // isBinderAlive() is not authoritative: a proxy can keep reporting alive after the
+            // remote process died unless a death recipient is registered.
+            suspendCancellableCoroutine<Boolean> { continuation ->
+                val recipient = IBinder.DeathRecipient {
+                    if (continuation.isActive) continuation.resume(true)
+                }
+                try {
+                    binder.linkToDeath(recipient, 0)
+                } catch (_: RemoteException) {
+                    if (continuation.isActive) continuation.resume(true)
+                    return@suspendCancellableCoroutine
+                }
+                continuation.invokeOnCancellation {
+                    runCatching { binder.unlinkToDeath(recipient, 0) }
+                }
+            }
+        } ?: false
+
+    /**
+     * Best-effort kill of a runtime worker left behind by a lost shutdown ack. Only processes
+     * with this app's own UID and the runtime's spoofed process name are eligible, so a user
+     * installed WeAppDev app can never match.
+     */
+    private fun killOwnedRuntimeProcesses() {
+        val myUid = android.os.Process.myUid()
+        val myPid = android.os.Process.myPid()
+        var count = 0
+        File("/proc").listFiles()?.forEach { entry ->
+            val pid = entry.name.toIntOrNull() ?: return@forEach
+            if (pid == myPid) return@forEach
+            val cmd = runCatching { File(entry, "cmdline").readText().trim('\u0000') }.getOrNull()
+            if (cmd != RuntimeApkIdentity.PACKAGE_NAME) return@forEach
+            val uid = runCatching {
+                File(entry, "status").useLines { lines ->
+                    lines.firstOrNull { it.startsWith("Uid:") }
+                        ?.removePrefix("Uid:")?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.toIntOrNull()
+                }
+            }.getOrNull()
+            if (uid != myUid) return@forEach
+            runCatching { android.os.Process.killProcess(pid) }
+            count++
+        }
+        if (count > 0) android.util.Log.i("ElecRuntime", "stage=shutdown-fallback-killed count=" + count)
     }
 
     fun close() {

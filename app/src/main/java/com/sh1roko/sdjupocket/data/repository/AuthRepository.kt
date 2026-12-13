@@ -85,7 +85,7 @@ class AuthRepository(
             epaySession.clearSession()
         }
         val runtime = ImportedElectricityRuntime(context)
-        try {
+        val cleared = try {
             runtime.clearSession()
             true
         } catch (cancelled: CancellationException) {
@@ -96,5 +96,8 @@ class AuthRepository(
         } finally {
             runtime.close()
         }
+        // No runtime or token owner is left after logout; stop the background renewal.
+        com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler.refresh(context)
+        cleared
     }
 }

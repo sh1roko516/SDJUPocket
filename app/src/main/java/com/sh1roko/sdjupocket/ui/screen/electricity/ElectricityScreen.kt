@@ -193,7 +193,7 @@ fun ElectricityScreen(
                         FeatureCardHeader("微信登录", MiuixIcons.Scan)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "1.1.0 测试版可从 APK 导入，但上游更新后扫码可能失败。2.0.2 暂不支持导入。",
+                            "1.1.0 测试版与 2.0.2 都可从 APK 导入，安装包由你自备。1.1.0 实测扫码后可能授权失败；2.0.2 已可通过导入初始化，扫码取电仍以待实测为准。",
                             style = MiuixTheme.textStyles.footnote2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )

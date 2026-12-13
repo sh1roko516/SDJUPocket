@@ -1,0 +1,140 @@
+package com.sh1roko.sdjupocket.data.runtime
+
+import android.content.Context
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
+import github.ryf5584.wxruntime.core.RustCore
+import github.ryf5584.wxruntime.core.WadGate
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.util.concurrent.locks.ReentrantLock
+import java.util.zip.ZipFile
+import kotlin.concurrent.withLock
+
+/**
+ * Loads an imported sample into this process exactly once.
+ *
+ * The foreground [RuntimeService] and the background renewal worker both run in the dedicated
+ * spoofed runtime process and share this state; [coreLock] keeps their native calls from
+ * overlapping.
+ */
+internal object ElectricityRuntimeBootstrap {
+    private const val TAG = "ElecRuntime"
+    private const val GATE_ENTRY = "lib/arm64-v8a/libwad_gate.so"
+    private const val CORE_ENTRY = "assets/wxadpkg/wx7c8d593b2c3a7703/core-100.log"
+    private const val GUARD_ENTRY = "assets/wxadpkg/wx7c8d593b2c3a7703/guard-100.log"
+
+    /** Serializes RustCore calls between the service worker and the renewal worker. */
+    val coreLock = ReentrantLock()
+
+    private val initLock = Any()
+
+    @Volatile
+    private var initializedPath: String? = null
+
+    fun directory(context: Context): File =
+        File(context.noBackupFilesDir, "electricity-runtime-session").apply { mkdirs() }
+
+    /** The sample selected by the last successful import, or null when none is active. */
+    fun activeApk(context: Context): File? {
+        val root = File(context.noBackupFilesDir, "electricity-runtime-import")
+        val name = File(root, "active").takeIf { it.isFile }?.readText().orEmpty()
+        if (!name.startsWith("runtime-") || name.contains('/') || name.contains('\\')) return null
+        return RuntimeApkLayout.migrateLegacy(File(root, name)).takeIf { it.isFile }
+    }
+
+    /**
+     * Maps [apk] for the gate, decrypts and loads the native libraries and initializes the
+     * core. Returns the private session directory holding the runtime state.
+     */
+    fun initialize(context: Context, apk: File): File {
+        return synchronized(initLock) {
+        val target = apk.canonicalPath
+        initializedPath?.let { initialized ->
+            require(initialized == target) { "runtime already initialized for another sample" }
+            return directory(context)
+        }
+        val runtimeDirectory = directory(context)
+        val allowed = File(context.noBackupFilesDir, "electricity-runtime-import").canonicalPath + File.separator
+        require(
+            target.startsWith(allowed) && apk.name == "base.apk" &&
+                apk.parentFile?.name == RuntimeApkIdentity.HOST_DIRECTORY && apk.isFile,
+        )
+        // The gate locates its APK through /proc/self/maps and reads the same file again.
+        // Map the whole sample read-only so the maps line describes the real file, and keep
+        // the mapping for the lifetime of the process.
+        val size = apk.length()
+        require(size > 0)
+        Log.i(TAG, "stage=sample-map path=" + apk.name + " size=" + size)
+        val mapping = FileInputStream(apk).use {
+            Os.mmap(0x100000000L, size, OsConstants.PROT_READ, OsConstants.MAP_PRIVATE or 0x100000, it.fd, 0)
+        }
+        val firstBase = File("/proc/self/maps").useLines { lines -> lines.firstOrNull { it.endsWith("/base.apk") } }
+        require(firstBase?.endsWith(target) == true) { "runtime mapping unavailable" }
+        check(mapping != 0L)
+        ZipFile(apk).use { zip ->
+            fun entry(name: String, max: Int): ByteArray {
+                val entry = zip.getEntry(name) ?: error("missing entry")
+                require(entry.size in 0..max.toLong())
+                return zip.getInputStream(entry).use { input ->
+                    val bytes = input.readBytes()
+                    require(bytes.size <= max)
+                    bytes
+                }
+            }
+            val gate = entry(GATE_ENTRY, 2_000_000)
+            val core = entry(CORE_ENTRY, 20_000_000)
+            val guard = entry(GUARD_ENTRY, 2_000_000)
+            val gateFile = File(runtimeDirectory, "libwad_gate.so")
+            if (gateFile.exists()) check(gateFile.delete())
+            gateFile.outputStream().use { output ->
+                check(gateFile.setReadOnly())
+                output.write(gate)
+            }
+            System.load(gateFile.absolutePath)
+            Log.i(TAG, "stage=gate-loaded")
+            // Outputs from a previous process were made read-only for Android's
+            // dynamic-code loading rules. The gate names them by pid, so remove every
+            // prior output of this directory before gS recreates its own.
+            runtimeDirectory.listFiles()
+                ?.filter { it.isFile && (it.name.startsWith("wad_core") || it.name.startsWith("wad_guard")) }
+                ?.forEach { check(it.delete()) { "runtime output cleanup failed" } }
+            val unlocked = JSONObject(WadGate.gS(core, guard, runtimeDirectory.absolutePath, 100))
+            if (!unlocked.optBoolean("ok")) {
+                Log.w(TAG, "stage=vault-rejected error=" + unlocked.optString("error") + " message=" + unlocked.optString("message"))
+            }
+            check(unlocked.optBoolean("ok"))
+            Log.i(TAG, "stage=vault-unlocked")
+            val guardFile = File(unlocked.getString("guard"))
+            val coreFile = File(unlocked.getString("core"))
+            check(guardFile.canonicalPath.startsWith(runtimeDirectory.canonicalPath + File.separator))
+            check(coreFile.canonicalPath.startsWith(runtimeDirectory.canonicalPath + File.separator))
+            check(guardFile.setReadOnly() && coreFile.setReadOnly())
+            System.load(guardFile.absolutePath)
+            System.load(coreFile.absolutePath)
+        }
+        Log.i(TAG, "stage=libraries-loaded")
+        val rawInit = RustCore.loi11Ooool00oolli1lOiOlO(runtimeDirectory.absolutePath)
+        Log.i(TAG, "stage=core-init result=" + rawInit.take(200))
+        val init = JSONObject(rawInit)
+        check(init.optBoolean("ok", true))
+        RustCore.ilO1l1olOioO10l1iOl1ilOl()
+        initializedPath = target
+        Log.i(TAG, "stage=core-ready")
+        runtimeDirectory
+        }
+    }
+
+    /** WeAppDev's session sweep: keeps the restored WMPF login session alive. */
+    fun renewSession(runtimeDirectory: File): Boolean {
+        val raw = RustCore.ii00iioliO0lllllO1Oli1lo(runtimeDirectory.absolutePath)
+        val ok = runCatching {
+            val json = JSONObject(raw)
+            !json.has("ok") || json.optBoolean("ok")
+        }.getOrDefault(false)
+        Log.i(TAG, "stage=session-renew ok=" + ok + " length=" + raw.length)
+        return ok
+    }
+}
