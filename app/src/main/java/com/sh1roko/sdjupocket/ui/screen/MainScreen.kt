@@ -77,6 +77,7 @@ import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.appearance.AppearanceScreen
 import com.sh1roko.sdjupocket.ui.screen.security.SecurityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
+import com.sh1roko.sdjupocket.ui.screen.electricity.WeChatAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyTab
@@ -107,6 +108,8 @@ import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.util.rememberBarBackdrops
 import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
+
+private enum class LinkedAccount { Study, WeChat }
 
 private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     Overview(R.string.tab_overview, TabOverviewIcon),
@@ -189,27 +192,47 @@ internal fun MainScreen(
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)
                 Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)
-                Destination.Account -> AccountInfoScreen(
-                    onBack = back,
-                    onLogout = {
-                        if (!loggingOut) {
-                            loggingOut = true
-                            scope.launch {
-                                try {
-                                    val cleared = auth.logout()
-                                    loggedIn = false
-                                    if (!cleared) {
-                                        Toast.makeText(
-                                            context, "用电会话清除失败，下次打开用电设置时将重新检查", Toast.LENGTH_LONG,
-                                        ).show()
+                Destination.Account -> {
+                    var account by rememberSaveable { mutableStateOf<LinkedAccount?>(null) }
+                    val closeAccount = { account = null }
+                    AnimatedDetailPage(
+                        target = account,
+                        isDetail = { it != null },
+                        label = "linked account",
+                        previousPage = { null },
+                        predictiveBackEnabled = active,
+                        onBack = closeAccount,
+                    ) { linked ->
+                        val visible = active && linked == account
+                        when (linked) {
+                            LinkedAccount.Study -> StudyAccountScreen(onBack = closeAccount, viewModel = studyViewModel, active = visible)
+                            LinkedAccount.WeChat -> WeChatAccountScreen(closeAccount, active = visible)
+                            null -> AccountInfoScreen(
+                                onBack = back,
+                                onStudy = { account = LinkedAccount.Study },
+                                onWeChat = { account = LinkedAccount.WeChat },
+                                onLogout = {
+                                    if (!loggingOut) {
+                                        loggingOut = true
+                                        scope.launch {
+                                            try {
+                                                val cleared = auth.logout()
+                                                loggedIn = false
+                                                if (!cleared) {
+                                                    Toast.makeText(
+                                                        context, "用电会话清除失败，下次打开用电设置时将重新检查", Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                            } finally {
+                                                loggingOut = false
+                                            }
+                                        }
                                     }
-                                } finally {
-                                    loggingOut = false
-                                }
-                            }
+                                },
+                            )
                         }
-                    },
-                )
+                    }
+                }
             }
         }
     }

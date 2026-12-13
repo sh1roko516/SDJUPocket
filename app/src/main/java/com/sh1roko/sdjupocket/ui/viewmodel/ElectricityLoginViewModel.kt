@@ -147,6 +147,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    fun acknowledgeLogin() {
+        mutableState.value = mutableState.value.copy(connected = false)
+    }
+
     fun cancel() {
         val wasRunning = job?.isActive == true
         generation++

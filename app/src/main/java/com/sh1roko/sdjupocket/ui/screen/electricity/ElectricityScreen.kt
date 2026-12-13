@@ -96,28 +96,6 @@ fun ElectricityScreen(
     var configuring by rememberSaveable { mutableStateOf(false) }
     val readingsScroll = rememberScrollState()
     val configScroll = rememberScrollState()
-    val configuringActive = active && configuring
-    DisposableEffect(configuringActive) {
-        onDispose { if (configuringActive) loginViewModel.cancel() }
-    }
-    LaunchedEffect(login.connected) {
-        if (login.connected) {
-            configuring = false
-            viewModel.load(true)
-        }
-    }
-    var remainingSeconds by remember { mutableStateOf(0L) }
-    LaunchedEffect(login.expiresAt) {
-        while (login.expiresAt > 0) {
-            remainingSeconds = ((login.expiresAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-            if (remainingSeconds == 0L) break
-            delay(1000)
-        }
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && configuringActive) loginViewModel.start(uri)
-    }
-
     // 房间号输入框：必须保留 selection，否则光标每次回到 0（M1 踩过的坑）
     var roomField by remember { mutableStateOf(TextFieldValue(state.roomNoDraft)) }
     LaunchedEffect(state.roomNo) {
@@ -189,46 +167,9 @@ fun ElectricityScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    SectionCard {
-                        FeatureCardHeader("微信登录", MiuixIcons.Scan)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            "1.1.0 测试版与 2.0.2 都可从 APK 导入，安装包由你自备。1.1.0 实测扫码后可能授权失败；2.0.2 已可通过导入初始化，扫码取电仍以待实测为准。",
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        if (!login.busy) {
-                            Button(
-                                onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("选择 APK 并扫码登录") }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(onClick = { loginViewModel.start() }, modifier = Modifier.fillMaxWidth()) {
-                                Text("使用已导入的运行时登录")
-                            }
-                        }
-                        login.qr?.let { bitmap ->
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Image(bitmap.asImageBitmap(), contentDescription = "微信登录二维码", modifier = Modifier.fillMaxWidth().height(220.dp))
-                            Text("二维码剩余 ${remainingSeconds} 秒", style = MiuixTheme.textStyles.footnote2)
-                        }
-                        if (login.message.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(login.message, style = MiuixTheme.textStyles.footnote2)
-                        }
-                        if (login.busy) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(onClick = { loginViewModel.cancel() }) {
-                                Text(if (login.importing) "取消导入" else "取消登录")
-                            }
-                        }
-                        if (!login.busy) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(onClick = { loginViewModel.clearLogin(false) }) { Text("退出用电登录") }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(onClick = { loginViewModel.clearLogin(true) }) { Text("移除运行时") }
-                        }
+                    WeChatLoginCard(active && configuring, loginViewModel) {
+                        configuring = false
+                        viewModel.load(true)
                     }
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -667,3 +608,83 @@ private fun openWeixinElectricity(context: android.content.Context) {
 private fun format1(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
 
 private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "¥%.2f", value)
+
+@Composable
+internal fun WeChatAccountScreen(onBack: () -> Unit, active: Boolean) {
+    InkScaffold(title = "微信小程序账号", onBack = onBack) { padding ->
+        PageContent(insets = padding) {
+            WeChatLoginCard(active, viewModel(), onConnected = onBack)
+        }
+    }
+}
+
+@Composable
+private fun WeChatLoginCard(
+    active: Boolean,
+    loginViewModel: ElectricityLoginViewModel,
+    onConnected: () -> Unit,
+) {
+    val login by loginViewModel.state.collectAsState()
+    DisposableEffect(active) {
+        onDispose { if (active) loginViewModel.cancel() }
+    }
+    LaunchedEffect(login.connected, active) {
+        if (active && login.connected) {
+            loginViewModel.acknowledgeLogin()
+            onConnected()
+        }
+    }
+    var remainingSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(login.expiresAt) {
+        while (login.expiresAt > 0) {
+            remainingSeconds = ((login.expiresAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+            if (remainingSeconds == 0L) break
+            delay(1000)
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && active) loginViewModel.start(uri)
+    }
+
+    SectionCard {
+        FeatureCardHeader("微信登录", MiuixIcons.Scan)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            "用于宿舍用电查询。请选择自备的 WeAppDev 2.0.2 APK，安装包仅在本机处理。",
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        if (!login.busy) {
+            Button(
+                onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("选择 APK 并扫码登录") }
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = { loginViewModel.start() }, modifier = Modifier.fillMaxWidth()) {
+                Text("使用已导入的运行时登录")
+            }
+        }
+        login.qr?.let { bitmap ->
+            Spacer(modifier = Modifier.height(10.dp))
+            Image(bitmap.asImageBitmap(), contentDescription = "微信登录二维码", modifier = Modifier.fillMaxWidth().height(220.dp))
+            Text("二维码剩余 ${remainingSeconds} 秒", style = MiuixTheme.textStyles.footnote2)
+        }
+        if (login.message.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(login.message, style = MiuixTheme.textStyles.footnote2)
+        }
+        if (login.busy) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = { loginViewModel.cancel() }) {
+                Text(if (login.importing) "取消导入" else "取消登录")
+            }
+        }
+        if (!login.busy) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(onClick = { loginViewModel.clearLogin(false) }) { Text("退出用电登录") }
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = { loginViewModel.clearLogin(true) }) { Text("移除运行时") }
+        }
+    }
+}

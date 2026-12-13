@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.di.ServiceLocator
@@ -23,6 +24,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun AccountInfoScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
+    onStudy: () -> Unit,
+    onWeChat: () -> Unit,
     onLogout: () -> Unit = {},
 ) {
     val authRepository = ServiceLocator.authRepository
@@ -46,6 +49,12 @@ fun AccountInfoScreen(
                 title = "会话状态",
                 value = if (loggedIn) "已登录（mportal 会话）" else "已失效 / 未登录",
             )
+        }
+
+        SettingsSection(title = "关联账号") {
+            SettingNavRow("学习通账号", subtitle = "作业与考试", onClick = onStudy)
+            SettingsRowDivider()
+            SettingNavRow("微信小程序账号", subtitle = "宿舍用电", onClick = onWeChat)
         }
 
         SettingsSection(title = "会话") {
