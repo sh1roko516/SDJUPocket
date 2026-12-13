@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 
 /**
  * 本地库（手写 SQLite）。
@@ -85,7 +86,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /**
      * v2：新增 course_cache（课表离线缓存，按 accountId+term 唯一，不设 TTL）。
-     * 只建新表，不动旧表——课表缓存必须在升级后仍然可读（M7 离线课表需求）。
+     * v3：用电记录按房间区分。v4：清理用电历史起始日之前的记录。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createCourseCacheTable(db)
@@ -105,6 +106,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("INSERT INTO elec_reading SELECT * FROM elec_reading_old")
             db.execSQL("DROP TABLE elec_reading_old")
             db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
+        }
+        if (oldVersion < 4) {
+            db.delete("elec_reading", "date < ?", arrayOf(ElectricityHistory.firstDateKey))
         }
     }
 
@@ -223,6 +227,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         db.beginTransaction()
         try {
             readings.forEach { reading ->
+                if (reading.date < ElectricityHistory.firstDateKey) return@forEach
                 val previous = if (reading.usage < 0 || reading.balance == null) {
                     db.query(
                         "elec_reading", arrayOf("usage", "balance"),
@@ -261,17 +266,19 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             "elec_reading",
             arrayOf("roomId", "date", "usage", "balance"),
             "accountId = ? AND roomId = ? AND date >= ? AND date <= ?",
-            arrayOf(accountId.toString(), roomId, fromDate, toDate),
+            arrayOf(accountId.toString(), roomId, maxOf(fromDate, ElectricityHistory.firstDateKey), toDate),
             null, null, "date ASC",
         ).use { cursor -> cursor.mapReadings() }
     }
 
     @Synchronized
-    fun latestElecReading(accountId: Long, roomId: String): ElecReading? {
+    fun latestElecReading(accountId: Long, roomId: String, toDate: String): ElecReading? {
         if (accountId < 0L) return null
         return readableDatabase.query(
             "elec_reading", arrayOf("roomId", "date", "usage", "balance"),
-            "accountId = ? AND roomId = ? AND balance IS NOT NULL", arrayOf(accountId.toString(), roomId), null, null, "date DESC", "1",
+            "accountId = ? AND roomId = ? AND date BETWEEN ? AND ? AND balance IS NOT NULL",
+            arrayOf(accountId.toString(), roomId, ElectricityHistory.firstDateKey, toDate),
+            null, null, "date DESC", "1",
         ).use { cursor -> cursor.mapReadings().firstOrNull() }
     }
 
@@ -444,6 +451,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
     }
 }

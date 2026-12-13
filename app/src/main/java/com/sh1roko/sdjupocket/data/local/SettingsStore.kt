@@ -35,6 +35,10 @@ data class UserSettings(
     val blurTopBar: Boolean = false,
     /** 模糊底栏；悬浮底栏开启时不生效 */
     val blurBottomBar: Boolean = false,
+    val topBarBlurRange: Int = 100,
+    val topBarBlurStrength: Int = 100,
+    val bottomBarBlurRange: Int = 100,
+    val bottomBarBlurStrength: Int = 100,
     /** 类 Apple 风格悬浮底栏（圆角 + 外边距 + 阴影） */
     val floatingBottomBar: Boolean = false,
     /** 悬浮顶栏（与悬浮底栏同款的胶囊玻璃栏） */
@@ -50,6 +54,8 @@ data class UserSettings(
         val DEFAULT_MANUAL_COLOR = 0xFF3482FF.toInt()
         const val DEFAULT_CARD_BLUR_RADIUS_DP = 20
         val CARD_BLUR_RADIUS_RANGE_DP = 2..48
+        val BAR_BLUR_RANGE = 50..200
+        val BAR_BLUR_STRENGTH = 0..200
     }
 }
 
@@ -101,6 +107,11 @@ class SettingsStore private constructor(context: Context) {
 
     fun setBlurBottomBar(enabled: Boolean) = update { it.copy(blurBottomBar = enabled) }
 
+    fun setTopBarBlurRange(value: Int) = update { it.copy(topBarBlurRange = value.coerceIn(UserSettings.BAR_BLUR_RANGE)) }
+    fun setTopBarBlurStrength(value: Int) = update { it.copy(topBarBlurStrength = value.coerceIn(UserSettings.BAR_BLUR_STRENGTH)) }
+    fun setBottomBarBlurRange(value: Int) = update { it.copy(bottomBarBlurRange = value.coerceIn(UserSettings.BAR_BLUR_RANGE)) }
+    fun setBottomBarBlurStrength(value: Int) = update { it.copy(bottomBarBlurStrength = value.coerceIn(UserSettings.BAR_BLUR_STRENGTH)) }
+
     /** 关闭悬浮底栏时，若悬浮顶栏也关着则同步关闭液态玻璃，避免出现「玻璃但没有悬浮栏」的悬挂状态。 */
     fun setFloatingBottomBar(enabled: Boolean) = update {
         it.copy(floatingBottomBar = enabled, liquidGlass = liquidGlassIfFloating(enabled, it.floatingTopBar, it.liquidGlass))
@@ -145,6 +156,10 @@ class SettingsStore private constructor(context: Context) {
                 .coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP),
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
             blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
+            topBarBlurRange = prefs.getInt(KEY_TOP_BLUR_RANGE, 100).coerceIn(UserSettings.BAR_BLUR_RANGE),
+            topBarBlurStrength = prefs.getInt(KEY_TOP_BLUR_STRENGTH, 100).coerceIn(UserSettings.BAR_BLUR_STRENGTH),
+            bottomBarBlurRange = prefs.getInt(KEY_BOTTOM_BLUR_RANGE, 100).coerceIn(UserSettings.BAR_BLUR_RANGE),
+            bottomBarBlurStrength = prefs.getInt(KEY_BOTTOM_BLUR_STRENGTH, 100).coerceIn(UserSettings.BAR_BLUR_STRENGTH),
             floatingBottomBar = prefs.getBoolean(KEY_FLOATING_BAR, false),
             floatingTopBar = prefs.getBoolean(KEY_FLOATING_TOP, false),
             liquidGlass = prefs.getBoolean(KEY_LIQUID_GLASS, false),
@@ -163,6 +178,10 @@ class SettingsStore private constructor(context: Context) {
             if (cardOpacity == null) remove(KEY_CARD_OPACITY) else putInt(KEY_CARD_OPACITY, cardOpacity)
             putBoolean(KEY_BLUR_TOP, s.blurTopBar)
             putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
+            putInt(KEY_TOP_BLUR_RANGE, s.topBarBlurRange)
+            putInt(KEY_TOP_BLUR_STRENGTH, s.topBarBlurStrength)
+            putInt(KEY_BOTTOM_BLUR_RANGE, s.bottomBarBlurRange)
+            putInt(KEY_BOTTOM_BLUR_STRENGTH, s.bottomBarBlurStrength)
             putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
             putBoolean(KEY_FLOATING_TOP, s.floatingTopBar)
             putBoolean(KEY_LIQUID_GLASS, s.liquidGlass)
@@ -236,6 +255,10 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_CARD_OPACITY = "card_opacity_percent"
         private const val KEY_BLUR_TOP = "blur_top_bar"
         private const val KEY_BLUR_BOTTOM = "blur_bottom_bar"
+        private const val KEY_TOP_BLUR_RANGE = "top_bar_blur_range"
+        private const val KEY_TOP_BLUR_STRENGTH = "top_bar_blur_strength"
+        private const val KEY_BOTTOM_BLUR_RANGE = "bottom_bar_blur_range"
+        private const val KEY_BOTTOM_BLUR_STRENGTH = "bottom_bar_blur_strength"
         private const val KEY_FLOATING_BAR = "floating_bottom_bar"
         private const val KEY_FLOATING_TOP = "floating_top_bar"
         private const val KEY_LIQUID_GLASS = "liquid_glass"

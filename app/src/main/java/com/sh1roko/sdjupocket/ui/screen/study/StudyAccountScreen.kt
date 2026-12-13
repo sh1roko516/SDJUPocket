@@ -23,17 +23,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
-import com.sh1roko.sdjupocket.ui.component.BackAction
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
-import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -101,18 +98,12 @@ private fun StudySignIn(
 ) {
     var pageError by remember { mutableStateOf(false) }
     var browser by remember { mutableStateOf<WebView?>(null) }
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = pageBackgroundColor(),
-        topBar = {
-            SmallTopAppBar(
-                title = "学习通登录",
-                color = pageBackgroundColor(),
-                navigationIcon = { BackAction(onCancel) },
-                actions = {
-                    TopBarAction(if (busy) "验证中" else "验证登录", enabled = !busy, onClick = onVerify)
-                },
-            )
+    InkScaffold(
+        title = "学习通登录",
+        onBack = onCancel,
+        modifier = modifier,
+        actions = {
+            TopBarAction(if (busy) "验证中" else "验证登录", enabled = !busy, onClick = onVerify)
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {

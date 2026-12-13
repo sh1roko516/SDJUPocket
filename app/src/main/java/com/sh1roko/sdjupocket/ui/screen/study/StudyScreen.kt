@@ -29,6 +29,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +40,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +55,8 @@ import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
+import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
+import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import java.text.Collator
@@ -86,23 +92,36 @@ internal fun StudyScreen(
     val now by rememberStudyTime()
     val homeworkScroll = rememberLazyListState()
     val examScroll = rememberLazyListState()
+    val density = LocalDensity.current
+    var tabsHeight by remember { mutableIntStateOf(0) }
+    var buttonHeight by remember { mutableIntStateOf(0) }
+    val bars = LocalInkBars.current
+    val topInset = contentPadding.calculateTopPadding()
+    val bottomInset = contentPadding.calculateBottomPadding()
+    val tabsHeightDp = with(density) { tabsHeight.toDp() }
+    val buttonHeightDp = with(density) { buttonHeight.toDp() }
+    val controlBackground = pageBackgroundColor()
     LaunchedEffect(viewModel) { viewModel.loadIfNeeded() }
 
-    Column(
-        modifier = Modifier.fillMaxSize()
-            .padding(top = contentPadding.calculateTopPadding()),
-    ) {
-        StudyTabs(selected = tab, onSelect = onSelectTab)
+    Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = tab,
-            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+            modifier = Modifier.fillMaxSize().padding(
+                top = if (bars.top) 0.dp else topInset + tabsHeightDp,
+                bottom = if (bars.bottom) 0.dp else bottomInset + buttonHeightDp,
+            ).clipToBounds(),
             transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
             label = "study tab",
         ) { page ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
                 state = if (page == StudyTab.Homework) homeworkScroll else examScroll,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = (if (bars.top) topInset + tabsHeightDp else 0.dp) + 8.dp,
+                    bottom = (if (bars.bottom) bottomInset + buttonHeightDp else 0.dp) + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!state.connected) {
@@ -140,16 +159,29 @@ internal fun StudyScreen(
                 }
             }
         }
-        Button(
-            onClick = { openStudyApp(context) },
-            modifier = Modifier.fillMaxWidth().padding(
-                start = 16.dp, top = 8.dp, end = 16.dp,
-                bottom = contentPadding.calculateBottomPadding() + 8.dp,
-            ),
+        Box(
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(top = contentPadding.calculateTopPadding())
+                .background(if (bars.top) controlBackground else Color.Transparent)
+                .onSizeChanged { tabsHeight = it.height },
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(MiuixIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("打开学习通")
+            StudyTabs(selected = tab, onSelect = onSelectTab)
+        }
+        Box(
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = bottomInset)
+                .background(if (bars.bottom) controlBackground else Color.Transparent)
+                .onSizeChanged { buttonHeight = it.height }
+                .fillMaxWidth(),
+        ) {
+            Button(
+                onClick = { openStudyApp(context) },
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(MiuixIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("打开学习通")
+                }
             }
         }
     }

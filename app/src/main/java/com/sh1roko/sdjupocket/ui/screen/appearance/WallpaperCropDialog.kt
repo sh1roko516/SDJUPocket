@@ -1,6 +1,9 @@
 package com.sh1roko.sdjupocket.ui.screen.appearance
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,9 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +48,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.sh1roko.sdjupocket.data.local.WallpaperCropRect
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -97,6 +104,24 @@ internal fun WallpaperCropDialog(
                 WallpaperCropGeometry(preview.width.toFloat(), preview.height.toFloat(), frameWidth, frameHeight)
             }
             var state by remember(geometry) { mutableStateOf(geometry.initial) }
+            val scope = rememberCoroutineScope()
+            var animation by remember(geometry) { mutableStateOf<Job?>(null) }
+            DisposableEffect(geometry) {
+                onDispose { animation?.cancel() }
+            }
+            fun animateTo(target: WallpaperCropState) {
+                animation?.cancel()
+                val start = state
+                animation = scope.launch {
+                    animate(0f, 1f, animationSpec = tween(240, easing = FastOutSlowInEasing)) { fraction, _ ->
+                        state = WallpaperCropState(
+                            zoom = start.zoom + (target.zoom - start.zoom) * fraction,
+                            offsetX = start.offsetX + (target.offsetX - start.offsetX) * fraction,
+                            offsetY = start.offsetY + (target.offsetY - start.offsetY) * fraction,
+                        )
+                    }
+                }
+            }
             val scale = geometry.displayScale(state)
 
             Column(Modifier.fillMaxSize()) {
@@ -114,6 +139,7 @@ internal fun WallpaperCropDialog(
                         modifier = Modifier.weight(1f),
                     )
                     TopBarAction(if (busy) "处理中…" else "使用", enabled = !busy) {
+                        animation?.cancel()
                         onConfirm(geometry.cropRect(state))
                     }
                 }
@@ -130,17 +156,21 @@ internal fun WallpaperCropDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(with(density) { middleHeight.toDp() })                        .clipToBounds()
+                        .height(with(density) { middleHeight.toDp() })
+                        .clipToBounds()
                         // 拖动和缩放在整块区域都生效，不必把手指按在框里
-                        .pointerInput(geometry, frameLeft, frameTop) {
+                        .pointerInput(geometry, frameLeft, frameTop, busy) {
                             detectTransformGestures { centroid, pan, zoom, _ ->
-                                state = geometry.transform(
-                                    state, zoom, pan.x, pan.y, centroid.x - frameLeft, centroid.y - frameTop,
-                                )
+                                if (!busy) {
+                                    animation?.cancel()
+                                    state = geometry.transform(
+                                        state, zoom, pan.x, pan.y, centroid.x - frameLeft, centroid.y - frameTop,
+                                    )
+                                }
                             }
                         }
-                        .pointerInput(geometry) {
-                            detectTapGestures(onDoubleTap = { state = geometry.initial })
+                        .pointerInput(geometry, busy) {
+                            detectTapGestures(onDoubleTap = { if (!busy) animateTo(geometry.initial) })
                         },
                 ) {
                     Image(
@@ -182,7 +212,7 @@ internal fun WallpaperCropDialog(
                             label = "缩小",
                             enabled = !busy && state.zoom > 1f,
                         ) {
-                            state = geometry.transform(state, 1f / ZOOM_STEP, 0f, 0f, frameWidth / 2f, frameHeight / 2f)
+                            animateTo(geometry.transform(state, 1f / ZOOM_STEP, 0f, 0f, frameWidth / 2f, frameHeight / 2f))
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
@@ -195,7 +225,7 @@ internal fun WallpaperCropDialog(
                             label = "放大",
                             enabled = !busy && state.zoom < WallpaperCropGeometry.MAX_ZOOM,
                         ) {
-                            state = geometry.transform(state, ZOOM_STEP, 0f, 0f, frameWidth / 2f, frameHeight / 2f)
+                            animateTo(geometry.transform(state, ZOOM_STEP, 0f, 0f, frameWidth / 2f, frameHeight / 2f))
                         }
                     }
                     Text(

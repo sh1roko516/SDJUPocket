@@ -77,6 +77,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setBlurBottomBar(enabled: Boolean) = store.setBlurBottomBar(enabled)
 
+    fun setTopBarBlurRange(value: Int) = store.setTopBarBlurRange(value)
+    fun setTopBarBlurStrength(value: Int) = store.setTopBarBlurStrength(value)
+    fun setBottomBarBlurRange(value: Int) = store.setBottomBarBlurRange(value)
+    fun setBottomBarBlurStrength(value: Int) = store.setBottomBarBlurStrength(value)
+
     fun setFloatingBottomBar(enabled: Boolean) = store.setFloatingBottomBar(enabled)
 
     fun setFloatingTopBar(enabled: Boolean) = store.setFloatingTopBar(enabled)

@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ElectricityPayload
 import com.sh1roko.sdjupocket.data.remote.elec.ElecApiDataSource
 import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
@@ -38,7 +39,7 @@ import java.time.YearMonth
  * 宿舍用电仓库（M9b）：
  * - 主数据源：电机一卡通 小程序接口（token 由 LSPosed 模块桥接，见 [ElecApiDataSource]）；
  * - 回落：aTrust + epay 电费接口（部分房间未接入电控系统时无数据）；
- * - 本地 SQLite 缓存（elec_reading / balance_snapshot）保留全部历史，优先保证离线可见。
+ * - 本地 SQLite 缓存（elec_reading）保留 2026-09-01 起的历史，优先保证离线可见。
  *
  * 接口每次只返回最近几个月；更早的月份在拿到令牌后由 [scheduleHistoryBackfill] 在后台逐月补齐，
  * 页面通过 [historyUpdates] 得知有新数据后重新读本地库。
@@ -84,7 +85,7 @@ class ElectricityRepository(
         val available: Boolean = false,
         val roomId: String = "",
         val remainingKwh: Double = 0.0,
-        /** 按近 7 天平均用量估算还能用几天 */
+        /** 按历史每日用量估算还能用几天，最近记录的权重略高。 */
         val estimatedDays: Double? = null,
         val yesterdayUsage: Double? = null,
         val yesterdayCost: Double? = null,
@@ -155,7 +156,7 @@ class ElectricityRepository(
         var remoteError: String? = null
         var elecError: String? = null
         var source = Source.NONE
-        val hasLocal = db.latestElecReading(account.id, roomNo) != null
+        val hasLocal = db.latestElecReading(account.id, roomNo, ElectricityHistory.today().toString()) != null
         // 有 token 时每次都尝试刷新（token 2h 有效，数据要跟手）；无 token 时首次/手动刷新才拉 epay
         val shouldFetch = !localOnly &&
             (forceRefresh || !hasLocal || canRenew || tokenStatus == ElecTokenStore.TokenStatus.VALID)
@@ -191,10 +192,9 @@ class ElectricityRepository(
             return@withContext ElectricityData(message = "账号或房间已更改，请刷新")
         }
 
-        val today = LocalDate.now()
-        // 读全部历史：更早的周、月和余额曲线都从这里切出来
-        val readings = db.elecReadings(account.id, roomNo, "", "9999-12-31")
-        val latest = db.latestElecReading(account.id, roomNo)
+        val today = ElectricityHistory.today()
+        val readings = db.elecReadings(account.id, roomNo, ElectricityHistory.firstDateKey, today.toString())
+        val latest = readings.lastOrNull { it.balance != null }
         val state = ModuleState(moduleActive, tokenStatus, tokenExpiresIn, elecError)
         if (latest == null || readings.isEmpty()) {
             return@withContext ElectricityData(
@@ -213,10 +213,8 @@ class ElectricityRepository(
         val yesterday = today.minusDays(1).toString()
         val yesterdayUsage = usageByDate[yesterday]
         val todayUsage = usageByDate[today.toString()]
-        val last7 = (0 until 7).mapNotNull { offset -> usageByDate[today.minusDays(offset.toLong()).toString()] }
-        val avg7 = if (last7.isEmpty()) 0.0 else last7.average()
         val latestBalance = latest.balance ?: return@withContext ElectricityData(message = "暂无余额数据")
-        val estimatedDays = if (avg7 > 0.0) latestBalance / avg7 else null
+        val estimatedDays = estimateElectricityDays(latestBalance, usageByDate, today)
 
         ElectricityData(
             available = true,
@@ -280,7 +278,7 @@ class ElectricityRepository(
 
     private suspend fun backfillHistory(account: Account, roomNo: String, generation: Long) {
         val backfill = ElecHistoryBackfill(
-            today = { LocalDate.now() },
+            today = ElectricityHistory::today,
             loadCursor = {
                 historyStore.elecCursor(account.studentNo, roomNo)?.let {
                     ElecHistoryCursor(YearMonth.parse(it.nextMonth), it.emptyStreak, it.errors, it.done)
@@ -415,7 +413,7 @@ class ElectricityRepository(
                 val previousBalance = prev?.balance
                 val currentBalance = reading.balance
                 if (prev != null && previousBalance != null && currentBalance != null &&
-                    java.time.LocalDate.parse(prev.date).plusDays(1).toString() == reading.date &&
+                    LocalDate.parse(prev.date).plusDays(1).toString() == reading.date &&
                     previousBalance >= currentBalance) previousBalance - currentBalance else null
             }
             if (usage != null) result[reading.date] = usage

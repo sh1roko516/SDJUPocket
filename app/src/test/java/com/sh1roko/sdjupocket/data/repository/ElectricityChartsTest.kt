@@ -53,9 +53,10 @@ class ElectricityChartsTest {
         val data = usage()
         val earliestText = earliest.toString()
 
-        // 这一段从 8 月 30 日开始，9 月 1 日之前没有数据，不能再往前翻
+        // 最后一段从历史起始日开始，不能再往前翻。
         val sixth = ElectricityCharts.trend(data, BarRange.Day, 6, today, earliestText)
         assertEquals(12, sixth.points.size)
+        assertEquals("9/1 - 9/12", sixth.title)
         assertFalse(sixth.canGoEarlier)
         assertTrue(ElectricityCharts.trend(data, BarRange.Day, 7, today, earliestText).points.isEmpty())
         assertTrue(ElectricityCharts.trend(data, BarRange.Day, 20, today, earliestText).points.isEmpty())
@@ -83,11 +84,12 @@ class ElectricityChartsTest {
 
         assertTrue(ElectricityCharts.trend(data, BarRange.Week, 5, today, earliestText).canGoEarlier)
         val last = ElectricityCharts.trend(data, BarRange.Week, 6, today, earliestText)
-        // 最早的一周从 8 月 31 日开始，只有 9 月 1 日之后有数据
+        // 首周从 9 月 1 日开始统计，8 月 31 日不算缺报。
         assertEquals(8, last.points.size)
         assertEquals(6, last.points.first().coveredDays)
-        assertEquals(7, last.points.first().totalDays)
-        assertTrue(last.points.first().partial)
+        assertEquals(6, last.points.first().totalDays)
+        assertEquals("9/1 - 9/6", last.points.first().detail)
+        assertFalse(last.points.first().partial)
         assertFalse(last.canGoEarlier)
     }
 
@@ -112,13 +114,13 @@ class ElectricityChartsTest {
     fun monthWindowCountsCalendarMonths() {
         val window = ElectricityCharts.trend(usage(), BarRange.Month, 0, today, earliest.toString())
 
-        // 7、8 月没有数据，不画柱子，但标题仍是完整的六个月
+        // 标题也从历史起始月开始。
         assertEquals(listOf("9月", "10月", "11月", "12月"), window.points.map { it.label })
         assertEquals(30.0f, window.points.first { it.label == "9月" }.value, 1e-6f)
         assertEquals(31.0f, window.points.first { it.label == "10月" }.value, 1e-6f)
         assertEquals(5.0f, window.points.last().value, 1e-6f)
         assertEquals("2026年12月", window.points.last().detail)
-        assertEquals("7月 - 2026年12月", window.title)
+        assertEquals("9月 - 2026年12月", window.title)
         assertFalse(window.canGoEarlier)
     }
 
@@ -128,7 +130,7 @@ class ElectricityChartsTest {
         val earliestText = earliest.toString()
 
         assertFalse(ElectricityCharts.trend(data, BarRange.Month, 1, today, earliestText).canGoEarlier)
-        // 9 月是第一个有数据的月份：这个窗口（4 月 ~ 9 月）里只剩它，再往前没有数据
+        // 9 月是第一个月份，再往前没有数据。
         val september = ElectricityCharts.trend(data, BarRange.Month, 3, today, earliestText)
         assertEquals(listOf("9月"), september.points.map { it.label })
         assertFalse(september.canGoEarlier)
@@ -137,15 +139,15 @@ class ElectricityChartsTest {
 
     @Test
     fun titlesShowTheYearWhenTheWindowCrossesYears() {
-        val newYear = LocalDate.of(2026, 1, 10)
+        val newYear = LocalDate.of(2027, 1, 10)
         val data = usage()
 
         assertEquals(
-            "2025/12/28 - 2026/1/10",
-            ElectricityCharts.trend(data, BarRange.Day, 0, newYear, "2025-11-20").title,
+            "2026/12/28 - 2027/1/10",
+            ElectricityCharts.trend(data, BarRange.Day, 0, newYear, earliest.toString()).title,
         )
-        val months = ElectricityCharts.trend(data, BarRange.Month, 0, newYear, "2025-11-20")
-        assertEquals("2025年8月 - 2026年1月", months.title)
+        val months = ElectricityCharts.trend(data, BarRange.Month, 0, newYear, earliest.toString())
+        assertEquals("2026年9月 - 2027年1月", months.title)
     }
 
     @Test
@@ -164,16 +166,17 @@ class ElectricityChartsTest {
         assertEquals((1..30).toList(), september.values.keys.sorted())
         assertFalse(september.canGoEarlier)
 
-        assertTrue(ElectricityCharts.heatmap(data, 4, today, earliestText).values.isEmpty())
+        assertEquals(september, ElectricityCharts.heatmap(data, 4, today, earliestText))
     }
 
     @Test
     fun balanceRangeSelectsTheTailOrEverything() {
         val series = (1..10).map { BalanceSnapshot("2026-12-" + it.toString().padStart(2, '0'), it.toDouble()) }
+        val earlierBalance = BalanceSnapshot("2026-08-31", 42.0)
 
         assertEquals(7, ElectricityCharts.balance(series, BalanceRange.D7).size)
         assertEquals(series.takeLast(7), ElectricityCharts.balance(series, BalanceRange.D7))
-        assertEquals(series, ElectricityCharts.balance(series, BalanceRange.D365))
-        assertEquals(series, ElectricityCharts.balance(series, BalanceRange.ALL))
+        assertEquals(series, ElectricityCharts.balance(listOf(earlierBalance) + series, BalanceRange.D365))
+        assertEquals(series, ElectricityCharts.balance(listOf(earlierBalance) + series, BalanceRange.ALL))
     }
 }

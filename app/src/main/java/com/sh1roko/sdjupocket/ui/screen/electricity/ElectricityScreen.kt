@@ -81,7 +81,7 @@ import kotlinx.coroutines.delay
  * - 趋势图：日 / 周 / 月，可以一段一段往前翻看更早的数据
  * - 日历热力图：每天的用电量，可以往前翻月
  * - 余额折线：7 天 ~ 1 年、全部历史
- * 本地保存全部历史；接口只给最近几个月，更早的月份在拿到令牌后后台补全。
+ * 本地保存 2026-09-01 起的用电记录；近期之外的月份在拿到令牌后后台补全。
  * 数据源未接入时显示空态（不崩溃），debug 下可注入示例数据验证图表。
  */
 @Composable
@@ -336,7 +336,7 @@ fun ElectricityScreen(
                         label = "剩余电量",
                         icon = ElectricityIcon,
                         value = format1(data.remainingKwh) + " 度",
-                        hint = data.estimatedDays?.let { "按 7 天用量还能用 " + format1(it) + " 天" }
+                        hint = data.estimatedDays?.let { "按历史用量预计还能用 " + format1(it) + " 天" }
                             ?: "数据不足，无法估算",
                     )
                     InfoCard(

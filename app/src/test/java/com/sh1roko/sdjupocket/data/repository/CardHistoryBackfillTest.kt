@@ -11,6 +11,14 @@ import org.junit.Test
 
 class CardHistoryBackfillTest {
 
+    @Test
+    fun onlyGenuineCompletionSkipsScheduling() {
+        assertFalse(CardHistoryCursor(errors = 3, done = true).isComplete)
+        assertFalse(CardHistoryCursor(errors = 3, done = false).isComplete)
+        assertTrue(CardHistoryCursor(errors = 2, done = true).isComplete)
+        assertTrue(CardHistoryCursor(done = true).isComplete)
+    }
+
     private val pageSize = 20
 
     /** 服务端上的流水（最新在前）和本机已保存的集合 */
@@ -119,23 +127,53 @@ class CardHistoryBackfillTest {
     }
 
     @Test
-    fun givingUpAfterRepeatedFailures() {
+    fun retriesAfterRepeatedFailuresAndCompletesWhenServiceRecovers() {
         val rig = Rig(serverRows = 60)
         rig.stored.addAll(rig.server.take(40))
         rig.failures = setOf(3)
 
-        repeat(2) {
+        repeat(4) {
             assertEquals(CardHistoryBackfill.Outcome.FAILED, rig.run())
             assertFalse(rig.saved!!.done)
         }
-        assertEquals(CardHistoryBackfill.Outcome.FAILED, rig.run())
+        assertEquals(3, rig.saved!!.errors)
+
+        rig.failures = emptySet()
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(rig.server.toSet(), rig.stored)
+        assertEquals(CardHistoryCursor(done = true), rig.saved)
+        assertEquals(listOf(3, 3, 3, 3, 3, 4), rig.fetched)
+    }
+
+    @Test
+    fun legacyFailureMarkedCompleteIsReopened() {
+        val rig = Rig(serverRows = 43)
+        rig.stored.addAll(rig.server.take(40))
+        rig.saved = CardHistoryCursor(errors = 3, done = true)
+
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(listOf(3), rig.fetched)
+        assertEquals(rig.server.toSet(), rig.stored)
+        assertEquals(CardHistoryCursor(done = true), rig.saved)
+    }
+
+    @Test
+    fun successfulShortPageClearsErrorsBeforeMarkingComplete() {
+        val rig = Rig(serverRows = 7)
+        rig.saved = CardHistoryCursor(errors = 3, done = false)
+
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
         assertTrue(rig.saved!!.done)
+        assertEquals(0, rig.saved!!.errors)
+        rig.fetched.clear()
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertTrue(rig.fetched.isEmpty())
     }
 
     @Test
     fun finishedHistoryIsNotFetchedAgain() {
         val rig = Rig(serverRows = 20)
-        rig.saved = CardHistoryCursor(done = true)
+        rig.saved = CardHistoryCursor(errors = 2, done = true)
 
         assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
         assertEquals(emptyList<Int>(), rig.fetched)

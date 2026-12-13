@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
@@ -71,53 +73,59 @@ fun OverviewScreen(
         studyViewModel.loadIfNeeded()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = if (scrollUnderTopBar) 0.dp else contentPadding.calculateTopPadding())
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (scrollUnderTopBar) {
-            Spacer(Modifier.height((contentPadding.calculateTopPadding() - 12.dp).coerceAtLeast(0.dp)))
-        }
+    val bars = LocalInkBars.current
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val topPadding = if (scrollUnderTopBar) 0.dp else contentPadding.calculateTopPadding()
+        val minScrollHeight = (maxHeight - topPadding).coerceAtLeast(0.dp) + 64.dp
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topPadding)
+                .verticalScroll(rememberScrollState())
+                .then(if (bars.top || bars.bottom) Modifier.heightIn(min = minScrollHeight) else Modifier)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = if (state.userName.isEmpty()) "同学你好" else "你好，" + state.userName,
-                style = MiuixTheme.textStyles.title2,
-                color = MiuixTheme.colorScheme.onBackground,
-            )
-            if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
-        }
+            if (scrollUnderTopBar) {
+                Spacer(Modifier.height((contentPadding.calculateTopPadding() - 12.dp).coerceAtLeast(0.dp)))
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = if (state.userName.isEmpty()) "同学你好" else "你好，" + state.userName,
+                    style = MiuixTheme.textStyles.title2,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
+            }
 
-        state.error?.let { error ->
-            Text(
-                text = error,
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.error,
-            )
-        }
+            state.error?.let { error ->
+                Text(
+                    text = error,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                )
+            }
 
-        TodayScheduleCard(state, onOpenSchedule)
-        HomeworkSummary(study, onOpenHomework)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 580.dp && LocalDensity.current.fontScale <= 1.25f) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ElectricitySummary(Modifier.weight(1f), state, onOpenElectricity)
-                    CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ElectricitySummary(Modifier, state, onOpenElectricity)
-                    CampusCardSummary(Modifier, state, onOpenCard)
+            TodayScheduleCard(state, onOpenSchedule)
+            HomeworkSummary(study, onOpenHomework)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth >= 580.dp && LocalDensity.current.fontScale <= 1.25f) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ElectricitySummary(Modifier.weight(1f), state, onOpenElectricity)
+                        CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ElectricitySummary(Modifier, state, onOpenElectricity)
+                        CampusCardSummary(Modifier, state, onOpenCard)
+                    }
                 }
             }
+            Spacer(Modifier.height(contentPadding.calculateBottomPadding()))
         }
-        Spacer(Modifier.height(contentPadding.calculateBottomPadding()))
     }
 }
 
@@ -196,7 +204,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
             }
             state.electricityAvailable -> {
                 Text("${format1(state.remainingKwh)} 度", style = MiuixTheme.textStyles.title2)
-                OverviewDetail(state.estimatedDays?.let { "按 7 天用量还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
+                OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
             }
             else -> {
                 Text(if (state.loading) "正在读取…" else "暂无用电数据", style = MiuixTheme.textStyles.title3)

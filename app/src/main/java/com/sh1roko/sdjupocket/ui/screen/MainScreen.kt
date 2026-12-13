@@ -14,11 +14,15 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -41,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import android.widget.Toast
@@ -97,8 +102,11 @@ import com.sh1roko.sdjupocket.ui.util.BarBackdrops
 import com.sh1roko.sdjupocket.ui.util.BarEdge
 import com.sh1roko.sdjupocket.ui.util.BlurredBar
 import com.sh1roko.sdjupocket.ui.util.InkContentHost
+import com.sh1roko.sdjupocket.ui.util.InkBars
+import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.util.rememberBarBackdrops
 import com.sh1roko.sdjupocket.ui.util.supportsInkBars
+import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     Overview(R.string.tab_overview, TabOverviewIcon),
@@ -109,7 +117,9 @@ private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) 
 }
 
 @Composable
-fun MainScreen(modifier: Modifier = Modifier) {
+internal fun MainScreen(
+    modifier: Modifier = Modifier,
+) {
     val auth = ServiceLocator.authRepository
     var loggedIn by remember { mutableStateOf(auth.isLoggedIn()) }
     if (!loggedIn) {
@@ -141,6 +151,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     val tabStates = rememberSaveableStateHolder()
     val back = { destination = null }
+    // Leave Back unhandled on Overview so Android can animate the task together with Launcher.
     BackHandler(enabled = destination == null && pager.currentPage != MainTab.Overview.ordinal) {
         selectTab(MainTab.Overview)
     }
@@ -226,11 +237,37 @@ private fun HomeScreen(
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
     val floatingTop = settings.floatingTopBar
+    val floatingBottom = settings.floatingBottomBar
     val blurTop = canBlur && !floatingTop && settings.blurTopBar
-    val blurBottom = canBlur && !settings.floatingBottomBar && settings.blurBottomBar
-    val useGlass = canBlur && settings.liquidGlass && (floatingTop || settings.floatingBottomBar)
+    val blurBottom = canBlur && !floatingBottom && settings.blurBottomBar
+    val useGlass = canBlur && settings.liquidGlass && (floatingTop || floatingBottom)
     val backdrops = rememberBarBackdrops(ink = blurTop || blurBottom, glass = useGlass)
     val scrollUnderTopBar = blurTop || floatingTop
+    val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+    val density = LocalDensity.current
+    val topInset = with(density) { topInsets.getTop(this).toDp() }
+    val bottomInset = with(density) { bottomInsets.getBottom(this).toDp() }
+    val topFade = if (floatingTop) {
+        Modifier.wallpaperEdgeFade(
+            edge = BarEdge.Top,
+            depth = maxOf(42.dp, topInset + 12.dp),
+            solidDepth = topInset * 0.6f,
+        )
+    } else {
+        Modifier
+    }
+    val bottomFade = if (floatingBottom) {
+        Modifier.wallpaperEdgeFade(
+            edge = BarEdge.Bottom,
+            depth = maxOf(42.dp, bottomInset + 12.dp),
+            solidDepth = bottomInset * 0.5f,
+        )
+    } else {
+        Modifier
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -240,7 +277,7 @@ private fun HomeScreen(
             if (floatingTop) {
                 Box(
                     modifier = Modifier.fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(topInsets)
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                 ) {
                     FloatingTopBar(
@@ -273,16 +310,22 @@ private fun HomeScreen(
         bottomBar = {
             BottomBar(
                 settings = settings,
-                selectedIndex = selectedIndex,
+                // Keep the floating indicator on its chosen target while a multi-page
+                // scroll passes intermediate pages. Sync external swipes once settled.
+                selectedIndex = if (floatingBottom) pager.settledPage else selectedIndex,
                 onSelected = { onSelect(MainTab.entries[it]) },
                 ink = backdrops.takeIf { blurBottom },
                 glass = backdrops?.glass,
                 blurBottom = blurBottom,
                 useGlass = useGlass,
+                floatingInsets = bottomInsets,
             )
         },
     ) { padding ->
-        InkContentHost(backdrops) {
+        CompositionLocalProvider(
+            LocalInkBars provides InkBars(top = scrollUnderTopBar, bottom = blurBottom || floatingBottom),
+        ) {
+        InkContentHost(backdrops, modifier = topFade.then(bottomFade)) {
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
@@ -316,7 +359,7 @@ private fun HomeScreen(
                                     )
                                     MainTab.Payment -> DadaCodeScreen(
                                         contentPadding = padding,
-                                        scrollUnderBottomBar = settings.floatingBottomBar,
+                                        scrollUnderBottomBar = floatingBottom,
                                         active = pageActive,
                                     )
                                     MainTab.Schedule -> ScheduleScreen(contentPadding = padding)
@@ -331,6 +374,7 @@ private fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -447,12 +491,13 @@ private fun BottomBar(
     glass: LayerBackdrop?,
     blurBottom: Boolean,
     useGlass: Boolean,
+    floatingInsets: WindowInsets,
 ) {
     when {
         settings.floatingBottomBar -> {
             Box(
                 modifier = Modifier.fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .windowInsetsPadding(floatingInsets)
                     .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {

@@ -73,7 +73,9 @@ fun List<CardTx>.groupByDay(): List<CardDay> {
 }
 
 /** 流水补全的游标：只记录是否取完和连续出错的次数，下一页由已保存的条数推出来 */
-data class CardHistoryCursor(val errors: Int = 0, val done: Boolean = false)
+data class CardHistoryCursor(val errors: Int = 0, val done: Boolean = false) {
+    val isComplete: Boolean get() = done && errors < CardHistoryBackfill.ERROR_LIMIT
+}
 
 /**
  * 把历史流水一页一页补齐的算法（纯逻辑，不发请求）。
@@ -98,6 +100,12 @@ class CardHistoryBackfill<T>(
      */
     suspend fun run(storedRows: Int, maxPages: Int = Int.MAX_VALUE): Outcome {
         var cursor = loadCursor() ?: CardHistoryCursor().also { saveCursor(it) }
+        // Older versions marked three consecutive failures as complete. Resume those
+        // cursors while preserving genuinely completed histories.
+        if (cursor.done && !cursor.isComplete) {
+            cursor = CardHistoryCursor()
+            saveCursor(cursor)
+        }
         if (cursor.done) return Outcome.COMPLETE
         var page = storedRows.coerceAtLeast(0) / pageSize + 1
         var idle = 0
@@ -107,10 +115,12 @@ class CardHistoryBackfill<T>(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                val errors = cursor.errors + 1
-                saveCursor(CardHistoryCursor(errors = errors, done = errors >= ERROR_LIMIT))
+                val errors = (cursor.errors.coerceIn(0, ERROR_LIMIT - 1) + 1)
+                saveCursor(CardHistoryCursor(errors = errors))
                 return Outcome.FAILED
             }
+            // Any successful request clears the failure marker before completion is saved.
+            cursor = CardHistoryCursor()
             val inserted = if (items.isEmpty()) 0 else store(items)
             if (items.size < pageSize) {
                 saveCursor(cursor.copy(done = true))

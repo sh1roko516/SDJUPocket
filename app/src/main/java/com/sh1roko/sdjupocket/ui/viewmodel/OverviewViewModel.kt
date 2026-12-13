@@ -2,14 +2,17 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
+import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -74,6 +77,7 @@ class OverviewViewModel : ViewModel() {
         loadAll(force = false)
         startTicker()
         observeElecCredentials()
+        observeElectricityHistory()
     }
 
     /** LSPosed 模块推送电费 token 后，概览的「宿舍电量」卡自动刷新 */
@@ -81,6 +85,28 @@ class OverviewViewModel : ViewModel() {
         viewModelScope.launch {
             com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus.events.collect {
                 loadElectricity(force = false)
+            }
+        }
+    }
+
+    private fun observeElectricityHistory() {
+        viewModelScope.launch {
+            electricityRepository.historyUpdates.drop(1).collect {
+                val generation = electricityGeneration
+                val fresh = runCatching { electricityRepository.load(localOnly = true) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()
+                if (fresh == null || !fresh.available || generation != electricityGeneration) return@collect
+                _uiState.update { state ->
+                    if (!state.electricityAvailable || state.roomNo != fresh.roomId) return@update state
+                    state.copy(
+                        estimatedDays = estimateElectricityDays(
+                            state.remainingKwh,
+                            fresh.usageByDate,
+                            ElectricityHistory.today(),
+                        ),
+                    )
+                }
             }
         }
     }

@@ -4,9 +4,9 @@ import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ElectricityPayload
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
-import java.time.LocalDate
 import java.time.YearMonth
 
 /**
@@ -52,15 +52,16 @@ class ElecApiDataSource(
         lastSsdm = room.ssdm
         tokenStore.lastSsdm = room.ssdm
 
-        val today = LocalDate.now()
+        val today = ElectricityHistory.today()
         val points = LinkedHashMap<String, ElecFlowPoint>()
         // 拉当前月和前两个月，够首屏的日/周/月柱状图与热力图使用
         for (offset in 0L until RECENT_MONTHS) {
             val month = YearMonth.from(today).minusMonths(offset)
+            if (month < ElectricityHistory.firstMonth) break
             runCatching { client.elecFlow(room.ssdm, month, token) }
                 .onSuccess { list -> list.forEach { points[it.date] = it } }
         }
-        val recent = points.values.toList()
+        val recent = points.values.filter { it.date >= ElectricityHistory.firstDateKey }
         trustMeterBalances = meterBalancesTrusted(recent, room.restElecDegree)
         val readings = buildElecReadings(roomNo, today, room.restElecDegree, recent)
 
@@ -74,6 +75,7 @@ class ElecApiDataSource(
 
     /** 取某一个月的抄表记录（补全历史用）。还没查询过房间或令牌不在时抛 [DataSourceUnavailableException]。 */
     suspend fun fetchHistoryMonth(month: YearMonth): List<ElecFlowPoint> {
+        if (month < ElectricityHistory.firstMonth) return emptyList()
         val ssdm = lastSsdm
         val token = tokenStore.token
         if (ssdm.isBlank() || token.isBlank()) {
