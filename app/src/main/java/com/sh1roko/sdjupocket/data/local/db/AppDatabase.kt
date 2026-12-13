@@ -86,7 +86,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /**
      * v2：新增 course_cache（课表离线缓存，按 accountId+term 唯一，不设 TTL）。
-     * v3：用电记录按房间区分。v4：清理用电历史起始日之前的记录。
+     * v3：用电记录按房间区分。
+     * v4：沿用 v3 表结构。历史查询起点由读写条件控制，升级时保留更早的本地记录。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createCourseCacheTable(db)
@@ -106,9 +107,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("INSERT INTO elec_reading SELECT * FROM elec_reading_old")
             db.execSQL("DROP TABLE elec_reading_old")
             db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
-        }
-        if (oldVersion < 4) {
-            db.delete("elec_reading", "date < ?", arrayOf(ElectricityHistory.firstDateKey))
         }
     }
 
