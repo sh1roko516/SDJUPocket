@@ -54,7 +54,7 @@ data class ElectricityUiState(
     fun withCharts(today: LocalDate = ElectricityHistory.today()): ElectricityUiState = copy(
         trend = ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today, data.earliestDate),
         heatmap = ElectricityCharts.heatmap(data.usageByDate, heatmapOffset, today, data.earliestDate),
-        balance = ElectricityCharts.balance(data.balanceSeries, balanceRange),
+        balance = ElectricityCharts.balance(data.balanceSeries, balanceRange, today),
     )
 }
 

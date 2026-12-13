@@ -19,6 +19,19 @@ class ElecReadingsTest {
         readings.first { it.date == date }.balance
 
     @Test
+    fun unknownUsageBreaksTheBalanceChainButAnExplicitZeroDoesNot() {
+        val today = java.time.LocalDate.of(2026, 10, 22)
+        val yesterday = point("2026-10-21", 1.0, Double.NaN, Double.NaN)
+        val missing = point("2026-10-22", -1.0, 100.0, Double.NaN)
+        assertNull(meterBalance(missing))
+        fun result(usage: Double) = buildElecReadings(
+            "room", today, 42.0, listOf(yesterday, missing.copy(usage = usage)),
+        )
+        assertNull(result(-1.0).first().balance)
+        assertEquals(42.0, result(0.0).first().balance!!, 0.0)
+    }
+
+    @Test
     fun sampleFromApiNotesGivesTheSameRemainingAsTheApi() {
         // docs/API-NOTES-elec.md 里的真实样例：zdl - yydl 正好等于 restElecDegree
         val sample = point("2026-10-21", 12.83007812500, 5995.18017578125, 5858.89990234375)

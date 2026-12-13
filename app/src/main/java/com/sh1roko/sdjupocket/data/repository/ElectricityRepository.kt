@@ -25,6 +25,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,7 +65,10 @@ class ElectricityRepository(
     /** 宿舍房间号（设置项，空串表示未填写） */
     val roomNo: String get() = epaySession.roomNo
 
-    fun saveRoomNo(value: String) = epaySession.saveRoomNo(value)
+    fun saveRoomNo(value: String) = synchronized(this) {
+        if (roomNo != value) historyJob?.cancel()
+        epaySession.saveRoomNo(value)
+    }
 
     /** 数据来源：电机一卡通 / epay 备用 / 仅本地缓存 */
     enum class Source { NONE, ELEC_API, EPAY }
@@ -161,10 +165,12 @@ class ElectricityRepository(
         val shouldFetch = !localOnly &&
             (forceRefresh || !hasLocal || canRenew || tokenStatus == ElecTokenStore.TokenStatus.VALID)
         if (shouldFetch) {
+            var query: ElecApiDataSource.Query? = null
             var payload: ElectricityPayload? = null
             if (tokenStatus == ElecTokenStore.TokenStatus.VALID && roomNo.isNotBlank()) {
-                val apiResult = runCatching { elecApiDataSource.fetch(account) }
-                payload = apiResult.getOrNull()
+                val apiResult = runCatching { elecApiDataSource.query(account) }
+                query = apiResult.getOrNull()
+                payload = query?.payload
                 elecError = friendlyElecError(apiResult.exceptionOrNull())
             }
             if (payload != null) {
@@ -184,7 +190,7 @@ class ElectricityRepository(
             if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo &&
                 epaySession.roomNo == roomNo && payload.roomId == roomNo) {
                 db.upsertElecReadings(account.id, payload.readings)
-                if (source == Source.ELEC_API) scheduleHistoryBackfill(account, roomNo, generation)
+                if (query != null) scheduleHistoryBackfill(account, roomNo, generation, query)
             }
         }
 
@@ -245,16 +251,17 @@ class ElectricityRepository(
      * 拿到令牌后，在后台把更早月份的历史补齐。同账号同房间只跑一个任务，换账号或房间时取消旧任务。
      * 写入带着发起时的账号和房间，进度按同一组键保存，不会串到别的归属上。
      */
-    private fun scheduleHistoryBackfill(account: Account, roomNo: String, generation: Long) {
+    private fun scheduleHistoryBackfill(account: Account, roomNo: String, generation: Long, query: ElecApiDataSource.Query) {
         val key = account.studentNo + "|" + roomNo + "|" + generation
         synchronized(this) {
+            if (sessionStore.generation != generation || sessionStore.loginName != account.studentNo || epaySession.roomNo != roomNo) return
             if (historyKey == key && historyJob?.isActive == true) return
             historyJob?.cancel()
             val job = refreshScope.launch(start = CoroutineStart.LAZY) {
                 val self = currentCoroutineContext()[Job]
                 try {
                     _historyState.value = HistoryState(backfilling = true)
-                    backfillHistory(account, roomNo, generation)
+                    backfillHistory(account, roomNo, generation, query)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -276,7 +283,14 @@ class ElectricityRepository(
         }
     }
 
-    private suspend fun backfillHistory(account: Account, roomNo: String, generation: Long) {
+    private suspend fun backfillHistory(account: Account, roomNo: String, generation: Long, query: ElecApiDataSource.Query) {
+        val context = currentCoroutineContext()
+        fun checkActiveRoom() {
+            context.ensureActive()
+            if (sessionStore.generation != generation || sessionStore.loginName != account.studentNo || epaySession.roomNo != roomNo) {
+                throw CancellationException("账号或房间已更改")
+            }
+        }
         val backfill = ElecHistoryBackfill(
             today = ElectricityHistory::today,
             loadCursor = {
@@ -285,20 +299,22 @@ class ElectricityRepository(
                 }
             },
             saveCursor = {
+                checkActiveRoom()
                 historyStore.saveElecCursor(
                     account.studentNo,
                     roomNo,
                     HistorySyncStore.ElecCursor(it.nextMonth.toString(), it.emptyStreak, it.errors, it.done),
                 )
             },
-            fetchMonth = { elecApiDataSource.fetchHistoryMonth(it) },
+            fetchMonth = { month ->
+                checkActiveRoom()
+                query.fetchMonth(month)
+            },
         )
-        val isCurrent = { sessionStore.generation == generation && epaySession.roomNo == roomNo }
-        backfill.run { _, points ->
-            if (isCurrent()) {
-                db.upsertElecReadings(account.id, elecApiDataSource.historyReadings(roomNo, points))
-                _historyUpdates.value++
-            }
+        backfill.run { _, readings ->
+            checkActiveRoom()
+            db.upsertElecReadings(account.id, readings)
+            _historyUpdates.value++
         }
     }
 

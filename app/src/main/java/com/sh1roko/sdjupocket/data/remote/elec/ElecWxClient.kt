@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
@@ -82,21 +83,22 @@ class ElecWxClient(private val http: OkHttpClient) {
         }.toString()
         val root = post(PATH_ELEC_FLOW, body, token)
         ensureOk(root, "查询用电流水失败")
-        val data = root.optJSONObject("data") ?: return emptyList()
-        val list = data.optJSONArray("list") ?: return emptyList()
+        val list = root.optJSONObject("data")?.optJSONArray("list")
+            ?: throw ElecException("用电流水缺少记录列表")
         val result = ArrayList<ElecFlowPoint>(list.length())
         for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: continue
+            val item = list.optJSONObject(index) ?: throw ElecException("用电流水记录无效")
             val jlsj = item.optString("jlsj")
             val date = jlsj.take(10)
-            if (date.length != 10) continue
+            val day = runCatching { LocalDate.parse(date) }.getOrNull()
+            if (day == null || YearMonth.from(day) != month) throw ElecException("用电流水日期无效")
             result.add(
                 ElecFlowPoint(
                     date = date,
                     jlsj = jlsj,
-                    usage = item.optDouble("yestdayusage", 0.0),
-                    totalReading = item.optDouble("zdl", 0.0),
-                    usedReading = item.optDouble("yydl", 0.0),
+                    usage = item.optDouble("yestdayusage").takeIf { it.isFinite() && it >= 0 } ?: -1.0,
+                    totalReading = item.optDouble("zdl"),
+                    usedReading = item.optDouble("yydl"),
                 ),
             )
         }

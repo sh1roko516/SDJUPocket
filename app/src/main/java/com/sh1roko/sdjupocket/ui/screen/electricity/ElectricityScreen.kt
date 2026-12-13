@@ -358,7 +358,7 @@ fun ElectricityScreen(
                             FeatureCardHeader("用电趋势", MiuixIcons.ListView)
                         }
                         TopBarAction("更早", enabled = state.trend.canGoEarlier) { viewModel.showEarlierBars() }
-                        TopBarAction("最近", enabled = state.barOffset > 0) { viewModel.showLaterBars() }
+                        TopBarAction("较近", enabled = state.barOffset > 0) { viewModel.showLaterBars() }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     SegmentedTextSwitch(

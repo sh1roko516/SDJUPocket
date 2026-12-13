@@ -103,10 +103,10 @@ object ElectricityCharts {
         )
     }
 
-    fun balance(series: List<BalanceSnapshot>, range: BalanceRange): List<BalanceSnapshot> {
-        val history = series.filter { it.date >= ElectricityHistory.firstDateKey }
-        val days = range.days ?: return history
-        return history.takeLast(days)
+    fun balance(series: List<BalanceSnapshot>, range: BalanceRange, today: LocalDate): List<BalanceSnapshot> {
+        val start = range.days?.let { today.minusDays(it - 1L) } ?: ElectricityHistory.firstDate
+        val dates = maxOf(start, ElectricityHistory.firstDate).toString()..today.toString()
+        return series.filter { it.date in dates }
     }
 
     private fun days(usage: Map<String, Double>, end: LocalDate, today: LocalDate, earliest: String): TrendWindow {

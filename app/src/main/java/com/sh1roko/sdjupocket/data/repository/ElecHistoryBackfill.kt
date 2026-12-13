@@ -4,6 +4,8 @@ import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** 用电历史补全的游标：[nextMonth] 是下一个要取的月份。 */
 data class ElecHistoryCursor(
@@ -43,6 +45,7 @@ class ElecHistoryBackfill<T>(
         }
         if (cursor.done) return Outcome.COMPLETE
         while (cursor.nextMonth >= ElectricityHistory.firstMonth) {
+            currentCoroutineContext().ensureActive()
             val month = cursor.nextMonth
             val points = try {
                 fetchMonth(month)
@@ -53,7 +56,9 @@ class ElecHistoryBackfill<T>(
                 saveCursor(cursor.copy(errors = errors, done = false))
                 return Outcome.FAILED
             }
+            currentCoroutineContext().ensureActive()
             if (points.isNotEmpty()) onMonth(month, points)
+            currentCoroutineContext().ensureActive()
             val nextMonth = month.minusMonths(1)
             cursor = ElecHistoryCursor(nextMonth = nextMonth, done = nextMonth < ElectricityHistory.firstMonth)
             saveCursor(cursor)

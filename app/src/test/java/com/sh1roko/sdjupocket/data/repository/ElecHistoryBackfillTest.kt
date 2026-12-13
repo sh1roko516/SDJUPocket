@@ -4,6 +4,9 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -166,6 +169,26 @@ class ElecHistoryBackfillTest {
         assertEquals(ElecHistoryBackfill.Outcome.COMPLETE, rig.run())
         assertEquals(emptyList<YearMonth>(), rig.fetched)
         assertTrue(rig.saved!!.done)
+    }
+
+    @Test
+    fun cancelledRequestCannotConsumeThePendingMonthEvenForAnEmptyResponse() = runBlocking {
+        for (response in listOf(emptyList(), listOf("reading"))) {
+            var saved: ElecHistoryCursor? = null
+            val backfill = ElecHistoryBackfill(
+                today = { today },
+                loadCursor = { saved },
+                saveCursor = { saved = it },
+                fetchMonth = {
+                    currentCoroutineContext().cancel()
+                    response
+                },
+            )
+            val job = launch { backfill.run { _, _ -> error("Cancelled data must not be written") } }
+            job.join()
+            assertTrue(job.isCancelled)
+            assertEquals(ElecHistoryCursor(month("2026-09")), saved)
+        }
     }
 
     @Test

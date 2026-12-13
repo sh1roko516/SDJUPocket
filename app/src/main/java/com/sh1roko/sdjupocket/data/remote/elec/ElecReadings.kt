@@ -16,7 +16,7 @@ private const val BALANCE_TOLERANCE_KWH = 10.0
 internal fun meterBalance(point: ElecFlowPoint): Double? {
     val total = point.totalReading
     val used = point.usedReading
-    return if (total > 0.0 && used >= 0.0 && total >= used) total - used else null
+    return if (total.isFinite() && used.isFinite() && total > 0.0 && used >= 0.0 && total >= used) total - used else null
 }
 
 /**
@@ -44,7 +44,7 @@ internal fun buildElecReadings(
 ): List<ElecReading> {
     val todayKey = today.toString()
     val all = points.sortedBy { it.date }
-    val usageByDate = all.associate { it.date to it.usage }
+    val usageByDate = all.filter { it.usage.isFinite() && it.usage >= 0 }.associate { it.date to it.usage }
     val readings = ArrayList<ElecReading>(all.size + 1)
     for (point in all) {
         if (point.date >= todayKey) continue

@@ -170,13 +170,14 @@ class ElectricityChartsTest {
     }
 
     @Test
-    fun balanceRangeSelectsTheTailOrEverything() {
+    fun balanceRangeUsesCalendarDaysEvenWhenReadingsAreMissing() {
         val series = (1..10).map { BalanceSnapshot("2026-12-" + it.toString().padStart(2, '0'), it.toDouble()) }
         val earlierBalance = BalanceSnapshot("2026-08-31", 42.0)
 
-        assertEquals(7, ElectricityCharts.balance(series, BalanceRange.D7).size)
-        assertEquals(series.takeLast(7), ElectricityCharts.balance(series, BalanceRange.D7))
-        assertEquals(series, ElectricityCharts.balance(listOf(earlierBalance) + series, BalanceRange.D365))
-        assertEquals(series, ElectricityCharts.balance(listOf(earlierBalance) + series, BalanceRange.ALL))
+        val end = LocalDate.of(2026, 12, 10)
+        assertEquals(series.takeLast(7), ElectricityCharts.balance(series, BalanceRange.D7, end))
+        assertEquals(series.takeLast(2), ElectricityCharts.balance(series, BalanceRange.D7, end.plusDays(5)))
+        assertEquals(series, ElectricityCharts.balance(listOf(earlierBalance) + series, BalanceRange.D365, end))
+        assertEquals(series, ElectricityCharts.balance(listOf(earlierBalance) + series, BalanceRange.ALL, end))
     }
 }
