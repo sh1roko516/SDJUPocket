@@ -40,6 +40,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -84,6 +85,10 @@ internal fun <T> AnimatedDetailPage(
     var previewing by remember { mutableStateOf(false) }
     var swiping by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
+    var localDrag by remember { mutableStateOf(false) }
+    var useEdgeBand by remember { mutableStateOf(needsEdgeBackCompat()) }
+    var stalledPreview by remember { mutableStateOf<Job?>(null) }
+    var hadStalledStart by remember { mutableStateOf(false) }
     var restoreJob by remember { mutableStateOf<Job?>(null) }
     var prepareJob by remember { mutableStateOf<Job?>(null) }
     var exitJob by remember { mutableStateOf<Job?>(null) }
@@ -92,6 +97,9 @@ internal fun <T> AnimatedDetailPage(
         detailOpen && !child.value && !committed
 
     LaunchedEffect(target) {
+        stalledPreview?.cancel()
+        hadStalledStart = false
+        localDrag = false
         prepareJob?.cancel()
         exitJob?.cancel()
         restoreJob?.cancel()
@@ -113,37 +121,41 @@ internal fun <T> AnimatedDetailPage(
         state.seekTo(0.001f, previous)
     }
 
+    fun finishBack(commit: Boolean) {
+        stalledPreview?.cancel()
+        // A slow start alone must not take the edges away from a working system.
+        if (hadStalledStart && stalledPreview != null) useEdgeBand = true
+        hadStalledStart = false
+        if (swiping || exitJob?.isActive == true || committed) return
+        if (!motion.tracking) {
+            if (commit) onBack?.invoke()
+            return
+        }
+        if (commit) {
+            exitJob = scope.launch {
+                prepareJob?.join()
+                motion.exit()
+                committed = true
+                onBack?.invoke()
+            }
+        } else {
+            prepareJob?.cancel()
+            restoreJob = scope.launch {
+                motion.restore()
+                if (motion.swipeTop.value != 1f) motion.swipeTop.snapTo(1f)
+                state.snapTo(target)
+                motion.reset()
+                previewing = false
+            }
+        }
+    }
+
     val navigation = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
     NavigationBackHandler(
         state = navigation,
         isBackEnabled = canPop,
-        onBackCancelled = {
-            if (motion.tracking && !swiping) {
-                prepareJob?.cancel()
-                restoreJob = scope.launch {
-                    motion.restore()
-                    if (motion.swipeTop.value != 1f) motion.swipeTop.snapTo(1f)
-                    state.snapTo(target)
-                    motion.reset()
-                    previewing = false
-                }
-            }
-        },
-        onBackCompleted = {
-            if (!swiping && exitJob?.isActive != true) {
-                if (motion.tracking) {
-                    exitJob = scope.launch {
-                        prepareJob?.join()
-                        motion.exit()
-                        committed = true
-                        onBack?.invoke()
-                    }
-                } else {
-                    // Buttons and systems without progress events use the regular transition.
-                    onBack?.invoke()
-                }
-            }
-        },
+        onBackCancelled = { if (!localDrag) finishBack(false) },
+        onBackCompleted = { if (!localDrag) finishBack(true) },
     )
 
     // Observe the latest system frame independently of composing the previous page.
@@ -157,17 +169,52 @@ internal fun <T> AnimatedDetailPage(
                 exitJob?.isActive == true
             ) return@collect
             val event = progress.latestEvent
-            if (!motion.tracking || restoreJob?.isActive == true) {
+            if (localDrag || !motion.tracking || restoreJob?.isActive == true) {
                 // The system owns an edge gesture even if a page drag also saw its first touch.
+                localDrag = false
                 swipeJob?.cancel()
                 swiping = false
                 restoreJob?.cancel()
                 motion.begin(event)
                 prepareJob = scope.launch { preparePreview(previous()) }
+                // Some ROMs never follow a zero-progress start with a move. Reveal
+                // a preview, but leave commit and cancellation entirely to Android.
+                stalledPreview?.cancel()
+                stalledPreview = scope.launch {
+                    delay(100)
+                    hadStalledStart = true
+                    motion.revealWithoutProgress()
+                }
             }
-            motion.drag(event)
+            if (event.progress > 0f || stalledPreview == null) {
+                stalledPreview?.cancel()
+                stalledPreview = null
+                motion.drag(event.progress)
+            }
         }
     }
+
+    val edge = Modifier.edgeBackGesture(
+        enabled = useEdgeBand && canPop && preferences.predictive && ValueAnimator.areAnimatorsEnabled(),
+        onStart = { direction, y ->
+            if (swiping || exitJob?.isActive == true || (motion.tracking && restoreJob?.isActive != true)) {
+                false
+            } else {
+                restoreJob?.cancel()
+                localDrag = true
+                motion.beginLocal(direction, y)
+                prepareJob = scope.launch { preparePreview(requireNotNull(previousPage)()) }
+                true
+            }
+        },
+        onDrag = { if (localDrag) motion.drag(it) },
+        onFinish = { commit ->
+            if (localDrag) {
+                localDrag = false
+                finishBack(commit)
+            }
+        },
+    )
 
     val swipe = Modifier.navSwipeDismiss(
         enabled = tabIndex == null && canPop && preferences.swipe && (!previewing || swiping),
@@ -204,7 +251,7 @@ internal fun <T> AnimatedDetailPage(
     )
 
     transition.AnimatedContent(
-        modifier = modifier.fillMaxSize().clipToBounds().then(swipe),
+        modifier = modifier.fillMaxSize().clipToBounds().then(edge).then(swipe),
         transitionSpec = {
             if (previewing && !isDetail(targetState)) {
                 // Keep both pages composed; the finger drives the outgoing layer directly.

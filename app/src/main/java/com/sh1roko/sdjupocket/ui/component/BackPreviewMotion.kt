@@ -77,8 +77,19 @@ internal class BackPreviewMotion(private val view: View, radius: Dp) {
         pivotY = event.touchY - origin[1]
     }
 
-    fun drag(event: NavigationEvent) {
-        offset = direction * peek * backProgress(event.progress)
+    fun beginLocal(inward: Float, localY: Float) {
+        direction = inward
+        pivotY = localY
+    }
+
+    fun drag(progress: Float) {
+        offset = direction * peek * backProgress(progress)
+    }
+
+    suspend fun revealWithoutProgress() {
+        animate(offset, direction * peek * 0.72f, animationSpec = tween(140, easing = finishEasing)) {
+            value, _ -> offset = value
+        }
     }
 
     suspend fun exit() {

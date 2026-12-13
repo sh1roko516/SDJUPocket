@@ -116,6 +116,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - 点按底栏切换标签，水平拖动页面不会切换标签。标题与内容用相同的 `AnimatedContent` 转场，跳过中间标签，卡片不做独立变形。课表仍可横滑切周。达达码只在选中且处于前台时显示二维码及维持高亮。
 - 「更多 → 登录信息」与学习、用电右上角复用账号组件。子页各自管理返回，切换账号页不应触发用电读数加载。
 - 预测性返回默认开启。通过 `NavigationBackHandler` 读取系统进度，上一页的准备与手势采样分开执行。详情页预览上一级，其他主标签预览概览，概览本身交给系统处理。参考 MiuixPredictiveBack 的 56 dp 位移、90% 缩放和 82 dp 轴心边距。无进度事件时保留普通返回。验收时应观察松手前的页面位移，并检查滑回起点后仍停留在原页。
+- 真机预览验收要用手指从左右边缘滑动，不能只用 ADB。魅族 20（Android 16）实测用手指时可收到开始和结果，但中间进度一直为零。该设备及检测到持续零进度的页面，在两侧中段各用最多 200 dp 高的区域处理触摸，避开键盘和无上一页的场景。系统接管的区域若 100 ms 后仍无进度，先展示固定预览，由系统决定取消或提交。参考 [Android 的手势区域限制](https://developer.android.com/reference/android/view/WindowInsets)。
 - 横移返回默认关闭。参考 [KernelSU 管理器](https://github.com/tiann/KernelSU/blob/main/manager/app/src/main/java/me/weishu/kernelsu/ui/MainActivity.kt) 的选项，使用 `miuix-nav` 的 `navSwipeDismiss` 处理方向、子控件竞争和松手判定。仅最内层详情响应，PIN 流程仍由安全页管理。回归时检查左右边缘、短滑取消、连续两次返回、课表切周和滑块调整。
 
 ### 校园地图

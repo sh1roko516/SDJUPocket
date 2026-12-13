@@ -227,7 +227,7 @@ fun AppearanceScreen(
         SettingsSection("返回手势") {
             SettingSwitchRow(
                 title = "预测性返回手势",
-                subtitle = "从屏幕边缘返回时预览上一页，需系统支持",
+                subtitle = "从左右边缘向内滑可预览上一页。若预览不跟手，请从边缘中段起滑",
                 checked = settings.predictiveBack,
                 onCheckedChange = viewModel::setPredictiveBack,
             )

@@ -30,6 +30,28 @@ class BackPreviewMotionTest {
         assertEquals(-1f, backDirection(-1, 1070f, 1080), 0f)
     }
 
+    @Test fun edgeBandStaysInsideThePage() {
+        assertEquals(0, edgeBandTop(400, 562))
+        val top = edgeBandTop(2400, 562)
+        assertTrue(1200 in top until top + 562)
+        assertTrue(660 !in top until top + 562)
+    }
+
+    @Test fun diagonalBackDoesNotCaptureVerticalScroll() {
+        assertTrue(edgeDragIsVertical(6f, -36f, 20f))
+        assertTrue(!edgeDragIsVertical(70f, 25f, 20f))
+        assertTrue(!edgeDragIsVertical(0f, 8f, 20f))
+    }
+
+    @Test fun edgeBackCommitsOnTravelOrFlingAndCancelsOnReversal() {
+        fun commit(distance: Float, speed: Float) = commitEdgeBack(distance, speed, 1080f, 2.8125f)
+        assertTrue(commit(400f, 0f))
+        assertTrue(commit(90f, 1800f))
+        assertTrue(!commit(90f, 0f))
+        assertTrue(!commit(400f, -1800f))
+        assertTrue(!commit(16f, 1800f))
+    }
+
     @Test fun defaultDoesNotClaimHorizontalDrags() {
         assertEquals(BackGestures(predictive = true, swipe = false), BackGestures())
     }
