@@ -88,7 +88,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 ### 概览、课表与达达码
 
 - 概览的课表、用电和校园卡刷新由 `OverviewViewModel` 并行编排。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定，点击直接打开作业栏。各卡片独立呈现错误或缓存。调整入口时同时检查内容溢出、玻璃底栏和从详情返回后的状态。
-- 课表由 `ScheduleRepository` 经 `JwglClient` 与 `ScheduleParser` 获取与解析，先用当前账号的内存或 SQLite 缓存渲染，再更新网络数据。`ScheduleModels.kt` 中的 `Semester` 和节次配置影响星期、周次和跨节次布局。目前 `firstMonday` 为 2026-09-14，学期长度为 18 周，跨学期维护时需核对学校校历和历史缓存。网格的列由 `ScheduleEntry.visibleWeekDays` 决定：周一至周五始终显示，周六、周日只在当周有课时显示。
+- 课表由 `ScheduleRepository` 经 `JwglClient` 与 `ScheduleParser` 获取与解析，先用当前账号的内存或 SQLite 缓存渲染，再更新网络数据。`ScheduleModels.kt` 中的 `Semester` 和节次配置影响星期、周次和跨节次布局。目前 `firstMonday` 为 2026-09-14，学期长度为 18 周，跨学期维护时需核对学校校历和历史缓存。表头与网格共用 `Semester.datesOf(week)` 的七个日期，无课日也保留整列。
 - `DadaRepository` 使用门户会话读取付款码，`DadaViewModel` 管理轮询与失效，`DadaCodeScreen` 在可见且已恢复时启用屏幕常亮与亮度增强。修改任何轮询或页面生命周期时，验证离开、后台恢复和请求失败后旧码的状态。
 
 ### 学习通

@@ -43,8 +43,6 @@ data class ScheduleEntry(
     /** 连续节数（跨节次课程为 2+） */
     val span: Int = 1,
 ) {
-    val dateValue: LocalDate get() = LocalDate.parse(date)
-
     companion object {
         /** 每日 5 个时段（教务课表口径） */
         val TIME_SLOTS: List<Pair<String, String>> = listOf(
@@ -75,20 +73,6 @@ data class ScheduleEntry(
             }
             return lastSlot - startSlot + 1
         }
-
-        /** 周一到周五的列数；这些列始终显示，周末列按有无课程决定 */
-        const val WEEKDAY_COUNT = 5
-
-        /**
-         * 课表网格要显示的星期列（0 = 周一）。周一至周五即使没课也保留，周六、周日只在当天有课时才显示，
-         * 避免整列空白占掉宽度。
-         */
-        fun visibleWeekDays(weekEntries: List<ScheduleEntry>, monday: LocalDate): List<Int> {
-            val daysWithClass = weekEntries.mapTo(HashSet()) { it.dateValue }
-            return (0 until 7).filter { index ->
-                index < WEEKDAY_COUNT || monday.plusDays(index.toLong()) in daysWithClass
-            }
-        }
     }
 }
 
@@ -105,4 +89,10 @@ object Semester {
 
     /** 第 week 周的周一 */
     fun mondayOf(week: Int): LocalDate = firstMonday.plusWeeks((week - 1).toLong())
+
+    /** 列顺序只由教学周决定，空课日也保留。 */
+    fun datesOf(week: Int): List<LocalDate> {
+        val monday = mondayOf(week)
+        return List(7) { monday.plusDays(it.toLong()) }
+    }
 }
