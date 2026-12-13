@@ -58,8 +58,8 @@ import java.util.Locale
  */
 @Composable
 fun OverviewScreen(
-    active: Boolean = true,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: () -> Unit = {},
     onOpenHomework: () -> Unit = {},

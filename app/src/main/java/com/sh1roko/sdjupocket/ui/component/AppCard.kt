@@ -61,7 +61,7 @@ internal fun AppCard(
 ) {
     val defaultColors = CardDefaults.defaultColors()
     val fill = defaultColors.color.copy(alpha = LocalCardStyle.current.opacity)
-    val blurModifier = cardBackdrop(RectangleShape, fill)
+    val blurModifier = Modifier.cardBackdrop(RectangleShape, fill)
 
     Card(
         modifier = if (blurModifier == null) modifier else {
@@ -80,14 +80,15 @@ internal fun AppCard(
 @Composable
 internal fun Modifier.cardSurface(color: Color, shape: Shape): Modifier {
     val fill = color.copy(alpha = LocalCardStyle.current.opacity)
-    return then(cardBackdrop(shape, fill) ?: Modifier.background(fill, shape))
+    return cardBackdrop(shape, fill) ?: background(fill, shape)
 }
 
 @Composable
-private fun cardBackdrop(shape: Shape, fill: Color): Modifier? {
+private fun Modifier.cardBackdrop(shape: Shape, fill: Color): Modifier? {
+    if (fill.alpha >= 1f) return null
     val radius = LocalCardStyle.current.blurRadius ?: return null
     val backdrop = LocalCardBackdrop.current ?: return null
-    return Modifier.drawBackdrop(
+    return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = { blur(radius.toPx(), radius.toPx()) },

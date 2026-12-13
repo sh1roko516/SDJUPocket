@@ -195,7 +195,7 @@ internal fun <T> AnimatedDetailPage(
                 .then(
                     when {
                         !previewing -> Modifier
-                        swiping -> motion.horizontal(detail, if (rtl) -1f else 1f)
+                        swiping -> Modifier.horizontalBack(motion, detail, rtl)
                         detail -> motion.foreground
                         else -> motion.background
                     },

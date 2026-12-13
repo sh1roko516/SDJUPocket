@@ -68,13 +68,6 @@ internal class BackPreviewMotion(private val view: View, radius: Dp) {
         drawRect(Color.Black, alpha = backScrim(abs(offset), size.width))
     }
 
-    // The same depth convention as NavTransitions.MiuixDefault, mirrored for RTL.
-    fun horizontal(detail: Boolean, direction: Float) = Modifier.graphicsLayer {
-        val depth = swipeTop.value.coerceIn(0f, 1f)
-        translationX = direction * size.width * if (detail) 1f - depth else -0.25f * depth
-        if (!detail) alpha = 1f - 0.1f * depth
-    }
-
     fun begin(event: BackEventCompat) {
         val origin = IntArray(2)
         view.getLocationOnScreen(origin)
@@ -98,4 +91,12 @@ internal class BackPreviewMotion(private val view: View, radius: Dp) {
     fun reset() {
         offset = 0f
     }
+}
+
+// The same depth convention as NavTransitions.MiuixDefault, mirrored for RTL.
+internal fun Modifier.horizontalBack(motion: BackPreviewMotion, detail: Boolean, rtl: Boolean) = graphicsLayer {
+    val depth = motion.swipeTop.value.coerceIn(0f, 1f)
+    val direction = if (rtl) -1f else 1f
+    translationX = direction * size.width * if (detail) 1f - depth else -0.25f * depth
+    if (!detail) alpha = 1f - 0.1f * depth
 }
