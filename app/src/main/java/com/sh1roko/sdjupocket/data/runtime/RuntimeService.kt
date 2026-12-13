@@ -53,7 +53,7 @@ class RuntimeService : Service() {
                 reply.data.putBoolean("ok", true)
             } catch (error: Throwable) {
                 // Diagnostics stay at the phase/category level; no credentials or payloads.
-                Log.w(TAG, "command=" + request.what + " failed: " + error.javaClass.simpleName + ": " + error.message)
+                Log.w(TAG, "command=" + request.what + " failed: " + error.javaClass.simpleName)
                 reply.data.putBoolean("ok", false)
             }
             try { request.replyTo?.send(reply) } catch (_: Exception) { }

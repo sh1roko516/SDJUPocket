@@ -24,8 +24,8 @@ internal object RenewalPolicy {
     const val PERIODIC_JOB_ID = 81001
     const val ON_DEMAND_JOB_ID = 81002
 
-    fun eligible(loggedIn: Boolean, runtimePresent: Boolean, authorizedAccount: String): Boolean =
-        loggedIn && runtimePresent && authorizedAccount.isNotBlank()
+    fun eligible(loggedIn: Boolean, runtimePresent: Boolean, authorizedAccount: String, activeAccount: String): Boolean =
+        loggedIn && runtimePresent && authorizedAccount.isNotBlank() && authorizedAccount == activeAccount
 
     fun needsTokenRefresh(
         status: ElecTokenStore.TokenStatus,

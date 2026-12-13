@@ -13,25 +13,32 @@ import android.util.Log
  * triggers, mirroring WeAppDev's session renewal scheduler.
  */
 class ElectricityRenewalJobService : JobService() {
-    @Volatile
-    private var cancelled = false
+    // JobService callbacks run on the main thread. Coalesce overlapping periodic and network jobs.
+    @Volatile private var active: JobParameters? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onStartJob(params: JobParameters): Boolean {
-        cancelled = false
+        if (active != null) return false
+        active = params
         Thread({
             try {
-                if (!cancelled) ElectricityRenewalRunner.run(this)
+                if (active === params) ElectricityRenewalRunner.run(this) { active !== params }
             } catch (error: Throwable) {
-                Log.w(TAG, "stage=job-failed " + error.javaClass.simpleName + ": " + error.message)
+                Log.w(TAG, "stage=job-failed " + error.javaClass.simpleName)
             } finally {
-                runCatching { jobFinished(params, false) }
+                main.post {
+                    if (active === params) {
+                        active = null
+                        jobFinished(params, false)
+                    }
+                }
             }
         }, "electricity-renewal").start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        cancelled = true
+        if (active === params) active = null
         return false
     }
 

@@ -33,12 +33,12 @@ internal object ElectricityRenewalRunner {
             .build()
     }
 
-    fun run(context: Context) {
+    fun run(context: Context, stopped: () -> Boolean) {
         val app = context.applicationContext
         val session = SessionStore(app)
         val tokens = ElecTokenStore(app)
         val account = tokens.authorizedAccount
-        if (!RenewalPolicy.eligible(session.isLoggedIn, true, account) || session.loginName != account) {
+        if (!RenewalPolicy.eligible(session.isLoggedIn, true, account, session.loginName)) {
             Log.i(TAG, "stage=skip reason=session-unavailable")
             return
         }
@@ -50,15 +50,18 @@ internal object ElectricityRenewalRunner {
         val directory = try {
             ElectricityRuntimeBootstrap.initialize(app, apk)
         } catch (error: Throwable) {
-            Log.w(TAG, "stage=initialize-failed " + error.javaClass.simpleName + ": " + error.message)
+            Log.w(TAG, "stage=initialize-failed " + error.javaClass.simpleName)
             return
         }
+        if (stopped()) return
         val now = System.currentTimeMillis()
         val refreshToken = RenewalPolicy.needsTokenRefresh(tokens.tokenStatus(now), tokens.expiresAt, now)
         var codeJson: String? = null
         ElectricityRuntimeBootstrap.coreLock.withLock {
-            runCatching { ElectricityRuntimeBootstrap.renewSession(directory) }
+            val renewed = runCatching { ElectricityRuntimeBootstrap.renewSession(directory) }
                 .onFailure { Log.w(TAG, "stage=session-renew-failed " + it.javaClass.simpleName) }
+                .getOrDefault(false)
+            if (!renewed || stopped()) return
             if (refreshToken) {
                 codeJson = runCatching {
                     RustCore.o1iOl0i1OlO0l1iOoi10Ool1(JSONObject().put("appid", RuntimeService.APPID).toString())
@@ -67,6 +70,7 @@ internal object ElectricityRenewalRunner {
                 }.getOrNull()
             }
         }
+        if (stopped()) return
         tokens.lastRuntimeRenewAt = System.currentTimeMillis()
         if (!refreshToken) {
             Log.i(TAG, "stage=session-renewed token=valid")
@@ -77,7 +81,7 @@ internal object ElectricityRenewalRunner {
             Log.i(TAG, "stage=token-renew-skipped reason=no-code")
             return
         }
-        exchangeToken(session, tokens, account, code)
+        exchangeToken(session, tokens, account, code, stopped)
     }
 
     private fun parseLoginCode(raw: String?): String? {
@@ -89,8 +93,9 @@ internal object ElectricityRenewalRunner {
         }.getOrNull()
     }
 
-    private fun exchangeToken(session: SessionStore, tokens: ElecTokenStore, account: String, code: String) {
+    private fun exchangeToken(session: SessionStore, tokens: ElecTokenStore, account: String, code: String, stopped: () -> Boolean) {
         try {
+            val generation = tokens.generation()
             val client = ElecWxClient(httpClient)
             val auth = client.exchangeCode(code)
             if (session.loginName != account || tokens.authorizedAccount != account) return
@@ -98,10 +103,11 @@ internal object ElectricityRenewalRunner {
                 Log.i(TAG, "stage=token-renew-skipped reason=account-mismatch")
                 return
             }
-            val saved = tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokens.generation())
+            if (stopped() || session.loginName != account || tokens.authorizedAccount != account) return
+            val saved = tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, generation)
             Log.i(TAG, "stage=token-renewed saved=" + saved)
         } catch (error: Throwable) {
-            Log.w(TAG, "stage=token-renew-failed " + error.javaClass.simpleName + ": " + error.message)
+            Log.w(TAG, "stage=token-renew-failed " + error.javaClass.simpleName)
         }
     }
 }

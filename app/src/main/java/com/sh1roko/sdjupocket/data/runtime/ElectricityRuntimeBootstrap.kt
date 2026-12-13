@@ -103,7 +103,7 @@ internal object ElectricityRuntimeBootstrap {
                 ?.forEach { check(it.delete()) { "runtime output cleanup failed" } }
             val unlocked = JSONObject(WadGate.gS(core, guard, runtimeDirectory.absolutePath, 100))
             if (!unlocked.optBoolean("ok")) {
-                Log.w(TAG, "stage=vault-rejected error=" + unlocked.optString("error") + " message=" + unlocked.optString("message"))
+                Log.w(TAG, "stage=vault-rejected")
             }
             check(unlocked.optBoolean("ok"))
             Log.i(TAG, "stage=vault-unlocked")
@@ -117,7 +117,6 @@ internal object ElectricityRuntimeBootstrap {
         }
         Log.i(TAG, "stage=libraries-loaded")
         val rawInit = RustCore.loi11Ooool00oolli1lOiOlO(runtimeDirectory.absolutePath)
-        Log.i(TAG, "stage=core-init result=" + rawInit.take(200))
         val init = JSONObject(rawInit)
         check(init.optBoolean("ok", true))
         RustCore.ilO1l1olOioO10l1iOl1ilOl()

@@ -7,10 +7,11 @@ import org.junit.Test
 
 class RenewalPolicyTest {
     @Test fun renewalRequiresRuntimeSessionAccountAndRuntime() {
-        assertTrue(RenewalPolicy.eligible(loggedIn = true, runtimePresent = true, authorizedAccount = "261003710230"))
-        assertFalse(RenewalPolicy.eligible(loggedIn = false, runtimePresent = true, authorizedAccount = "261003710230"))
-        assertFalse(RenewalPolicy.eligible(loggedIn = true, runtimePresent = false, authorizedAccount = "261003710230"))
-        assertFalse(RenewalPolicy.eligible(loggedIn = true, runtimePresent = true, authorizedAccount = ""))
+        assertTrue(RenewalPolicy.eligible(true, true, "a", "a"))
+        assertFalse(RenewalPolicy.eligible(false, true, "a", "a"))
+        assertFalse(RenewalPolicy.eligible(true, false, "a", "a"))
+        assertFalse(RenewalPolicy.eligible(true, true, "", ""))
+        assertFalse(RenewalPolicy.eligible(true, true, "a", "b"))
     }
 
     @Test fun refreshesTokenOnlyWhenExpiredOrCloseToExpiry() {

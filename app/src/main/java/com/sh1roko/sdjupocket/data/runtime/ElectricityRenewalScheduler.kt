@@ -55,7 +55,7 @@ object ElectricityRenewalScheduler {
         val session = SessionStore(context)
         val tokens = ElecTokenStore(context)
         val runtimePresent = ElectricityRuntimeBootstrap.activeApk(context) != null
-        return RenewalPolicy.eligible(session.isLoggedIn, runtimePresent, tokens.authorizedAccount)
+        return RenewalPolicy.eligible(session.isLoggedIn, runtimePresent, tokens.authorizedAccount, session.loginName)
     }
 
     private fun schedulePeriodic(context: Context): Int {
