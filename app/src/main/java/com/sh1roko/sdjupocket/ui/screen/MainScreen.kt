@@ -184,7 +184,7 @@ internal fun MainScreen(
                         isDetail = { it != null },
                         label = "linked account",
                         previousPage = { null },
-                        predictiveBackEnabled = active,
+                        active = active,
                         onBack = closeAccount,
                     ) { linked ->
                         val visible = active && linked == account

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import com.sh1roko.sdjupocket.ui.component.BackGestures
+import com.sh1roko.sdjupocket.ui.component.LocalBackGestures
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -145,6 +147,7 @@ fun SdjupocketTheme(
 
     CompositionLocalProvider(
         LocalIsDarkTheme provides isDark,
+        LocalBackGestures provides BackGestures(settings.predictiveBack, settings.swipeBack),
         LocalWallpaper provides remember(wallpaper) { wallpaper?.asImageBitmap() },
         LocalWallpaperOpacity provides wallpaperOpacity,
         LocalCardStyle provides CardStyle(opacity = cardOpacity, blurRadius = cardBlurRadius),

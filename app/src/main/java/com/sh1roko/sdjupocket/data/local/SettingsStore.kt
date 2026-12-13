@@ -43,6 +43,8 @@ data class UserSettings(
     val floatingBottomBar: Boolean = false,
     /** 悬浮顶栏（与悬浮底栏同款的胶囊玻璃栏） */
     val floatingTopBar: Boolean = false,
+    val predictiveBack: Boolean = true,
+    val swipeBack: Boolean = false,
     /** 悬浮栏（顶栏或底栏）的液态玻璃效果（依赖任一悬浮栏） */
     val liquidGlass: Boolean = false,
     /** 生物识别解锁（启动时） */
@@ -118,6 +120,10 @@ class SettingsStore private constructor(context: Context) {
     }
 
     /** 与 [setFloatingBottomBar] 对称：悬浮顶栏和悬浮底栏都关着时才收起液态玻璃。 */
+    fun setPredictiveBack(enabled: Boolean) = update { it.copy(predictiveBack = enabled) }
+
+    fun setSwipeBack(enabled: Boolean) = update { it.copy(swipeBack = enabled) }
+
     fun setFloatingTopBar(enabled: Boolean) = update {
         it.copy(floatingTopBar = enabled, liquidGlass = liquidGlassIfFloating(enabled, it.floatingBottomBar, it.liquidGlass))
     }
@@ -161,6 +167,8 @@ class SettingsStore private constructor(context: Context) {
             bottomBarBlurRange = prefs.getInt(KEY_BOTTOM_BLUR_RANGE, 100).coerceIn(UserSettings.BAR_BLUR_RANGE),
             bottomBarBlurStrength = prefs.getInt(KEY_BOTTOM_BLUR_STRENGTH, 100).coerceIn(UserSettings.BAR_BLUR_STRENGTH),
             floatingBottomBar = prefs.getBoolean(KEY_FLOATING_BAR, false),
+            predictiveBack = prefs.getBoolean(KEY_PREDICTIVE_BACK, true),
+            swipeBack = prefs.getBoolean(KEY_SWIPE_BACK, false),
             floatingTopBar = prefs.getBoolean(KEY_FLOATING_TOP, false),
             liquidGlass = prefs.getBoolean(KEY_LIQUID_GLASS, false),
             biometricUnlock = prefs.getBoolean(KEY_BIOMETRIC, false),
@@ -183,6 +191,8 @@ class SettingsStore private constructor(context: Context) {
             putInt(KEY_BOTTOM_BLUR_RANGE, s.bottomBarBlurRange)
             putInt(KEY_BOTTOM_BLUR_STRENGTH, s.bottomBarBlurStrength)
             putBoolean(KEY_FLOATING_BAR, s.floatingBottomBar)
+            putBoolean(KEY_PREDICTIVE_BACK, s.predictiveBack)
+            putBoolean(KEY_SWIPE_BACK, s.swipeBack)
             putBoolean(KEY_FLOATING_TOP, s.floatingTopBar)
             putBoolean(KEY_LIQUID_GLASS, s.liquidGlass)
             putBoolean(KEY_BIOMETRIC, s.biometricUnlock)
@@ -260,6 +270,8 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_BOTTOM_BLUR_RANGE = "bottom_bar_blur_range"
         private const val KEY_BOTTOM_BLUR_STRENGTH = "bottom_bar_blur_strength"
         private const val KEY_FLOATING_BAR = "floating_bottom_bar"
+        private const val KEY_PREDICTIVE_BACK = "predictive_back"
+        private const val KEY_SWIPE_BACK = "swipe_back"
         private const val KEY_FLOATING_TOP = "floating_top_bar"
         private const val KEY_LIQUID_GLASS = "liquid_glass"
         private const val KEY_BIOMETRIC = "biometric_unlock"

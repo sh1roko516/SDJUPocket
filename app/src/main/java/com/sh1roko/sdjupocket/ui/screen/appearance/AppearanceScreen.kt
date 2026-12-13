@@ -224,6 +224,22 @@ fun AppearanceScreen(
                 }
             }
         }
+        SettingsSection("返回手势") {
+            SettingSwitchRow(
+                title = "预测性返回手势",
+                subtitle = "从屏幕边缘返回时预览上一页，需系统支持",
+                checked = settings.predictiveBack,
+                onCheckedChange = viewModel::setPredictiveBack,
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                title = "横移返回手势",
+                subtitle = "在详情页内向右滑动返回上一级",
+                checked = settings.swipeBack,
+                onCheckedChange = viewModel::setSwipeBack,
+            )
+        }
+
         // 顶栏和底栏的选项一一对应：各自是「模糊」或「悬浮」二选一，液态玻璃同时作用于两个悬浮栏。
         SettingsSection("顶栏与底栏") {
             if (!settings.floatingTopBar) {

@@ -84,6 +84,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setFloatingBottomBar(enabled: Boolean) = store.setFloatingBottomBar(enabled)
 
+    fun setPredictiveBack(enabled: Boolean) = store.setPredictiveBack(enabled)
+
+    fun setSwipeBack(enabled: Boolean) = store.setSwipeBack(enabled)
+
     fun setFloatingTopBar(enabled: Boolean) = store.setFloatingTopBar(enabled)
 
     fun setLiquidGlass(enabled: Boolean) = store.setLiquidGlass(enabled)

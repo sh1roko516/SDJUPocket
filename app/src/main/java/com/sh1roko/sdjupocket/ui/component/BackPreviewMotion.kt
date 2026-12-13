@@ -1,26 +1,37 @@
 package com.sh1roko.sdjupocket.ui.component
 
-import android.util.Log
 import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.BuildConfig
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
+internal data class BackGestures(val predictive: Boolean = true, val swipe: Boolean = false)
+internal val LocalBackGestures = compositionLocalOf { BackGestures() }
+
+private val decelerate = CubicBezierEasing(0f, 0f, 0f, 1f)
 private val finishEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
-private const val BACK_TRACE_TAG = "SdjuBackPreview"
-private const val MAX_SHRINK = 0.15f
+
+// Match MiuixPredictiveBack. Ignore the small progress jitter on initial edge contact.
+internal fun backProgress(raw: Float): Float =
+    decelerate.transform(((raw - 0.015f) / 0.985f).coerceIn(0f, 1f))
+
+internal fun backScrim(distance: Float, width: Float): Float =
+    if (distance <= 0f || width <= 0f) 0f else (1f - distance / width).coerceIn(0f, 0.8f) * (120f / 255f)
 
 internal val BackEventCompat.inwardDirection: Float
     get() = when (swipeEdge) {
@@ -29,109 +40,62 @@ internal val BackEventCompat.inwardDirection: Float
         else -> 0f
     }
 
-/** Gesture frames update the surface layer only, including the wallpaper drawn inside it. */
-internal class BackPreviewMotion(private val windowView: View) {
-    private var preview by mutableFloatStateOf(0f)
-    private var slide by mutableFloatStateOf(0f)
-    private var pivotY by mutableFloatStateOf(Float.NaN)
-    private var windowLeft = 0f
-    private var windowRight = 0f
-    private var startTouchX = Float.NaN
-    private var startProgress = 0f
-    private var trace = false
-    private var lastTracedTouchX = Float.NaN
-    private var lastTracedProgress = Float.NaN
-    private val corners = List(25) { RoundedCornerShape((it * 1.25f).dp) }
+/** Only layer and draw lambdas observe individual gesture frames. */
+internal class BackPreviewMotion(private val view: View, radius: Dp) {
+    private var offset by mutableFloatStateOf(0f)
+    private var pivotY by mutableFloatStateOf(0f)
+    private val corners = RoundedCornerShape(radius)
+    private val peek = 56f * view.resources.displayMetrics.density
+    val swipeTop = Animatable(1f)
 
-    val layer = Modifier.graphicsLayer {
-        val depth = abs(preview)
-        val direction = if (preview == 0f) slide else preview
-        val inset = if (size.width > 0f) (82.dp.toPx() / size.width).coerceAtMost(0.35f) else 0f
-        val pivotX = if (direction < 0f) inset else 1f - inset
+    val foreground = Modifier.graphicsLayer {
+        val progress = (abs(offset) / peek).coerceAtMost(1f)
+        val inset = (82.dp.toPx() / size.width.coerceAtLeast(1f)).coerceAtMost(0.5f)
         transformOrigin = TransformOrigin(
-            pivotFractionX = pivotX,
-            pivotFractionY = if (pivotY.isFinite() && size.height > 0f) {
-                (pivotY / size.height).coerceIn(0f, 1f)
-            } else 0.5f,
+            if (offset < 0f) inset else 1f - inset,
+            (pivotY / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f),
         )
-        val shrink = MAX_SHRINK * depth
-        scaleX = 1f - shrink
+        scaleX = 1f - 0.1f * progress
         scaleY = scaleX
-        val trailingGap = if (slide < 0f) 1f - pivotX else pivotX
-        translationX = size.width * (1f - shrink * trailingGap) * slide
-        alpha = if (abs(slide) >= 1f) 0f else 1f
-        shape = corners[(depth * corners.lastIndex).roundToInt()]
-        clip = depth > 0f
+        translationX = offset
+        shape = corners
+        clip = progress > 0f
+        shadowElevation = 12.dp.toPx() * progress
+    }
+
+    val background = Modifier.drawWithContent {
+        drawContent()
+        drawRect(Color.Black, alpha = backScrim(abs(offset), size.width))
+    }
+
+    // The same depth convention as NavTransitions.MiuixDefault, mirrored for RTL.
+    fun horizontal(detail: Boolean, direction: Float) = Modifier.graphicsLayer {
+        val depth = swipeTop.value.coerceIn(0f, 1f)
+        translationX = direction * size.width * if (detail) 1f - depth else -0.25f * depth
+        if (!detail) alpha = 1f - 0.1f * depth
     }
 
     fun begin(event: BackEventCompat) {
-        val location = IntArray(2)
-        windowView.getLocationOnScreen(location)
-        windowLeft = location[0].toFloat()
-        windowRight = windowLeft + windowView.width
-        startTouchX = event.touchX
-        startProgress = event.progress.coerceIn(0f, 1f)
-        pivotY = event.touchY - location[1]
-        trace = BuildConfig.DEBUG && Log.isLoggable(BACK_TRACE_TAG, Log.DEBUG)
-        lastTracedTouchX = Float.NaN
-        lastTracedProgress = Float.NaN
+        val origin = IntArray(2)
+        view.getLocationOnScreen(origin)
+        pivotY = event.touchY - origin[1]
     }
 
     fun drag(event: BackEventCompat) {
-        val direction = event.inwardDirection
-        val oppositeEdge = if (direction < 0f) windowLeft else windowRight - 1f
-        val availableTravel = (oppositeEdge - startTouchX) * direction
-        val touchX = event.touchX
-        // System progress can reach 1 while the finger is still moving. Start at the
-        // first reported touch and use the remaining physical distance to the other edge.
-        val travel = if (availableTravel > 0f && startTouchX in windowLeft..windowRight &&
-            touchX in windowLeft..windowRight
-        ) {
-            (touchX - startTouchX) * direction / availableTravel
-        } else {
-            (event.progress - startProgress) / (1f - startProgress).coerceAtLeast(0.25f)
-        }.coerceIn(0f, 1f)
-        preview = direction * travel * (1.6f - 0.6f * travel)
-        slide = direction * (travel * 0.22f)
-        if (trace && (!lastTracedTouchX.isFinite() || abs(touchX - lastTracedTouchX) >= 12f ||
-                abs(event.progress - lastTracedProgress) >= 0.1f)
-        ) {
-            Log.d(
-                BACK_TRACE_TAG,
-                "edge=${event.swipeEdge} x=$touchX progress=${event.progress} " +
-                    "travel=$travel scale=${1f - MAX_SHRINK * abs(preview)} slide=$slide",
-            )
-            lastTracedTouchX = touchX
-            lastTracedProgress = event.progress
-        }
+        offset = event.inwardDirection * peek * backProgress(event.progress)
     }
 
     suspend fun exit(direction: Float) {
-        if (trace) Log.d(BACK_TRACE_TAG, "commit slide=$slide")
-        val duration = (170f + 180f * abs(direction - slide)).roundToInt().coerceAtMost(350)
-        if (slide != direction) Animatable(slide).animateTo(direction, tween(duration, easing = finishEasing)) {
-            slide = value
+        animate(offset, direction * (view.width + peek), animationSpec = tween(380, easing = finishEasing)) {
+            value, _ -> offset = value
         }
-        slide = direction
     }
 
     suspend fun restore() {
-        if (trace) Log.d(BACK_TRACE_TAG, "restore slide=$slide")
-        val startingPreview = preview
-        val startingSlide = slide
-        if (startingPreview != 0f || startingSlide != 0f) {
-            Animatable(1f).animateTo(0f, tween(245, easing = finishEasing)) {
-                preview = startingPreview * value
-                slide = startingSlide * value
-            }
-        }
-        reset()
+        animate(offset, 0f, animationSpec = tween(320, easing = finishEasing)) { value, _ -> offset = value }
     }
 
     fun reset() {
-        preview = 0f
-        slide = 0f
-        pivotY = Float.NaN
-        trace = false
+        offset = 0f
     }
 }

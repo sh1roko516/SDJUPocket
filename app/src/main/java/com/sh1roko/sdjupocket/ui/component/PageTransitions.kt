@@ -16,6 +16,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +41,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.gesture.navSwipeDismiss
+import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
+
+// A nested screen (including PIN entry) must own back before its enclosing detail.
+private val LocalChildDetail = compositionLocalOf<MutableState<Boolean>?> { null }
 
 @Composable
 internal fun <T> AnimatedDetailPage(
@@ -45,7 +58,7 @@ internal fun <T> AnimatedDetailPage(
     modifier: Modifier = Modifier,
     contentKey: (T) -> Any? = { it },
     previousPage: (() -> T)? = null,
-    predictiveBackEnabled: Boolean = true,
+    active: Boolean = true,
     onBack: (() -> Unit)? = null,
     content: @Composable (T) -> Unit,
 ) {
@@ -53,56 +66,69 @@ internal fun <T> AnimatedDetailPage(
     val transition = rememberTransition(state, label)
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    val motion = remember(view) { BackPreviewMotion(view) }
-    val defaultExit = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    val radius = rememberNavSystemCornerRadius()
+    val motion = remember(view, radius) { BackPreviewMotion(view, radius) }
+    val preferences = LocalBackGestures.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val parent = LocalChildDetail.current
+    val child = remember { mutableStateOf(false) }
+    val detailOpen = isDetail(target)
+    DisposableEffect(parent, detailOpen) {
+        if (detailOpen) parent?.value = true
+        onDispose { if (detailOpen) parent?.value = false }
+    }
+
     var previewing by remember { mutableStateOf(false) }
+    var swiping by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
     var restoreJob by remember { mutableStateOf<Job?>(null) }
+    var swipeJob by remember { mutableStateOf<Job?>(null) }
+    val canPop = onBack != null && previousPage != null && active &&
+        detailOpen && !child.value && !committed
 
     LaunchedEffect(target) {
         restoreJob?.cancel()
+        swipeJob?.cancel()
         if (committed) state.snapTo(target) else state.animateTo(target)
         committed = false
         previewing = false
+        swiping = false
         motion.reset()
+        if (motion.swipeTop.value != 1f) motion.swipeTop.snapTo(1f)
     }
 
-    PredictiveBackHandler(
-        enabled = onBack != null && previousPage != null && predictiveBackEnabled && isDetail(target) && !committed,
-    ) { events ->
-        val pop = onBack ?: return@PredictiveBackHandler
-        val resolvePrevious = previousPage ?: return@PredictiveBackHandler
-        val previous = resolvePrevious()
+    suspend fun preparePreview(previous: T) {
         restoreJob?.cancelAndJoin()
         restoreJob = null
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            state.snapTo(target)
-            previewing = false
-            motion.reset()
+        if (previewing && state.targetState == previous) return
+        if (state.currentState != target || state.targetState != target) state.snapTo(target)
+        previewing = true
+        state.seekTo(0.001f, previous)
+    }
+
+    PredictiveBackHandler(enabled = canPop) { events ->
+        val pop = onBack ?: return@PredictiveBackHandler
+        if (swiping || !preferences.predictive || !ValueAnimator.areAnimatorsEnabled()) {
             events.collect { }
-            pop()
+            if (!swiping) pop()
             return@PredictiveBackHandler
-        }
-        suspend fun preparePreview() {
-            if (previewing && state.targetState == previous) return
-            if (state.currentState != target || state.targetState != target) state.snapTo(target)
-            previewing = true
-            state.seekTo(0.001f, previous)
         }
         var direction = 0f
         try {
             events.collect { event ->
-                val inward = event.inwardDirection
-                if (inward == 0f) return@collect
-                if (direction == 0f) motion.begin(event)
-                direction = inward
-                preparePreview()
+                if (event.inwardDirection == 0f) return@collect
+                if (direction == 0f) {
+                    motion.begin(event)
+                    preparePreview(requireNotNull(previousPage)())
+                    direction = event.inwardDirection
+                }
                 motion.drag(event)
             }
-            // Buttons and firmware that deliver only a committed back still use the same exit.
-            preparePreview()
-            motion.exit(if (direction == 0f) defaultExit else direction)
-            committed = true
+            // Hardware buttons and older Android releases send no progress.
+            if (direction != 0f) {
+                motion.exit(direction)
+                committed = true
+            }
             pop()
         } catch (cancelled: CancellationException) {
             if (previewing) {
@@ -116,8 +142,40 @@ internal fun <T> AnimatedDetailPage(
         }
     }
 
+    val swipe = Modifier.navSwipeDismiss(
+        enabled = canPop && preferences.swipe && (!previewing || swiping),
+        direction = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight,
+        animatedTop = motion.swipeTop,
+        topIndex = 1,
+        onGesture = { gesture ->
+            if (gesture != null && !swiping) {
+                swiping = true
+                swipeJob = scope.launch { preparePreview(requireNotNull(previousPage)()) }
+            }
+        },
+        onCancel = {
+            swipeJob?.cancel()
+            swipeJob = scope.launch {
+                state.snapTo(target)
+                swiping = false
+                previewing = false
+            }
+        },
+        onCommit = {
+            // Miuix reports the decision before animating the remaining distance.
+            // Keep both layers mounted until that animation finishes.
+            val preparation = swipeJob
+            swipeJob = scope.launch {
+                preparation?.join()
+                withTimeoutOrNull(1500) { snapshotFlow { motion.swipeTop.value }.first { it <= 0.001f } }
+                committed = true
+                onBack?.invoke()
+            }
+        },
+    )
+
     transition.AnimatedContent(
-        modifier = modifier.fillMaxSize().clipToBounds(),
+        modifier = modifier.fillMaxSize().clipToBounds().then(swipe),
         transitionSpec = {
             if (previewing && !isDetail(targetState)) {
                 // Keep both pages composed; the finger drives the outgoing layer directly.
@@ -134,13 +192,22 @@ internal fun <T> AnimatedDetailPage(
         val detail = isDetail(page)
         Box(
             Modifier.fillMaxSize().pageInteraction(isCurrent && !previewing)
-                .then(if (detail && previewing) motion.layer else Modifier),
+                .then(
+                    when {
+                        !previewing -> Modifier
+                        swiping -> motion.horizontal(detail, if (rtl) -1f else 1f)
+                        detail -> motion.foreground
+                        else -> motion.background
+                    },
+                ),
         ) {
             CardWallpaper(
                 visible = previewing || transition.isRunning || state.currentState != target,
                 reuseParentBackdrop = previewing && !detail,
             ) {
-                content(page)
+                CompositionLocalProvider(LocalChildDetail provides if (isCurrent) child else null) {
+                    content(page)
+                }
             }
         }
     }

@@ -109,7 +109,7 @@ fun ElectricityScreen(
         isDetail = { it },
         label = "electricity settings",
         previousPage = { false },
-        predictiveBackEnabled = active,
+        active = active,
         onBack = { configuring = false },
         modifier = modifier,
     ) { showingConfig ->

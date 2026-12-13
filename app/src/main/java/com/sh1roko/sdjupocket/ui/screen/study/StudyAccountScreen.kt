@@ -46,7 +46,7 @@ internal fun StudyAccountScreen(
         isDetail = { it },
         label = "study sign-in",
         previousPage = { false },
-        predictiveBackEnabled = active,
+        active = active,
         onBack = viewModel::cancelSignIn,
         modifier = modifier,
     ) { showingSignIn ->
