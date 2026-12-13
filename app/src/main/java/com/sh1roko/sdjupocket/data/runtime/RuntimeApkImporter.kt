@@ -92,15 +92,20 @@ class RuntimeApkImporter(private val context: Context) {
             }
             val client = RuntimeServiceClient(context)
             val initialized = try {
-                client.request(RuntimeService.INITIALIZE, Bundle().apply { putString("path", base.absolutePath) }) == "ready"
+                val ready = client.request(
+                    RuntimeService.INITIALIZE,
+                    Bundle().apply { putString("path", base.absolutePath) },
+                ) == "ready"
+                val stopped = client.shutdownAfterCheck()
+                ready && stopped
             } finally {
-                try { client.request(RuntimeService.SHUTDOWN) } catch (_: Exception) { }
                 client.close()
             }
             if (!initialized) {
                 staging.deleteRecursively()
                 return@withContext Result.UNSUPPORTED_HOST
             }
+            kotlin.coroutines.coroutineContext.ensureActive()
             val active = File(directory, "active")
             val previous = if (active.isFile) active.readText() else ""
             val marker = File(directory, "active.new")
@@ -114,6 +119,8 @@ class RuntimeApkImporter(private val context: Context) {
                 File(directory, previous).deleteRecursively()
             }
             Result.READY
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: SecurityException) {
             Result.IO_ERROR
         } catch (_: java.io.IOException) {

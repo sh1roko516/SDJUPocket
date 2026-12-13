@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,6 +65,20 @@ class RuntimeServiceClient(context: Context) {
                 catch (_: Exception) { continuation.resume(null) }
             }
         }
+    }
+
+    /** SHUTDOWN replies before the worker exits. Don't bind a new login to that dying worker. */
+    suspend fun shutdownAfterCheck(): Boolean = withContext(Dispatchers.Main) {
+        val binder = service?.binder ?: return@withContext false
+        val stopped = try {
+            request(RuntimeService.SHUTDOWN) == "stopped"
+        } finally {
+            close()
+        }
+        stopped && withTimeoutOrNull(2_000) {
+            while (binder.isBinderAlive) delay(25)
+            true
+        } == true
     }
 
     fun close() {

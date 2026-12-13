@@ -1,0 +1,78 @@
+package com.sh1roko.sdjupocket.ui.viewmodel
+
+import com.sh1roko.sdjupocket.data.runtime.ElectricityRuntime
+import com.sh1roko.sdjupocket.data.runtime.LoginChallenge
+import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter.Result
+import com.sh1roko.sdjupocket.data.runtime.RuntimeFailure
+import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
+import com.sh1roko.sdjupocket.data.runtime.UnavailableElectricityRuntime
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ElectricityLoginPreparationTest {
+    private val events = mutableListOf<String>()
+    private val runtime = object : ElectricityRuntime by UnavailableElectricityRuntime() {
+        override suspend fun initialize(): RuntimeResult<Unit> {
+            events += "initialize"
+            return RuntimeResult.Success(Unit)
+        }
+        override suspend fun startLogin(): RuntimeResult<LoginChallenge> {
+            events += "challenge"
+            return RuntimeResult.Success(LoginChallenge("test", "test", Long.MAX_VALUE))
+        }
+    }
+
+    @Test fun selectionStartsExactlyOneChallengeAfterImport() = runBlocking {
+        val result = prepareElectricityLogin(runtime, { events += "import"; Result.READY }, { true }) {
+            events += "starting"
+        }
+        assertTrue(result is LoginPreparation.Ready)
+        assertEquals(listOf("import", "initialize", "starting", "challenge"), events)
+    }
+
+    @Test fun rejectedSelectionNeverStartsPreviouslyActiveRuntime() = runBlocking {
+        for (result in Result.entries.filterNot { it == Result.READY }) {
+            val outcome = prepareElectricityLogin(runtime, { result }, { true }) { error("unexpected start") }
+            assertTrue(outcome is LoginPreparation.Failed)
+        }
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun existingRuntimeDoesNotNeedAnotherImport() = runBlocking {
+        val result = prepareElectricityLogin(runtime, null, { true }) {}
+        assertTrue(result is LoginPreparation.Ready)
+        assertEquals(listOf("initialize", "challenge"), events)
+    }
+
+    @Test fun accountChangeDuringImportStopsBeforeInitialization() = runBlocking {
+        var current = true
+        val result = prepareElectricityLogin(runtime, { current = false; Result.READY }, { current }) {}
+        assertTrue(result is LoginPreparation.Failed)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun cancellationWhileReadingStopsLogin() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val pending = CompletableDeferred<Result>()
+        val task = launch {
+            prepareElectricityLogin(runtime, { started.complete(Unit); pending.await() }, { true }) {}
+        }
+        started.await()
+        task.cancelAndJoin()
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun initializationFailureCannotShowChallenge() = runBlocking {
+        val failed = object : ElectricityRuntime by runtime {
+            override suspend fun initialize() = RuntimeResult.Failure(RuntimeFailure.INITIALIZATION_FAILED)
+        }
+        val result = prepareElectricityLogin(failed, { Result.READY }, { true }) { error("unexpected start") }
+        assertTrue(result is LoginPreparation.Failed)
+        assertTrue(events.isEmpty())
+    }
+}

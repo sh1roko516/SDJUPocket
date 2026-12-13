@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,6 +28,7 @@ data class ElectricityLoginState(
     val message: String = "",
     val expiresAt: Long = 0L,
     val connected: Boolean = false,
+    val importing: Boolean = false,
 )
 
 class ElectricityLoginViewModel(application: Application) : AndroidViewModel(application) {
@@ -39,26 +41,42 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     private var job: Job? = null
     @Volatile private var generation = 0L
 
-    fun start() {
+    fun start(apk: Uri? = null) {
         if (job?.isActive == true) return
         val requestGeneration = ++generation
         val account = session.loginName
         val sessionGeneration = session.generation
         val tokenGeneration = tokens.generation()
-        mutableState.value = ElectricityLoginState(busy = true, message = "正在准备登录…")
+        fun current() = generation == requestGeneration && session.generation == sessionGeneration &&
+            session.loginName == account && tokens.generation() == tokenGeneration
+        mutableState.value = ElectricityLoginState(
+            busy = true,
+            importing = apk != null,
+            message = if (apk == null) "正在准备登录…" else "正在校验并导入安装包…",
+        )
         job = viewModelScope.launch {
             var loginStarted = false
             var completed = false
             try {
-                if (account.isBlank() || runtime.initialize() !is RuntimeResult.Success) {
-                    fail(requestGeneration, "运行时不可用，请重新选择安装包")
+                if (account.isBlank()) {
+                    fail(requestGeneration, "请先登录校园账号")
                     return@launch
                 }
-                loginStarted = true
-                val challenge = (runtime.startLogin() as? RuntimeResult.Success)?.value
-                if (challenge == null) {
-                    fail(requestGeneration, "无法生成二维码，请重试")
-                    return@launch
+                val preparation = prepareElectricityLogin(
+                    runtime = runtime,
+                    importApk = if (apk == null) null else ({ RuntimeApkImporter(getApplication()).import(apk) }),
+                    current = ::current,
+                    onStarting = {
+                        loginStarted = true
+                        mutableState.value = ElectricityLoginState(busy = true, message = "正在生成二维码…")
+                    },
+                )
+                val challenge = when (preparation) {
+                    is LoginPreparation.Ready -> preparation.challenge
+                    is LoginPreparation.Failed -> {
+                        fail(requestGeneration, preparation.message)
+                        return@launch
+                    }
                 }
                 val bitmap = withContext(Dispatchers.Default) {
                     runCatching {
@@ -71,10 +89,13 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                     fail(requestGeneration, "二维码无法显示，请重试")
                     return@launch
                 }
-                if (generation != requestGeneration) return@launch
+                if (!current()) {
+                    fail(requestGeneration, "校园账号已变更，请重新登录")
+                    return@launch
+                }
                 mutableState.value = ElectricityLoginState(true, bitmap, "请使用微信扫码并确认", challenge.expiresAtMillis)
                 var scanned = false
-                while (isActive && generation == requestGeneration && System.currentTimeMillis() < challenge.expiresAtMillis) {
+                while (isActive && current() && System.currentTimeMillis() < challenge.expiresAtMillis) {
                     when (val result = runtime.pollLogin(challenge.id)) {
                         is RuntimeResult.Failure -> {
                             fail(requestGeneration, if (scanned) {
@@ -86,10 +107,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                             is LoginStatus.Authorized -> {
                                 mutableState.update { it.copy(qr = null, message = "正在验证校园账号…") }
                                 val valid = withContext(Dispatchers.IO) {
+                                    if (!current()) return@withContext false
                                     val auth = client.exchangeCode(status.code)
-                                    if (client.accountStudentNo(auth.token) != account) false
-                                    else if (generation != requestGeneration || session.generation != sessionGeneration || session.loginName != account) false
-                                    else tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                                    current() && client.accountStudentNo(auth.token) == account && current() &&
+                                        tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
                                 }
                                 if (generation != requestGeneration) return@launch
                                 if (valid) {
@@ -112,7 +133,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                     }
                     delay(2_000)
                 }
-                fail(requestGeneration, "二维码已过期，请重新登录")
+                fail(requestGeneration, if (current()) "二维码已过期，请重新登录" else "校园账号已变更，请重新登录")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -129,7 +150,9 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
         generation++
         job?.cancel()
         job = null
-        if (wasRunning) mutableState.value = ElectricityLoginState(message = "登录已取消")
+        if (wasRunning) mutableState.value = ElectricityLoginState(
+            message = if (mutableState.value.importing) "导入已取消" else "登录已取消",
+        )
     }
 
     fun clearLogin(removeRuntime: Boolean) {

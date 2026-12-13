@@ -26,7 +26,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,7 +40,6 @@ import android.widget.Toast
 import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
-import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -72,7 +70,6 @@ import top.yukonga.miuix.kmp.icon.extended.Recent
 import top.yukonga.miuix.kmp.icon.extended.Scan
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 /**
@@ -117,28 +114,8 @@ fun ElectricityScreen(
             delay(1000)
         }
     }
-    val scope = rememberCoroutineScope()
-    var importing by remember { mutableStateOf(false) }
-    var importMessage by remember { mutableStateOf<String?>(null) }
-    val importer = remember(context) { RuntimeApkImporter(context) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            importing = true
-            importMessage = null
-            scope.launch {
-                importMessage = when (importer.import(uri)) {
-                    RuntimeApkImporter.Result.READY -> "已导入运行时，尚未验证登录"
-                    RuntimeApkImporter.Result.UNSUPPORTED_DEVICE -> "当前设备暂不支持此运行时"
-                    RuntimeApkImporter.Result.INVALID_FILE -> "无法读取安装包，请重新选择"
-                    RuntimeApkImporter.Result.FILE_TOO_LARGE -> "安装包过大，请重新选择"
-                    RuntimeApkImporter.Result.UNRECOGNIZED_PACKAGE -> "未识别的安装包，请检查版本和文件完整性"
-                    RuntimeApkImporter.Result.HOST_RESTRICTED_202 -> "WeAppDev 2.0.2 不支持口袋电机作为宿主，已保留原配置"
-                    RuntimeApkImporter.Result.UNSUPPORTED_HOST -> "此版本暂不支持在口袋电机内登录"
-                    RuntimeApkImporter.Result.IO_ERROR -> "读取安装包失败，请检查存储空间并重试"
-                }
-                importing = false
-            }
-        }
+        if (uri != null && configuringActive) loginViewModel.start(uri)
     }
 
     // 房间号输入框：必须保留 selection，否则光标每次回到 0（M1 踩过的坑）
@@ -203,7 +180,7 @@ fun ElectricityScreen(
                             )
                             Button(
                                 onClick = { if (viewModel.saveRoomNo()) configuring = false },
-                                enabled = !login.busy && !importing,
+                                enabled = !login.busy,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text("保存并查询")
@@ -221,16 +198,15 @@ fun ElectricityScreen(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, enabled = !importing && !login.busy) {
-                            Text(if (importing) "正在检查…" else "选择安装包")
-                        }
-                        importMessage?.let {
+                        if (!login.busy) {
+                            Button(
+                                onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("选择 APK 并扫码登录") }
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(it, style = MiuixTheme.textStyles.footnote2)
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(onClick = { loginViewModel.start() }, enabled = !login.busy && !importing) {
-                            Text("微信扫码登录")
+                            Button(onClick = { loginViewModel.start() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("使用已导入的运行时登录")
+                            }
                         }
                         login.qr?.let { bitmap ->
                             Spacer(modifier = Modifier.height(10.dp))
@@ -243,7 +219,9 @@ fun ElectricityScreen(
                         }
                         if (login.busy) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Button(onClick = { loginViewModel.cancel() }) { Text("取消登录") }
+                            Button(onClick = { loginViewModel.cancel() }) {
+                                Text(if (login.importing) "取消导入" else "取消登录")
+                            }
                         }
                         if (!login.busy) {
                             Spacer(modifier = Modifier.height(10.dp))
