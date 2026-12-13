@@ -2,15 +2,8 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.AnimatedContent
+import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,9 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,14 +31,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import android.widget.Toast
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -66,7 +53,6 @@ import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
 import com.sh1roko.sdjupocket.ui.component.FloatingTopBar
 import com.sh1roko.sdjupocket.ui.component.FloatingTopBarContent
-import com.sh1roko.sdjupocket.ui.component.LocalCardMotion
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
@@ -146,16 +132,14 @@ internal fun MainScreen(
         onDispose { sessionOwner.viewModelStore.clear() }
     }
 
-    val pager = rememberPagerState { MainTab.entries.size }
-    val selectTab: (MainTab) -> Unit = { tab ->
-        scope.launch { pager.slideToTab(tab.ordinal) }
-    }
+    var selectedTab by rememberSaveable { mutableStateOf(MainTab.Overview) }
+    val selectTab: (MainTab) -> Unit = { selectedTab = it }
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     val tabStates = rememberSaveableStateHolder()
     val back = { destination = null }
     // Leave Back unhandled on Overview so Android can animate the task together with Launcher.
-    BackHandler(enabled = destination == null && pager.currentPage != MainTab.Overview.ordinal) {
+    BackHandler(enabled = destination == null && selectedTab != MainTab.Overview) {
         selectTab(MainTab.Overview)
     }
 
@@ -172,7 +156,7 @@ internal fun MainScreen(
             val active = page == destination
             when (page) {
                 null -> HomeScreen(
-                    pager = pager,
+                    selectedTab = selectedTab,
                     onSelect = selectTab,
                     onOpen = { destination = it },
                     tabStates = tabStates,
@@ -240,7 +224,7 @@ internal fun MainScreen(
 
 @Composable
 private fun HomeScreen(
-    pager: PagerState,
+    selectedTab: MainTab,
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     tabStates: androidx.compose.runtime.saveable.SaveableStateHolder,
@@ -252,11 +236,7 @@ private fun HomeScreen(
 ) {
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
-    val selectedIndex = pager.currentPage
-    val fling = PagerDefaults.flingBehavior(
-        state = pager,
-        snapAnimationSpec = tween(440, easing = FastOutSlowInEasing),
-    )
+    val selectedIndex = selectedTab.ordinal
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
     val floatingTop = settings.floatingTopBar
@@ -308,7 +288,7 @@ private fun HomeScreen(
                         backdrop = backdrops?.glass,
                         isBlurEnabled = useGlass,
                     ) {
-                        TopBarPages(pager) { page ->
+                        TabTransition(selectedTab) { page ->
                             FloatingTopBarContent(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
@@ -319,7 +299,7 @@ private fun HomeScreen(
                 }
             } else {
                 BlurredBar(backdrops.takeIf { blurTop }, BarEdge.Top) {
-                    TopBarPages(pager) { page ->
+                    TabTransition(selectedTab) { page ->
                         SmallTopAppBar(
                             title = stringResource(page.labelRes),
                             modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
@@ -333,9 +313,7 @@ private fun HomeScreen(
         bottomBar = {
             BottomBar(
                 settings = settings,
-                // Keep the floating indicator on its chosen target while a multi-page
-                // scroll passes intermediate pages. Sync external swipes once settled.
-                selectedIndex = if (floatingBottom) pager.settledPage else selectedIndex,
+                selectedIndex = selectedIndex,
                 onSelected = { onSelect(MainTab.entries[it]) },
                 ink = backdrops.takeIf { blurBottom },
                 glass = backdrops?.glass,
@@ -348,20 +326,12 @@ private fun HomeScreen(
         CompositionLocalProvider(
             LocalInkBars provides InkBars(top = scrollUnderTopBar, bottom = blurBottom || floatingBottom),
         ) {
-        InkContentHost(backdrops, modifier = topFade.then(bottomFade)) {
-            HorizontalPager(
-                state = pager,
-                modifier = Modifier.fillMaxSize(),
-                userScrollEnabled = active,
-                flingBehavior = fling,
-                beyondViewportPageCount = 1,
-                key = { MainTab.entries[it].name },
-            ) { index ->
-                val page = MainTab.entries[index]
-                val pageActive = active && index == pager.settledPage
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = if (page == MainTab.Schedule) 960.dp else 720.dp).fillMaxSize()) {
-                        CompositionLocalProvider(LocalCardMotion provides tabCardMotion(pager, index)) {
+            InkContentHost(backdrops, modifier = topFade.then(bottomFade)) {
+                TabTransition(selectedTab) { page ->
+                    val pageActive = active && page == selectedTab
+                    Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
+                        val maxWidth = if (page == MainTab.Schedule) 960.dp else 720.dp
+                        Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) {
                             tabStates.SaveableStateProvider(page.name) {
                                 when (page) {
                                     MainTab.Overview -> OverviewScreen(
@@ -392,81 +362,22 @@ private fun HomeScreen(
                                         onOpen = onOpen,
                                     )
                                 }
-                        }
+                            }
                         }
                     }
                 }
             }
         }
-        }
     }
 }
 
-/** 点击远处的标签也连续滑过去，不使用 Pager 默认的跨页预跳转。 */
-private suspend fun PagerState.slideToTab(page: Int) {
-    scroll {
-        val stride = layoutInfo.pageSize + layoutInfo.pageSpacing
-        if (stride <= 0) return@scroll
-        val distance = (page - currentPage - currentPageOffsetFraction) * stride
-        if (distance == 0f) return@scroll
-        updateTargetPage(page)
-        var consumed = 0f
-        animate(
-            initialValue = 0f,
-            targetValue = distance,
-            animationSpec = tween(460 + 65 * kotlin.math.abs(page - currentPage), easing = FastOutSlowInEasing),
-        ) { value, _ -> consumed += scrollBy(value - consumed) }
-        updateCurrentPage(page)
-    }
-}
-
-/** 页面紧跟手指；卡片用自己的弹簧稍稍滞后，松手后再收回原形。 */
 @Composable
-private fun tabCardMotion(pager: PagerState, page: Int): Modifier {
-    val stretch by remember(pager, page) {
-        derivedStateOf {
-            val offset = (page - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-            offset * (1f - kotlin.math.abs(offset)) * 4f
-        }
-    }
-    val elastic = animateFloatAsState(
-        targetValue = stretch,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 125f, visibilityThreshold = 0.005f),
-        label = "tab card elasticity",
-    )
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    return Modifier.graphicsLayer {
-        val amount = elastic.value.coerceIn(-1.2f, 1.2f)
-        val compression = kotlin.math.abs(amount)
-        translationX = amount * 18.dp.toPx() * direction
-        scaleX = 1f - compression * 0.035f
-        scaleY = 1f + compression * 0.022f
-    }
-}
-
-/** 标题和操作与主页面同用一份滑动进度，拖动时也跟手。 */
-@Composable
-private fun TopBarPages(pager: PagerState, page: @Composable (MainTab) -> Unit) {
-    val visiblePages by remember(pager) {
-        derivedStateOf {
-            val position = pager.currentPage + pager.currentPageOffsetFraction
-            val first = kotlin.math.floor(position).toInt().coerceAtLeast(0)
-            val last = kotlin.math.ceil(position).toInt().coerceAtMost(MainTab.entries.lastIndex)
-            first..last
-        }
-    }
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    Box(Modifier.fillMaxWidth().clipToBounds()) {
-        for (index in visiblePages) {
-            key(index) {
-                Box(Modifier.fillMaxWidth().graphicsLayer {
-                    translationX = (index - pager.currentPage - pager.currentPageOffsetFraction) * size.width * direction
-                }) {
-                    page(MainTab.entries[index])
-                }
-            }
-        }
-    }
+private fun TabTransition(selectedTab: MainTab, content: @Composable (MainTab) -> Unit) {
+    AnimatedContent(
+        targetState = selectedTab,
+        transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+        label = "bottom tab",
+    ) { page -> content(page) }
 }
 
 /** 各主标签顶栏右侧的操作。 */
