@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
@@ -71,12 +72,16 @@ internal fun DrawScope.drawWallpaperBackground(bitmap: ImageBitmap?, opacity: Fl
             (source.width * scale.scaleX).roundToInt(),
             (source.height * scale.scaleY).roundToInt(),
         )
-        drawImage(
-            image = bitmap,
-            dstOffset = Alignment.Center.align(scaledSize, IntSize(size.width.roundToInt(), size.height.roundToInt()), layoutDirection),
-            dstSize = scaledSize,
-            alpha = opacity,
-        )
+        // Crop can produce negative offsets. Clip in local coordinates before a page
+        // moves, otherwise the overhang paints over the page revealed underneath.
+        clipRect {
+            drawImage(
+                image = bitmap,
+                dstOffset = Alignment.Center.align(scaledSize, IntSize(size.width.roundToInt(), size.height.roundToInt()), layoutDirection),
+                dstSize = scaledSize,
+                alpha = opacity,
+            )
+        }
     }
 }
 
