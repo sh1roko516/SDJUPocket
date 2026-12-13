@@ -13,7 +13,7 @@ import android.os.Messenger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** Keeps the service bound while this client is in use. Call close when finished. */
@@ -24,7 +24,7 @@ class RuntimeServiceClient(context: Context) {
 
     suspend fun connect(): Boolean = withContext(Dispatchers.Main) {
         if (service != null) return@withContext true
-        withTimeout(10_000) {
+        withTimeoutOrNull(10_000) {
             suspendCancellableCoroutine { continuation ->
                 val next = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -44,12 +44,14 @@ class RuntimeServiceClient(context: Context) {
                 }
                 continuation.invokeOnCancellation { close() }
             }
-        }
+        } ?: false
     }
 
     suspend fun request(command: Int, data: Bundle = Bundle()): String? = withContext(Dispatchers.Main) {
         if (!connect()) return@withContext null
-        withTimeout(45_000) {
+        // A local IPC deadline is a failed operation. Only caller cancellation should
+        // cancel the view-model job and skip its normal error handling.
+        withTimeoutOrNull(45_000) {
             suspendCancellableCoroutine { continuation ->
                 val response = Messenger(Handler(Looper.getMainLooper()) { message ->
                     if (continuation.isActive) {

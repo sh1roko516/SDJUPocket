@@ -17,7 +17,7 @@ import java.security.MessageDigest
 class RuntimeApkImporter(private val context: Context) {
     enum class Result {
         UNSUPPORTED_DEVICE, INVALID_FILE, FILE_TOO_LARGE, UNRECOGNIZED_PACKAGE,
-        UNSUPPORTED_HOST, IO_ERROR, READY,
+        HOST_RESTRICTED_202, UNSUPPORTED_HOST, IO_ERROR, READY,
     }
 
     suspend fun import(uri: Uri): Result = withContext(Dispatchers.IO) { importMutex.withLock {
@@ -52,7 +52,8 @@ class RuntimeApkImporter(private val context: Context) {
                     }
                 }
             }
-            if (digest.digest().toHex() != SAMPLE_SHA256) return@withContext Result.UNRECOGNIZED_PACKAGE
+            val identity = RuntimeApkIdentity.identify(digest.digest().toHex())
+                ?: return@withContext Result.UNRECOGNIZED_PACKAGE
             @Suppress("DEPRECATION")
             val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
             @Suppress("DEPRECATION")
@@ -64,8 +65,12 @@ class RuntimeApkImporter(private val context: Context) {
             val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
             val certificate = signatures?.singleOrNull()?.toByteArray()
             val certificateHash = certificate?.let { MessageDigest.getInstance("SHA-256").digest(it).toHex() }
-            if (info.packageName != SAMPLE_PACKAGE || version != 110L || certificateHash != CERTIFICATE_SHA256) {
+            if (!identity.verifies(info.packageName, version, certificateHash)) {
                 return@withContext Result.UNRECOGNIZED_PACKAGE
+            }
+            when (identity) {
+                RuntimeApkIdentity.HOST_RESTRICTED_202 -> return@withContext Result.HOST_RESTRICTED_202
+                RuntimeApkIdentity.BETA_110 -> Unit
             }
             // Without an active installation, any leftover native session must be cleared
             // before a newly imported runtime can use it.
@@ -88,8 +93,6 @@ class RuntimeApkImporter(private val context: Context) {
             val client = RuntimeServiceClient(context)
             val initialized = try {
                 client.request(RuntimeService.INITIALIZE, Bundle().apply { putString("path", base.absolutePath) }) == "ready"
-            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-                false
             } finally {
                 try { client.request(RuntimeService.SHUTDOWN) } catch (_: Exception) { }
                 client.close()
@@ -144,8 +147,5 @@ class RuntimeApkImporter(private val context: Context) {
     companion object {
         private val importMutex = Mutex()
         private const val MAX_APK_BYTES = 256L * 1024 * 1024
-        private const val SAMPLE_PACKAGE = "github.ryf5584.weappdev"
-        private const val SAMPLE_SHA256 = "4ac762d7a158303a9bb679cac04f82aa70424f9f434953d0545b0185caf9a520"
-        private const val CERTIFICATE_SHA256 = "03cf72f3de34a727c05aaa1f49cc8f243f1e9ab52bcc7832c32cd57dedc24549"
     }
 }

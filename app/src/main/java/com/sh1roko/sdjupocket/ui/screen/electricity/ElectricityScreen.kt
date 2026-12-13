@@ -127,11 +127,12 @@ fun ElectricityScreen(
             importMessage = null
             scope.launch {
                 importMessage = when (importer.import(uri)) {
-                    RuntimeApkImporter.Result.READY -> "运行时已准备好"
+                    RuntimeApkImporter.Result.READY -> "已导入运行时，尚未验证登录"
                     RuntimeApkImporter.Result.UNSUPPORTED_DEVICE -> "当前设备暂不支持此运行时"
                     RuntimeApkImporter.Result.INVALID_FILE -> "无法读取安装包，请重新选择"
                     RuntimeApkImporter.Result.FILE_TOO_LARGE -> "安装包过大，请重新选择"
-                    RuntimeApkImporter.Result.UNRECOGNIZED_PACKAGE -> "安装包版本不匹配，请选择 WeAppDev 1.1.0 测试版"
+                    RuntimeApkImporter.Result.UNRECOGNIZED_PACKAGE -> "未识别的安装包，请检查版本和文件完整性"
+                    RuntimeApkImporter.Result.HOST_RESTRICTED_202 -> "WeAppDev 2.0.2 不支持口袋电机作为宿主，已保留原配置"
                     RuntimeApkImporter.Result.UNSUPPORTED_HOST -> "此版本暂不支持在口袋电机内登录"
                     RuntimeApkImporter.Result.IO_ERROR -> "读取安装包失败，请检查存储空间并重试"
                 }
@@ -215,7 +216,7 @@ fun ElectricityScreen(
                         FeatureCardHeader("微信登录", MiuixIcons.Scan)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "选择 WeAppDev 安装包以检查兼容性。",
+                            "1.1.0 测试版可从 APK 导入，但上游更新后扫码可能失败。2.0.2 暂不支持导入。",
                             style = MiuixTheme.textStyles.footnote2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -581,8 +582,9 @@ private fun ModuleStatusCard(
 
         state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED -> {
             title = "电费令牌已过期"
-            desc = "令牌有效期约 2 小时。点下面按钮打开微信「电机一卡通」，App 会自动接收新令牌。"
-            actionLabel = "打开 电机一卡通"
+            desc = if (state.moduleActive) "请在微信中打开「电机一卡通」刷新授权。"
+                else "暂时无法自动续期，可先在微信中查看。"
+            actionLabel = "在微信中查看"
         }
 
         state.moduleActive -> {
@@ -592,9 +594,8 @@ private fun ModuleStatusCard(
         }
 
         else -> {
-            title = "实时用电需要 LSPosed 模块"
-            desc = "未检测到模块心跳：请在 LSPosed 中启用本模块并勾选微信，" +
-                "然后打开微信「电机一卡通」小程序；也可以直接用微信查看。"
+            title = "尚未登录用电服务"
+            desc = "可以在上方导入兼容的运行时并扫码登录，也可以直接在微信中查看。"
             actionLabel = "在微信中查看"
         }
     }

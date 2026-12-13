@@ -73,10 +73,13 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                 }
                 if (generation != requestGeneration) return@launch
                 mutableState.value = ElectricityLoginState(true, bitmap, "请使用微信扫码并确认", challenge.expiresAtMillis)
+                var scanned = false
                 while (isActive && generation == requestGeneration && System.currentTimeMillis() < challenge.expiresAtMillis) {
                     when (val result = runtime.pollLogin(challenge.id)) {
                         is RuntimeResult.Failure -> {
-                            fail(requestGeneration, "登录状态查询失败，请重试")
+                            fail(requestGeneration, if (scanned) {
+                                "扫码后未取得小程序授权，旧版运行时可能已失效。可先在微信中查看用电。"
+                            } else "登录状态查询失败，请检查网络后重试")
                             return@launch
                         }
                         is RuntimeResult.Success -> when (val status = result.value) {
@@ -100,7 +103,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                                 fail(requestGeneration, "二维码已过期或取消，请重新登录")
                                 return@launch
                             }
-                            LoginStatus.Scanned -> mutableState.update { it.copy(message = "已扫码，请在微信中确认") }
+                            LoginStatus.Scanned -> {
+                                scanned = true
+                                mutableState.update { it.copy(message = "已扫码，请在微信中确认") }
+                            }
                             LoginStatus.Waiting -> Unit
                         }
                     }
