@@ -49,3 +49,40 @@
 Release 包页内登录、清除会话和导入失败恢复、不同账号和房间的并发操作、备份恢复、历史用量对照及 24／48／72 小时会话寿命仍需验证。历史缓存中旧版推算出的余额没有可靠的来源标记，不能自动识别所有跨缺失日期产生的旧值。普通数据查询涉及多次请求时，注销后的后续网络请求仍需统一传播账号世代并回归。
 
 重新导入时，若旧运行时进程仍持有先前的 APK，首次初始化新文件可能失败并停止旧进程，可再次选择文件重试。原生调用阻塞时，清除或停止请求可能需要等待调用返回。
+
+## 2026-12-13 · WeAppDev 2.0.2 宿主身份适配
+
+本次适配替换了上一节表格第二行「识别后直接说明不兼容」的应用行为。2.0.2 与 1.1.0 的 Java 侧调用契约相同：`WadGate.gS(core, guard, filesDir/<profile 目录>/rt, 100)`，Java 作者层没有签名或包信息查询。差异在 native gate，其初始化流程是：
+
+1. 从 `/proc/self/cmdline` 取第一个 `:` 之前的进程身份字符串，再从 `/proc/self/maps`（以及 `/proc/self/fd`）收集以 `/base.apk` 结尾的映射路径。
+2. 对每个候选路径分类：含 `/app_xwalk`、`/app_xweb`、`/xwalk`、`/xweb`、`webview`、`trichrome`、`chrome` 的路径丢弃；位于 `/data/user/`、`/data/user_de/`、`/data/data/` 下且含 `/files/`、`/cache/`、`/code_cache/`、`/app_` 的路径丢弃；身份字符串非空时，只接受含 `/data/app/` 或含身份字符串的路径。
+3. 对通过分类的路径读取 APK v2 签名块，用证书摘要、身份字符串和 profile 100 派生解密密钥；密钥不符时返回「解密失败：程序身份与发布签名不符」，没有候选时返回「身份不可得」。
+
+此前导入副本位于普通私有目录（`.../no_backup/electricity-runtime-import/runtime-<id>/base.apk`），路径既不含 `/data/app/` 也不含身份字符串，因此被分类丢弃。此时唯一被接受的是宿主自身安装包（`/data/app/...`，证书不同），解密失败，最终返回 `E_VAULT`。探针复现了该判断：把 2.0.2 真实安装的 `base.apk` 映射为首个 `/base.apk` 时 gS 成功，`RustCore` 初始化返回 `{"ok":true}`；把同一份副本放进名称含 `github.ryf5584.weappdev` 的自有目录后同样成功，且设备上不需要安装 WeAppDev。
+
+适配方式：导入副本改为存放在 `<noBackupFilesDir>/electricity-runtime-import/runtime-<id>/github.ryf5584.weappdev/base.apk`，运行时按全长只读映射该文件，并以其作为唯一 `/base.apk` 映射后加载其中的 gate。目录参数经对照验证不参与密钥派生：把 gS 目录参数换成 WeAppDev 自身目录时仍能解密，仅在写盘阶段返回「写盘失败」。本次未修改样本字节、未伪造安装态、未安装额外应用；路径只增加宿主自有目录下的样本包名目录段。
+
+同时修正：运行时进程每次启动会清理上一进程遗留的 `wad_core*.so`/`wad_guard*.so`（gate 以 pid 命名输出，旧实现只删固定名文件）；`RuntimeService` 增加校验 `base.apk` 的父目录必须是宿主目录；升级时若发现旧布局 `runtime-<id>/base.apk`，会一次性迁移到新的宿主目录，避免既有导入在升级后静默失效。单元测试覆盖 2.0.2 身份识别、路径契约与旧布局迁移。
+
+模拟器证据（Android 15，x86_64 + arm64 原生桥）：在未安装 WeAppDev 的情况下，用户选择的 2.0.2 副本放到上述路径并映射后，gS 解密成功、`wad_core`/`wad_guard` 加载、`loi11Ooool00oolli1lOiOlO` 返回 `{"ok":true}`，`ii01i0iOloili01OoO0oi1OO` 返回有效二维码会话；运行时未加载 `libwad_wstee*`、`libwmpf_core`、`libwxa-runtime-binding`。
+
+真机证据（2026-12-13，MEIZU 20，Android 16，arm64-v8a）：安装自备的 2.0.2 后，导入即为 gate 解密成功、`loi11Ooool00oolli1lOiOlO` 返回 `{"ok":true}`；随后生成二维码，用户用微信扫码并确认，应用完成登录、换取电费令牌并查询房间，界面显示实时剩余电量 290.0 度、昨日用电 9.7 度（此前缓存为 213.1 度），电费令牌过期提示消失。至此 2.0.2 在真机上完成导入、授权、换票与房间查询闭环。仍未完成：24/48/72 小时会话寿命观察、1.1.0 测试版扫码后授权失败的上游问题（本次未解决）。
+
+真机调试中另外修正三处宿主侧问题：
+
+1. `Binder.isBinderAlive()` 在远端进程被杀死后仍可能返回存活，导入前的「检查后关闭运行时进程」被误判为失败，从而报「此版本暂不支持」。改为 `linkToDeath` 等待进程退出，并让服务在回复后再延迟 300 ms 自行退出，另加同 UID 同名进程兜底清理。
+2. Java 侧 `RustCore` 桩只声明了宿主调用的 7 个方法，而 2.0.2 的 `libwad_core` 在 `JNI_OnLoad` 中按名注册全部 73 个 native 方法（日志 `ok=6 fail=67`）。宿主改为声明 1.1.0 与 2.0.2 的并集（75 个），两种样本都能完整注册。
+3. 每次导入新样本前清理 `electricity-runtime-session` 原生会话（旧版本或失败尝试遗留的账号库、锁文件、解密库），避免新版本在旧状态上初始化。
+
+### 定时自动续期（2026-12-13）
+
+WeAppDev 2.0.2 自带 `SessionRenewScheduler`／`SessionRenewJobService`：持久化 JobScheduler 任务，周期 2 700 000 毫秒（45 分钟），flex 10 分钟，要求网络，并在网络恢复时通过 `ConnectivityManager` 回调去抖触发；任务内先确保 Rust 运行时初始化，再调用 `RustCore.ii00iioliO0lllllO1Oli1lo(filesDir)` 做会话续期。导入运行时无法带走这些系统组件，因此口袋电机按相同节奏自行实现：
+
+- 新增 `ElectricityRenewalJobService`，清单中声明在与前台登录相同的伪装进程（`github.ryf5584.weappdev`），这样后台任务可以直接初始化并驱动 native 运行时，无需从后台绑定前台服务。
+- `ElectricityRenewalScheduler` 安装持久化周期任务（45 分钟、flex 10 分钟、需要网络），并注册网络回调；网络恢复且距上次触发超过 30 秒时入队一次性续期任务。只在「已登录校园账号 + 已导入运行时 + 电费令牌属于当前账号」时安排任务；退出账号、切换账号、清除登录或移除运行时立即取消。
+- 每次任务先复用共享的运行时引导（`ElectricityRuntimeBootstrap`，会恢复上次导入的样本与持久化账号），调用 Rust 会话续期；若电费令牌缺失、过期或剩余不足 30 分钟，则用恢复出的会话请求新的小程序登录 code，换取电费令牌，核对服务端账号与令牌归属一致后写入本机。续期不重新生成二维码，失败只记录阶段。
+- 前台刷新路径同样先做一次会话续期再请求 code（`ImportedElectricityRuntime.renewSession()`），保证用户打开应用时不会因为后台任务被系统延迟而立刻要求重新扫码。
+
+实现参考：`_recon/202jadx` 中 2.0.2 的 `SessionRenewScheduler` / `SessionRenewJobService` 反编译与 `libwad_core` 的 `ii00iioliO0lllllO1Oli1lo` 导出。
+
+真机验证（2026-12-13，MEIZU 20，Android 16）：`dumpsys jobscheduler` 显示 `JOB #u0a443/81001 ... PERIODIC interval=+45m0s0ms flex=+10m0s0ms PERSISTED`；`cmd jobscheduler run -f` 强制运行时期码进程名为 `github.ryf5584.weappdev`，日志 `stage=session-renew ok=true`、`stage=session-renewed token=valid`，网络回调触发的一次性任务（81002）也正常执行并 `jobFinished`。该 MIUI/Flyme 类 ROM 的 IntentFirewall 会拦截应用进程不在时的第三方 JobService 冷启动（同期 QQ、Twitter 等任务同样被拦截），需要用户在系统设置允许自启动/后台运行；这属于设备策略，应用不做守护进程规避。

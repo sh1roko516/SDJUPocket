@@ -27,6 +27,10 @@ _recon/
 /docs/screenshots/
 /tools/recon/atrust/samples/
 
+# Local runtime research probes (user-supplied APK copies and device logs stay local)
+/tools/m12-probe/
+/tools/m12-gate-context-probe/
+
 # Python
 __pycache__/
 *.pyc
