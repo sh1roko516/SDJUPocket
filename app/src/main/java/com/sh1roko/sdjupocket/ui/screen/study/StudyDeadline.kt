@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -14,19 +12,10 @@ import com.sh1roko.sdjupocket.data.remote.study.studyTimeZone
 import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val studyDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(studyTimeZone)
-
-@Composable
-internal fun rememberStudyTime(): State<Instant> = produceState(Instant.now()) {
-    while (true) {
-        value = Instant.now()
-        delay(30_000)
-    }
-}
 
 internal fun StudyAssignment.deadlineLabel(): String {
     val prefix = if (approximateDeadline) "预计截止" else "截止"

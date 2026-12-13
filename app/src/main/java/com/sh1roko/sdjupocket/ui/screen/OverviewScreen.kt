@@ -33,7 +33,10 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
-import com.sh1roko.sdjupocket.ui.screen.study.rememberStudyTime
+import androidx.compose.runtime.State
+import androidx.compose.runtime.snapshotFlow
+import java.time.Instant
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
@@ -55,6 +58,7 @@ import java.util.Locale
  */
 @Composable
 fun OverviewScreen(
+    active: Boolean = true,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: () -> Unit = {},
@@ -68,9 +72,12 @@ fun OverviewScreen(
     val state by viewModel.uiState.collectAsState()
     val study by studyViewModel.state.collectAsState()
 
-    LaunchedEffect(Unit) {
+    val clock = rememberCampusClock(active)
+    LaunchedEffect(active, viewModel, studyViewModel, clock) {
+        if (!active) return@LaunchedEffect
         viewModel.onScreenShown()
         studyViewModel.loadIfNeeded()
+        snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
     }
 
     val bars = LocalInkBars.current
@@ -110,7 +117,7 @@ fun OverviewScreen(
             }
 
             TodayScheduleCard(state, onOpenSchedule)
-            HomeworkSummary(study, onOpenHomework)
+            HomeworkSummary(study, clock, onOpenHomework)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth >= 580.dp && LocalDensity.current.fontScale <= 1.25f) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -130,8 +137,8 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun HomeworkSummary(state: StudyUiState, onOpen: () -> Unit) {
-    val now by rememberStudyTime()
+private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, onOpen: () -> Unit) {
+    val now by clock
     val pending = state.pendingAssignments(now)
     val next = pending?.minByOrNull { it.deadline }
     OverviewCard("作业", MiuixIcons.Tasks, onOpen) {

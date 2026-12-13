@@ -335,6 +335,7 @@ private fun HomeScreen(
                             tabStates.SaveableStateProvider(page.name) {
                                 when (page) {
                                     MainTab.Overview -> OverviewScreen(
+                                        active = pageActive,
                                         contentPadding = padding,
                                         scrollUnderTopBar = scrollUnderTopBar,
                                         onOpenSchedule = { onSelect(MainTab.Schedule) },
@@ -344,6 +345,7 @@ private fun HomeScreen(
                                         studyViewModel = studyViewModel,
                                     )
                                     MainTab.Study -> StudyScreen(
+                                        active = pageActive,
                                         contentPadding = padding,
                                         viewModel = studyViewModel,
                                         tab = studyTab,

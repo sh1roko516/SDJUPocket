@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +81,7 @@ private const val STUDY_APP_PACKAGE = "com.chaoxing.mobile"
 
 @Composable
 internal fun StudyScreen(
+    active: Boolean = true,
     contentPadding: PaddingValues,
     viewModel: StudyViewModel,
     tab: StudyTab,
@@ -89,7 +91,7 @@ internal fun StudyScreen(
     val context = LocalContext.current
     val state by viewModel.state.collectAsState()
     var order by rememberSaveable { mutableStateOf(AssignmentOrder.Urgency) }
-    val now by rememberStudyTime()
+    val clock = rememberCampusClock(active && tab == StudyTab.Homework && !state.assignments.isNullOrEmpty())
     val homeworkScroll = rememberLazyListState()
     val examScroll = rememberLazyListState()
     val density = LocalDensity.current
@@ -101,7 +103,7 @@ internal fun StudyScreen(
     val tabsHeightDp = with(density) { tabsHeight.toDp() }
     val buttonHeightDp = with(density) { buttonHeight.toDp() }
     val controlBackground = pageBackgroundColor()
-    LaunchedEffect(viewModel) { viewModel.loadIfNeeded() }
+    LaunchedEffect(viewModel, active) { if (active) viewModel.loadIfNeeded() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
@@ -113,6 +115,11 @@ internal fun StudyScreen(
             transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
             label = "study tab",
         ) { page ->
+            val now = clock.value
+            val pending = remember(page, state.assignments, now) {
+                if (page == StudyTab.Homework) state.pendingAssignments(now) else null
+            }
+            val assignments = remember(pending, order) { pending?.let { sortAssignments(it, order) } }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
                 state = if (page == StudyTab.Homework) homeworkScroll else examScroll,
@@ -131,7 +138,6 @@ internal fun StudyScreen(
                         }
                     }
                 } else if (page == StudyTab.Homework) {
-                    val assignments = state.pendingAssignments(now)
                     item { AssignmentSummary(state, assignments?.size) }
                     item {
                         SegmentedTextSwitch(
@@ -145,7 +151,7 @@ internal fun StudyScreen(
                         item { StudyNotice(if (assignments == null) "正在读取作业…" else "暂无待交作业") }
                     }
                     if (!assignments.isNullOrEmpty()) {
-                        items(sortAssignments(assignments, order)) { AssignmentCard(it, now) }
+                        items(assignments) { AssignmentCard(it, now) }
                     }
                 } else {
                     state.examError?.let { message -> item { StudyNotice(message) } }

@@ -55,9 +55,10 @@ fun DadaCodeScreen(
     }
     if (active && resumed) KeepScreenOnBrightnessEffect()
 
-    var bitmap by remember(state.qrContent) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(state.qrContent) {
-        val content = state.qrContent ?: return@LaunchedEffect
+    val visibleCode = state.qrContent.takeIf { active && resumed }
+    var bitmap by remember(visibleCode) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(visibleCode) {
+        val content = visibleCode ?: return@LaunchedEffect
         bitmap = withContext(Dispatchers.Default) { QrCodeEncoder.encode(content) }
     }
 
@@ -75,7 +76,7 @@ fun DadaCodeScreen(
         )
         Spacer(modifier = Modifier.height(20.dp))
 
-        val currentBitmap = bitmap.takeIf { active && resumed && state.qrContent != null }
+        val currentBitmap = bitmap
         AppCard(insideMargin = PaddingValues(16.dp)) {
             when {
                 currentBitmap != null -> Image(

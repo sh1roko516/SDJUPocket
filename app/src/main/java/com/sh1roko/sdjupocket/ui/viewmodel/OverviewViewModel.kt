@@ -8,13 +8,11 @@ import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDate
@@ -62,6 +60,8 @@ class OverviewViewModel : ViewModel() {
     private val electricityRepository = ServiceLocator.electricityRepository
 
     private var schedule: List<ScheduleEntry> = emptyList()
+    private var cachedDay: String? = null
+    private var dayEntries: List<ScheduleEntry> = emptyList()
     private var electricityGeneration = 0L
 
     private val _uiState = MutableStateFlow(
@@ -75,7 +75,6 @@ class OverviewViewModel : ViewModel() {
 
     init {
         loadAll(force = false)
-        startTicker()
         observeElecCredentials()
         observeElectricityHistory()
     }
@@ -184,6 +183,7 @@ class OverviewViewModel : ViewModel() {
 
     private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
         schedule = result.entries
+        cachedDay = null
         _uiState.update {
             it.copy(
                 scheduleError = if (result.fromCache) null else result.error,
@@ -278,19 +278,18 @@ class OverviewViewModel : ViewModel() {
             }
     }
 
-    private fun startTicker() {
-        viewModelScope.launch {
-            while (isActive) {
-                if (schedule.isNotEmpty()) updateToday()
-                delay(30_000L)
-            }
-        }
+    fun onClockTick() {
+        if (schedule.isNotEmpty()) updateToday()
     }
 
     private fun updateToday() {
-        val todayKey = LocalDate.now().toString()
-        val todays = schedule.filter { it.date == todayKey }.sortedBy { it.slot }
         val now = LocalDateTime.now()
+        val todayKey = now.toLocalDate().toString()
+        if (cachedDay != todayKey) {
+            dayEntries = schedule.filter { it.date == todayKey }.sortedBy { it.slot }
+            cachedDay = todayKey
+        }
+        val todays = dayEntries
         if (todays.isEmpty()) {
             _uiState.update {
                 it.copy(todayCourses = todays, todayTitle = "今天没课", todayDetail = "好好休息")
