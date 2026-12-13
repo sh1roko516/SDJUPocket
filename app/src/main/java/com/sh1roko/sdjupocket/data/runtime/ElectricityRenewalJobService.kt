@@ -38,7 +38,9 @@ class ElectricityRenewalJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        if (active === params) active = null
+        // A stop callback can carry a new parcel for the same job. Only the worker
+        // and its completion callback retain the original instance as a run token.
+        if (active?.jobId == params.jobId) active = null
         return false
     }
 
