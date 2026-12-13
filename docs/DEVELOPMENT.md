@@ -147,7 +147,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。有授权的发布者在本机或 CI 使用独立签名配置，再验证实际待发产物。
 
-分支推送到 GitHub 后，Android CI 自动运行以上检查和构建任务。成功后可从该次运行的 **Artifacts → SDJUPocket-APKs** 下载 Debug APK 和未签名的 Release APK。 [工作流配置](../.github/workflows/android-ci.yml)
+日常开发在本地完成验证后，按改动范围逐次提交并推送。Android CI 在推送后自动运行，默认无需查询或等待其进度。成功后可从该次运行的 **Artifacts → SDJUPocket-APKs** 下载 Debug APK 和未签名的 Release APK。 [工作流配置](../.github/workflows/android-ci.yml)
 
 | 改动 | 建议覆盖 |
 | --- | --- |
