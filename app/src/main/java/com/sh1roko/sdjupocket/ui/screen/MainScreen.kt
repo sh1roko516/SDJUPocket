@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
@@ -138,11 +137,6 @@ internal fun MainScreen(
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     val tabStates = rememberSaveableStateHolder()
     val back = { destination = null }
-    // Leave Back unhandled on Overview so Android can animate the task together with Launcher.
-    BackHandler(enabled = destination == null && selectedTab != MainTab.Overview) {
-        selectTab(MainTab.Overview)
-    }
-
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
         val studyViewModel: StudyViewModel = viewModel()
         AnimatedDetailPage(
@@ -327,7 +321,17 @@ private fun HomeScreen(
             LocalInkBars provides InkBars(top = scrollUnderTopBar, bottom = blurBottom || floatingBottom),
         ) {
             InkContentHost(backdrops, modifier = topFade.then(bottomFade)) {
-                TabTransition(selectedTab) { page ->
+                // Only the system back gesture previews Overview. Horizontal drags
+                // remain available to the timetable and other child controls.
+                AnimatedDetailPage(
+                    target = selectedTab,
+                    isDetail = { it != MainTab.Overview },
+                    label = "bottom tab content",
+                    active = active,
+                    tabIndex = { it.ordinal },
+                    previousPage = { MainTab.Overview },
+                    onBack = { onSelect(MainTab.Overview) },
+                ) { page ->
                     val pageActive = active && page == selectedTab
                     Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
                         val maxWidth = if (page == MainTab.Schedule) 960.dp else 720.dp

@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.component
 
 import android.view.View
-import androidx.activity.BackEventCompat
+import androidx.navigationevent.NavigationEvent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
@@ -33,12 +33,11 @@ internal fun backProgress(raw: Float): Float =
 internal fun backScrim(distance: Float, width: Float): Float =
     if (distance <= 0f || width <= 0f) 0f else (1f - distance / width).coerceIn(0f, 0.8f) * (120f / 255f)
 
-internal val BackEventCompat.inwardDirection: Float
-    get() = when (swipeEdge) {
-        BackEventCompat.EDGE_LEFT -> 1f
-        BackEventCompat.EDGE_RIGHT -> -1f
-        else -> 0f
-    }
+internal fun backDirection(edge: Int, touchX: Float, width: Int): Float = when (edge) {
+    NavigationEvent.EDGE_LEFT -> 1f
+    NavigationEvent.EDGE_RIGHT -> -1f
+    else -> if (touchX < width / 2f) 1f else -1f
+}
 
 /** Only layer and draw lambdas observe individual gesture frames. */
 internal class BackPreviewMotion(private val view: View, radius: Dp) {
@@ -68,17 +67,21 @@ internal class BackPreviewMotion(private val view: View, radius: Dp) {
         drawRect(Color.Black, alpha = backScrim(abs(offset), size.width))
     }
 
-    fun begin(event: BackEventCompat) {
+    private var direction = 0f
+    val tracking get() = direction != 0f
+
+    fun begin(event: NavigationEvent) {
+        direction = backDirection(event.swipeEdge, event.touchX, view.width)
         val origin = IntArray(2)
         view.getLocationOnScreen(origin)
         pivotY = event.touchY - origin[1]
     }
 
-    fun drag(event: BackEventCompat) {
-        offset = event.inwardDirection * peek * backProgress(event.progress)
+    fun drag(event: NavigationEvent) {
+        offset = direction * peek * backProgress(event.progress)
     }
 
-    suspend fun exit(direction: Float) {
+    suspend fun exit() {
         animate(offset, direction * (view.width + peek), animationSpec = tween(380, easing = finishEasing)) {
             value, _ -> offset = value
         }
@@ -89,6 +92,7 @@ internal class BackPreviewMotion(private val view: View, radius: Dp) {
     }
 
     fun reset() {
+        direction = 0f
         offset = 0f
     }
 }

@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.ui.component
 
 import android.animation.ValueAnimator
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
@@ -37,7 +36,10 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.CancellationException
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -59,6 +61,7 @@ internal fun <T> AnimatedDetailPage(
     contentKey: (T) -> Any? = { it },
     previousPage: (() -> T)? = null,
     active: Boolean = true,
+    tabIndex: ((T) -> Int)? = null,
     onBack: (() -> Unit)? = null,
     content: @Composable (T) -> Unit,
 ) {
@@ -82,11 +85,15 @@ internal fun <T> AnimatedDetailPage(
     var swiping by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
     var restoreJob by remember { mutableStateOf<Job?>(null) }
+    var prepareJob by remember { mutableStateOf<Job?>(null) }
+    var exitJob by remember { mutableStateOf<Job?>(null) }
     var swipeJob by remember { mutableStateOf<Job?>(null) }
     val canPop = onBack != null && previousPage != null && active &&
         detailOpen && !child.value && !committed
 
     LaunchedEffect(target) {
+        prepareJob?.cancel()
+        exitJob?.cancel()
         restoreJob?.cancel()
         swipeJob?.cancel()
         if (committed) state.snapTo(target) else state.animateTo(target)
@@ -106,54 +113,75 @@ internal fun <T> AnimatedDetailPage(
         state.seekTo(0.001f, previous)
     }
 
-    PredictiveBackHandler(enabled = canPop) { events ->
-        val pop = onBack ?: return@PredictiveBackHandler
-        if (swiping || !preferences.predictive || !ValueAnimator.areAnimatorsEnabled()) {
-            events.collect { }
-            if (!swiping) pop()
-            return@PredictiveBackHandler
-        }
-        var direction = 0f
-        try {
-            events.collect { event ->
-                if (event.inwardDirection == 0f) return@collect
-                if (direction == 0f) {
-                    motion.begin(event)
-                    preparePreview(requireNotNull(previousPage)())
-                    direction = event.inwardDirection
-                }
-                motion.drag(event)
-            }
-            // Hardware buttons and older Android releases send no progress.
-            if (direction != 0f) {
-                motion.exit(direction)
-                committed = true
-            }
-            pop()
-        } catch (cancelled: CancellationException) {
-            if (previewing) {
+    val navigation = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = navigation,
+        isBackEnabled = canPop,
+        onBackCancelled = {
+            if (motion.tracking && !swiping) {
+                prepareJob?.cancel()
                 restoreJob = scope.launch {
                     motion.restore()
+                    if (motion.swipeTop.value != 1f) motion.swipeTop.snapTo(1f)
                     state.snapTo(target)
+                    motion.reset()
                     previewing = false
                 }
             }
-            throw cancelled
+        },
+        onBackCompleted = {
+            if (!swiping && exitJob?.isActive != true) {
+                if (motion.tracking) {
+                    exitJob = scope.launch {
+                        prepareJob?.join()
+                        motion.exit()
+                        committed = true
+                        onBack?.invoke()
+                    }
+                } else {
+                    // Buttons and systems without progress events use the regular transition.
+                    onBack?.invoke()
+                }
+            }
+        },
+    )
+
+    // Observe the latest system frame independently of composing the previous page.
+    // Seeking can take several frames on a cold screen and must not stall input.
+    LaunchedEffect(navigation, canPop, preferences.predictive, target, motion) {
+        if (!canPop || !preferences.predictive || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        val previous = previousPage ?: return@LaunchedEffect
+        snapshotFlow { navigation.transitionState }.collect { transitionState ->
+            val progress = transitionState as? NavigationEventTransitionState.InProgress ?: return@collect
+            if (progress.direction != NavigationEventTransitionState.TRANSITIONING_BACK ||
+                exitJob?.isActive == true
+            ) return@collect
+            val event = progress.latestEvent
+            if (!motion.tracking || restoreJob?.isActive == true) {
+                // The system owns an edge gesture even if a page drag also saw its first touch.
+                swipeJob?.cancel()
+                swiping = false
+                restoreJob?.cancel()
+                motion.begin(event)
+                prepareJob = scope.launch { preparePreview(previous()) }
+            }
+            motion.drag(event)
         }
     }
 
     val swipe = Modifier.navSwipeDismiss(
-        enabled = canPop && preferences.swipe && (!previewing || swiping),
+        enabled = tabIndex == null && canPop && preferences.swipe && (!previewing || swiping),
         direction = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight,
         animatedTop = motion.swipeTop,
         topIndex = 1,
         onGesture = { gesture ->
-            if (gesture != null && !swiping) {
+            if (gesture != null && !swiping && !motion.tracking) {
                 swiping = true
                 swipeJob = scope.launch { preparePreview(requireNotNull(previousPage)()) }
             }
         },
-        onCancel = {
+        onCancel = cancel@{
+            if (!swiping) return@cancel
             swipeJob?.cancel()
             swipeJob = scope.launch {
                 state.snapTo(target)
@@ -161,7 +189,8 @@ internal fun <T> AnimatedDetailPage(
                 previewing = false
             }
         },
-        onCommit = {
+        onCommit = commit@{
+            if (!swiping) return@commit
             // Miuix reports the decision before animating the remaining distance.
             // Keep both layers mounted until that animation finishes.
             val preparation = swipeJob
@@ -182,6 +211,8 @@ internal fun <T> AnimatedDetailPage(
                 (fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)).apply {
                     targetContentZIndex = -1f
                 }
+            } else if (tabIndex != null) {
+                slideBetweenTabs(tabIndex(targetState) > tabIndex(initialState))
             } else {
                 slideDetail(forward = isDetail(targetState))
             }
@@ -202,7 +233,7 @@ internal fun <T> AnimatedDetailPage(
                 ),
         ) {
             CardWallpaper(
-                visible = previewing || transition.isRunning || state.currentState != target,
+                visible = previewing || (tabIndex == null && (transition.isRunning || state.currentState != target)),
                 reuseParentBackdrop = previewing && !detail,
             ) {
                 CompositionLocalProvider(LocalChildDetail provides if (isCurrent) child else null) {

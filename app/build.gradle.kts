@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.navigationevent.compose)
 
     // Miuix：Compose Multiplatform 组件库；Android 变体会解析到 androidx.compose 1.12.0
     implementation(libs.miuix.ui)

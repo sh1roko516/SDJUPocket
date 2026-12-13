@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import androidx.navigationevent.NavigationEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +21,13 @@ class BackPreviewMotionTest {
         assertEquals(96f / 255f, backScrim(56f, 360f), 0.0001f)
         assertEquals(60f / 255f, backScrim(180f, 360f), 0.0001f)
         assertEquals(0f, backScrim(400f, 360f), 0f)
+    }
+
+    @Test fun reportedEdgeWinsAndMissingEdgesUseInitialContact() {
+        assertEquals(1f, backDirection(NavigationEvent.EDGE_LEFT, 900f, 1080), 0f)
+        assertEquals(-1f, backDirection(NavigationEvent.EDGE_RIGHT, 0f, 1080), 0f)
+        assertEquals(1f, backDirection(-1, 5f, 1080), 0f)
+        assertEquals(-1f, backDirection(-1, 1070f, 1080), 0f)
     }
 
     @Test fun defaultDoesNotClaimHorizontalDrags() {
