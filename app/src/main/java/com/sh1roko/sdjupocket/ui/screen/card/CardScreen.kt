@@ -75,8 +75,8 @@ fun CardScreen(
     val density = LocalDensity.current
 
     // 流水还没显示完时，滚到接近底部就自动加载下一批
-    LaunchedEffect(state.transactions.hasMore, density) {
-        if (!state.transactions.hasMore) return@LaunchedEffect
+    LaunchedEffect(state.transactions.hasMore, state.loading, density) {
+        if (!state.transactions.hasMore || state.loading) return@LaunchedEffect
         val threshold = with(density) { 320.dp.toPx() }
         snapshotFlow { scrollState.maxValue > 0 && scrollState.value >= scrollState.maxValue - threshold }
             .distinctUntilChanged()
@@ -143,7 +143,7 @@ fun CardScreen(
                 FeatureCardHeader("校园卡余额", MiuixIcons.BankCards)
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "¥" + formatMoney(data.balance),
+                    text = data.balance?.let { "¥" + formatMoney(it) } ?: "暂无余额数据",
                     style = MiuixTheme.textStyles.title1,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
@@ -168,7 +168,8 @@ fun CardScreen(
                             append("：已保存 " + data.transactionCount + " 笔，最早 " + data.earliestTransaction.take(10))
                         }
                         append("。")
-                        if (!state.historyComplete) append("更早的流水还在补全，补全前金额可能偏小。")
+                        if (state.backfilling) append("正在补全历史，金额可能偏小。")
+                        else if (!state.historyComplete) append("历史流水尚未补全，点右上角刷新可重试。")
                     },
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -262,7 +263,11 @@ fun CardScreen(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                             Text(
-                                text = "-¥" + formatMoney(day.spend),
+                                text = if (transactions.hasMore && day === days.last()) {
+                                    "已显示支出 ¥" + formatMoney(day.spend)
+                                } else {
+                                    "支出 ¥" + formatMoney(day.spend)
+                                },
                                 style = MiuixTheme.textStyles.footnote2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )

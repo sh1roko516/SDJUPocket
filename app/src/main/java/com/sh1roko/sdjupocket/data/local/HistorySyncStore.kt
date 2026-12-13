@@ -19,8 +19,7 @@ class HistorySyncStore(context: Context) {
         val done: Boolean = false,
     )
 
-    /** 流水：[errors] 是连续出错的次数；下一页由已保存的条数推出来，不用记 */
-    data class CardCursor(val errors: Int = 0, val done: Boolean = false)
+    data class CardCursor(val errors: Int, val done: Boolean, val nextPage: Int)
 
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -47,14 +46,16 @@ class HistorySyncStore(context: Context) {
     fun cardCursor(account: String): CardCursor? {
         val raw = prefs.getString(cardKey(account), null) ?: return null
         val parts = raw.split(SEPARATOR)
-        if (parts.size != 2) return null
-        return CardCursor(errors = parts[0].toIntOrNull() ?: 0, done = parts[1] == "1")
+        // 旧格式只记了是否完成，无法证明中间没有缺页。升级后重新核对一次。
+        if (parts.size != 3) return null
+        val nextPage = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
+        return CardCursor(errors = parts[0].toIntOrNull() ?: 0, done = parts[1] == "1", nextPage = nextPage)
     }
 
     fun saveCardCursor(account: String, cursor: CardCursor) {
         prefs.edit().putString(
             cardKey(account),
-            listOf(cursor.errors, if (cursor.done) 1 else 0).joinToString(SEPARATOR),
+            listOf(cursor.errors, if (cursor.done) 1 else 0, cursor.nextPage).joinToString(SEPARATOR),
         ).apply()
     }
 

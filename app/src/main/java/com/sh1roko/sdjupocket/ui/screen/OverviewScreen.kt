@@ -219,7 +219,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
 private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, onOpen: () -> Unit) {
     OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
-            Text("¥${format2(state.cardBalance)}", style = MiuixTheme.textStyles.title2)
+            Text(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据", style = MiuixTheme.textStyles.title2)
             OverviewDetail("今日消费 ¥${format2(state.todaySpend)}")
             OverviewDetail("基于本地流水，可能不完整")
         } else {

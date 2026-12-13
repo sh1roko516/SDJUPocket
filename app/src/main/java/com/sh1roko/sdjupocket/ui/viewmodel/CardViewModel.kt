@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.repository.CardRange
 import com.sh1roko.sdjupocket.data.repository.CardRepository
-import com.sh1roko.sdjupocket.data.repository.CardTotals
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +40,8 @@ class CardViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(CardUiState())
     val uiState: StateFlow<CardUiState> = _uiState.asStateFlow()
 
+    private var transactionRequest = 0L
+
     init {
         load()
         observeHistoryBackfill()
@@ -70,7 +71,13 @@ class CardViewModel : ViewModel() {
 
     fun setRange(range: CardRange) {
         if (_uiState.value.range == range) return
-        _uiState.update { it.copy(range = range, visibleRows = CardUiState.ROWS_PER_BATCH) }
+        _uiState.update {
+            it.copy(
+                range = range,
+                transactions = CardRepository.TransactionPage(range),
+                visibleRows = CardUiState.ROWS_PER_BATCH,
+            )
+        }
         viewModelScope.launch { reloadTransactions() }
     }
 
@@ -99,10 +106,14 @@ class CardViewModel : ViewModel() {
     }
 
     private suspend fun reloadTransactions() {
+        val request = ++transactionRequest
         val current = _uiState.value
-        val page = runCatching { repository.transactions(current.range, current.visibleRows) }.getOrNull() ?: return
-        // 读取期间用户换了范围时保留新范围的数据
-        _uiState.update { if (it.range == page.range) it.copy(transactions = page) else it }
+        val page = runCatching { repository.transactions(current.range, current.visibleRows) }
+            .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (request == transactionRequest) _uiState.update { it.copy(error = "读取交易流水失败，请刷新重试") }
+            }.getOrNull() ?: return
+        if (request == transactionRequest) _uiState.update { it.copy(transactions = page) }
     }
 
     /** 调试：注入示例数据后重新加载 */

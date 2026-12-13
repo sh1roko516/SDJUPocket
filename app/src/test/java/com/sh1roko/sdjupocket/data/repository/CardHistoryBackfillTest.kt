@@ -19,8 +19,6 @@ class CardHistoryBackfillTest {
         assertTrue(CardHistoryCursor(done = true).isComplete)
     }
 
-    private val pageSize = 20
-
     /** 服务端上的流水（最新在前）和本机已保存的集合 */
     private class Rig(serverRows: Int) {
         /** 服务端第 n 页（从 1 开始）的内容；默认按 [server] 切页 */
@@ -43,15 +41,21 @@ class CardHistoryBackfillTest {
             store = { rows -> rows.count { stored.add(it) } },
         )
 
-        fun run(storedRows: Int = stored.size, maxPages: Int = Int.MAX_VALUE): CardHistoryBackfill.Outcome =
-            runBlocking { backfill.run(storedRows, maxPages) }
+        fun refresh() {
+            val rows = server.take(40)
+            val inserted = rows.count { stored.add(it) }
+            saved = (saved ?: CardHistoryCursor()).afterRefresh(rows.size, inserted, 20)
+        }
+
+        fun run(maxPages: Int = Int.MAX_VALUE): CardHistoryBackfill.Outcome =
+            runBlocking { backfill.run(maxPages) }
     }
 
     @Test
     fun fetchesEveryPageAfterTheFrontUntilAShortPage() {
         val rig = Rig(serverRows = 45)
         // 每次刷新已经取回最前面 40 条
-        rig.stored.addAll(rig.server.take(40))
+        rig.refresh()
 
         assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
 
@@ -73,18 +77,18 @@ class CardHistoryBackfillTest {
     }
 
     @Test
-    fun resumesFromTheStoredCountEvenAfterNewTransactionsShiftThePages() {
+    fun resumesAfterNewTransactionsShiftThePages() {
         val old = (1..100).map { "R$it" }
         val rig = Rig(serverRows = 100)
         rig.server = old
         // 第一轮只取到第 60 条就停了
-        rig.stored.addAll(old.take(60))
-        assertEquals(CardHistoryBackfill.Outcome.LIMIT, rig.run(storedRows = 40, maxPages = 1))
+        rig.refresh()
+        assertEquals(CardHistoryBackfill.Outcome.LIMIT, rig.run(maxPages = 1))
 
         // 之后新产生 25 笔，插在最前面；一次刷新又存下了最前面 40 条
         val added = (1..25).map { "N$it" }
         rig.server = added + old
-        rig.stored.addAll(rig.server.take(40))
+        rig.refresh()
         rig.fetched.clear()
 
         assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
@@ -95,28 +99,54 @@ class CardHistoryBackfillTest {
     }
 
     @Test
-    fun repeatsTheSamePageForeverIsTreatedAsTheEnd() {
+    fun largeGapReopensCompletedHistoryAndSurvivesInterruption() {
+        val rig = Rig(serverRows = 85)
+        rig.refresh()
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
+        rig.server = (1..93).map { "new$it" } + rig.server
+        rig.refresh()
+        rig.failures = setOf(4)
+        assertEquals(CardHistoryBackfill.Outcome.FAILED, rig.run())
+        assertEquals(4, rig.saved!!.nextPage)
+        rig.failures = emptySet()
+        rig.refresh()
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(rig.server.toSet(), rig.stored)
+    }
+
+    @Test
+    fun existingPagesCannotHideAHoleInTheMiddle() {
+        val rig = Rig(serverRows = 165)
+        rig.stored.addAll(rig.server.take(120))
+        rig.stored.addAll(rig.server.takeLast(5))
+        rig.refresh()
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
+        assertEquals(rig.server.toSet(), rig.stored)
+    }
+
+    @Test
+    fun repeatedIdenticalPagesPauseWithoutClaimingCompletion() {
         val rig = Rig(serverRows = 1000)
         rig.server = (1..1000).map { "R$it" }
         // 服务端不管第几页都返回第 1 页
         rig.pageOverride = { rig.server.take(20) }
+        rig.saved = CardHistoryCursor(nextPage = 2)
         rig.stored.addAll(rig.server.take(20))
 
-        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
-
-        // 连续 3 页都没有新交易就停
+        assertEquals(CardHistoryBackfill.Outcome.STALLED, rig.run())
         assertEquals(listOf(2, 3, 4), rig.fetched)
-        assertTrue(rig.saved!!.done)
+        assertFalse(rig.saved!!.done)
+        assertEquals(2, rig.saved!!.nextPage)
     }
 
     @Test
     fun aFailedPageStopsTheRoundAndTheNextRoundContinues() {
         val rig = Rig(serverRows = 60)
-        rig.stored.addAll(rig.server.take(40))
+        rig.refresh()
         rig.failures = setOf(3)
 
         assertEquals(CardHistoryBackfill.Outcome.FAILED, rig.run())
-        assertEquals(CardHistoryCursor(errors = 1, done = false), rig.saved)
+        assertEquals(CardHistoryCursor(errors = 1, nextPage = 3), rig.saved)
         assertEquals(40, rig.stored.size)
 
         rig.failures = emptySet()
@@ -129,7 +159,7 @@ class CardHistoryBackfillTest {
     @Test
     fun retriesAfterRepeatedFailuresAndCompletesWhenServiceRecovers() {
         val rig = Rig(serverRows = 60)
-        rig.stored.addAll(rig.server.take(40))
+        rig.refresh()
         rig.failures = setOf(3)
 
         repeat(4) {
@@ -148,8 +178,8 @@ class CardHistoryBackfillTest {
     @Test
     fun legacyFailureMarkedCompleteIsReopened() {
         val rig = Rig(serverRows = 43)
-        rig.stored.addAll(rig.server.take(40))
-        rig.saved = CardHistoryCursor(errors = 3, done = true)
+        rig.refresh()
+        rig.saved = CardHistoryCursor(errors = 3, done = true, nextPage = 3)
 
         assertEquals(CardHistoryBackfill.Outcome.COMPLETE, rig.run())
         assertEquals(listOf(3), rig.fetched)
@@ -182,7 +212,7 @@ class CardHistoryBackfillTest {
     @Test
     fun limitLeavesTheCursorOpenForTheNextRound() {
         val rig = Rig(serverRows = 200)
-        rig.stored.addAll(rig.server.take(40))
+        rig.refresh()
 
         assertEquals(CardHistoryBackfill.Outcome.LIMIT, rig.run(maxPages = 2))
 
@@ -201,6 +231,6 @@ class CardHistoryBackfillTest {
             store = { 0 },
         )
 
-        assertThrows(CancellationException::class.java) { runBlocking { backfill.run(0) } }
+        assertThrows(CancellationException::class.java) { runBlocking { backfill.run() } }
     }
 }

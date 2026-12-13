@@ -42,7 +42,7 @@ data class OverviewUiState(
     val electricityError: String? = null,
     // ---- 校园卡 ----
     val cardAvailable: Boolean = false,
-    val cardBalance: Double = 0.0,
+    val cardBalance: Double? = null,
     val todaySpend: Double = 0.0,
     val cardError: String? = null,
 )
