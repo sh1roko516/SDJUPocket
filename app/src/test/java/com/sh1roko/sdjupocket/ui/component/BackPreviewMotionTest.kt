@@ -30,27 +30,26 @@ class BackPreviewMotionTest {
         assertEquals(-1f, backDirection(-1, 1070f, 1080), 0f)
     }
 
-    @Test fun continuousSystemProgressWinsOverTouchCoordinatesIncludingOnReversal() {
-        val gesture = SystemBackProgress(NavigationEvent.EDGE_RIGHT, 1070f, 1080)
-        assertEquals(0.67f, gesture.update(0.67f, 780f), 0f)
-        assertEquals(0.03f, gesture.update(0.03f, 600f), 0f)
-        assertEquals(0f, gesture.update(0f, 450f), 0f)
+    @Test fun stalledOrInvalidProgressNeverAdvancesThePage() {
+        assertEquals(0f, backProgress(0f), 0f)
+        assertEquals(0f, backProgress(Float.NaN), 0f)
+        assertEquals(0f, backProgress(Float.POSITIVE_INFINITY), 0f)
     }
 
-    @Test fun zeroProgressCanUseMovementFromEitherSystemEdge() {
-        val left = SystemBackProgress(NavigationEvent.EDGE_LEFT, 10f, 1000)
-        val right = SystemBackProgress(NavigationEvent.EDGE_RIGHT, 990f, 1000)
-        assertEquals(0.4f, left.update(0f, 410f), 0f)
-        assertEquals(0.4f, right.update(0f, 590f), 0f)
-        assertEquals(0f, right.update(0f, 990f), 0f)
-        assertEquals(0.25f, right.update(0.25f, 980f), 0f)
+    @Test fun slowStartRevealsOnlyTheBeginningOfThePreview() {
+        assertTrue(backProgress(0.10f) in 0.15f..0.18f)
+        // A one-percent input step must not jump through a large part of the preview.
+        val samples = (0..100).map { backProgress(it / 100f) }
+        assertTrue(samples.zipWithNext().all { (a, b) -> b - a <= 0.021f })
     }
 
-    @Test fun stalledSystemGestureDoesNotInventTravel() {
-        val gesture = SystemBackProgress(NavigationEvent.EDGE_RIGHT, 1080f, 1080)
-        repeat(5) { assertEquals(0f, gesture.update(0f, 1080f), 0f) }
-        assertEquals(0f, gesture.update(0f, Float.NaN), 0f)
-        assertEquals(0f, SystemBackProgress(0, 0f, 0).update(0f, 60f), 0f)
+    @Test fun aDragCanPauseAndReverseAllTheWayToTheEdge() {
+        val samples = listOf(0f, 0.1f, 0.4f, 0.4f, 0.1f, 0.01f, 0f).map(::backProgress)
+        assertTrue(samples[2] > samples[1])
+        assertEquals(samples[2], samples[3], 0f)
+        assertEquals(samples[1], samples[4], 0f)
+        assertEquals(0f, samples[5], 0f)
+        assertEquals(0f, samples[6], 0f)
     }
 
     @Test fun defaultDoesNotClaimHorizontalDrags() {

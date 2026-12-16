@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.core.view.WindowCompat
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
@@ -21,7 +21,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             SdjupocketTheme {
                 val dark = LocalIsDarkTheme.current
-                SideEffect {
+                LaunchedEffect(dark) {
+                    // Apply the window background after attachment, as in MiuixPredictiveBack.
+                    // On Flyme the initial window alone can yield just start/end callbacks.
+                    window.setBackgroundDrawableResource(if (dark) android.R.color.black else android.R.color.white)
                     val insets = WindowCompat.getInsetsController(window, window.decorView)
                     insets.isAppearanceLightStatusBars = !dark
                     insets.isAppearanceLightNavigationBars = !dark

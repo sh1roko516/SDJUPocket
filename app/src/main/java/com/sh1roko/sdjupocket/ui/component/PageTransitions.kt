@@ -41,7 +41,6 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -86,8 +85,6 @@ internal fun <T> AnimatedDetailPage(
     var previewing by remember { mutableStateOf(false) }
     var swiping by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
-    var systemGesture by remember { mutableStateOf<SystemBackProgress?>(null) }
-    var stalledPreview by remember { mutableStateOf<Job?>(null) }
     var restoreJob by remember { mutableStateOf<Job?>(null) }
     var prepareJob by remember { mutableStateOf<Job?>(null) }
     var exitJob by remember { mutableStateOf<Job?>(null) }
@@ -96,8 +93,6 @@ internal fun <T> AnimatedDetailPage(
         detailOpen && !child.value && !committed
 
     LaunchedEffect(target) {
-        stalledPreview?.cancel()
-        systemGesture = null
         prepareJob?.cancel()
         exitJob?.cancel()
         restoreJob?.cancel()
@@ -120,8 +115,6 @@ internal fun <T> AnimatedDetailPage(
     }
 
     fun finishBack(commit: Boolean) {
-        stalledPreview?.cancel()
-        systemGesture = null
         if (exitJob?.isActive == true || committed) return
         if (swiping) {
             swipeJob?.cancel()
@@ -135,7 +128,7 @@ internal fun <T> AnimatedDetailPage(
                 return
             }
         }
-        if (!motion.tracking) {
+        if (!motion.tracking || restoreJob?.isActive == true) {
             if (commit) onBack?.invoke()
             return
         }
@@ -180,27 +173,14 @@ internal fun <T> AnimatedDetailPage(
                 exitJob?.isActive == true
             ) return@collect
             val event = progress.latestEvent
-            val gesture = systemGesture ?: SystemBackProgress(event.swipeEdge, event.touchX, view.width).also {
-                systemGesture = it
+            // Only the system can advance or reverse a preview. A stationary finger
+            // may produce a long stream of zeroes, or no further samples at all.
+            val fraction = backProgress(event.progress)
+            if (!motion.tracking || restoreJob?.isActive == true) {
+                if (fraction == 0f) return@collect
                 swipeJob?.cancel()
                 swiping = false
                 restoreJob?.cancel()
-                stalledPreview?.cancel()
-                // A system that supplies neither progress nor movement still decides
-                // when the gesture ends. This fallback can only reveal the page.
-                stalledPreview = scope.launch {
-                    delay(100)
-                    if (systemGesture !== it || !systemBackActive) return@launch
-                    motion.begin(event)
-                    prepareJob = scope.launch { preparePreview(previous()) }
-                    motion.revealWithoutProgress()
-                }
-            }
-            val fraction = gesture.update(event.progress, event.touchX)
-            if (stalledPreview != null) {
-                if (fraction <= BACK_DEAD_ZONE) return@collect
-                stalledPreview?.cancel()
-                stalledPreview = null
                 motion.begin(event)
                 prepareJob = scope.launch { preparePreview(previous()) }
             }
@@ -210,7 +190,7 @@ internal fun <T> AnimatedDetailPage(
 
     val swipe = Modifier.navSwipeDismiss(
         enabled = tabIndex == null && canPop && preferences.swipe && !systemBackActive &&
-            systemGesture == null && (!previewing || swiping),
+            (!previewing || swiping),
         direction = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight,
         animatedTop = motion.swipeTop,
         topIndex = 1,
