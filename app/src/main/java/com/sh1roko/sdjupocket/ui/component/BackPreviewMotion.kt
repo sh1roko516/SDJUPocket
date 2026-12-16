@@ -27,8 +27,24 @@ private val decelerate = CubicBezierEasing(0f, 0f, 0f, 1f)
 private val finishEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 // Match MiuixPredictiveBack. Ignore the small progress jitter on initial edge contact.
+internal const val BACK_DEAD_ZONE = 0.015f
+
 internal fun backProgress(raw: Float): Float =
-    decelerate.transform(((raw - 0.015f) / 0.985f).coerceIn(0f, 1f))
+    decelerate.transform(((raw - BACK_DEAD_ZONE) / (1f - BACK_DEAD_ZONE)).coerceIn(0f, 1f))
+
+/** Follow system progress, falling back to coordinates from the same system gesture.
+ * Once the system reports progress, zero is a real reversal, not missing data. */
+internal class SystemBackProgress(edge: Int, private val startX: Float, private val width: Int) {
+    private val direction = backDirection(edge, startX, width)
+    private var hasSystemProgress = false
+
+    fun update(progress: Float, touchX: Float): Float {
+        if (progress > 0f) hasSystemProgress = true
+        if (hasSystemProgress) return progress.coerceIn(0f, 1f)
+        if (width <= 0 || !startX.isFinite() || !touchX.isFinite()) return 0f
+        return ((touchX - startX) * direction / width).coerceIn(0f, 1f)
+    }
+}
 
 internal fun backScrim(distance: Float, width: Float): Float =
     if (distance <= 0f || width <= 0f) 0f else (1f - distance / width).coerceIn(0f, 0.8f) * (120f / 255f)
@@ -75,11 +91,6 @@ internal class BackPreviewMotion(private val view: View, radius: Dp) {
         val origin = IntArray(2)
         view.getLocationOnScreen(origin)
         pivotY = event.touchY - origin[1]
-    }
-
-    fun beginLocal(inward: Float, localY: Float) {
-        direction = inward
-        pivotY = localY
     }
 
     fun drag(progress: Float) {

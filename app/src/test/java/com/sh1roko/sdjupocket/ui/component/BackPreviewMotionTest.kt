@@ -30,26 +30,27 @@ class BackPreviewMotionTest {
         assertEquals(-1f, backDirection(-1, 1070f, 1080), 0f)
     }
 
-    @Test fun edgeBandStaysInsideThePage() {
-        assertEquals(0, edgeBandTop(400, 562))
-        val top = edgeBandTop(2400, 562)
-        assertTrue(1200 in top until top + 562)
-        assertTrue(660 !in top until top + 562)
+    @Test fun continuousSystemProgressWinsOverTouchCoordinatesIncludingOnReversal() {
+        val gesture = SystemBackProgress(NavigationEvent.EDGE_RIGHT, 1070f, 1080)
+        assertEquals(0.67f, gesture.update(0.67f, 780f), 0f)
+        assertEquals(0.03f, gesture.update(0.03f, 600f), 0f)
+        assertEquals(0f, gesture.update(0f, 450f), 0f)
     }
 
-    @Test fun diagonalBackDoesNotCaptureVerticalScroll() {
-        assertTrue(edgeDragIsVertical(6f, -36f, 20f))
-        assertTrue(!edgeDragIsVertical(70f, 25f, 20f))
-        assertTrue(!edgeDragIsVertical(0f, 8f, 20f))
+    @Test fun zeroProgressCanUseMovementFromEitherSystemEdge() {
+        val left = SystemBackProgress(NavigationEvent.EDGE_LEFT, 10f, 1000)
+        val right = SystemBackProgress(NavigationEvent.EDGE_RIGHT, 990f, 1000)
+        assertEquals(0.4f, left.update(0f, 410f), 0f)
+        assertEquals(0.4f, right.update(0f, 590f), 0f)
+        assertEquals(0f, right.update(0f, 990f), 0f)
+        assertEquals(0.25f, right.update(0.25f, 980f), 0f)
     }
 
-    @Test fun edgeBackCommitsOnTravelOrFlingAndCancelsOnReversal() {
-        fun commit(distance: Float, speed: Float) = commitEdgeBack(distance, speed, 1080f, 2.8125f)
-        assertTrue(commit(400f, 0f))
-        assertTrue(commit(90f, 1800f))
-        assertTrue(!commit(90f, 0f))
-        assertTrue(!commit(400f, -1800f))
-        assertTrue(!commit(16f, 1800f))
+    @Test fun stalledSystemGestureDoesNotInventTravel() {
+        val gesture = SystemBackProgress(NavigationEvent.EDGE_RIGHT, 1080f, 1080)
+        repeat(5) { assertEquals(0f, gesture.update(0f, 1080f), 0f) }
+        assertEquals(0f, gesture.update(0f, Float.NaN), 0f)
+        assertEquals(0f, SystemBackProgress(0, 0f, 0).update(0f, 60f), 0f)
     }
 
     @Test fun defaultDoesNotClaimHorizontalDrags() {

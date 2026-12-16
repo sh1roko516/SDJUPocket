@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.snapshotFlow
@@ -85,10 +86,8 @@ internal fun <T> AnimatedDetailPage(
     var previewing by remember { mutableStateOf(false) }
     var swiping by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
-    var localDrag by remember { mutableStateOf(false) }
-    var useEdgeBand by remember { mutableStateOf(needsEdgeBackCompat()) }
+    var systemGesture by remember { mutableStateOf<SystemBackProgress?>(null) }
     var stalledPreview by remember { mutableStateOf<Job?>(null) }
-    var hadStalledStart by remember { mutableStateOf(false) }
     var restoreJob by remember { mutableStateOf<Job?>(null) }
     var prepareJob by remember { mutableStateOf<Job?>(null) }
     var exitJob by remember { mutableStateOf<Job?>(null) }
@@ -98,8 +97,7 @@ internal fun <T> AnimatedDetailPage(
 
     LaunchedEffect(target) {
         stalledPreview?.cancel()
-        hadStalledStart = false
-        localDrag = false
+        systemGesture = null
         prepareJob?.cancel()
         exitJob?.cancel()
         restoreJob?.cancel()
@@ -123,10 +121,20 @@ internal fun <T> AnimatedDetailPage(
 
     fun finishBack(commit: Boolean) {
         stalledPreview?.cancel()
-        // A slow start alone must not take the edges away from a working system.
-        if (hadStalledStart && stalledPreview != null) useEdgeBand = true
-        hadStalledStart = false
-        if (swiping || exitJob?.isActive == true || committed) return
+        systemGesture = null
+        if (exitJob?.isActive == true || committed) return
+        if (swiping) {
+            swipeJob?.cancel()
+            swiping = false
+            if (!commit) {
+                restoreJob = scope.launch {
+                    state.snapTo(target)
+                    motion.swipeTop.snapTo(1f)
+                    previewing = false
+                }
+                return
+            }
+        }
         if (!motion.tracking) {
             if (commit) onBack?.invoke()
             return
@@ -154,12 +162,15 @@ internal fun <T> AnimatedDetailPage(
     NavigationBackHandler(
         state = navigation,
         isBackEnabled = canPop,
-        onBackCancelled = { if (!localDrag) finishBack(false) },
-        onBackCompleted = { if (!localDrag) finishBack(true) },
+        onBackCancelled = { finishBack(false) },
+        onBackCompleted = { finishBack(true) },
     )
 
-    // Observe the latest system frame independently of composing the previous page.
-    // Seeking can take several frames on a cold screen and must not stall input.
+    // Android owns the entire edge. Never exclude a strip of the window, including
+    // on devices that emit a start event followed only by cancellation or commit.
+    val systemBackActive by remember(navigation) {
+        derivedStateOf { navigation.transitionState is NavigationEventTransitionState.InProgress }
+    }
     LaunchedEffect(navigation, canPop, preferences.predictive, target, motion) {
         if (!canPop || !preferences.predictive || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         val previous = previousPage ?: return@LaunchedEffect
@@ -169,60 +180,42 @@ internal fun <T> AnimatedDetailPage(
                 exitJob?.isActive == true
             ) return@collect
             val event = progress.latestEvent
-            if (localDrag || !motion.tracking || restoreJob?.isActive == true) {
-                // The system owns an edge gesture even if a page drag also saw its first touch.
-                localDrag = false
+            val gesture = systemGesture ?: SystemBackProgress(event.swipeEdge, event.touchX, view.width).also {
+                systemGesture = it
                 swipeJob?.cancel()
                 swiping = false
                 restoreJob?.cancel()
-                motion.begin(event)
-                prepareJob = scope.launch { preparePreview(previous()) }
-                // Some ROMs never follow a zero-progress start with a move. Reveal
-                // a preview, but leave commit and cancellation entirely to Android.
                 stalledPreview?.cancel()
+                // A system that supplies neither progress nor movement still decides
+                // when the gesture ends. This fallback can only reveal the page.
                 stalledPreview = scope.launch {
                     delay(100)
-                    hadStalledStart = true
+                    if (systemGesture !== it || !systemBackActive) return@launch
+                    motion.begin(event)
+                    prepareJob = scope.launch { preparePreview(previous()) }
                     motion.revealWithoutProgress()
                 }
             }
-            if (event.progress > 0f || stalledPreview == null) {
+            val fraction = gesture.update(event.progress, event.touchX)
+            if (stalledPreview != null) {
+                if (fraction <= BACK_DEAD_ZONE) return@collect
                 stalledPreview?.cancel()
                 stalledPreview = null
-                motion.drag(event.progress)
+                motion.begin(event)
+                prepareJob = scope.launch { preparePreview(previous()) }
             }
+            motion.drag(fraction)
         }
     }
 
-    val edge = Modifier.edgeBackGesture(
-        enabled = useEdgeBand && canPop && preferences.predictive && ValueAnimator.areAnimatorsEnabled(),
-        onStart = { direction, y ->
-            if (swiping || exitJob?.isActive == true || (motion.tracking && restoreJob?.isActive != true)) {
-                false
-            } else {
-                restoreJob?.cancel()
-                localDrag = true
-                motion.beginLocal(direction, y)
-                prepareJob = scope.launch { preparePreview(requireNotNull(previousPage)()) }
-                true
-            }
-        },
-        onDrag = { if (localDrag) motion.drag(it) },
-        onFinish = { commit ->
-            if (localDrag) {
-                localDrag = false
-                finishBack(commit)
-            }
-        },
-    )
-
     val swipe = Modifier.navSwipeDismiss(
-        enabled = tabIndex == null && canPop && preferences.swipe && (!previewing || swiping),
+        enabled = tabIndex == null && canPop && preferences.swipe && !systemBackActive &&
+            systemGesture == null && (!previewing || swiping),
         direction = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight,
         animatedTop = motion.swipeTop,
         topIndex = 1,
         onGesture = { gesture ->
-            if (gesture != null && !swiping && !motion.tracking) {
+            if (gesture != null && !systemBackActive && !swiping && !motion.tracking) {
                 swiping = true
                 swipeJob = scope.launch { preparePreview(requireNotNull(previousPage)()) }
             }
@@ -237,7 +230,7 @@ internal fun <T> AnimatedDetailPage(
             }
         },
         onCommit = commit@{
-            if (!swiping) return@commit
+            if (!swiping || systemBackActive) return@commit
             // Miuix reports the decision before animating the remaining distance.
             // Keep both layers mounted until that animation finishes.
             val preparation = swipeJob
@@ -251,7 +244,7 @@ internal fun <T> AnimatedDetailPage(
     )
 
     transition.AnimatedContent(
-        modifier = modifier.fillMaxSize().clipToBounds().then(edge).then(swipe),
+        modifier = modifier.fillMaxSize().clipToBounds().then(swipe),
         transitionSpec = {
             if (previewing && !isDetail(targetState)) {
                 // Keep both pages composed; the finger drives the outgoing layer directly.
