@@ -1,0 +1,46 @@
+package com.sh1roko.sdjupocket.ui.screen
+
+import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.Semester
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+internal val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d")
+
+/**
+ * Keep the window still through a normal swipe. If a long drag or jump goes
+ * farther, move it just enough to cover both pages currently on screen.
+ */
+internal fun weekWindowCenter(idle: Int, current: Int, offset: Float): Int = when {
+    current > idle && (current - idle > 1 || offset > 0f) -> current
+    current < idle && (idle - current > 1 || offset < 0f) -> current
+    else -> idle
+}
+
+internal data class ScheduleCell(val slot: Int, val span: Int, val entry: ScheduleEntry?)
+
+internal data class ScheduleDay(
+    val date: LocalDate,
+    val cells: List<ScheduleCell>,
+) {
+    val label: String = date.format(DAY_FORMAT)
+}
+
+internal fun ScheduleIndex.weekDays(week: Int): List<ScheduleDay> =
+    Semester.datesOf(week).map { date ->
+        val slots = mutableMapOf<Int, ScheduleEntry>()
+        for (entry in entriesOn(date.toString())) {
+            if (entry.weekIndex == week) slots.putIfAbsent(entry.slot, entry)
+        }
+        val cells = buildList {
+            var slot = 1
+            while (slot <= ScheduleEntry.TIME_SLOTS.size) {
+                val entry = slots[slot]
+                val span = (entry?.span ?: 1).coerceIn(1, ScheduleEntry.TIME_SLOTS.size - slot + 1)
+                add(ScheduleCell(slot, span, entry))
+                slot += span
+            }
+        }
+        ScheduleDay(date, cells)
+    }

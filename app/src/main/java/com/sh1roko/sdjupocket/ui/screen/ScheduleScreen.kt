@@ -7,68 +7,73 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
-import com.sh1roko.sdjupocket.ui.component.cardSurface
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
-import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
+import java.time.LocalDate
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
+private val MAX_SCHEDULE_WIDTH = 960.dp
 private val TIME_COLUMN_WIDTH = 44.dp
 private val MIN_CELL_HEIGHT = 56.dp
 private val HEADER_HEIGHT = 44.dp
 private val WEEK_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-private val DAY_FORMAT = DateTimeFormatter.ofPattern("M/d")
+internal val COURSE_RADIUS = 6.dp
+private val CELL_SHAPE = RoundedCornerShape(COURSE_RADIUS)
 
 /**
  * 课表页（M2）：
  * - 顶部周选择显示周次和日期区间，点周次回到本周
  * - HorizontalPager 左右滑动切周（默认 18 教学周）
- * - 网格（周一~周五 + 有课的周末）+ 左侧 5 个节次时间列，格内「课程名 - 教室」
+ * - 仅为当前周及前后各一周构建网格，翻页不访问网络或数据库
  * - 固定显示周一至周日，跨节次课程按 span 占多行
  */
 @Composable
@@ -78,8 +83,7 @@ fun ScheduleScreen(
     viewModel: ScheduleViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
-    val totalWeeks = state.totalWeeks.coerceAtLeast(1)
-    val scope = rememberCoroutineScope()
+    val totalWeeks = state.schedule.totalWeeks
     val density = LocalDensity.current
     var headerHeight by remember { mutableIntStateOf(0) }
     val bars = LocalInkBars.current
@@ -89,22 +93,39 @@ fun ScheduleScreen(
     val pagerState = rememberPagerState(
         initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
     ) { totalWeeks }
+    // settledPage can change between a drag and its fling. Wait for the pager to
+    // stop before composing the next offscreen grid, unless it is already visible.
+    var idlePage by remember(pagerState) { mutableIntStateOf(pagerState.currentPage) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { if (pagerState.isScrollInProgress) null else pagerState.currentPage }
+            .collect { page -> if (page != null) idlePage = page }
+    }
+    val center by remember(pagerState) {
+        derivedStateOf {
+            weekWindowCenter(idlePage, pagerState.currentPage, pagerState.currentPageOffsetFraction)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         when {
-            state.loaded -> {
+            state.loaded -> ScheduleBackdrop {
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize().padding(
-                        top = if (bars.top) 0.dp else topInset + fixedHeaderHeight,
-                    ),
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .widthIn(max = MAX_SCHEDULE_WIDTH)
+                        .fillMaxSize()
+                        .padding(top = if (bars.top) 0.dp else topInset + fixedHeaderHeight),
                 ) { page ->
-                    WeekGrid(
-                        week = page + 1,
-                        entries = state.weeks[page + 1].orEmpty(),
-                        topPadding = if (bars.top) topInset + fixedHeaderHeight else 0.dp,
-                        bottomPadding = bottomInset,
-                    )
+                    // Pager may also prefetch outside its explicit offscreen pages.
+                    if (abs(page - center) <= 1) {
+                        WeekGrid(
+                            week = page + 1,
+                            schedule = state.schedule,
+                            topPadding = if (bars.top) topInset + fixedHeaderHeight else 0.dp,
+                            bottomPadding = bottomInset,
+                        )
+                    }
                 }
             }
             state.loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -116,83 +137,72 @@ fun ScheduleScreen(
         }
         Column(
             modifier = Modifier.align(Alignment.TopCenter)
-                .padding(top = contentPadding.calculateTopPadding())
+                .widthIn(max = MAX_SCHEDULE_WIDTH)
+                .padding(top = topInset)
                 .background(if (bars.top) pageBackgroundColor() else Color.Transparent)
                 .onSizeChanged { headerHeight = it.height },
         ) {
-        WeekHeader(
-            state = state.copy(currentWeek = pagerState.currentPage + 1),
-            onPrevPage = {
-                scope.launch {
-                    pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceIn(0, totalWeeks - 1))
-                }
-            },
-            onNextPage = {
-                scope.launch {
-                    pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceIn(0, totalWeeks - 1))
-                }
-            },
-            onBackToToday = {
-                scope.launch {
-                    pagerState.animateScrollToPage(
-                        (Semester.weekOf(LocalDate.now()) - 1).coerceIn(0, totalWeeks - 1),
-                    )
-                }
-            },
-        )
+            WeekHeader(pagerState)
 
-        // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
-        val cacheHint = when {
-            state.fromCache && state.updatedAt > 0L ->
-                "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.updatedAt)
-            state.loaded && state.refreshing -> "正在刷新…"
-            else -> null
-        }
-        cacheHint?.let { hint ->
-            Text(
-                text = hint,
-                style = MiuixTheme.textStyles.footnote2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-        }
-
-        state.error?.let { error ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
+            val cacheHint = when {
+                state.loaded && state.refreshing -> "正在刷新…"
+                state.fromCache && state.updatedAt > 0L ->
+                    "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.updatedAt)
+                else -> null
+            }
+            cacheHint?.let { hint ->
                 Text(
-                    text = error,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "重试",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clickable { viewModel.load(true) }
-                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                    text = hint,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 )
             }
-        }
 
+            state.error?.let { error ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = error,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "重试",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable { viewModel.load(true) }
+                            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun WeekHeader(
-    state: ScheduleUiState,
-    onPrevPage: () -> Unit,
-    onNextPage: () -> Unit,
-    onBackToToday: () -> Unit,
-) {
-    val monday = Semester.mondayOf(state.currentWeek)
+private fun WeekHeader(pagerState: PagerState) {
+    val scope = rememberCoroutineScope()
+    val page = pagerState.currentPage
+    val week = page + 1
+    val monday = Semester.mondayOf(week)
+    fun showPage(requested: Int) {
+        scope.launch {
+            val target = requested.coerceIn(0, pagerState.pageCount - 1)
+            if (abs(target - pagerState.currentPage) > 1) {
+                pagerState.scrollToPage(target)
+            } else {
+                pagerState.animateScrollToPage(target)
+            }
+        }
+    }
     val sunday = monday.plusDays(6)
     Row(
         modifier = Modifier
@@ -200,15 +210,17 @@ private fun WeekHeader(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TopBarAction("上周", enabled = state.currentWeek > 1, onClick = onPrevPage)
+        TopBarAction("上周", enabled = week > 1) { showPage(page - 1) }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clickable(onClickLabel = "回到本周", role = Role.Button, onClick = onBackToToday),
+                .clickable(onClickLabel = "回到本周", role = Role.Button) {
+                    showPage(Semester.weekOf(LocalDate.now()) - 1)
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "第 " + state.currentWeek + " 周",
+                text = "第 $week 周",
                 style = MiuixTheme.textStyles.title4,
                 color = MiuixTheme.colorScheme.onBackground,
             )
@@ -218,15 +230,14 @@ private fun WeekHeader(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
-        TopBarAction("下周", enabled = state.currentWeek < state.totalWeeks, onClick = onNextPage)
+        TopBarAction("下周", enabled = week < pagerState.pageCount) { showPage(page + 1) }
     }
 }
 
 @Composable
-private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, topPadding: Dp, bottomPadding: Dp) {
-    val dates = remember(week) { Semester.datesOf(week) }
+private fun WeekGrid(week: Int, schedule: ScheduleIndex, topPadding: Dp, bottomPadding: Dp) {
+    val days = remember(week, schedule) { schedule.weekDays(week) }
     val today = LocalDate.now()
-    val byDate = remember(entries) { entries.groupBy { it.date } }
     val colors = MiuixTheme.colorScheme
     val todayShape = RoundedCornerShape(10.dp)
 
@@ -237,18 +248,22 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, topPadding: Dp, bo
     ) {
         // 让网格尽量撑满可视高度（5 节）
         val available = maxHeight - topPadding - bottomPadding - HEADER_HEIGHT
-        val cellHeight = (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp)
+        val cellHeight = with(LocalDensity.current) {
+            (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp).roundToPx().toDp()
+        }
+        val dayWidth = with(LocalDensity.current) {
+            ((constraints.maxWidth - TIME_COLUMN_WIDTH.roundToPx()).coerceAtLeast(0) / days.size).toDp()
+        }
 
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(topPadding))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
-                for ((dayIndex, date) in dates.withIndex()) {
-                    val isToday = date == today
+                for ((dayIndex, day) in days.withIndex()) {
+                    val isToday = day.date == today
                     Column(
-                        modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
-                            .clip(todayShape)
-                            .background(if (isToday) colors.primary else Color.Transparent)
+                        modifier = Modifier.width(dayWidth).padding(horizontal = 2.dp)
+                            .background(if (isToday) colors.primary else Color.Transparent, todayShape)
                             .heightIn(min = HEADER_HEIGHT).padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -260,7 +275,7 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, topPadding: Dp, bo
                             color = if (isToday) colors.onPrimary else colors.onSurfaceVariantSummary,
                         )
                         Text(
-                            text = date.format(DAY_FORMAT),
+                            text = day.label,
                             style = MiuixTheme.textStyles.footnote2,
                             color = if (isToday) colors.onPrimary else colors.onSurfaceVariantSummary,
                         )
@@ -296,31 +311,19 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, topPadding: Dp, bo
                     }
                 }
 
-                for (date in dates) {
-                    val dayEntries = byDate[date.toString()].orEmpty()
-                    val bySlot = dayEntries.groupBy { it.slot }
-                    val isToday = date == today
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape),
-                    ) {
-                        var slot = 1
-                        while (slot <= ScheduleEntry.TIME_SLOTS.size) {
-                            val entry = bySlot[slot]?.firstOrNull()
-                            if (entry != null) {
-                                val span = entry.span.coerceIn(1, ScheduleEntry.TIME_SLOTS.size - slot + 1)
-                                CourseCell(
-                                    entry = entry,
-                                    cellHeight = cellHeight,
-                                    span = span,
-                                    isToday = isToday,
-                                )
-                                slot += span
-                            } else {
-                                EmptyCell(cellHeight)
-                                slot++
+                Box {
+                    CourseBlur(days)
+                    Row {
+                        for (day in days) {
+                            val isToday = day.date == today
+                            Column(
+                                modifier = Modifier.width(dayWidth)
+                                    .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape),
+                            ) {
+                                for (cell in day.cells) {
+                                    if (cell.entry == null) EmptyCell(cellHeight)
+                                    else CourseCell(cell.entry, cellHeight, cell.span, isToday)
+                                }
                             }
                         }
                     }
@@ -333,20 +336,18 @@ private fun WeekGrid(week: Int, entries: List<ScheduleEntry>, topPadding: Dp, bo
 
 @Composable
 private fun EmptyCell(cellHeight: Dp) {
-    Box(
+    Spacer(
         modifier = Modifier
             .fillMaxWidth()
             .height(cellHeight)
             .padding(1.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .border(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(6.dp)),
+            .border(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.4f), CELL_SHAPE),
     )
 }
 
 @Composable
 private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int, isToday: Boolean) {
     val colors = MiuixTheme.colorScheme
-    val shape = RoundedCornerShape(6.dp)
     val fill = lerp(colors.surfaceContainer, colors.primary, if (isToday) 0.26f else 0.14f)
     val titleColor = lerp(colors.onSurface, colors.primary, 0.30f)
     val roomColor = lerp(colors.onSurfaceVariantSummary, colors.primary, 0.24f)
@@ -355,8 +356,8 @@ private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int, isToday:
             .fillMaxWidth()
             .height(cellHeight * span)
             .padding(1.dp)
-            .cardSurface(fill, shape)
-            .border(0.5.dp, colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f), shape)
+            .background(fill.copy(alpha = LocalCardStyle.current.opacity), CELL_SHAPE)
+            .border(0.5.dp, colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f), CELL_SHAPE)
             .padding(horizontal = 2.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -384,6 +385,5 @@ private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int, isToday:
 
 /** 地点通常形如「临港校区 D教 D教102」，格子里只留最后一段 */
 private fun shortPlace(place: String): String {
-    val parts = place.split(" ")
-    return parts.lastOrNull()?.takeIf { it.isNotBlank() } ?: place
+    return place.substringAfterLast(' ').ifBlank { place }
 }

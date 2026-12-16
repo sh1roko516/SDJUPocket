@@ -4,7 +4,7 @@ import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
@@ -38,7 +38,7 @@ class ScheduleRepository(
     private var tokenGeneration = 0L
 
     @Volatile
-    private var memorySchedule: List<ScheduleEntry>? = null
+    private var memorySchedule: ScheduleIndex? = null
 
     @Volatile
     private var memoryAccount: String = ""
@@ -128,9 +128,9 @@ class ScheduleRepository(
     private suspend fun cachedLocked(): ScheduleLoadResult? {
         val account = sessionStore.loginName
         if (account.isBlank()) return null
-        memorySchedule?.let { entries ->
+        memorySchedule?.let { schedule ->
             if (memoryAccount == account) {
-                return ScheduleLoadResult(entries, memoryUpdatedAt, fromCache = true)
+                return ScheduleLoadResult(schedule, memoryUpdatedAt, fromCache = true)
             }
         }
         val accountId = resolveAccountId(account) ?: return null

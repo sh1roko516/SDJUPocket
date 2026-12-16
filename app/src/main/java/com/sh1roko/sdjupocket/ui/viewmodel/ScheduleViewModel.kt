@@ -2,7 +2,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.di.ServiceLocator
@@ -22,9 +22,7 @@ data class ScheduleUiState(
     val refreshing: Boolean = false,
     val loaded: Boolean = false,
     val error: String? = null,
-    /** weekIndex -> 该周课程 */
-    val weeks: Map<Int, List<ScheduleEntry>> = emptyMap(),
-    val totalWeeks: Int = Semester.TOTAL_WEEKS,
+    val schedule: ScheduleIndex = ScheduleIndex.Empty,
     val currentWeek: Int = Semester.weekOf(LocalDate.now()).coerceIn(1, Semester.TOTAL_WEEKS),
     /** 当前展示内容的缓存时间（毫秒） */
     val updatedAt: Long = 0L,
@@ -58,11 +56,11 @@ class ScheduleViewModel : ViewModel() {
             if (!forceRefresh && !_uiState.value.loaded) {
                 val cached = runCatching { scheduleRepository.loadCached() }.getOrNull()
                 com.sh1roko.sdjupocket.data.session.DebugTrace.log(
-                    "schedule cached=" + (cached != null) + " entries=" + (cached?.entries?.size ?: 0) +
+                    "schedule cached=" + (cached != null) + " entries=" + (cached?.schedule?.size ?: 0) +
                         " updatedAt=" + (cached?.updatedAt ?: 0L),
                 )
                 if (cached != null) {
-                    apply(cached, fromCache = true)
+                    apply(cached, refreshing = true)
                 } else {
                     _uiState.update { it.copy(loading = true) }
                 }
@@ -73,9 +71,9 @@ class ScheduleViewModel : ViewModel() {
             runCatching { scheduleRepository.refresh() }
                 .onSuccess { result ->
                     com.sh1roko.sdjupocket.data.session.DebugTrace.log(
-                        "schedule refresh ok fromCache=" + result.fromCache + " entries=" + result.entries.size,
+                        "schedule refresh ok fromCache=" + result.fromCache + " entries=" + result.schedule.size,
                     )
-                    apply(result, fromCache = result.fromCache)
+                    apply(result, refreshing = false)
                 }
                 .onFailure { error ->
                     com.sh1roko.sdjupocket.data.session.DebugTrace.log(
@@ -102,19 +100,16 @@ class ScheduleViewModel : ViewModel() {
         }
     }
 
-    private fun apply(result: ScheduleLoadResult, fromCache: Boolean) {
-        val weeks = result.entries.groupBy { it.weekIndex }
-        val maxWeek = weeks.keys.maxOrNull() ?: Semester.TOTAL_WEEKS
+    private fun apply(result: ScheduleLoadResult, refreshing: Boolean) {
         _uiState.update {
             it.copy(
                 loading = false,
-                refreshing = false,
+                refreshing = refreshing,
                 loaded = true,
                 error = null,
-                weeks = weeks,
-                totalWeeks = maxOf(Semester.TOTAL_WEEKS, maxWeek),
+                schedule = result.schedule,
                 updatedAt = result.updatedAt,
-                fromCache = fromCache,
+                fromCache = result.fromCache,
             )
         }
     }

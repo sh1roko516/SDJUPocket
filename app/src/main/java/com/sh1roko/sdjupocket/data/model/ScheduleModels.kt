@@ -12,7 +12,7 @@ class ScheduleAuthExpiredException(message: String) : Exception(message)
  * @param error 后台刷新失败时的原因（有缓存时只作为小字提示，不阻断展示）
  */
 data class ScheduleLoadResult(
-    val entries: List<ScheduleEntry>,
+    val schedule: ScheduleIndex,
     val updatedAt: Long,
     val fromCache: Boolean,
     val error: String? = null,

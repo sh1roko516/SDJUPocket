@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.di.ServiceLocator
@@ -59,7 +60,7 @@ class OverviewViewModel : ViewModel() {
     private val cardRepository = ServiceLocator.cardRepository
     private val electricityRepository = ServiceLocator.electricityRepository
 
-    private var schedule: List<ScheduleEntry> = emptyList()
+    private var schedule = ScheduleIndex.Empty
     private var cachedDay: String? = null
     private var dayEntries: List<ScheduleEntry> = emptyList()
     private var electricityGeneration = 0L
@@ -166,7 +167,7 @@ class OverviewViewModel : ViewModel() {
             .onSuccess { result -> applySchedule(result) }
             .onFailure { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (schedule.isNotEmpty()) {
+                if (schedule.size > 0) {
                     // 有缓存时保持展示，只在卡片里给小字提示
                     _uiState.update { it.copy(scheduleError = null, scheduleFromCache = true) }
                 } else {
@@ -182,7 +183,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
-        schedule = result.entries
+        schedule = result.schedule
         cachedDay = null
         _uiState.update {
             it.copy(
@@ -279,14 +280,14 @@ class OverviewViewModel : ViewModel() {
     }
 
     fun onClockTick() {
-        if (schedule.isNotEmpty()) updateToday()
+        if (schedule.size > 0) updateToday()
     }
 
     private fun updateToday() {
         val now = LocalDateTime.now()
         val todayKey = now.toLocalDate().toString()
         if (cachedDay != todayKey) {
-            dayEntries = schedule.filter { it.date == todayKey }.sortedBy { it.slot }
+            dayEntries = schedule.entriesOn(todayKey)
             cachedDay = todayKey
         }
         val todays = dayEntries

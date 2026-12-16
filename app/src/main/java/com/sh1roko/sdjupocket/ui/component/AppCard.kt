@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.ui.component
 
 import android.os.Build
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -74,13 +73,6 @@ internal fun AppCard(
         ),
         content = content,
     )
-}
-
-/** The same background treatment as a card for compact surfaces with a different shape. */
-@Composable
-internal fun Modifier.cardSurface(color: Color, shape: Shape): Modifier {
-    val fill = color.copy(alpha = LocalCardStyle.current.opacity)
-    return cardBackdrop(shape, fill) ?: background(fill, shape)
 }
 
 @Composable

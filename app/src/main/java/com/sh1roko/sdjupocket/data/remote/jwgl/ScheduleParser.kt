@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import org.json.JSONObject
 
 /**
@@ -9,39 +9,28 @@ import org.json.JSONObject
  */
 object ScheduleParser {
 
-    fun parse(raw: String): List<ScheduleEntry> {
-        if (raw.isBlank()) return emptyList()
-        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
-        val result = ArrayList<ScheduleEntry>()
+    fun parse(raw: String): ScheduleIndex {
+        if (raw.isBlank()) return ScheduleIndex.Empty
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return ScheduleIndex.Empty
+        val result = ScheduleIndex.Builder()
         val dateKeys = root.keys()
         while (dateKeys.hasNext()) {
             val date = dateKeys.next()
             val dayItems = root.optJSONArray(date) ?: continue
             for (i in 0 until dayItems.length()) {
                 val item = dayItems.optJSONObject(i) ?: continue
-                val entry = toEntry(date, item) ?: continue
-                result.add(entry)
+                result.addItem(date, item)
             }
         }
-        result.sortWith(compareBy({ it.date }, { it.slot }, { it.startTime }))
-        return result
+        return result.build()
     }
 
-    private fun toEntry(date: String, item: JSONObject): ScheduleEntry? {
-        val name = item.optString("context").takeIf { it.isNotBlank() && it != "null" } ?: return null
-        val startTime = item.optString("startTime").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    private fun ScheduleIndex.Builder.addItem(date: String, item: JSONObject) {
+        val name = item.optString("context").takeIf { it.isNotBlank() && it != "null" } ?: return
+        val startTime = item.optString("startTime").takeIf { it.isNotBlank() && it != "null" } ?: return
         val endTime = item.optString("endTime").takeIf { it.isNotBlank() && it != "null" } ?: startTime
         val place = item.optString("place").let { if (it == "null") "" else it }
         val weekIndex = item.optInt("weekIndex", 0)
-        return ScheduleEntry(
-            date = date,
-            name = name,
-            place = place,
-            startTime = startTime.take(5),
-            endTime = endTime.take(5),
-            weekIndex = weekIndex,
-            slot = ScheduleEntry.slotOf(startTime),
-            span = ScheduleEntry.spanOf(startTime, endTime),
-        )
+        add(date, weekIndex, name, place, startTime.take(5), endTime.take(5))
     }
 }

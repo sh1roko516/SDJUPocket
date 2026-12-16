@@ -334,8 +334,9 @@ private fun HomeScreen(
                 ) { page ->
                     val pageActive = active && page == selectedTab
                     Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
-                        val maxWidth = if (page == MainTab.Schedule) 960.dp else 720.dp
-                        Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) {
+                        // 课表的壁纸采样层需要完整视口，网格宽度由课表页限制。
+                        val width = if (page == MainTab.Schedule) Modifier else Modifier.widthIn(max = 720.dp)
+                        Box(width.fillMaxSize()) {
                             tabStates.SaveableStateProvider(page.name) {
                                 when (page) {
                                     MainTab.Overview -> OverviewScreen(
