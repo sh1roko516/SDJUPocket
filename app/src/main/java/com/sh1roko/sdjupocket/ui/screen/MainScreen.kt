@@ -22,6 +22,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +95,10 @@ import com.sh1roko.sdjupocket.ui.util.rememberBarBackdrops
 import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
+internal enum class Destination {
+    Electricity, Card, CampusMap, Appearance, Account, Security, About, StudyAccount, ScheduleCalendar,
+}
+
 private enum class LinkedAccount { Study, WeChat }
 
 private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
@@ -135,6 +140,7 @@ internal fun MainScreen(
     val selectTab: (MainTab) -> Unit = { selectedTab = it }
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
+    var calendarWeek by rememberSaveable { mutableIntStateOf(1) }
     val tabStates = rememberSaveableStateHolder()
     val back = { destination = null }
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
@@ -153,6 +159,10 @@ internal fun MainScreen(
                     selectedTab = selectedTab,
                     onSelect = selectTab,
                     onOpen = { destination = it },
+                    onOpenCalendar = { week ->
+                        calendarWeek = week
+                        destination = Destination.ScheduleCalendar
+                    },
                     tabStates = tabStates,
                     active = active,
                     studyViewModel = studyViewModel,
@@ -163,6 +173,19 @@ internal fun MainScreen(
                         selectTab(MainTab.Study)
                     },
                 )
+                Destination.ScheduleCalendar -> {
+                    val schedule: ScheduleViewModel = viewModel()
+                    val state by schedule.uiState.collectAsState()
+                    ScheduleCalendarScreen(
+                        selectedWeek = calendarWeek,
+                        totalWeeks = state.schedule.totalWeeks,
+                        onBack = back,
+                        onSelectWeek = { week ->
+                            schedule.requestWeek(week)
+                            back()
+                        },
+                    )
+                }
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
@@ -221,6 +244,7 @@ private fun HomeScreen(
     selectedTab: MainTab,
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
+    onOpenCalendar: (Int) -> Unit,
     tabStates: androidx.compose.runtime.saveable.SaveableStateHolder,
     active: Boolean,
     studyViewModel: StudyViewModel,
@@ -362,7 +386,10 @@ private fun HomeScreen(
                                         scrollUnderBottomBar = floatingBottom,
                                         active = pageActive,
                                     )
-                                    MainTab.Schedule -> ScheduleScreen(contentPadding = padding)
+                                    MainTab.Schedule -> ScheduleScreen(
+                                        contentPadding = padding,
+                                        onOpenCalendar = onOpenCalendar,
+                                    )
                                     MainTab.More -> MoreScreen(
                                         contentPadding = padding,
                                         scrollUnderTopBar = scrollUnderTopBar,

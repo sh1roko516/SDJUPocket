@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 internal val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d")
@@ -44,3 +45,14 @@ internal fun ScheduleIndex.weekDays(week: Int): List<ScheduleDay> =
         }
         ScheduleDay(date, cells)
     }
+
+/** The calendar only needs dates. Keep course expansion inside the timetable's three-page window. */
+internal fun teachingMonths(totalWeeks: Int): List<YearMonth> {
+    val last = YearMonth.from(Semester.mondayOf(totalWeeks).plusDays(6))
+    return generateSequence(YearMonth.from(Semester.firstMonday)) { it.plusMonths(1) }
+        .takeWhile { it <= last }
+        .toList()
+}
+
+internal fun YearMonth.teachingWeeks(totalWeeks: Int): IntRange =
+    maxOf(1, Semester.weekOf(atDay(1)))..minOf(totalWeeks, Semester.weekOf(atEndOfMonth()))

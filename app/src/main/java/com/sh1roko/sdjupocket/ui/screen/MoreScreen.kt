@@ -28,8 +28,6 @@ import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Theme
 
-internal enum class Destination { Electricity, Card, CampusMap, Appearance, Account, Security, About, StudyAccount }
-
 @Composable
 internal fun MoreScreen(
     contentPadding: PaddingValues,

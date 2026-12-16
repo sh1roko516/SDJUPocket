@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
@@ -58,7 +60,10 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val MAX_SCHEDULE_WIDTH = 960.dp
@@ -71,13 +76,14 @@ private val CELL_SHAPE = RoundedCornerShape(COURSE_RADIUS)
 
 /**
  * 课表页（M2）：
- * - 顶部周选择显示周次和日期区间，点周次回到本周
+ * - 顶部周选择显示周次和日期区间，点周次打开教学日历
  * - HorizontalPager 左右滑动切周（默认 18 教学周）
  * - 仅为当前周及前后各一周构建网格，翻页不访问网络或数据库
  * - 固定显示周一至周日，跨节次课程按 span 占多行
  */
 @Composable
 fun ScheduleScreen(
+    onOpenCalendar: (Int) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: ScheduleViewModel = viewModel(),
@@ -93,6 +99,12 @@ fun ScheduleScreen(
     val pagerState = rememberPagerState(
         initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
     ) { totalWeeks }
+    // A restored pager may still point at the week from before the calendar opened.
+    LaunchedEffect(state.requestedWeek) {
+        val week = state.requestedWeek ?: return@LaunchedEffect
+        pagerState.requestScrollToPage(week.coerceIn(1, totalWeeks) - 1)
+        viewModel.requestWeek(null)
+    }
     // settledPage can change between a drag and its fling. Wait for the pager to
     // stop before composing the next offscreen grid, unless it is already visible.
     var idlePage by remember(pagerState) { mutableIntStateOf(pagerState.currentPage) }
@@ -142,7 +154,7 @@ fun ScheduleScreen(
                 .background(if (bars.top) pageBackgroundColor() else Color.Transparent)
                 .onSizeChanged { headerHeight = it.height },
         ) {
-            WeekHeader(pagerState)
+            WeekHeader(pagerState, onOpenCalendar)
 
             // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
             val cacheHint = when {
@@ -188,20 +200,13 @@ fun ScheduleScreen(
 }
 
 @Composable
-private fun WeekHeader(pagerState: PagerState) {
+private fun WeekHeader(pagerState: PagerState, onOpenCalendar: (Int) -> Unit) {
     val scope = rememberCoroutineScope()
     val page = pagerState.currentPage
     val week = page + 1
     val monday = Semester.mondayOf(week)
     fun showPage(requested: Int) {
-        scope.launch {
-            val target = requested.coerceIn(0, pagerState.pageCount - 1)
-            if (abs(target - pagerState.currentPage) > 1) {
-                pagerState.scrollToPage(target)
-            } else {
-                pagerState.animateScrollToPage(target)
-            }
-        }
+        scope.launch { pagerState.animateScrollToPage(requested.coerceIn(0, pagerState.pageCount - 1)) }
     }
     val sunday = monday.plusDays(6)
     Row(
@@ -214,16 +219,24 @@ private fun WeekHeader(pagerState: PagerState) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clickable(onClickLabel = "回到本周", role = Role.Button) {
-                    showPage(Semester.weekOf(LocalDate.now()) - 1)
-                },
+                .clickable(onClickLabel = "打开教学日历", role = Role.Button) { onOpenCalendar(week) }
+                .heightIn(min = 48.dp),
+            verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = "第 $week 周",
-                style = MiuixTheme.textStyles.title4,
-                color = MiuixTheme.colorScheme.onBackground,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "第 $week 周",
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Icon(
+                    imageVector = MiuixIcons.Basic.ArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp).rotate(90f),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
             Text(
                 text = monday.format(DAY_FORMAT) + " - " + sunday.format(DAY_FORMAT),
                 style = MiuixTheme.textStyles.footnote2,

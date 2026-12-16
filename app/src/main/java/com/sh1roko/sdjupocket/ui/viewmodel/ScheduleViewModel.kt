@@ -23,6 +23,7 @@ data class ScheduleUiState(
     val loaded: Boolean = false,
     val error: String? = null,
     val schedule: ScheduleIndex = ScheduleIndex.Empty,
+    val requestedWeek: Int? = null,
     val currentWeek: Int = Semester.weekOf(LocalDate.now()).coerceIn(1, Semester.TOTAL_WEEKS),
     /** 当前展示内容的缓存时间（毫秒） */
     val updatedAt: Long = 0L,
@@ -45,6 +46,11 @@ class ScheduleViewModel : ViewModel() {
 
     init {
         load()
+    }
+
+    // Keep a calendar selection only until the returning pager has applied it.
+    fun requestWeek(week: Int?) {
+        _uiState.update { it.copy(requestedWeek = week) }
     }
 
     fun load(forceRefresh: Boolean = false) {
