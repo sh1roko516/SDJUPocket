@@ -1,15 +1,21 @@
 package com.sh1roko.sdjupocket
 
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 
 /**
  * 应用唯一 Activity。
@@ -17,7 +23,25 @@ import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val wallpaper = lifecycleScope.async(Dispatchers.IO) {
+            SettingsStore.get(applicationContext).wallpaper.load()
+        }
         enableEdgeToEdge()
+        // Keep the launch window until the first themed frame, including upgrades without a cached seed.
+        val decor = window.decorView
+        val hold = ViewTreeObserver.OnPreDrawListener { false }
+        decor.viewTreeObserver.addOnPreDrawListener(hold)
+        lifecycleScope.launch {
+            try {
+                wallpaper.await()
+            } finally {
+                decor.viewTreeObserver.removeOnPreDrawListener(hold)
+            }
+            showContent()
+        }
+    }
+
+    private fun showContent() {
         setContent {
             SdjupocketTheme {
                 val dark = LocalIsDarkTheme.current

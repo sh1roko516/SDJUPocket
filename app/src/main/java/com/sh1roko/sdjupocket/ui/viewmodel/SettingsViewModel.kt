@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WallpaperCropRect
+import com.sh1roko.sdjupocket.data.local.WallpaperImage
 import com.sh1roko.sdjupocket.data.local.WallpaperStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val settings: StateFlow<UserSettings> = store.settings
     val pinEnabled: StateFlow<Boolean> = store.pinEnabled
-    val wallpaper = store.wallpaper.image
+    val wallpaper: StateFlow<WallpaperImage?> = store.wallpaper.image
     /** 正在进行的壁纸裁剪；非空时外观页显示裁剪界面 */
     val wallpaperCrop = store.wallpaper.crop
     /** 当前壁纸是否留有原图（有才可以不重新选图直接调整区域） */

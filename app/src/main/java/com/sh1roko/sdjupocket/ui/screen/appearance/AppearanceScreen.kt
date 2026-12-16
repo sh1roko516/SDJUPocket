@@ -60,7 +60,8 @@ fun AppearanceScreen(
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by viewModel.settings.collectAsState()
-    val wallpaper by viewModel.wallpaper.collectAsState()
+    val appearance by viewModel.wallpaper.collectAsState()
+    val wallpaper = appearance?.bitmap
     val wallpaperStatus by viewModel.wallpaperStatus.collectAsState()
     val crop by viewModel.wallpaperCrop.collectAsState()
     val hasWallpaperSource by viewModel.wallpaperHasSource.collectAsState()

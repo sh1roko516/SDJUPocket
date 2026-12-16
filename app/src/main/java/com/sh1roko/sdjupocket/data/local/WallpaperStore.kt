@@ -22,6 +22,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** Publish both values together so a new crop never appears with the previous accent. */
+data class WallpaperImage(val bitmap: Bitmap, val seed: Int?)
+
 /** 裁剪区域，取值是相对转正后原图宽、高的比例（0..1）。 */
 data class WallpaperCropRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val width: Float get() = right - left
@@ -46,10 +49,11 @@ data class WallpaperCropSession(
 class WallpaperStore(context: Context) {
     private val appContext = context.applicationContext
     private val file = AtomicFile(File(appContext.noBackupFilesDir, "wallpaper"))
+    private val palette = AtomicFile(File(appContext.noBackupFilesDir, "wallpaper_palette"))
     private val source = AtomicFile(File(appContext.noBackupFilesDir, "wallpaper_source"))
     private val lock = Mutex()
     private var loaded = false
-    private val current = MutableStateFlow<Bitmap?>(null)
+    private val current = MutableStateFlow<WallpaperImage?>(null)
     val image = current.asStateFlow()
 
     private val _crop = MutableStateFlow<WallpaperCropSession?>(null)
@@ -65,7 +69,10 @@ class WallpaperStore(context: Context) {
         lock.withLock {
             if (!loaded) {
                 current.value = try {
-                    file.openRead().use { BitmapFactory.decodeStream(it) }
+                    file.openRead().use { BitmapFactory.decodeStream(it) }?.let { bitmap ->
+                        bitmap.prepareToDraw()
+                        WallpaperImage(bitmap, loadSeed(bitmap))
+                    }
                 } catch (_: IOException) {
                     null
                 }
@@ -75,6 +82,28 @@ class WallpaperStore(context: Context) {
                     ?.forEach { it.delete() }
                 _hasSource.value = source.baseFile.exists()
             }
+        }
+    }
+
+    // The cache is disposable. Existing installations and incomplete writes recompute it once.
+    private fun loadSeed(bitmap: Bitmap): Int? {
+        val cached = try {
+            WallpaperPalette.decode(
+                palette.readFully().decodeToString(), file.baseFile.lastModified(), file.baseFile.length(),
+            )
+        } catch (_: IOException) {
+            null
+        }
+        if (cached != null) return cached.seed
+        return wallpaperSeedColor(bitmap).also(::saveSeed)
+    }
+
+    private fun saveSeed(seed: Int?) {
+        val record = WallpaperPalette(file.baseFile.lastModified(), file.baseFile.length(), seed)
+        try {
+            write(palette) { it.write(record.encode().encodeToByteArray()) }
+        } catch (_: IOException) {
+            // The image is already valid, even if caching its palette failed.
         }
     }
 
@@ -132,11 +161,16 @@ class WallpaperStore(context: Context) {
             val session = _crop.value ?: return@withLock
             val input = if (session.reusesSource) source.baseFile else pending ?: throw IOException("原图不存在")
             val bitmap = decodeCrop(input, rect)
+            val seed = wallpaperSeedColor(bitmap)
             coroutineContext.ensureActive()
+            // Invalidate first, even if two crops have the same encoded size and timestamp.
+            palette.delete()
             write(file) { output ->
                 val format = if (bitmap.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
                 if (!bitmap.compress(format, 92, output)) throw IOException("无法保存壁纸")
             }
+            saveSeed(seed)
+            bitmap.prepareToDraw()
             if (!session.reusesSource) {
                 // 结果已生效：原图存不下来就撤掉旧的，避免之后按另一张图调整区域
                 val promoted = try {
@@ -150,7 +184,7 @@ class WallpaperStore(context: Context) {
                 pending?.delete()
                 pending = null
             }
-            current.value = bitmap
+            current.value = WallpaperImage(bitmap, seed)
             loaded = true
             _crop.value = null
         }
@@ -160,6 +194,7 @@ class WallpaperStore(context: Context) {
         lock.withLock {
             discardCropLocked()
             file.delete()
+            palette.delete()
             source.delete()
             if (file.baseFile.exists()) throw IOException("无法移除壁纸")
             current.value = null
