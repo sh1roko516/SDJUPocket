@@ -174,6 +174,9 @@ fun FloatingBottomBar(
     }
 
     val dampedDragAnimation = remember(animationScope, tabsCount, density, isLtr) {
+        // A fast tap can end while Animatable is still cancelling the previous spring.
+        // Decide the tab from the pointer immediately, independently of animation progress.
+        var dragPosition = selectedIndex.toFloat()
         DampedDragAnimation(
             animationScope = animationScope,
             initialValue = selectedIndex.toFloat(),
@@ -185,15 +188,16 @@ fun FloatingBottomBar(
                 offset.x in 0f..totalWidthPx
             },
             onDragStarted = { position ->
-                updateValue(indexAt(position.x).toFloat())
+                dragPosition = indexAt(position.x).toFloat()
+                updateValue(dragPosition)
             },
             onDragStopped = {
-                val targetIndex = targetValue.roundToInt().coerceIn(0, tabsCount - 1)
+                val targetIndex = dragPosition.roundToInt()
                 if (currentIndex != targetIndex) {
                     currentIndex = targetIndex
                     onSelectedUpdated(targetIndex)
                 }
-                updateValue(targetIndex.toFloat())
+                if (dragPosition != targetIndex.toFloat()) updateValue(targetIndex.toFloat())
                 animationScope.launch {
                     offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
                 }
@@ -206,10 +210,9 @@ fun FloatingBottomBar(
             },
             onDrag = { _, dragAmount ->
                 if (tabWidthPx > 0f && dragAmount.x != 0f) {
-                    updateValue(
-                        (targetValue + dragAmount.x / tabWidthPx * if (isLtr) 1f else -1f)
-                            .coerceIn(0f, (tabsCount - 1).toFloat()),
-                    )
+                    val delta = dragAmount.x / tabWidthPx * if (isLtr) 1f else -1f
+                    dragPosition = (dragPosition + delta).coerceIn(valueRange)
+                    updateValue(dragPosition)
                     animationScope.launch {
                         offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
                     }

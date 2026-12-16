@@ -5,8 +5,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,24 +22,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.navigationevent.NavigationEventInfo
@@ -43,12 +49,15 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.gesture.navSwipeDismiss
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
+
+// Offscreen timetable pages can wait until the bottom tab has finished entering.
+internal val LocalTabSettled = compositionLocalOf { true }
 
 // A nested screen (including PIN entry) must own back before its enclosing detail.
 private val LocalChildDetail = compositionLocalOf<MutableState<Boolean>?> { null }
@@ -232,7 +241,7 @@ internal fun <T> AnimatedDetailPage(
                     targetContentZIndex = -1f
                 }
             } else if (tabIndex != null) {
-                slideBetweenTabs(tabIndex(targetState) > tabIndex(initialState))
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
             } else {
                 slideDetail(forward = isDetail(targetState))
             }
@@ -241,8 +250,11 @@ internal fun <T> AnimatedDetailPage(
     ) { page ->
         val isCurrent = contentKey(page) == contentKey(target)
         val detail = isDetail(page)
+        val tabSlide = if (tabIndex != null && !previewing) {
+            Modifier.tabSlide(this.transition, tabIndex(target) > tabIndex(state.currentState), rtl)
+        } else Modifier
         Box(
-            Modifier.fillMaxSize().pageInteraction(isCurrent && !previewing)
+            Modifier.fillMaxSize().then(tabSlide).pageInteraction(isCurrent && !previewing)
                 .then(
                     when {
                         !previewing -> Modifier
@@ -256,12 +268,37 @@ internal fun <T> AnimatedDetailPage(
                 visible = previewing || (tabIndex == null && (transition.isRunning || state.currentState != target)),
                 reuseParentBackdrop = previewing && !detail,
             ) {
-                CompositionLocalProvider(LocalChildDetail provides if (isCurrent) child else null) {
+                CompositionLocalProvider(
+                    LocalChildDetail provides if (isCurrent) child else null,
+                    LocalTabSettled provides (tabIndex == null || (isCurrent && state.currentState == target && !previewing)),
+                ) {
                     content(page)
                 }
             }
         }
     }
+}
+
+// The two tab surfaces have a fixed viewport. Only change the layer translation
+// so the pager and lists do not need placement updates on every animation tick.
+@Composable
+private fun Modifier.tabSlide(
+    transition: Transition<EnterExitState>,
+    forward: Boolean,
+    rtl: Boolean,
+): Modifier {
+    val direction = if (forward != rtl) 1f else -1f
+    val fraction = transition.animateFloat(
+        transitionSpec = { tween(durationMillis = 280, easing = FastOutSlowInEasing) },
+        label = "tab translation",
+    ) { state ->
+        when (state) {
+            EnterExitState.PreEnter -> direction
+            EnterExitState.Visible -> 0f
+            EnterExitState.PostExit -> -direction
+        }
+    }
+    return graphicsLayer { translationX = size.width * fraction.value }
 }
 
 internal fun AnimatedContentTransitionScope<*>.slideBetweenTabs(forward: Boolean): ContentTransform {
@@ -279,7 +316,7 @@ private fun AnimatedContentTransitionScope<*>.slideDetail(forward: Boolean): Con
 }
 
 internal fun Modifier.pageInteraction(active: Boolean): Modifier = if (active) this else {
-    semantics { hideFromAccessibility() }.pointerInput(Unit) {
+    clearAndSetSemantics { hideFromAccessibility() }.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }

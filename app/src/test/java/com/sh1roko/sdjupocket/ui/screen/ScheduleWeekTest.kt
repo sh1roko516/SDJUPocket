@@ -3,11 +3,28 @@ package com.sh1roko.sdjupocket.ui.screen
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.Semester
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleWeekTest {
+    @Test fun tabEntryBuildsTheVisiblePageBeforeEitherNeighbour() {
+        fun pages(ready: Int) = (0..17).filter { page -> shouldBuildWeek(page, 7, ready) { page == 7 } }
+        assertEquals(listOf(7), pages(0))
+        assertEquals(listOf(7, 8), pages(1))
+        assertEquals(listOf(6, 7, 8), pages(2))
+    }
+
+    @Test fun earlyDragAndCalendarSelectionBypassWarmupWithoutExpandingTheWindow() {
+        assertTrue(shouldBuildWeek(6, 7, 0) { true })
+        assertTrue(shouldBuildWeek(8, 7, 0) { true })
+        assertTrue(shouldBuildWeek(17, 17, 0) { true })
+        assertTrue(shouldBuildWeek(6, 7, 2) { error("warm pages must not subscribe to dragging") })
+        assertFalse(shouldBuildWeek(5, 7, 2) { true })
+        assertFalse(shouldBuildWeek(9, 7, 2) { true })
+    }
+
     @Test fun ordinaryDragAndFlingKeepTheOriginalWindowUntilIdle() {
         assertEquals(7, weekWindowCenter(7, 7, 0.45f))
         assertEquals(7, weekWindowCenter(7, 8, -0.30f))

@@ -19,6 +19,13 @@ internal fun weekWindowCenter(idle: Int, current: Int, offset: Float): Int = whe
     else -> idle
 }
 
+/** Keep the window bounded even when Pager requests speculative pages. Never defer a visible week. */
+internal inline fun shouldBuildWeek(page: Int, center: Int, neighbours: Int, neededNow: () -> Boolean): Boolean {
+    if (page !in (center - 1)..(center + 1)) return false
+    // Once warm, avoid observing drag state in every composed page.
+    return neighbours == 2 || (neighbours == 1 && page > center) || neededNow()
+}
+
 internal data class ScheduleCell(val slot: Int, val span: Int, val entry: ScheduleEntry?)
 
 internal data class ScheduleDay(

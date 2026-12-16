@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -53,12 +54,12 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
+import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import java.time.LocalDate
-import kotlin.math.abs
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -118,19 +119,36 @@ fun ScheduleScreen(
         }
     }
 
+    // Pager measures beyondViewportPageCount synchronously. During tab entry only
+    // measure visible pages, then prepare each neighbour on a separate frame.
+    var neighbours by remember(pagerState) { mutableIntStateOf(0) }
+    if (state.loaded && neighbours < 2 && LocalTabSettled.current) {
+        LaunchedEffect(pagerState) {
+            withFrameNanos { }
+            neighbours = 1
+            // Give input and drawing a frame between the two subcompositions.
+            withFrameNanos { }
+            withFrameNanos { }
+            neighbours = 2
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         when {
             state.loaded -> ScheduleBackdrop {
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = if (neighbours == 0) 0 else 1,
                     modifier = Modifier.align(Alignment.TopCenter)
                         .widthIn(max = MAX_SCHEDULE_WIDTH)
                         .fillMaxSize()
                         .padding(top = if (bars.top) 0.dp else topInset + fixedHeaderHeight),
                 ) { page ->
                     // Pager may also prefetch outside its explicit offscreen pages.
-                    if (abs(page - center) <= 1) {
+                    val build = shouldBuildWeek(page, center, neighbours) {
+                        page == pagerState.currentPage || pagerState.isScrollInProgress
+                    }
+                    if (build) {
                         WeekGrid(
                             week = page + 1,
                             schedule = state.schedule,

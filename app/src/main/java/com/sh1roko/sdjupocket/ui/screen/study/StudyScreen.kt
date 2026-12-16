@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -92,8 +94,6 @@ internal fun StudyScreen(
     val state by viewModel.state.collectAsState()
     var order by rememberSaveable { mutableStateOf(AssignmentOrder.Urgency) }
     val clock = rememberCampusClock(active && tab == StudyTab.Homework && !state.assignments.isNullOrEmpty())
-    val homeworkScroll = rememberLazyListState()
-    val examScroll = rememberLazyListState()
     val density = LocalDensity.current
     var tabsHeight by remember { mutableIntStateOf(0) }
     var buttonHeight by remember { mutableIntStateOf(0) }
@@ -106,61 +106,68 @@ internal fun StudyScreen(
     LaunchedEffect(viewModel, active) { if (active) viewModel.loadIfNeeded() }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedContent(
-            targetState = tab,
-            modifier = Modifier.fillMaxSize().padding(
-                top = if (bars.top) 0.dp else topInset + tabsHeightDp,
-                bottom = if (bars.bottom) 0.dp else bottomInset + buttonHeightDp,
-            ).clipToBounds(),
-            transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
-            label = "study tab",
-        ) { page ->
-            val now = clock.value
-            val pending = remember(page, state.assignments, now) {
-                if (page == StudyTab.Homework) state.pendingAssignments(now) else null
+        val viewport = Modifier.fillMaxSize().padding(
+            top = if (bars.top) 0.dp else topInset + tabsHeightDp,
+            bottom = if (bars.bottom) 0.dp else bottomInset + buttonHeightDp,
+        ).clipToBounds()
+        val listPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = (if (bars.top) topInset + tabsHeightDp else 0.dp) + 8.dp,
+            bottom = (if (bars.bottom) bottomInset + buttonHeightDp else 0.dp) + 8.dp,
+        )
+        if (!state.connected) {
+            // Both tabs show the same account prompt, with no lists or nested page transition.
+            Column(viewport.verticalScroll(rememberScrollState()).padding(listPadding)) {
+                StudyNotice(state.accountMessage ?: "登录学习通后可查看作业和考试。") {
+                    Button(onClick = onOpenAccount) { Text("管理学习通账号") }
+                }
             }
-            val assignments = remember(pending, order) { pending?.let { sortAssignments(it, order) } }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
-                state = if (page == StudyTab.Homework) homeworkScroll else examScroll,
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = (if (bars.top) topInset + tabsHeightDp else 0.dp) + 8.dp,
-                    bottom = (if (bars.bottom) bottomInset + buttonHeightDp else 0.dp) + 8.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (!state.connected) {
-                    item {
-                        StudyNotice(state.accountMessage ?: "登录学习通后可查看作业和考试。") {
-                            Button(onClick = onOpenAccount) { Text("管理学习通账号") }
+        } else {
+            val homeworkScroll = rememberLazyListState()
+            val examScroll = rememberLazyListState()
+            AnimatedContent(
+                targetState = tab,
+                modifier = viewport,
+                transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+                label = "study tab",
+            ) { page ->
+                val now = clock.value
+                val pending = remember(page, state.assignments, now) {
+                    if (page == StudyTab.Homework) state.pendingAssignments(now) else null
+                }
+                val assignments = remember(pending, order) { pending?.let { sortAssignments(it, order) } }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
+                    state = if (page == StudyTab.Homework) homeworkScroll else examScroll,
+                    contentPadding = listPadding,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (page == StudyTab.Homework) {
+                        item { AssignmentSummary(state, assignments?.size) }
+                        item {
+                            SegmentedTextSwitch(
+                                options = AssignmentOrder.entries.map { it.label },
+                                selectedIndex = order.ordinal,
+                                onSelect = { order = AssignmentOrder.entries[it] },
+                            )
                         }
-                    }
-                } else if (page == StudyTab.Homework) {
-                    item { AssignmentSummary(state, assignments?.size) }
-                    item {
-                        SegmentedTextSwitch(
-                            options = AssignmentOrder.entries.map { it.label },
-                            selectedIndex = order.ordinal,
-                            onSelect = { order = AssignmentOrder.entries[it] },
-                        )
-                    }
-                    state.assignmentError?.let { message -> item { StudyNotice(message) } }
-                    if (assignments.isNullOrEmpty() && state.assignmentError == null) {
-                        item { StudyNotice(if (assignments == null) "正在读取作业…" else "暂无待交作业") }
-                    }
-                    if (!assignments.isNullOrEmpty()) {
-                        items(assignments) { AssignmentCard(it, now) }
-                    }
-                } else {
-                    state.examError?.let { message -> item { StudyNotice(message) } }
-                    val exams = state.exams
-                    if (exams.isNullOrEmpty() && state.examError == null) {
-                        item { StudyNotice(if (exams == null) "正在读取考试…" else "暂无考试") }
-                    }
-                    if (!exams.isNullOrEmpty()) {
-                        items(exams) { ExamCard(it) }
+                        state.assignmentError?.let { message -> item { StudyNotice(message) } }
+                        if (assignments.isNullOrEmpty() && state.assignmentError == null) {
+                            item { StudyNotice(if (assignments == null) "正在读取作业…" else "暂无待交作业") }
+                        }
+                        if (!assignments.isNullOrEmpty()) {
+                            items(assignments) { AssignmentCard(it, now) }
+                        }
+                    } else {
+                        state.examError?.let { message -> item { StudyNotice(message) } }
+                        val exams = state.exams
+                        if (exams.isNullOrEmpty() && state.examError == null) {
+                            item { StudyNotice(if (exams == null) "正在读取考试…" else "暂无考试") }
+                        }
+                        if (!exams.isNullOrEmpty()) {
+                            items(exams) { ExamCard(it) }
+                        }
                     }
                 }
             }
@@ -269,8 +276,9 @@ private fun sortAssignments(
     assignments: List<StudyAssignment>,
     order: AssignmentOrder,
 ): List<StudyAssignment> {
+    if (assignments.size < 2) return assignments
     val byUrgency = compareBy<StudyAssignment> { it.deadline }
-    val collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE)
+    val collator by lazy(LazyThreadSafetyMode.NONE) { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
     val byCourse = Comparator<StudyAssignment> { first, second -> collator.compare(first.course, second.course) }
     return assignments.sortedWith(
         if (order == AssignmentOrder.Course) byCourse.then(byUrgency).thenBy { it.title }
