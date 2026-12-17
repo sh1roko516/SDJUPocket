@@ -27,6 +27,7 @@ fun SegmentedTextSwitch(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    equalWidth: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
     Row(
@@ -39,7 +40,7 @@ fun SegmentedTextSwitch(
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             Box(
-                modifier = Modifier
+                modifier = (if (equalWidth) Modifier.weight(1f) else Modifier)
                     .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent)

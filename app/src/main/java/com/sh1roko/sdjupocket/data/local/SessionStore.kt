@@ -1,15 +1,9 @@
 package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 
-/**
- * 会话持久化（SharedPreferences）。
- *
- * 目前只保存「学号 + 姓名 + mportal cookie」，重启 App 免登录。
- * TODO(安全)：密码尚未保存（因此服务端会话过期后需要重新登录）；
- *            后续可接入 Android Keystore 加密保存密码，实现静默重登。
- * TODO(多账号)：预留 accountId 维度，后续把 key 改为按 accountId 命名空间存储。
- */
+/** 校园账号与当前会话。导入的学习通登录状态仅保存设备密钥加密后的密文。 */
 class SessionStore(context: Context) {
     private val logoutGeneration = java.util.concurrent.atomic.AtomicLong()
     val generation: Long get() = logoutGeneration.get()
@@ -20,7 +14,7 @@ class SessionStore(context: Context) {
     /** CookieJar 序列化后的快照（由 PersistentCookieJar 读写） */
     var cookieSnapshot: String
         get() = prefs.getString(KEY_COOKIE, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_COOKIE, value).apply()
+        set(value) = prefs.edit { putString(KEY_COOKIE, value) }
 
     val username: String
         get() = prefs.getString(KEY_USERNAME, "").orEmpty()
@@ -40,28 +34,48 @@ class SessionStore(context: Context) {
     @Synchronized
     fun setStudyLinked(linked: Boolean, owner: String, expectedGeneration: Long): Boolean {
         if (expectedGeneration != generation || owner.isBlank() || owner != loginName) return false
-        val editor = prefs.edit()
-        if (linked) editor.putString(KEY_STUDY_OWNER, owner) else editor.remove(KEY_STUDY_OWNER)
-        editor.apply()
+        prefs.edit {
+            remove(KEY_IMPORTED_STUDY)
+            if (linked) putString(KEY_STUDY_OWNER, owner) else remove(KEY_STUDY_OWNER)
+        }
         return true
     }
 
+    @Synchronized
     fun saveSession(username: String, loginName: String, userName: String) {
-        prefs.edit()
-            .putString(KEY_USERNAME, username)
-            .putString(KEY_LOGIN_NAME, loginName)
-            .putString(KEY_USER_NAME, userName)
-            .putLong(KEY_SAVED_AT, System.currentTimeMillis())
-            .apply()
+        prefs.edit {
+            if (loginName != this@SessionStore.loginName) {
+                remove(KEY_STUDY_OWNER)
+                remove(KEY_IMPORTED_STUDY)
+            }
+            putString(KEY_USERNAME, username)
+            putString(KEY_LOGIN_NAME, loginName)
+            putString(KEY_USER_NAME, userName)
+            putLong(KEY_SAVED_AT, System.currentTimeMillis())
+        }
     }
 
     @Synchronized
     fun clear() {
         logoutGeneration.incrementAndGet()
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
+    }
+
+    internal val importedStudy: String?
+        get() = if (studyLinked) prefs.getString(KEY_IMPORTED_STUDY, null) else null
+
+    @Synchronized
+    internal fun restoreStudy(owner: String, expectedGeneration: Long, encrypted: String): Boolean {
+        if (!isLoggedIn || owner != loginName || expectedGeneration != generation || studyLinked) return false
+        prefs.edit {
+            putString(KEY_STUDY_OWNER, owner)
+            putString(KEY_IMPORTED_STUDY, encrypted)
+        }
+        return true
     }
 
     private companion object {
+        const val KEY_IMPORTED_STUDY = "imported_study"
         const val KEY_COOKIE = "cookie_snapshot"
         const val KEY_USERNAME = "username"
         const val KEY_LOGIN_NAME = "login_name"

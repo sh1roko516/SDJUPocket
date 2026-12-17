@@ -39,7 +39,7 @@ data class StudyUiState(
 
 class StudyViewModel : ViewModel() {
     private val session = ServiceLocator.sessionStore
-    private val client = StudyWebClient()
+    private val client = StudyWebClient(session)
     private val owner = session.loginName
     private val generation = session.generation
     private val mutableState = MutableStateFlow(StudyUiState(connected = session.studyLinked))

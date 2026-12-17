@@ -1,0 +1,209 @@
+package com.sh1roko.sdjupocket.data.backup
+
+import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
+import com.sh1roko.sdjupocket.data.model.CardTx
+import com.sh1roko.sdjupocket.data.model.ElecReading
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.security.SecureRandom
+import java.time.LocalDate
+import java.time.LocalTime
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+internal data class CourseBackup(val term: String, val fetchedAt: Long, val payload: String)
+
+// Keep the portable session out of generated toString() and saved UI state.
+internal class AccountBackup(
+    val owner: String,
+    val room: String,
+    val readings: List<ElecReading>,
+    val transactions: List<CardTx>,
+    val balances: List<BalanceSnapshot>,
+    val courses: List<CourseBackup>,
+    val study: List<String> = emptyList(),
+) {
+    val size get() = readings.size + transactions.size + balances.size + courses.size
+
+    fun checkOwner(current: String) {
+        if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
+    }
+}
+
+internal class BackupFailure(message: String) : Exception(message)
+
+/** v1 = authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
+internal object BackupCodec {
+    private val magic = "SDJUPKT\u0001".toByteArray()
+    private const val SALT = 16
+    private const val NONCE = 12
+    private const val TAG = 16
+    private const val MAX_BYTES = 16 * 1024 * 1024
+    const val MAX_ROWS = 100_000
+    private const val MAX_COURSE = 1024 * 1024
+    private val roomNumber = Regex("[0-9]{6}")
+
+    private class LimitedBytes : ByteArrayOutputStream() {
+        fun encrypt(cipher: Cipher, header: ByteArray): ByteArray {
+            return try {
+                val output = header.copyOf(header.size + cipher.getOutputSize(size()))
+                val length = cipher.doFinal(buf, 0, size(), output, header.size)
+                check(length == output.size - header.size)
+                output
+            } finally {
+                buf.fill(0)
+            }
+        }
+
+        private fun checkSize(length: Int) {
+            if (length > MAX_BYTES - size()) throw BackupFailure("备份文件超过 16 MB 限制")
+        }
+        override fun write(b: Int) {
+            checkSize(1)
+            super.write(b)
+        }
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            checkSize(len)
+            super.write(b, off, len)
+        }
+    }
+
+    private fun cipher(mode: Int, password: CharArray, salt: ByteArray, nonce: ByteArray): Cipher {
+        val spec = PBEKeySpec(password, salt, 600_000, 256)
+        val key = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return try {
+            Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG * 8, nonce))
+                updateAAD(magic)
+            }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    fun encode(data: AccountBackup, password: CharArray): ByteArray {
+        require(password.size in 8..128 && password.any { !it.isWhitespace() })
+        validate(data)
+        val buffer = LimitedBytes()
+        DataOutputStream(buffer).apply {
+            field(data.owner)
+            field(data.room)
+            writeInt(data.readings.size)
+            data.readings.forEach {
+                field(it.roomId)
+                field(it.date)
+                writeDouble(it.usage)
+                writeBoolean(it.balance != null)
+                it.balance?.let(::writeDouble)
+            }
+            writeInt(data.transactions.size)
+            data.transactions.forEach {
+                field(it.txId)
+                field(it.time)
+                field(it.merchant)
+                writeDouble(it.amount)
+                field(it.type)
+            }
+            writeInt(data.balances.size)
+            data.balances.forEach {
+                field(it.date)
+                writeDouble(it.balance)
+            }
+            writeInt(data.courses.size)
+            data.courses.forEach {
+                field(it.term)
+                writeLong(it.fetchedAt)
+                field(it.payload, MAX_COURSE)
+            }
+            writeInt(data.study.size)
+            data.study.forEach { field(it) }
+        }
+        val random = SecureRandom()
+        val salt = ByteArray(SALT).also(random::nextBytes)
+        val nonce = ByteArray(NONCE).also(random::nextBytes)
+        val header = magic + salt + nonce
+        if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
+        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce), header)
+    }
+
+    fun decode(source: InputStream, password: CharArray, owner: String): AccountBackup {
+        val bytes = LimitedBytes().also { source.copyTo(it) }.toByteArray()
+        val offset = magic.size + SALT + NONCE
+        if (bytes.size <= offset + TAG || !bytes.copyOf(magic.size).contentEquals(magic)) {
+            throw BackupFailure("文件不完整或备份版本不支持")
+        }
+        val salt = bytes.copyOfRange(magic.size, magic.size + SALT)
+        val nonce = bytes.copyOfRange(magic.size + SALT, offset)
+        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce)
+            .doFinal(bytes, offset, bytes.size - offset)
+        try {
+            return DataInputStream(ByteArrayInputStream(plain)).run {
+                val data = AccountBackup(
+                    owner = field(),
+                    room = field(),
+                    readings = rows { ElecReading(field(), field(), readDouble(), if (readBoolean()) readDouble() else null) },
+                    transactions = rows { CardTx(field(), field(), field(), readDouble(), field()) },
+                    balances = rows { BalanceSnapshot(field(), readDouble()) },
+                    courses = rows(128) { CourseBackup(field(), readLong(), field(MAX_COURSE)) },
+                    study = rows(4) { field() },
+                )
+                require(available() == 0)
+                data.checkOwner(owner)
+                validate(data)
+                data
+            }
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private fun DataOutputStream.field(value: String, limit: Int = 65536) {
+        val bytes = value.toByteArray()
+        require(bytes.size <= limit)
+        writeInt(bytes.size)
+        write(bytes)
+    }
+
+    private fun DataInputStream.field(limit: Int = 65536): String {
+        val length = readInt()
+        require(length in 0..minOf(limit, available()))
+        return ByteArray(length).also { readFully(it) }.decodeToString(throwOnInvalidSequence = true)
+    }
+
+    private inline fun <T> DataInputStream.rows(limit: Int = MAX_ROWS, readRow: () -> T): List<T> {
+        val count = readInt()
+        require(count in 0..minOf(limit, available() / 4))
+        return List(count) { readRow() }
+    }
+
+    private fun validate(data: AccountBackup) {
+        require(data.owner.isNotBlank() && data.size <= MAX_ROWS && data.courses.size <= 128)
+        require(data.room.isEmpty() || (roomNumber.matches(data.room) && data.readings.any { it.roomId == data.room }))
+        data.readings.forEach {
+            LocalDate.parse(it.date)
+            require(it.usage.isFinite() && it.balance?.isFinite() != false && it.roomId.length <= 64)
+        }
+        data.transactions.forEach {
+            require(it.txId.isNotBlank() && it.amount.isFinite() && it.time.length == 16 && it.time[10] == ' ')
+            LocalDate.parse(it.time.take(10))
+            LocalTime.parse(it.time.takeLast(5))
+        }
+        data.balances.forEach {
+            LocalDate.parse(it.date)
+            require(it.balance.isFinite())
+        }
+        data.courses.forEach { require(it.term.isNotBlank() && it.fetchedAt > 0 && it.payload.isNotBlank()) }
+        require(data.study.isEmpty() || (data.study.size == 4 && data.study.any(String::isNotBlank)))
+        require(data.study.all { value -> value.all { it.code in 32..126 } })
+    }
+}

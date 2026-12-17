@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
 import android.webkit.CookieManager
+import com.sh1roko.sdjupocket.data.local.DeviceCipher
+import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import java.io.IOException
 import java.time.Instant
@@ -17,7 +19,22 @@ import org.json.JSONObject
 internal class StudySignInRequired : IOException()
 
 /** Read-only requests using the session established by the official login page. */
-internal class StudyWebClient {
+internal class StudyWebClient(private val session: SessionStore) {
+    private val owner = session.loginName
+    private val generation = session.generation
+
+    // A restored session is scoped to these exact requests. Never install it as a global WebView cookie.
+    private fun cookieFor(url: HttpUrl): String {
+        if (owner != session.loginName || generation != session.generation) throw StudySignInRequired()
+        val imported = session.importedStudy
+        val value = if (imported == null) {
+            CookieManager.getInstance().getCookie(url.toString())
+        } else {
+            openSession(imported, owner).getOrNull(ENDPOINTS.indexOf(url))
+        }
+        return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
+    }
+
     private val http = OkHttpClient.Builder()
         .followRedirects(false)
         .callTimeout(18, TimeUnit.SECONDS)
@@ -65,8 +82,7 @@ internal class StudyWebClient {
             ensureActive()
             if (url.host in LOGIN_HOSTS) throw StudySignInRequired()
             if (!url.isHttps || url.port != 443 || url.host !in READ_HOSTS) throw StudyPageChangedException()
-            val cookie = CookieManager.getInstance().getCookie(url.toString())
-                ?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
+            val cookie = cookieFor(url)
             val request = Request.Builder().url(url)
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", PORTAL)
@@ -100,6 +116,29 @@ internal class StudyWebClient {
         private val EXAMS = "https://mooc1.chaoxing.com/exam-ans/exam/test/examcode/examlist?edition=1&nohead=0&fid=".toHttpUrl()
         private val MOBILE_EXAMS = "https://mooc1-api.chaoxing.com/exam-ans/exam/phone/examcode".toHttpUrl()
         private val COURSES = "https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&mcode=".toHttpUrl()
+        // Ordered by backup format v1. Only the app's own linked study session is portable.
+        private val ENDPOINTS = listOf(HOMEWORK, COURSES, EXAMS, MOBILE_EXAMS)
+        private val deviceCipher = DeviceCipher("sdjupocket_study_session_v1")
+
+        fun exportSession(session: SessionStore, owner: String): List<String> {
+            if (!session.studyLinked || owner != session.loginName) return emptyList()
+            val imported = session.importedStudy
+            return if (imported != null) openSession(imported, owner) else {
+                ENDPOINTS.map { CookieManager.getInstance().getCookie(it.toString()).orEmpty() }
+            }
+        }
+
+        fun sealSession(values: List<String>, owner: String): String {
+            require(values.size == ENDPOINTS.size)
+            return deviceCipher.seal(values.joinToString("\n"), owner)
+        }
+
+        private fun openSession(blob: String, owner: String): List<String> = try {
+            deviceCipher.open(blob, owner).split('\n').also { require(it.size == ENDPOINTS.size) }
+        } catch (_: Exception) {
+            throw StudySignInRequired()
+        }
+
         private val READ_HOSTS = setOf("mooc1-api.chaoxing.com", "mooc1.chaoxing.com", "mooc1-2.chaoxing.com", "mooc2-ans.chaoxing.com")
         private val LOGIN_HOSTS = setOf("passport.chaoxing.com", "passport2.chaoxing.com", "sso.chaoxing.com")
         private const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024

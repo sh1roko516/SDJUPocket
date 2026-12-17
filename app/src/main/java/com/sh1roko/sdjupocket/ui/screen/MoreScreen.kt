@@ -21,6 +21,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
 import top.yukonga.miuix.kmp.icon.extended.Info
@@ -83,6 +84,12 @@ internal fun MoreScreen(
                 subtitle = auth.userName.ifBlank { auth.loginName },
                 leading = { FeatureIcon(MiuixIcons.ContactsCircle) },
             ) { onOpen(Destination.Account) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                "备份与导出",
+                subtitle = "加密备份与同账号合并",
+                leading = { FeatureIcon(MiuixIcons.Backup) },
+            ) { onOpen(Destination.Backup) }
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
                 "安全",

@@ -96,7 +96,7 @@ import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
-    Electricity, Card, CampusMap, Appearance, Account, Security, About, StudyAccount, ScheduleCalendar,
+    Electricity, Card, CampusMap, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar,
 }
 
 private enum class LinkedAccount { Study, WeChat }
@@ -126,7 +126,9 @@ internal fun MainScreen(
     val application = context.applicationContext as Application
     val factory = (LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory)
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
-    val sessionOwner = remember(factory) {
+    val backup = remember { BackupState() }
+    var dataRevision by remember { mutableIntStateOf(0) }
+    val sessionOwner = remember(factory, dataRevision) {
         object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
             override val viewModelStore = ViewModelStore()
             override val defaultViewModelProviderFactory = factory
@@ -190,6 +192,7 @@ internal fun MainScreen(
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
+                Destination.Backup -> BackupScreen(back, scope, backup) { dataRevision++ }
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)
                 Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)

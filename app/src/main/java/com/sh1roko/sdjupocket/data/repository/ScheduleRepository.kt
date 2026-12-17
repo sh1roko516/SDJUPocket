@@ -180,6 +180,12 @@ class ScheduleRepository(
         }
     }
 
+    suspend fun invalidateSchedule() = mutex.withLock {
+        memorySchedule = null
+        memoryAccount = ""
+        memoryUpdatedAt = 0L
+    }
+
     fun clear() {
         synchronized(tokenLock) {
             tokenGeneration++

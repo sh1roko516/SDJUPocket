@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.edit
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -30,16 +31,11 @@ class CredentialStore(context: Context) {
     @Synchronized
     fun save(username: String, password: String) {
         runCatching {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val plain = username + SEPARATOR + password
-            val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            val blob = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) +
-                BLOB_SEPARATOR + Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            prefs.edit().putString(KEY_BLOB, blob).apply()
+            val blob = encryption.seal(username + SEPARATOR + password)
+            prefs.edit { putString(KEY_BLOB, blob) }
             Log.i(TAG, "credentials saved (keystore encrypted)")
         }.onFailure { error ->
-            Log.w(TAG, "save failed: " + error.javaClass.simpleName + " " + error.message)
+            Log.w(TAG, "save failed: " + error.javaClass.simpleName)
         }
     }
 
@@ -49,13 +45,7 @@ class CredentialStore(context: Context) {
         val blob = prefs.getString(KEY_BLOB, "").orEmpty()
         if (blob.isEmpty()) return null
         return runCatching {
-            val parts = blob.split(BLOB_SEPARATOR)
-            require(parts.size == 2) { "bad blob" }
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            val plain = String(cipher.doFinal(encrypted), Charsets.UTF_8)
+            val plain = encryption.open(blob)
             val index = plain.indexOf(SEPARATOR)
             require(index > 0) { "bad plain" }
             plain.substring(0, index) to plain.substring(index + 1)
@@ -69,16 +59,49 @@ class CredentialStore(context: Context) {
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_BLOB).apply()
+        prefs.edit { remove(KEY_BLOB) }
+    }
+
+    private val encryption = DeviceCipher("sdjupocket_credentials_key")
+
+    private companion object {
+        const val TAG = "CredentialStore"
+        const val SEPARATOR = '\u0000'
+        const val KEY_BLOB = "blob"
+    }
+}
+
+/** Existing campus credentials retain their original alias and wire format. */
+internal class DeviceCipher(private val alias: String) {
+    @Synchronized
+    fun seal(value: String, owner: String? = null): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        if (owner != null) cipher.updateAAD(owner.toByteArray())
+        val encrypted = cipher.doFinal(value.toByteArray())
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) +
+            BLOB_SEPARATOR + Base64.encodeToString(encrypted, Base64.NO_WRAP)
+    }
+
+    @Synchronized
+    fun open(blob: String, owner: String? = null): String {
+        val parts = blob.split(BLOB_SEPARATOR)
+        require(parts.size == 2)
+        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+        val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        if (owner != null) cipher.updateAAD(owner.toByteArray())
+        return String(cipher.doFinal(encrypted), Charsets.UTF_8)
     }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -90,13 +113,9 @@ class CredentialStore(context: Context) {
     }
 
     private companion object {
-        const val TAG = "CredentialStore"
         const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        const val KEY_ALIAS = "sdjupocket_credentials_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128
-        const val SEPARATOR = '\u0000'
         const val BLOB_SEPARATOR = ":"
-        const val KEY_BLOB = "blob"
     }
 }

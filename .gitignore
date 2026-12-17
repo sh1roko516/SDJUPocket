@@ -17,6 +17,9 @@ captures/
 *.keystore
 keystore.properties
 
+# Personal encrypted account backups
+*.sdjupocket
+
 # OS
 .DS_Store
 Thumbs.db
