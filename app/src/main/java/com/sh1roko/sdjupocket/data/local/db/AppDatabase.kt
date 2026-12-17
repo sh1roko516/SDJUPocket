@@ -10,6 +10,8 @@ import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
+import java.time.DayOfWeek
+import java.time.LocalDate
 
 /**
  * 本地库（手写 SQLite）。
@@ -187,13 +189,10 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             put("studentNo", studentNo)
             put("name", name)
         }
-        val existing = db.query(
-            "account", arrayOf("id"), "studentNo = ?", arrayOf(studentNo),
-            null, null, null,
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else -1L }
-        return if (existing >= 0L) {
-            db.update("account", values, "id = ?", arrayOf(existing.toString()))
-            existing
+        val existing = findAccount(studentNo)
+        return if (existing != null) {
+            if (existing.name != name) db.update("account", values, "id = ?", arrayOf(existing.id.toString()))
+            existing.id
         } else {
             db.insert("account", null, values)
         }
@@ -327,14 +326,16 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun cardTransactions(accountId: Long, fromTime: String, toTime: String): List<CardTx> {
+    fun cardTransactions(
+        accountId: Long, fromTime: String, toTime: String, limit: Int = Int.MAX_VALUE,
+    ): List<CardTx> {
         if (accountId < 0L) return emptyList()
         return readableDatabase.query(
             "card_tx",
             arrayOf("txId", "time", "merchant", "amount", "type"),
             "accountId = ? AND time >= ? AND time <= ?",
             arrayOf(accountId.toString(), fromTime, toTime),
-            null, null, "time DESC",
+            null, null, "time DESC, id DESC", limit.coerceAtLeast(0).toString(),
         ).use { cursor ->
             val result = ArrayList<CardTx>(cursor.count)
             while (cursor.moveToNext()) {
@@ -352,30 +353,86 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    internal data class CardPage(
+        val rows: List<CardTx>, val total: Int, val spend: Double, val recharge: Double,
+    )
+
     @Synchronized
-    fun allCardTransactions(accountId: Long): List<CardTx> {
-        if (accountId < 0L) return emptyList()
-        return cardTransactions(accountId, "0000-00-00 00:00", "9999-99-99 99:99")
+    internal fun cardPage(accountId: Long, from: String, to: String, limit: Int): CardPage {
+        val rows = cardTransactions(accountId, from, to, limit)
+        return readableDatabase.rawQuery(
+            """
+            SELECT COUNT(*), TOTAL(CASE WHEN $SPEND THEN amount END),
+                   TOTAL(CASE WHEN type = '充值' THEN -amount END)
+            FROM card_tx WHERE accountId = ? AND time BETWEEN ? AND ?
+            """.trimIndent(),
+            arrayOf(accountId.toString(), from, to),
+        ).use {
+            check(it.moveToFirst())
+            CardPage(rows, it.getInt(0), it.getDouble(1), it.getDouble(2))
+        }
     }
 
-    /** 该账号已保存的流水笔数（补全历史时用它推算下一页在哪） */
-    @Synchronized
-    fun cardTransactionCount(accountId: Long): Int {
-        if (accountId < 0L) return 0
-        return readableDatabase.query(
-            "card_tx", arrayOf("COUNT(*)"), "accountId = ?", arrayOf(accountId.toString()),
-            null, null, null,
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
-    }
+    internal data class CardStats(
+        val count: Int,
+        val today: Double,
+        val week: Double = 0.0,
+        val month: Double = 0.0,
+        val year: Double = 0.0,
+        val total: Double = 0.0,
+        val earliest: String = "",
+        val merchants: List<Pair<String, Double>> = emptyList(),
+    )
 
-    /** 该账号最早一笔流水的时间（yyyy-MM-dd HH:mm），没有流水时为 null */
+    /** Overview uses the account/time index for today and never builds the history list. */
     @Synchronized
-    fun earliestCardTransaction(accountId: Long): String? {
-        if (accountId < 0L) return null
-        return readableDatabase.query(
-            "card_tx", arrayOf("MIN(time)"), "accountId = ?", arrayOf(accountId.toString()),
-            null, null, null,
-        ).use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null }
+    internal fun cardStats(accountId: Long, day: LocalDate, overview: Boolean): CardStats {
+        val id = accountId.toString()
+        val db = readableDatabase
+        if (overview) {
+            return db.rawQuery(
+                """
+                SELECT (SELECT COUNT(*) FROM card_tx WHERE accountId = ?),
+                       TOTAL(CASE WHEN $SPEND THEN amount END)
+                FROM card_tx WHERE accountId = ? AND time >= ? AND time < ?
+                """.trimIndent(),
+                arrayOf(id, id, day.toString(), day.plusDays(1).toString()),
+            ).use {
+                check(it.moveToFirst())
+                CardStats(it.getInt(0), it.getDouble(1))
+            }
+        }
+        val merchants = db.rawQuery(
+            """
+            SELECT merchant, SUM(amount) AS spent FROM card_tx WHERE accountId = ? AND $SPEND
+            GROUP BY merchant ORDER BY spent DESC, MAX(time) DESC, merchant LIMIT 5
+            """.trimIndent(),
+            arrayOf(id),
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getDouble(1)) }
+        }
+        return db.rawQuery(
+            """
+            SELECT COUNT(*), MIN(time),
+                   TOTAL(CASE WHEN $SPEND AND time >= ? AND time < ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND AND time >= ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND AND time >= ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND AND time >= ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND AND time >= '2000-01-01' THEN amount END)
+            FROM card_tx WHERE accountId = ?
+            """.trimIndent(),
+            arrayOf(
+                day.toString(), day.plusDays(1).toString(), day.with(DayOfWeek.MONDAY).toString(),
+                day.withDayOfMonth(1).toString(), day.withDayOfYear(1).toString(), id,
+            ),
+        ).use {
+            check(it.moveToFirst())
+            CardStats(
+                count = it.getInt(0), earliest = it.getString(1).orEmpty(), today = it.getDouble(2),
+                week = it.getDouble(3), month = it.getDouble(4), year = it.getDouble(5),
+                total = it.getDouble(6), merchants = merchants,
+            )
+        }
     }
 
     // ---------------- balance_snapshot ----------------
@@ -452,3 +509,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         private const val DB_VERSION = 4
     }
 }
+
+// Same definition as CardTx.isSpend().
+private const val SPEND = "type <> '充值' AND amount > 0"

@@ -8,9 +8,7 @@ import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import com.sh1roko.sdjupocket.data.session.SessionManager
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -91,7 +89,7 @@ class CardRepository(
     private var historyJob: Job? = null
     private var historyOwner: Pair<Long, Long>? = null
 
-    suspend fun load(forceRefresh: Boolean = false): CardData = withContext(Dispatchers.IO) {
+    suspend fun load(forceRefresh: Boolean = false, overview: Boolean = false): CardData = withContext(Dispatchers.IO) {
         val generation = sessionStore.generation
         val account = resolveAccount()
             ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
@@ -117,7 +115,7 @@ class CardRepository(
         }
         // 历史还没补齐时，每次读取都让后台任务继续取（会话失效会先静默续期）
         scheduleHistoryBackfill(account, generation)
-        val local = aggregate(account.id)
+        val local = aggregate(account.id, overview)
         local.copy(message = remoteError ?: local.message)
     }
 
@@ -133,54 +131,25 @@ class CardRepository(
         val account = resolveAccount()
             ?: return@withContext TransactionPage(range)
         val dates = range.resolve(LocalDate.now())
-        val rows = if (dates == null) {
-            db.allCardTransactions(account.id)
-        } else {
-            db.cardTransactions(account.id, dates.fromTime, dates.toTime)
-        }
+        val page = db.cardPage(account.id, dates?.fromTime.orEmpty(), dates?.toTime ?: "9999-12-31 23:59", limit)
         TransactionPage(
-            range = range,
-            rangeTitle = dates?.title.orEmpty(),
-            rows = rows.take(limit.coerceAtLeast(0)),
-            total = rows.size,
-            totals = rows.totals(),
+            range = range, rangeTitle = dates?.title.orEmpty(), rows = page.rows, total = page.total,
+            totals = CardTotals(page.spend, page.recharge, page.total),
         )
     }
 
-    private fun aggregate(accountId: Long): CardData {
-        val latestSnapshot = db.latestBalanceSnapshot(accountId)
-        val all = db.allCardTransactions(accountId)
-        if (latestSnapshot == null && all.isEmpty()) {
+    private fun aggregate(accountId: Long, overview: Boolean = false): CardData {
+        val latest = db.latestBalanceSnapshot(accountId)
+        val stats = db.cardStats(accountId, LocalDate.now(), overview)
+        if (latest == null && stats.count == 0) {
             return CardData(message = "校园卡数据获取失败，点右上角刷新重试")
         }
-        val today = LocalDate.now()
-        val formatter = DateTimeFormatter.ISO_LOCAL_DATE
-
-        fun sumFrom(start: LocalDate): Double = all
-            .filter { it.isSpend() && it.time >= start.format(formatter) + " 00:00" }
-            .sumOf { it.amount }
-
-        val topMerchants = all
-            .filter { it.isSpend() }
-            .groupBy { it.merchant }
-            .map { (merchant, txs) -> MerchantSpend(merchant, txs.sumOf { it.amount }) }
-            .sortedByDescending { it.amount }
-            .take(5)
-
         return CardData(
-            available = true,
-            balance = latestSnapshot?.balance,
-            updatedAt = latestSnapshot?.date.orEmpty(),
-            weekSpend = sumFrom(today.with(DayOfWeek.MONDAY)),
-            todaySpend = all
-                .filter { it.isSpend() && it.time.startsWith(today.toString()) }
-                .sumOf { it.amount },
-            monthSpend = sumFrom(today.withDayOfMonth(1)),
-            yearSpend = sumFrom(today.withDayOfYear(1)),
-            totalSpend = sumFrom(LocalDate.of(2000, 1, 1)),
-            topMerchants = topMerchants,
-            transactionCount = all.size,
-            earliestTransaction = db.earliestCardTransaction(accountId).orEmpty(),
+            available = true, balance = latest?.balance, updatedAt = latest?.date.orEmpty(),
+            todaySpend = stats.today, weekSpend = stats.week, monthSpend = stats.month,
+            yearSpend = stats.year, totalSpend = stats.total,
+            topMerchants = stats.merchants.map { MerchantSpend(it.first, it.second) },
+            transactionCount = stats.count, earliestTransaction = stats.earliest,
         )
     }
 
@@ -313,7 +282,7 @@ class CardRepository(
         val name = sessionStore.userName
         val id = db.upsertAccount(studentNo, name)
         if (id < 0L) return null
-        return db.findAccount(studentNo) ?: Account(id, studentNo, name)
+        return Account(id, studentNo, name)
     }
 
     private companion object {

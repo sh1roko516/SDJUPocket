@@ -244,7 +244,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     private suspend fun loadCard(force: Boolean) {
-        runCatching { cardRepository.load(force) }
+        runCatching { cardRepository.load(force, overview = true) }
             .onSuccess { data ->
                 _uiState.update {
                     it.copy(
