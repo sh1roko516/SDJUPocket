@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -71,6 +72,7 @@ internal fun <T> AnimatedDetailPage(
     contentKey: (T) -> Any? = { it },
     previousPage: (() -> T)? = null,
     active: Boolean = true,
+    retainBase: Boolean = false,
     tabIndex: ((T) -> Int)? = null,
     onBack: (() -> Unit)? = null,
     content: @Composable (T) -> Unit,
@@ -175,7 +177,7 @@ internal fun <T> AnimatedDetailPage(
     }
     LaunchedEffect(navigation, canPop, preferences.predictive, target, motion) {
         if (!canPop || !preferences.predictive || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
-        val previous = previousPage ?: return@LaunchedEffect
+        val previous = previousPage
         snapshotFlow { navigation.transitionState }.collect { transitionState ->
             val progress = transitionState as? NavigationEventTransitionState.InProgress ?: return@collect
             if (progress.direction != NavigationEventTransitionState.TRANSITIONING_BACK ||
@@ -232,47 +234,88 @@ internal fun <T> AnimatedDetailPage(
         },
     )
 
-    transition.AnimatedContent(
-        modifier = modifier.fillMaxSize().clipToBounds().then(swipe),
-        transitionSpec = {
-            if (previewing && !isDetail(targetState)) {
-                // Keep both pages composed; the finger drives the outgoing layer directly.
-                (fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)).apply {
-                    targetContentZIndex = -1f
+    Box(modifier.fillMaxSize().clipToBounds().then(swipe)) {
+        if (retainBase) {
+            // Only the root opts in. Preserve the active tab's scaffold, pager and bar layers
+            // across detail visits. An unplaced base cannot draw or intercept input.
+            val depth = transition.animateFloat(
+                transitionSpec = { tween(durationMillis = 320, easing = FastOutSlowInEasing) },
+                label = "detail depth",
+            ) { if (isDetail(it)) 1f else 0f }
+            val visible = !detailOpen || !isDetail(state.currentState) || transition.isRunning || previewing
+            val interactive = !detailOpen && !previewing
+            val transform = when {
+                !previewing -> Modifier.graphicsLayer {
+                    translationX = (if (rtl) 1f else -1f) * size.width * 0.2f * depth.value
                 }
-            } else if (tabIndex != null) {
-                (EnterTransition.None togetherWith ExitTransition.None).using(null)
-            } else {
-                slideDetail(forward = isDetail(targetState))
+                swiping -> Modifier.horizontalBack(motion, detail = false, rtl = rtl)
+                else -> motion.background
             }
-        },
-        contentKey = contentKey,
-    ) { page ->
-        val isCurrent = contentKey(page) == contentKey(target)
-        val detail = isDetail(page)
-        val tabSlide = if (tabIndex != null && !previewing) {
-            Modifier.tabSlide(this.transition, tabIndex(target) > tabIndex(state.currentState), rtl)
-        } else Modifier
-        Box(
-            Modifier.fillMaxSize().then(tabSlide).pageInteraction(isCurrent && !previewing)
-                .then(
-                    when {
-                        !previewing -> Modifier
-                        swiping -> Modifier.horizontalBack(motion, detail, rtl)
-                        detail -> motion.foreground
-                        else -> motion.background
-                    },
-                ),
-        ) {
-            CardWallpaper(
-                visible = previewing || (tabIndex == null && (transition.isRunning || state.currentState != target)),
-                reuseParentBackdrop = previewing && !detail,
+            Box(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val base = measurable.measure(constraints)
+                    layout(base.width, base.height) {
+                        if (visible) base.place(0, 0)
+                    }
+                }.then(transform).pageInteraction(interactive),
             ) {
-                CompositionLocalProvider(
-                    LocalChildDetail provides if (isCurrent) child else null,
-                    LocalTabSettled provides (tabIndex == null || (isCurrent && state.currentState == target && !previewing)),
+                CardWallpaper(
+                    visible = visible && (previewing || detailOpen || transition.isRunning),
+                    reuseParentBackdrop = previewing,
                 ) {
-                    content(page)
+                    CompositionLocalProvider(LocalChildDetail provides if (interactive) child else null) {
+                        content(requireNotNull(previousPage)())
+                    }
+                }
+            }
+        }
+        transition.AnimatedContent(
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                if (previewing && !isDetail(targetState)) {
+                    // Keep both pages composed; the finger drives the outgoing layer directly.
+                    (fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)).apply {
+                        targetContentZIndex = -1f
+                    }
+                } else if (tabIndex != null) {
+                    (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                } else {
+                    slideDetail(forward = isDetail(targetState))
+                }
+            },
+            contentKey = contentKey,
+        ) { page ->
+            if (retainBase && !isDetail(page)) {
+                // Keep the transition viewport full size. The real base is the sibling below.
+                Box(Modifier.fillMaxSize())
+                return@AnimatedContent
+            }
+            val isCurrent = contentKey(page) == contentKey(target)
+            val detail = isDetail(page)
+            val tabSlide = if (tabIndex != null && !previewing) {
+                Modifier.tabSlide(this.transition, tabIndex(target) > tabIndex(state.currentState), rtl)
+            } else Modifier
+            Box(
+                Modifier.fillMaxSize().then(tabSlide).pageInteraction(isCurrent && !previewing)
+                    .then(
+                        when {
+                            !previewing -> Modifier
+                            swiping -> Modifier.horizontalBack(motion, detail, rtl)
+                            detail -> motion.foreground
+                            else -> motion.background
+                        },
+                    ),
+            ) {
+                CardWallpaper(
+                    visible = previewing || (tabIndex == null && (transition.isRunning || state.currentState != target)),
+                    reuseParentBackdrop = previewing && !detail,
+                ) {
+                    CompositionLocalProvider(
+                        LocalChildDetail provides if (isCurrent) child else null,
+                        LocalTabSettled provides (tabIndex == null || (isCurrent && state.currentState == target && !previewing)),
+                    ) {
+                        content(page)
+                    }
                 }
             }
         }

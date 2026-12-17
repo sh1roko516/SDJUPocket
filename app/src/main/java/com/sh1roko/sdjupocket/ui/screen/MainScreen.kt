@@ -49,6 +49,8 @@ import android.app.Application
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
+import com.sh1roko.sdjupocket.ui.component.LocalBarGravity
+import com.sh1roko.sdjupocket.ui.component.rememberQuantizedGravityAngle
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBar
 import com.sh1roko.sdjupocket.ui.component.FloatingBottomBarItem
 import com.sh1roko.sdjupocket.ui.component.FloatingTopBar
@@ -152,6 +154,7 @@ internal fun MainScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
+            retainBase = true,
             previousPage = { null },
             onBack = back,
         ) { page ->
@@ -293,111 +296,114 @@ private fun HomeScreen(
         Modifier
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = pageBackgroundColor(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            if (floatingTop) {
-                Box(
-                    modifier = Modifier.fillMaxWidth()
-                        .windowInsetsPadding(topInsets)
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-                ) {
-                    FloatingTopBar(
-                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                        backdrop = backdrops?.glass,
-                        isBlurEnabled = useGlass,
+    val gravity = if (useGlass) rememberQuantizedGravityAngle() else null
+    CompositionLocalProvider(LocalBarGravity provides gravity) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = pageBackgroundColor(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                if (floatingTop) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .windowInsetsPadding(topInsets)
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                     ) {
+                        FloatingTopBar(
+                            modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                            backdrop = backdrops?.glass,
+                            isBlurEnabled = useGlass,
+                        ) {
+                            TabTransition(selectedTab) { page ->
+                                FloatingTopBarContent(
+                                    title = stringResource(page.labelRes),
+                                    modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
+                                    actions = { TopBarActions(page, studyViewModel, onOpen) },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    BlurredBar(backdrops.takeIf { blurTop }, BarEdge.Top) {
                         TabTransition(selectedTab) { page ->
-                            FloatingTopBarContent(
+                            SmallTopAppBar(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
+                                color = Color.Transparent,
                                 actions = { TopBarActions(page, studyViewModel, onOpen) },
                             )
                         }
                     }
                 }
-            } else {
-                BlurredBar(backdrops.takeIf { blurTop }, BarEdge.Top) {
-                    TabTransition(selectedTab) { page ->
-                        SmallTopAppBar(
-                            title = stringResource(page.labelRes),
-                            modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
-                            color = Color.Transparent,
-                            actions = { TopBarActions(page, studyViewModel, onOpen) },
-                        )
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            BottomBar(
-                settings = settings,
-                selectedIndex = selectedIndex,
-                onSelected = { onSelect(MainTab.entries[it]) },
-                ink = backdrops.takeIf { blurBottom },
-                glass = backdrops?.glass,
-                blurBottom = blurBottom,
-                useGlass = useGlass,
-                floatingInsets = bottomInsets,
-            )
-        },
-    ) { padding ->
-        CompositionLocalProvider(
-            LocalInkBars provides InkBars(top = scrollUnderTopBar, bottom = blurBottom || floatingBottom),
-        ) {
-            InkContentHost(backdrops, modifier = topFade.then(bottomFade)) {
-                // Only the system back gesture previews Overview. Horizontal drags
-                // remain available to the timetable and other child controls.
-                AnimatedDetailPage(
-                    target = selectedTab,
-                    isDetail = { it != MainTab.Overview },
-                    label = "bottom tab content",
-                    active = active,
-                    tabIndex = { it.ordinal },
-                    previousPage = { MainTab.Overview },
-                    onBack = { onSelect(MainTab.Overview) },
-                ) { page ->
-                    val pageActive = active && page == selectedTab
-                    Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
-                        // 课表的壁纸采样层需要完整视口，网格宽度由课表页限制。
-                        val width = if (page == MainTab.Schedule) Modifier else Modifier.widthIn(max = 720.dp)
-                        Box(width.fillMaxSize()) {
-                            tabStates.SaveableStateProvider(page.name) {
-                                when (page) {
-                                    MainTab.Overview -> OverviewScreen(
-                                        active = pageActive,
-                                        contentPadding = padding,
-                                        scrollUnderTopBar = scrollUnderTopBar,
-                                        onOpenSchedule = { onSelect(MainTab.Schedule) },
-                                        onOpenHomework = onOpenHomework,
-                                        onOpenElectricity = { onOpen(Destination.Electricity) },
-                                        onOpenCard = { onOpen(Destination.Card) },
-                                        studyViewModel = studyViewModel,
-                                    )
-                                    MainTab.Study -> StudyScreen(
-                                        active = pageActive,
-                                        contentPadding = padding,
-                                        viewModel = studyViewModel,
-                                        tab = studyTab,
-                                        onSelectTab = onSelectStudyTab,
-                                        onOpenAccount = { onOpen(Destination.StudyAccount) },
-                                    )
-                                    MainTab.Payment -> DadaCodeScreen(
-                                        contentPadding = padding,
-                                        scrollUnderBottomBar = floatingBottom,
-                                        active = pageActive,
-                                    )
-                                    MainTab.Schedule -> ScheduleScreen(
-                                        contentPadding = padding,
-                                        onOpenCalendar = onOpenCalendar,
-                                    )
-                                    MainTab.More -> MoreScreen(
-                                        contentPadding = padding,
-                                        scrollUnderTopBar = scrollUnderTopBar,
-                                        onOpen = onOpen,
-                                    )
+            },
+            bottomBar = {
+                BottomBar(
+                    settings = settings,
+                    selectedIndex = selectedIndex,
+                    onSelected = { onSelect(MainTab.entries[it]) },
+                    ink = backdrops.takeIf { blurBottom },
+                    glass = backdrops?.glass,
+                    blurBottom = blurBottom,
+                    useGlass = useGlass,
+                    floatingInsets = bottomInsets,
+                )
+            },
+        ) { padding ->
+            CompositionLocalProvider(
+                LocalInkBars provides InkBars(top = scrollUnderTopBar, bottom = blurBottom || floatingBottom),
+            ) {
+                InkContentHost(backdrops, modifier = topFade.then(bottomFade)) {
+                    // Only the system back gesture previews Overview. Horizontal drags
+                    // remain available to the timetable and other child controls.
+                    AnimatedDetailPage(
+                        target = selectedTab,
+                        isDetail = { it != MainTab.Overview },
+                        label = "bottom tab content",
+                        active = active,
+                        tabIndex = { it.ordinal },
+                        previousPage = { MainTab.Overview },
+                        onBack = { onSelect(MainTab.Overview) },
+                    ) { page ->
+                        val pageActive = active && page == selectedTab
+                        Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
+                            // 课表的壁纸采样层需要完整视口，网格宽度由课表页限制。
+                            val width = if (page == MainTab.Schedule) Modifier else Modifier.widthIn(max = 720.dp)
+                            Box(width.fillMaxSize()) {
+                                tabStates.SaveableStateProvider(page.name) {
+                                    when (page) {
+                                        MainTab.Overview -> OverviewScreen(
+                                            active = pageActive,
+                                            contentPadding = padding,
+                                            scrollUnderTopBar = scrollUnderTopBar,
+                                            onOpenSchedule = { onSelect(MainTab.Schedule) },
+                                            onOpenHomework = onOpenHomework,
+                                            onOpenElectricity = { onOpen(Destination.Electricity) },
+                                            onOpenCard = { onOpen(Destination.Card) },
+                                            studyViewModel = studyViewModel,
+                                        )
+                                        MainTab.Study -> StudyScreen(
+                                            active = pageActive,
+                                            contentPadding = padding,
+                                            viewModel = studyViewModel,
+                                            tab = studyTab,
+                                            onSelectTab = onSelectStudyTab,
+                                            onOpenAccount = { onOpen(Destination.StudyAccount) },
+                                        )
+                                        MainTab.Payment -> DadaCodeScreen(
+                                            contentPadding = padding,
+                                            scrollUnderBottomBar = floatingBottom,
+                                            active = pageActive,
+                                        )
+                                        MainTab.Schedule -> ScheduleScreen(
+                                            contentPadding = padding,
+                                            onOpenCalendar = onOpenCalendar,
+                                        )
+                                        MainTab.More -> MoreScreen(
+                                            contentPadding = padding,
+                                            scrollUnderTopBar = scrollUnderTopBar,
+                                            onOpen = onOpen,
+                                        )
+                                    }
                                 }
                             }
                         }
