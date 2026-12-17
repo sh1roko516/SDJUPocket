@@ -22,6 +22,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,7 +130,7 @@ internal fun MainScreen(
     val factory = (LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory)
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
     val backup = remember { BackupState() }
-    var dataRevision by remember { mutableIntStateOf(0) }
+    var dataRevision by rememberSaveable { mutableIntStateOf(0) }
     val sessionOwner = remember(factory, dataRevision) {
         object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
             override val viewModelStore = ViewModelStore()
@@ -145,7 +146,6 @@ internal fun MainScreen(
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     var calendarWeek by rememberSaveable { mutableIntStateOf(1) }
-    val tabStates = rememberSaveableStateHolder()
     val back = { destination = null }
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
         val studyViewModel: StudyViewModel = viewModel()
@@ -160,24 +160,25 @@ internal fun MainScreen(
         ) { page ->
             val active = page == destination
             when (page) {
-                null -> HomeScreen(
-                    selectedTab = selectedTab,
-                    onSelect = selectTab,
-                    onOpen = { destination = it },
-                    onOpenCalendar = { week ->
-                        calendarWeek = week
-                        destination = Destination.ScheduleCalendar
-                    },
-                    tabStates = tabStates,
-                    active = active,
-                    studyViewModel = studyViewModel,
-                    studyTab = studyTab,
-                    onSelectStudyTab = { studyTab = it },
-                    onOpenHomework = {
-                        studyTab = StudyTab.Homework
-                        selectTab(MainTab.Study)
-                    },
-                )
+                null -> key(dataRevision) {
+                    HomeScreen(
+                        selectedTab = selectedTab,
+                        onSelect = selectTab,
+                        onOpen = { destination = it },
+                        onOpenCalendar = { week ->
+                            calendarWeek = week
+                            destination = Destination.ScheduleCalendar
+                        },
+                        active = active,
+                        studyViewModel = studyViewModel,
+                        studyTab = studyTab,
+                        onSelectStudyTab = { studyTab = it },
+                        onOpenHomework = {
+                            studyTab = StudyTab.Homework
+                            selectTab(MainTab.Study)
+                        },
+                    )
+                }
                 Destination.ScheduleCalendar -> {
                     val schedule: ScheduleViewModel = viewModel()
                     val state by schedule.uiState.collectAsState()
@@ -251,13 +252,13 @@ private fun HomeScreen(
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenCalendar: (Int) -> Unit,
-    tabStates: androidx.compose.runtime.saveable.SaveableStateHolder,
     active: Boolean,
     studyViewModel: StudyViewModel,
     studyTab: StudyTab,
     onSelectStudyTab: (StudyTab) -> Unit,
     onOpenHomework: () -> Unit,
 ) {
+    val tabStates = rememberSaveableStateHolder()
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
     val selectedIndex = selectedTab.ordinal
@@ -360,7 +361,8 @@ private fun HomeScreen(
                         isDetail = { it != MainTab.Overview },
                         label = "bottom tab content",
                         active = active,
-                        tabIndex = { it.ordinal },
+                        tabs = MainTab.entries,
+                        retainTab = { it != MainTab.Payment },
                         previousPage = { MainTab.Overview },
                         onBack = { onSelect(MainTab.Overview) },
                     ) { page ->
@@ -395,6 +397,7 @@ private fun HomeScreen(
                                             active = pageActive,
                                         )
                                         MainTab.Schedule -> ScheduleScreen(
+                                            active = pageActive,
                                             contentPadding = padding,
                                             onOpenCalendar = onOpenCalendar,
                                         )

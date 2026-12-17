@@ -53,6 +53,7 @@ import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
@@ -123,7 +124,9 @@ internal fun StudyScreen(
                     Button(onClick = onOpenAccount) { Text("管理学习通账号") }
                 }
             }
-        } else {
+        } else if ((tabsHeight > 0 && buttonHeight > 0) || LocalTabSettled.current) {
+            // During entry, measure the fixed controls first. Otherwise LazyColumn
+            // composes against a taller viewport and immediately measures again.
             val homeworkScroll = rememberLazyListState()
             val examScroll = rememberLazyListState()
             AnimatedContent(

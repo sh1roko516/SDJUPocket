@@ -5,9 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Transition
@@ -24,9 +21,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,7 +72,8 @@ internal fun <T> AnimatedDetailPage(
     previousPage: (() -> T)? = null,
     active: Boolean = true,
     retainBase: Boolean = false,
-    tabIndex: ((T) -> Int)? = null,
+    tabs: List<T>? = null,
+    retainTab: (T) -> Boolean = { false },
     onBack: (() -> Unit)? = null,
     content: @Composable (T) -> Unit,
 ) {
@@ -200,7 +200,7 @@ internal fun <T> AnimatedDetailPage(
     }
 
     val swipe = Modifier.navSwipeDismiss(
-        enabled = tabIndex == null && canPop && preferences.swipe && !systemBackActive &&
+        enabled = tabs == null && canPop && preferences.swipe && !systemBackActive &&
             (!previewing || swiping),
         direction = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight,
         animatedTop = motion.swipeTop,
@@ -259,15 +259,26 @@ internal fun <T> AnimatedDetailPage(
                     }
                 }.then(transform).pageInteraction(interactive),
             ) {
-                CardWallpaper(
-                    visible = visible && (previewing || detailOpen || transition.isRunning),
-                    reuseParentBackdrop = previewing,
-                ) {
+                // Let the retained tabs slide over the window wallpaper. Creating a
+                // second blur source here would invalidate every retained card.
+                CardWallpaper(visible = visible && previewing, reuseParentBackdrop = true) {
                     CompositionLocalProvider(LocalChildDetail provides if (interactive) child else null) {
                         content(requireNotNull(previousPage)())
                     }
                 }
             }
+        }
+        if (tabs != null) {
+            transition.TabLayers(tabs, target, retainTab, previewing, rtl, motion) { page ->
+                val selected = page == target
+                CompositionLocalProvider(
+                    LocalChildDetail provides if (selected) child else null,
+                    LocalTabSettled provides (active && selected && state.currentState == target && !previewing),
+                ) {
+                    content(page)
+                }
+            }
+            return@Box
         }
         transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
@@ -277,8 +288,6 @@ internal fun <T> AnimatedDetailPage(
                     (fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)).apply {
                         targetContentZIndex = -1f
                     }
-                } else if (tabIndex != null) {
-                    (EnterTransition.None togetherWith ExitTransition.None).using(null)
                 } else {
                     slideDetail(forward = isDetail(targetState))
                 }
@@ -292,11 +301,8 @@ internal fun <T> AnimatedDetailPage(
             }
             val isCurrent = contentKey(page) == contentKey(target)
             val detail = isDetail(page)
-            val tabSlide = if (tabIndex != null && !previewing) {
-                Modifier.tabSlide(this.transition, tabIndex(target) > tabIndex(state.currentState), rtl)
-            } else Modifier
             Box(
-                Modifier.fillMaxSize().then(tabSlide).pageInteraction(isCurrent && !previewing)
+                Modifier.fillMaxSize().pageInteraction(isCurrent && !previewing)
                     .then(
                         when {
                             !previewing -> Modifier
@@ -307,13 +313,10 @@ internal fun <T> AnimatedDetailPage(
                     ),
             ) {
                 CardWallpaper(
-                    visible = previewing || (tabIndex == null && (transition.isRunning || state.currentState != target)),
+                    visible = previewing || transition.isRunning || state.currentState != target,
                     reuseParentBackdrop = previewing && !detail,
                 ) {
-                    CompositionLocalProvider(
-                        LocalChildDetail provides if (isCurrent) child else null,
-                        LocalTabSettled provides (tabIndex == null || (isCurrent && state.currentState == target && !previewing)),
-                    ) {
+                    CompositionLocalProvider(LocalChildDetail provides if (isCurrent) child else null) {
                         content(page)
                     }
                 }
@@ -322,26 +325,58 @@ internal fun <T> AnimatedDetailPage(
     }
 }
 
-// The two tab surfaces have a fixed viewport. Only change the layer translation
-// so the pager and lists do not need placement updates on every animation tick.
+// Create tabs on demand. Only the two ends of a transition participate in layout,
+// even when jumping over several previously visited tabs.
 @Composable
-private fun Modifier.tabSlide(
-    transition: Transition<EnterExitState>,
-    forward: Boolean,
+private fun <T> Transition<T>.TabLayers(
+    tabs: List<T>,
+    selected: T,
+    retainTab: (T) -> Boolean,
+    previewing: Boolean,
     rtl: Boolean,
-): Modifier {
-    val direction = if (forward != rtl) 1f else -1f
-    val fraction = transition.animateFloat(
-        transitionSpec = { tween(durationMillis = 280, easing = FastOutSlowInEasing) },
-        label = "tab translation",
-    ) { state ->
-        when (state) {
-            EnterExitState.PreEnter -> direction
-            EnterExitState.Visible -> 0f
-            EnterExitState.PostExit -> -direction
+    motion: BackPreviewMotion,
+    content: @Composable (T) -> Unit,
+) {
+    tabs.forEachIndexed { index, page ->
+        key(page) {
+            val visible = page == currentState || page == targetState
+            var retained by remember { mutableStateOf(false) }
+            if (visible || retained) {
+                if (visible && retainTab(page)) SideEffect { retained = true }
+
+                val transform = when {
+                    !visible -> Modifier
+                    previewing -> if (page == currentState) motion.foreground else motion.background
+                    else -> {
+                        val offset = animateFloat(
+                            transitionSpec = { tween(durationMillis = 280, easing = FastOutSlowInEasing) },
+                            label = "tab translation",
+                        ) { state -> (index - tabs.indexOf(state)).coerceIn(-1, 1).toFloat() }
+                        Modifier.graphicsLayer {
+                            translationX = size.width * offset.value * (if (rtl) -1f else 1f)
+                        }
+                    }
+                }
+                Box(
+                    Modifier.fillMaxSize().layout { measurable, constraints ->
+                        if (visible) {
+                            val tab = measurable.measure(constraints)
+                            layout(tab.width, tab.height) { tab.place(0, 0) }
+                        } else {
+                            layout(constraints.minWidth, constraints.minHeight) {}
+                        }
+                    }.then(transform).pageInteraction(page == selected && !previewing),
+                ) {
+                    CardWallpaper(
+                        visible = visible && previewing,
+                        reuseParentBackdrop = previewing && page == targetState,
+                    ) {
+                        content(page)
+                    }
+                }
+            }
         }
     }
-    return graphicsLayer { translationX = size.width * fraction.value }
 }
 
 internal fun AnimatedContentTransitionScope<*>.slideBetweenTabs(forward: Boolean): ContentTransform {

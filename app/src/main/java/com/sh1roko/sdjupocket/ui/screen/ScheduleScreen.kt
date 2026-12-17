@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,8 +37,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -56,10 +61,13 @@ import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.ceil
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -73,7 +81,6 @@ private val MIN_CELL_HEIGHT = 56.dp
 private val HEADER_HEIGHT = 44.dp
 private val WEEK_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 internal val COURSE_RADIUS = 6.dp
-private val CELL_SHAPE = RoundedCornerShape(COURSE_RADIUS)
 
 /**
  * 课表页（M2）：
@@ -88,8 +95,13 @@ fun ScheduleScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: ScheduleViewModel = viewModel(),
+    active: Boolean = true,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val clock = rememberCampusClock(active)
+    val today by remember(clock) {
+        derivedStateOf { clock.value.atZone(ZoneId.systemDefault()).toLocalDate() }
+    }
     val totalWeeks = state.schedule.totalWeeks
     val density = LocalDensity.current
     var headerHeight by remember { mutableIntStateOf(0) }
@@ -135,6 +147,8 @@ fun ScheduleScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         when {
+            // Avoid building a full grid at the wrong height on the first slide frame.
+            state.loaded && headerHeight == 0 && !LocalTabSettled.current -> Unit
             state.loaded -> ScheduleBackdrop {
                 HorizontalPager(
                     state = pagerState,
@@ -151,6 +165,7 @@ fun ScheduleScreen(
                     if (build) {
                         WeekGrid(
                             week = page + 1,
+                            today = today,
                             schedule = state.schedule,
                             topPadding = if (bars.top) topInset + fixedHeaderHeight else 0.dp,
                             bottomPadding = bottomInset,
@@ -266,9 +281,8 @@ private fun WeekHeader(pagerState: PagerState, onOpenCalendar: (Int) -> Unit) {
 }
 
 @Composable
-private fun WeekGrid(week: Int, schedule: ScheduleIndex, topPadding: Dp, bottomPadding: Dp) {
+private fun WeekGrid(week: Int, today: LocalDate, schedule: ScheduleIndex, topPadding: Dp, bottomPadding: Dp) {
     val days = remember(week, schedule) { schedule.weekDays(week) }
-    val today = LocalDate.now()
     val colors = MiuixTheme.colorScheme
     val todayShape = RoundedCornerShape(10.dp)
 
@@ -347,13 +361,18 @@ private fun WeekGrid(week: Int, schedule: ScheduleIndex, topPadding: Dp, bottomP
                     Row {
                         for (day in days) {
                             val isToday = day.date == today
-                            Column(
+                            Box(
                                 modifier = Modifier.width(dayWidth)
-                                    .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape),
+                                    .height(cellHeight * ScheduleEntry.TIME_SLOTS.size)
+                                    .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape)
+                                    .courseGrid(day.cells, isToday),
                             ) {
                                 for (cell in day.cells) {
-                                    if (cell.entry == null) EmptyCell(cellHeight)
-                                    else CourseCell(cell.entry, cellHeight, cell.span, isToday)
+                                    val entry = cell.entry ?: continue
+                                    CourseCell(
+                                        entry,
+                                        Modifier.offset(y = cellHeight * (cell.slot - 1)).height(cellHeight * cell.span),
+                                    )
                                 }
                             }
                         }
@@ -365,31 +384,49 @@ private fun WeekGrid(week: Int, schedule: ScheduleIndex, topPadding: Dp, bottomP
     }
 }
 
+// One drawing node per day. Keep the same pixel grid as CourseBlur, including
+// multi-slot courses, without measuring empty cells or allocating per-cell borders.
 @Composable
-private fun EmptyCell(cellHeight: Dp) {
-    Spacer(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(cellHeight)
-            .padding(1.dp)
-            .border(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.4f), CELL_SHAPE),
-    )
+private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean): Modifier {
+    val colors = MiuixTheme.colorScheme
+    val fill = lerp(colors.surfaceContainer, colors.primary, if (isToday) 0.26f else 0.14f)
+        .copy(alpha = LocalCardStyle.current.opacity)
+    val outline = colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f)
+    val empty = colors.outline.copy(alpha = 0.4f)
+    return drawWithCache {
+        val gap = 1.dp.roundToPx().toFloat()
+        val stroke = Stroke(ceil(0.5.dp.toPx()))
+        val inset = stroke.width / 2f
+        val radius = COURSE_RADIUS.toPx()
+        val height = size.height / ScheduleEntry.TIME_SLOTS.size
+        val width = size.width - gap * 2f
+        onDrawBehind {
+            if (width <= stroke.width) return@onDrawBehind
+            for (cell in cells) {
+                val y = (cell.slot - 1) * height + gap
+                val h = cell.span * height - gap * 2f
+                if (cell.entry != null) {
+                    drawRoundRect(fill, Offset(gap, y), Size(width, h), CornerRadius(radius))
+                }
+                drawRoundRect(
+                    color = if (cell.entry == null) empty else outline,
+                    topLeft = Offset(gap + inset, y + inset),
+                    size = Size(width - stroke.width, h - stroke.width),
+                    cornerRadius = CornerRadius(radius - inset),
+                    style = stroke,
+                )
+            }
+        }
+    }
 }
 
 @Composable
-private fun CourseCell(entry: ScheduleEntry, cellHeight: Dp, span: Int, isToday: Boolean) {
+private fun CourseCell(entry: ScheduleEntry, modifier: Modifier) {
     val colors = MiuixTheme.colorScheme
-    val fill = lerp(colors.surfaceContainer, colors.primary, if (isToday) 0.26f else 0.14f)
     val titleColor = lerp(colors.onSurface, colors.primary, 0.30f)
     val roomColor = lerp(colors.onSurfaceVariantSummary, colors.primary, 0.24f)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(cellHeight * span)
-            .padding(1.dp)
-            .background(fill.copy(alpha = LocalCardStyle.current.opacity), CELL_SHAPE)
-            .border(0.5.dp, colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f), CELL_SHAPE)
-            .padding(horizontal = 2.dp, vertical = 2.dp),
+        modifier = modifier.fillMaxWidth().padding(3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
