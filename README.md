@@ -19,6 +19,8 @@
 <p align="center">
   <strong><a href="https://github.com/sh1roko516/SDJUPocket/releases/latest">下载 APK</a></strong>
   · <a href="#主要功能">主要功能</a>
+  · <a href="#功能截图">功能截图</a>
+  · <a href="#备份与恢复">备份与恢复</a>
   · <a href="#开发与贡献">开发与贡献</a>
 </p>
 
@@ -44,12 +46,33 @@
 | **校园卡** | 查看余额，按本周、上周、本月、上月或全部查看消费流水，以及消费统计和常消费商户；流水全部保存在本机 |
 | **校园地图** | 查看临港、闵行两校区的室外底图与地点，支持离线浏览、实时定位与回到当前位置 |
 | **外观设置** | 调节深浅色、主题色、壁纸不透明度、卡片背景模糊与不透明度；顶栏和底栏可分别选墨水模糊或悬浮样式，悬浮栏支持液态玻璃；自选壁纸时可缩放、拖动裁剪。可独立设置预测性返回和横移返回 |
+| **备份与导出** | 将同一校园账号的数据导出为加密文件，换机时合并记录并自动查重。可选迁移学习通登录状态 |
 
-## 界面预览
+## 功能截图
 
-| 更多与校园服务 | 外观设置 |
-| :---: | :---: |
-| <img src="docs/previews/more.png" width="224" alt="更多页，展示宿舍用电、校园卡和设置的入口"> | <img src="docs/previews/appearance.png" width="224" alt="外观页，展示配色、壁纸与导航栏选项"> |
+以下截图来自开发版的独立离线测试包。演示账号「林小满（示例）」、学号、房间号、课程、作业和账单均为虚构数据。点击图片可查看原图。
+
+| 今日概览 | 学习通作业 | 周课表 |
+| :---: | :---: | :---: |
+| <a href="docs/previews/overview.png"><img src="docs/previews/overview.png" width="244" alt="今日概览，下一节课、最近截止的作业和剩余电量"></a> | <a href="docs/previews/study.png"><img src="docs/previews/study.png" width="244" alt="学习通作业，三项待交作业，24 小时内截止的倒计时标红"></a> | <a href="docs/previews/schedule.png"><img src="docs/previews/schedule.png" width="244" alt="周课表，一周七天的课程和教室，当天高亮"></a> |
+
+| 教学日历 | 宿舍用电 | 校园卡 |
+| :---: | :---: | :---: |
+| <a href="docs/previews/calendar.png"><img src="docs/previews/calendar.png" width="244" alt="教学日历，按日期定位教学周"></a> | <a href="docs/previews/electricity.png"><img src="docs/previews/electricity.png" width="244" alt="宿舍用电，剩余电量、近期用电趋势和每日用电日历"></a> | <a href="docs/previews/card.png"><img src="docs/previews/card.png" width="244" alt="校园卡，余额、分时段消费统计和常消费商户"></a> |
+
+| 更多服务 | 外观设置 | 备份与导出 |
+| :---: | :---: | :---: |
+| <a href="docs/previews/more.png"><img src="docs/previews/more.png" width="244" alt="更多服务，生活服务、外观设置和账号管理入口"></a> | <a href="docs/previews/appearance.png"><img src="docs/previews/appearance.png" width="244" alt="外观设置，配色、主题色、壁纸与卡片选项"></a> | <a href="docs/previews/backup.png"><img src="docs/previews/backup.png" width="244" alt="备份与导出，导出和导入选项，学习通登录状态默认关闭"></a> |
+
+## 备份与恢复
+
+> 此功能已合入主分支，v0.1.1 发布包尚未包含。迁移前请确认两端都能打开「更多 → 账号与应用 → 备份与导出」。
+
+1. **旧设备**进入「导出备份」，设置 8 至 128 位的独立密码，选择保存位置。请将 `.sdjupocket` 文件与密码分开保管。密码遗失后无法找回。
+2. **新设备**先登录同一校园账号，在「导入备份」输入备份密码，点击「选择文件并合并」。完成后查看新增、更新和跳过的条数。账号不匹配或文件校验失败时不会写入记录。
+3. **迁移学习通登录状态**需要在导出和导入时分别打开开关。本机已有登录会保留。打开学习页后联网验证，若会话已过期，请重新登录。请勿分享含登录状态的文件或密码。
+
+同一笔校园卡交易和同一天的余额快照保留本机记录。宿舍用电按房间和日期补齐缺失值，离线课表按学期保留较新的版本。可重复导入同一份文件。备份上限为 16 MiB 和 10 万条记录，校园密码、付款码、用电令牌、微信运行时和壁纸不随文件迁移。
 
 ## 数据与隐私
 
