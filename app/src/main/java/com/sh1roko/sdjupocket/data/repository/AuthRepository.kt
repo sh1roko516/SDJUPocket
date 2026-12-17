@@ -8,6 +8,7 @@ import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import android.content.Context
@@ -76,6 +77,7 @@ class AuthRepository(
             runCatching { java.io.File(context.noBackupFilesDir, "electricity-runtime-import/active").delete() }
         }
         // 凭据 + 会话全部清除；课表本地缓存按 accountId 保留（下次登录同一账号仍可离线查看）
+        val stationProfile = sessionStore.stationProfile
         sessionManager.logout {
             cookieJar.clear()
             credentialStore.clear()
@@ -83,6 +85,9 @@ class AuthRepository(
             elecTokenStore.clear()
             scheduleRepository.clearTokenState()
             epaySession.clearSession()
+        }
+        if (stationProfile != null) withContext(Dispatchers.Main.immediate) {
+            StationProfiles.clear(stationProfile)
         }
         val runtime = ImportedElectricityRuntime(context)
         val cleared = try {

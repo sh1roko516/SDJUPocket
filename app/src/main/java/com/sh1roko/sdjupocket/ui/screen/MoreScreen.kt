@@ -27,6 +27,7 @@ import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
+import top.yukonga.miuix.kmp.icon.extended.Store
 import top.yukonga.miuix.kmp.icon.extended.Theme
 
 @Composable
@@ -65,6 +66,12 @@ internal fun MoreScreen(
                 subtitle = "校区切换、定位和离线底图",
                 leading = { FeatureIcon(MiuixIcons.Location) },
             ) { onOpen(Destination.CampusMap) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                "菜鸟驿站",
+                subtitle = "身份码与待取包裹",
+                leading = { FeatureIcon(MiuixIcons.Store) },
+            ) { onOpen(Destination.Station) }
         }
         SettingsSection("个性化") {
             SettingNavRow(

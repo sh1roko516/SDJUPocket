@@ -26,6 +26,7 @@ fun AccountInfoScreen(
     onBack: () -> Unit = {},
     onStudy: () -> Unit,
     onWeChat: () -> Unit,
+    onTaobao: () -> Unit,
     onLogout: () -> Unit = {},
 ) {
     val authRepository = ServiceLocator.authRepository
@@ -55,6 +56,8 @@ fun AccountInfoScreen(
             SettingNavRow("学习通账号", subtitle = "作业与考试", onClick = onStudy)
             SettingsRowDivider()
             SettingNavRow("微信小程序账号", subtitle = "宿舍用电", onClick = onWeChat)
+            SettingsRowDivider()
+            SettingNavRow("淘宝账号", subtitle = "菜鸟驿站", onClick = onTaobao)
         }
 
         SettingsSection(title = "会话") {

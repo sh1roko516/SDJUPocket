@@ -68,6 +68,8 @@ import com.sh1roko.sdjupocket.ui.screen.security.SecurityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.WeChatAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyAccountScreen
+import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
+import com.sh1roko.sdjupocket.ui.screen.station.TaobaoAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyTab
 import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
@@ -99,10 +101,10 @@ import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
-    Electricity, Card, CampusMap, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar,
+    Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar,
 }
 
-private enum class LinkedAccount { Study, WeChat }
+private enum class LinkedAccount { Study, WeChat, Taobao }
 
 private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     Overview(R.string.tab_overview, TabOverviewIcon),
@@ -195,6 +197,7 @@ internal fun MainScreen(
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
+                Destination.Station -> StationScreen(onBack = back, active = active)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
                 Destination.Backup -> BackupScreen(back, scope, backup) { dataRevision++ }
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
@@ -215,10 +218,12 @@ internal fun MainScreen(
                         when (linked) {
                             LinkedAccount.Study -> StudyAccountScreen(onBack = closeAccount, viewModel = studyViewModel, active = visible)
                             LinkedAccount.WeChat -> WeChatAccountScreen(closeAccount, active = visible)
+                            LinkedAccount.Taobao -> TaobaoAccountScreen(closeAccount, active = visible)
                             null -> AccountInfoScreen(
                                 onBack = back,
                                 onStudy = { account = LinkedAccount.Study },
                                 onWeChat = { account = LinkedAccount.WeChat },
+                                onTaobao = { account = LinkedAccount.Taobao },
                                 onLogout = {
                                     if (!loggingOut) {
                                         loggingOut = true

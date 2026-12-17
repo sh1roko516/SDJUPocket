@@ -47,6 +47,8 @@ class SessionStore(context: Context) {
             if (loginName != this@SessionStore.loginName) {
                 remove(KEY_STUDY_OWNER)
                 remove(KEY_IMPORTED_STUDY)
+                remove(KEY_STATION_PROFILE)
+                remove(KEY_STATION_LINKED)
             }
             putString(KEY_USERNAME, username)
             putString(KEY_LOGIN_NAME, loginName)
@@ -74,7 +76,35 @@ class SessionStore(context: Context) {
         return true
     }
 
+    // Random WebView profile name only. The profile owns all Taobao session material.
+    internal val stationProfile: String? get() = prefs.getString(KEY_STATION_PROFILE, null)
+    internal val stationLinked: Boolean get() = stationProfile != null && prefs.getBoolean(KEY_STATION_LINKED, false)
+
+    @Synchronized
+    internal fun startStationLogin(): String? {
+        if (!isLoggedIn) return null
+        val profile = "pickup-" + java.util.UUID.randomUUID()
+        prefs.edit { putString(KEY_STATION_PROFILE, profile).remove(KEY_STATION_LINKED) }
+        return profile
+    }
+
+    @Synchronized
+    internal fun confirmStationLogin(profile: String): Boolean {
+        if (!isLoggedIn || stationProfile != profile) return false
+        prefs.edit { putBoolean(KEY_STATION_LINKED, true) }
+        return true
+    }
+
+    @Synchronized
+    internal fun detachStation(profile: String): Boolean {
+        if (stationProfile != profile) return false
+        prefs.edit { remove(KEY_STATION_LINKED).remove(KEY_STATION_PROFILE) }
+        return true
+    }
+
     private companion object {
+        const val KEY_STATION_PROFILE = "station_profile"
+        const val KEY_STATION_LINKED = "station_linked"
         const val KEY_IMPORTED_STUDY = "imported_study"
         const val KEY_COOKIE = "cookie_snapshot"
         const val KEY_USERNAME = "username"

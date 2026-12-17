@@ -1,0 +1,151 @@
+package com.sh1roko.sdjupocket.ui.screen.station
+
+import android.graphics.Bitmap
+import android.view.MotionEvent
+import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.viewinterop.AndroidView
+import com.sh1roko.sdjupocket.data.remote.station.StationPage
+import com.sh1roko.sdjupocket.di.ServiceLocator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import kotlin.coroutines.resume
+
+private suspend fun WebView.project(script: String): String? = suspendCancellableCoroutine { continuation ->
+    evaluateJavascript(script) { if (continuation.isActive) continuation.resume(it) }
+}
+
+/** A short-lived renderer for one exact document. Authentication redirects are rejected. */
+@Composable
+internal fun StationDocument(
+    page: StationPage,
+    profile: String,
+    modifier: Modifier,
+    waybill: String = "",
+    onVerification: () -> Unit = {},
+    onResult: (PickupResult) -> Unit,
+) {
+    val deliver by rememberUpdatedState(onResult)
+    val verify by rememberUpdatedState(onVerification)
+    var browser by remember { mutableStateOf<WebView?>(null) }
+    var ready by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<PickupResult?>(null) }
+    val session = ServiceLocator.sessionStore
+    AndroidView(
+        modifier = if (verifying) modifier else modifier.alpha(0f).clearAndSetSemantics { },
+        factory = { context ->
+            // Only an explicit recipient verification may receive touch input.
+            object : WebView(context) {
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                    isEnabled && super.dispatchTouchEvent(event)
+            }.apply {
+                if (configureStation(profile)) {
+                    browser = this
+                    webViewClient = object : StationClient({ failure = loadError }) {
+                        private fun reject(url: String): Boolean {
+                            if (page.matches(url)) return false
+                            failure = if (StationPage.isAuth(url)) PickupResult.LoginRequired else parseError
+                            return true
+                        }
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            if (!request.isForMainFrame) return request.url.scheme != "https"
+                            return reject(request.url.toString())
+                        }
+
+                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                            ready = false
+                            if (reject(url)) view.stopLoading()
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String) {
+                            ready = page.matches(url) && page.matches(view.url.orEmpty())
+                        }
+
+                        override fun onPageCommitVisible(view: WebView, url: String) {
+                            ready = page.matches(url) && page.matches(view.url.orEmpty())
+                        }
+                    }
+                    loadUrl(page.url)
+                } else failure = PickupResult.Error("无法隔离淘宝会话，请更新 Android 系统 WebView")
+            }
+        },
+        update = { view ->
+            view.isFocusable = verifying
+            view.isFocusableInTouchMode = verifying
+            view.importantForAccessibility = if (verifying) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            view.isEnabled = verifying
+        },
+        onRelease = ::releaseBrowser,
+    )
+
+    LaunchedEffect(browser, failure) {
+        failure?.let {
+            if (session.stationProfile == profile) {
+                deliver(if (submitted && it is PickupResult.Error) PickupResult.Unconfirmed else it)
+            }
+            return@LaunchedEffect
+        }
+        val view = browser ?: return@LaunchedEffect
+        val assets = view.context.assets
+        val extractor = withContext(Dispatchers.IO) {
+            assets.open("station.js").bufferedReader().use { it.readText() }
+        }
+        var phase = "start"
+        var polls = 0
+        var documentPolls = 0
+        while (session.stationProfile == profile) {
+            if (!verifying && ++polls > 55) {
+                deliver(if (submitted) PickupResult.Unconfirmed else if (ready) parseError else loadError)
+                break
+            }
+            delay(if (verifying) 750 else 400)
+            if (!ready || !page.matches(view.url.orEmpty())) continue
+            // Allow one retry via the official refresh control when the code is slow to appear.
+            val action = if (page == StationPage.Identity && ++documentPolls == 6) "refresh" else phase
+            val script = "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
+            val raw = withTimeoutOrNull(3000) { view.project(script) }
+            if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
+            // An uncertain form submission must never be replayed by polling.
+            if (raw == null && phase == "filled") {
+                deliver(PickupResult.Unconfirmed)
+                break
+            }
+            if (raw == null || raw == "null") continue
+            val fields = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            when (val kind = fields.optString("kind")) {
+                "selecting", "filled" -> phase = kind
+                "submitted" -> {
+                    submitted = true
+                    phase = kind
+                }
+                "verify" -> if (page == StationPage.Add && !verifying) {
+                    verifying = true
+                    verify()
+                }
+                else -> {
+                    val result = withContext(Dispatchers.Default) { decodePickup(fields) }
+                    if (session.stationProfile == profile) deliver(result)
+                    break
+                }
+            }
+        }
+    }
+}

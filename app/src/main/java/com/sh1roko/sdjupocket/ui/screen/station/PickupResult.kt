@@ -1,0 +1,46 @@
+package com.sh1roko.sdjupocket.ui.screen.station
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import org.json.JSONObject
+
+internal data class Parcel(val station: String, val title: String, val detail: String)
+internal sealed interface PickupResult {
+    data class Identity(val bitmap: Bitmap) : PickupResult
+    data class Packages(val rows: List<Parcel>, val limited: Boolean) : PickupResult
+    data class Search(val parcel: Parcel) : PickupResult
+    data class Error(val message: String) : PickupResult
+    data object Unconfirmed : PickupResult
+    data object LoginRequired : PickupResult
+}
+
+private fun JSONObject.parcel() = Parcel(
+    optString("station").take(160), optString("title").take(160), optString("detail").take(160),
+)
+
+private fun decodeBarcode(image: String): Bitmap? {
+    if (image.length !in 1..350000) return null
+    val data = Base64.decode(image, Base64.DEFAULT)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+    if (bounds.outMimeType != "image/png" || bounds.outWidth !in 80..4096 || bounds.outHeight !in 30..1024) return null
+    return BitmapFactory.decodeByteArray(data, 0, data.size)
+}
+
+internal val loadError = PickupResult.Error("淘宝服务加载失败，请检查网络后重试")
+internal val parseError = PickupResult.Error("未能识别淘宝返回的内容，请稍后重试")
+
+internal fun decodePickup(fields: JSONObject): PickupResult = runCatching {
+    when (fields.optString("kind")) {
+        "login" -> PickupResult.LoginRequired
+        "barcode" -> decodeBarcode(fields.optString("image"))?.let { PickupResult.Identity(it) } ?: parseError
+        "parcels" -> {
+            val rows = fields.getJSONArray("rows")
+            PickupResult.Packages(List(rows.length()) { rows.getJSONObject(it).parcel() }, fields.optBoolean("limited"))
+        }
+        "result" -> PickupResult.Search(fields.parcel())
+        "notFound" -> PickupResult.Error("没有查到待取包裹，请核对运单号和到站状态")
+        else -> parseError
+    }
+}.getOrDefault(parseError)

@@ -33,6 +33,9 @@ jobs:
             sdkmanager --install 'platforms;android-37.0' 'build-tools;37.0.0'
           fi
 
+      - name: Test parcel page parsing on offline fixtures
+        run: node --test tools/station/projection.test.mjs
+
       - name: Run tests, Lint, and builds
         run: >
           bash ./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" --no-daemon --console=plain
