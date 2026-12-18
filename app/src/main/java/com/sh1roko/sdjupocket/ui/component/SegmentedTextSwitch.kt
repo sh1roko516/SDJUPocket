@@ -14,11 +14,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun segmentTextColor(selected: Boolean): Color {
+    val colors = MiuixTheme.colorScheme
+    val base = if (selected) colors.primary else colors.onSurfaceVariantSummary
+    val transparency = 1f - LocalCardStyle.current.opacity
+    return lerp(base, colors.onSurface, (transparency * 0.85f).coerceAtMost(0.62f))
+}
 
 /** 轻量分段切换（日/周/月、7/30/90 天），纯 Compose 实现 */
 @Composable
@@ -31,7 +40,7 @@ fun SegmentedTextSwitch(
 ) {
     val colors = MiuixTheme.colorScheme
     Row(
-        modifier = modifier.background(colors.surface, RoundedCornerShape(12.dp))
+        modifier = modifier.cardControlSurface()
             .padding(4.dp)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -43,7 +52,7 @@ fun SegmentedTextSwitch(
                 modifier = (if (equalWidth) Modifier.weight(1f) else Modifier)
                     .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .background(if (selected) colors.primary.copy(alpha = 0.18f) else Color.Transparent)
                     .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
@@ -51,7 +60,7 @@ fun SegmentedTextSwitch(
                 Text(
                     text = label,
                     style = MiuixTheme.textStyles.footnote2,
-                    color = if (selected) colors.primary else colors.onSurfaceVariantSummary,
+                    color = segmentTextColor(selected),
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }

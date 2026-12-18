@@ -105,7 +105,9 @@ internal fun InkScaffold(
                     water = water,
                 )
             }
-            InkContentHost(backdrops, modifier = edgeFade) { content(insets) }
+            InkContentHost(backdrops, modifier = edgeFade) {
+                if (water == null) content(insets) else CardBackground(water) { content(insets) }
+            }
         }
     }
 }

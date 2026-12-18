@@ -39,12 +39,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.ThemeMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
-import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
-import com.sh1roko.sdjupocket.ui.component.supportsCardBlur
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.basic.Button
@@ -167,64 +165,13 @@ fun AppearanceScreen(
                 }
             }
         }
-        SettingsSection("卡片") {
-            val opacity = (LocalCardStyle.current.opacity * 100).roundToInt()
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("卡片背景不透明度", modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.footnote1)
-                    Text("$opacity%", style = MiuixTheme.textStyles.footnote1)
-                    TopBarAction("恢复默认", enabled = settings.cardOpacity != null) { viewModel.setCardOpacity(null) }
-                }
-                Slider(
-                    value = opacity.toFloat(),
-                    valueRange = 0f..100f,
-                    onValueChange = { viewModel.setCardOpacity(it.roundToInt()) },
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "卡片背景不透明度滑块" },
-                )
-            }
-            SettingsRowDivider()
-            SettingSwitchRow(
-                title = "卡片背景模糊",
-                subtitle = when {
-                    !supportsCardBlur -> "需要 Android 13 或更高版本"
-                    wallpaper == null -> "添加壁纸后可见"
-                    wallpaperOpacity == 0 -> "提高壁纸不透明度后可见"
-                    else -> "为页面卡片的背景应用高斯模糊"
-                },
-                checked = settings.blurCards && supportsCardBlur,
-                enabled = supportsCardBlur,
-                onCheckedChange = viewModel::setBlurCards,
-            )
-            if (settings.blurCards && supportsCardBlur) {
-                SettingsRowDivider()
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("模糊半径", style = MiuixTheme.textStyles.footnote1)
-                        Text("${settings.cardBlurRadiusDp} dp", style = MiuixTheme.textStyles.footnote1)
-                    }
-                    val range = UserSettings.CARD_BLUR_RADIUS_RANGE_DP
-                    Slider(
-                        value = settings.cardBlurRadiusDp.toFloat(),
-                        valueRange = range.first.toFloat()..range.last.toFloat(),
-                        onValueChange = { viewModel.setCardBlurRadius(it.roundToInt()) },
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "卡片模糊半径" },
-                    )
-                }
-            }
-        }
+        CardEffectSettings(
+            cards = settings.cards,
+            wallpaperOpacity = wallpaperOpacity,
+            hasWallpaper = wallpaper != null,
+            onSelect = viewModel::setCardEffect,
+            onTune = viewModel::setCardTuning,
+        )
         SettingsSection("返回手势") {
             SettingSwitchRow(
                 title = "预测性返回手势",

@@ -1,18 +1,30 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.ui.component.liquid.lens
+import com.sh1roko.sdjupocket.ui.component.liquid.vibrancy
 import com.sh1roko.sdjupocket.ui.theme.WallpaperSurface
+import com.sh1roko.sdjupocket.ui.util.PIXEL_NOISE
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -21,14 +33,21 @@ import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val supportsCardBlur: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-internal data class CardStyle(val opacity: Float = 1f, val blurRadius: Dp? = null)
+internal data class CardStyle(
+    val effect: CardEffect = CardEffect.None,
+    val opacity: Float = 1f,
+    val blurRadius: Dp? = null,
+    val strength: Float = 0f,
+)
 
 internal val LocalCardStyle = compositionLocalOf { CardStyle() }
 private val LocalCardBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+private val LocalInsideCard = compositionLocalOf { false }
 
 /** Capture only the wallpaper. Cards and navigation chrome can then each sample their own layers. */
 @Composable
@@ -39,7 +58,7 @@ internal fun BoxScope.CardWallpaper(
 ) {
     val style = LocalCardStyle.current
     val parentBackdrop = LocalCardBackdrop.current
-    val wallpaperBackdrop = if (visible && style.blurRadius != null && style.opacity < 1f &&
+    val wallpaperBackdrop = if (visible && style.blurRadius != null &&
         !(reuseParentBackdrop && parentBackdrop != null)
     ) rememberLayerBackdrop() else null
     if (visible) {
@@ -52,6 +71,17 @@ internal fun BoxScope.CardWallpaper(
     )
 }
 
+/** Pages with a custom background (About) must sample that background instead of the global image. */
+@Composable
+internal fun BoxScope.CardBackground(
+    draw: DrawScope.() -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = if (LocalCardStyle.current.blurRadius != null) rememberLayerBackdrop(onDraw = draw) else null
+    if (backdrop != null) Spacer(Modifier.matchParentSize().layerBackdrop(backdrop))
+    CompositionLocalProvider(LocalCardBackdrop provides backdrop, content = content)
+}
+
 @Composable
 internal fun AppCard(
     modifier: Modifier = Modifier,
@@ -59,31 +89,84 @@ internal fun AppCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val defaultColors = CardDefaults.defaultColors()
-    val fill = defaultColors.color.copy(alpha = LocalCardStyle.current.opacity)
-    val blurModifier = Modifier.cardBackdrop(RectangleShape, fill)
-
+    val style = LocalCardStyle.current
+    val fill = defaultColors.color.copy(alpha = style.opacity)
+    val backdrop = LocalCardBackdrop.current
+    val sample = style.blurRadius != null && backdrop != null
     Card(
-        modifier = if (blurModifier == null) modifier else {
-            modifier.squircleClip(cornerRadius = CardDefaults.CornerRadius).then(blurModifier)
-        },
+        modifier = if (sample) {
+            val radius = CardDefaults.CornerRadius
+            val shape = if (style.effect == CardEffect.Liquid) RoundedCornerShape(radius) else RectangleShape
+            modifier.squircleClip(cornerRadius = radius).cardBackdrop(requireNotNull(backdrop), shape, style, fill)
+        } else modifier,
         insideMargin = insideMargin,
         colors = CardDefaults.defaultColors(
-            color = if (blurModifier == null) fill else Color.Transparent,
+            color = if (sample) Color.Transparent else fill,
             contentColor = defaultColors.contentColor,
         ),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalInsideCard provides true) { content() }
+    }
 }
 
+/** A control inside a card needs only a track tint. Sampling the wallpaper again would erase the card. */
 @Composable
-private fun Modifier.cardBackdrop(shape: Shape, fill: Color): Modifier? {
-    if (fill.alpha >= 1f) return null
-    val radius = LocalCardStyle.current.blurRadius ?: return null
-    val backdrop = LocalCardBackdrop.current ?: return null
-    return drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = { blur(radius.toPx(), radius.toPx()) },
-        onDrawSurface = { drawRect(fill) },
-    )
+internal fun Modifier.cardControlSurface(): Modifier {
+    val style = LocalCardStyle.current
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    if (style.effect == CardEffect.None) return background(colors.surface, shape)
+    if (LocalInsideCard.current) return background(colors.onSurface.copy(alpha = 0.06f), shape)
+    val fill = colors.surfaceContainer.copy(alpha = style.opacity)
+    val backdrop = LocalCardBackdrop.current
+    return if (style.blurRadius == null || backdrop == null) background(fill, shape)
+    else cardBackdrop(backdrop, shape, style, fill)
 }
+
+// Apply grain at display resolution after blur. A single immutable shader is shared by
+// every card, with no per-frame random texture allocation or changes while scrolling.
+@RequiresApi(33)
+private object FrostedGlass {
+    val grain = ShaderBrush(RuntimeShader("""
+        half4 main(float2 coord) {
+            float grain = $PIXEL_NOISE;
+            return half4(grain, grain, grain, 1.0);
+        }
+    """))
+}
+
+internal fun DrawScope.frostedFinish(strength: Float) {
+    if (Build.VERSION.SDK_INT >= 33 && strength > 0f) {
+        drawRect(FrostedGlass.grain, alpha = 0.13f * strength)
+    }
+}
+
+internal fun Modifier.cardBackdrop(
+    backdrop: LayerBackdrop,
+    shape: Shape,
+    style: CardStyle,
+    fill: Color,
+    preBlurred: Boolean = false,
+): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { shape },
+    effects = {
+        val liquid = style.effect == CardEffect.Liquid
+        if (liquid || style.effect == CardEffect.Frosted) vibrancy()
+        if (!preBlurred) {
+            val radius = requireNotNull(style.blurRadius).toPx()
+            blur(radius, radius)
+        }
+        if (liquid) {
+            val edge = minOf(16.dp.toPx(), size.minDimension * 0.32f)
+            lens(refractionHeight = edge, refractionAmount = edge * style.strength)
+        }
+    },
+    highlight = if (style.effect == CardEffect.Liquid) {
+        { iosIndicatorSpecular.copy(alpha = 0.75f) }
+    } else null,
+    onDrawSurface = {
+        drawRect(fill)
+        if (style.effect == CardEffect.Frosted) frostedFinish(style.strength)
+    },
+)

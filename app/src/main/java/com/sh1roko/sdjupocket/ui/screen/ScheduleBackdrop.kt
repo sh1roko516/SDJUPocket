@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -12,12 +14,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.ui.component.cardBackdrop
+import com.sh1roko.sdjupocket.ui.component.frostedFinish
+import com.sh1roko.sdjupocket.ui.component.liquid.vibrancy
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.theme.drawWallpaperBackground
 import com.sh1roko.sdjupocket.ui.theme.rememberWallpaperBackground
@@ -33,7 +40,7 @@ private val LocalScheduleBackdrop = staticCompositionLocalOf<LayerBackdrop?> { n
 internal fun BoxScope.ScheduleBackdrop(content: @Composable () -> Unit) {
     val style = LocalCardStyle.current
     val radius = style.blurRadius
-    if (radius == null || style.opacity >= 1f) {
+    if (radius == null) {
         content()
         return
     }
@@ -53,6 +60,8 @@ internal fun BoxScope.ScheduleBackdrop(content: @Composable () -> Unit) {
 @Composable
 internal fun BoxScope.CourseBlur(days: List<ScheduleDay>) {
     val backdrop = LocalScheduleBackdrop.current ?: return
+    val style = LocalCardStyle.current
+    if (style.effect == CardEffect.Liquid) return
     if (days.all { day -> day.cells.all { it.entry == null } }) return
     val density = LocalDensity.current
     val mask = remember(days, density) {
@@ -77,5 +86,25 @@ internal fun BoxScope.CourseBlur(days: List<ScheduleDay>) {
             }
         }
     }
-    Spacer(Modifier.matchParentSize().drawBackdrop(backdrop = backdrop, shape = { mask }, effects = {}))
+    Spacer(
+        Modifier.matchParentSize().drawBackdrop(
+            backdrop = backdrop,
+            shape = { mask },
+            effects = { if (style.effect == CardEffect.Frosted) vibrancy() },
+            onDrawSurface = { if (style.effect == CardEffect.Frosted) frostedFinish(style.strength) },
+        ),
+    )
+}
+
+// Each lens needs a rounded rectangle. Keep the expensive wallpaper blur shared across weeks.
+@Composable
+internal fun Modifier.courseLens(fill: Color): Modifier {
+    val backdrop = LocalScheduleBackdrop.current ?: return this
+    return padding(1.dp).cardBackdrop(
+        backdrop = backdrop,
+        shape = RoundedCornerShape(COURSE_RADIUS),
+        style = LocalCardStyle.current,
+        fill = fill,
+        preBlurred = true,
+    )
 }

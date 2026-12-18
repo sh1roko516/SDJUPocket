@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
@@ -126,19 +127,27 @@ fun SdjupocketTheme(
         ThemeColorMode.Manual -> settings.manualThemeColor
         ThemeColorMode.Wallpaper -> appearance?.seed
     }
-    val wallpaperOpacity = settings.wallpaperOpacityPercent(isDark) / 100f
-    val cardBlurRadius = if (settings.blurCards && supportsCardBlur && wallpaper != null && wallpaperOpacity > 0f) {
-        settings.cardBlurRadiusDp.dp
-    } else null
-    val cardOpacity = settings.cardOpacity?.div(100f)
-        ?: if (cardBlurRadius == null) 1f else 0.46f + wallpaperOpacity * 0.32f
+    val wallpaperPercent = settings.wallpaperOpacityPercent(isDark)
+    val wallpaperOpacity = wallpaperPercent / 100f
+    val effect = settings.cards.selected
+    val tuning = settings.cards.current
+    val opacity = tuning.opacityPercent(wallpaperPercent) / 100f
+    val hasBackdrop = wallpaper != null && wallpaperPercent > 0
+    val needsShader = effect.usesBlur && supportsCardBlur && opacity < 1f &&
+        (hasBackdrop || effect != CardEffect.Gaussian)
+    val cardStyle = CardStyle(
+        effect = effect,
+        opacity = opacity,
+        blurRadius = if (needsShader) tuning.radiusDp.dp else null,
+        strength = tuning.strength / 100f,
+    )
 
     CompositionLocalProvider(
         LocalIsDarkTheme provides isDark,
         LocalBackGestures provides BackGestures(settings.predictiveBack, settings.swipeBack),
         LocalWallpaper provides remember(wallpaper) { wallpaper?.asImageBitmap() },
         LocalWallpaperOpacity provides wallpaperOpacity,
-        LocalCardStyle provides CardStyle(opacity = cardOpacity, blurRadius = cardBlurRadius),
+        LocalCardStyle provides cardStyle,
     ) {
         MiuixTheme(colors = accentColors(themeSeed, isDark)) {
             Box(Modifier.fillMaxSize()) {

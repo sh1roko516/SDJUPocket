@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.Semester
@@ -358,20 +359,25 @@ private fun WeekGrid(week: Int, today: LocalDate, schedule: ScheduleIndex, topPa
 
                 Box {
                     CourseBlur(days)
+                    val style = LocalCardStyle.current
+                    val liquid = style.effect == CardEffect.Liquid && style.blurRadius != null
                     Row {
                         for (day in days) {
                             val isToday = day.date == today
+                            val tint = lerp(colors.surfaceContainer, colors.primary, if (isToday) 0.26f else 0.14f)
+                                .copy(alpha = style.opacity)
                             Box(
                                 modifier = Modifier.width(dayWidth)
                                     .height(cellHeight * ScheduleEntry.TIME_SLOTS.size)
                                     .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape)
-                                    .courseGrid(day.cells, isToday),
+                                    .courseGrid(day.cells, isToday, if (liquid) null else tint),
                             ) {
                                 for (cell in day.cells) {
                                     val entry = cell.entry ?: continue
                                     CourseCell(
                                         entry,
-                                        Modifier.offset(y = cellHeight * (cell.slot - 1)).height(cellHeight * cell.span),
+                                        Modifier.offset(y = cellHeight * (cell.slot - 1)).height(cellHeight * cell.span)
+                                            .then(if (liquid) Modifier.courseLens(tint) else Modifier),
                                     )
                                 }
                             }
@@ -387,10 +393,8 @@ private fun WeekGrid(week: Int, today: LocalDate, schedule: ScheduleIndex, topPa
 // One drawing node per day. Keep the same pixel grid as CourseBlur, including
 // multi-slot courses, without measuring empty cells or allocating per-cell borders.
 @Composable
-private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean): Modifier {
+private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean, fill: Color?): Modifier {
     val colors = MiuixTheme.colorScheme
-    val fill = lerp(colors.surfaceContainer, colors.primary, if (isToday) 0.26f else 0.14f)
-        .copy(alpha = LocalCardStyle.current.opacity)
     val outline = colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f)
     val empty = colors.outline.copy(alpha = 0.4f)
     return drawWithCache {
@@ -405,7 +409,7 @@ private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean): Mo
             for (cell in cells) {
                 val y = (cell.slot - 1) * height + gap
                 val h = cell.span * height - gap * 2f
-                if (cell.entry != null) {
+                if (cell.entry != null && fill != null) {
                     drawRoundRect(fill, Offset(gap, y), Size(width, h), CornerRadius(radius))
                 }
                 drawRoundRect(

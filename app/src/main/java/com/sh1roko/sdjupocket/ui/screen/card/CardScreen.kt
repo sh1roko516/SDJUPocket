@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.ui.screen.card
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -33,6 +31,7 @@ import com.sh1roko.sdjupocket.data.repository.CardRange
 import com.sh1roko.sdjupocket.data.repository.groupByDay
 import com.sh1roko.sdjupocket.data.repository.isSpend
 import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.cardControlSurface
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
@@ -343,7 +342,7 @@ private fun TransactionRow(tx: CardTx) {
 @Composable
 private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Double) {
     Column(
-        modifier = modifier.background(MiuixTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(12.dp),
+        modifier = modifier.cardControlSurface().padding(12.dp),
         horizontalAlignment = Alignment.Start,
     ) {
         Text(

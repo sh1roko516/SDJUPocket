@@ -158,6 +158,9 @@ internal fun Modifier.barEdgeFade(edge: BarEdge, range: Float = 1f, strength: Fl
     }
 }
 
+// Shared, stationary per-pixel noise for the ink gradient and frosted card surfaces.
+internal const val PIXEL_NOISE = "fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453)"
+
 /**
  * 栏的模糊着色器，横向、纵向各跑一遍。
  *
@@ -213,7 +216,7 @@ half4 main(float2 coord) {
     if (u_finish > 0.5 && u_fadeStrength > 0.0) {
         float f = smoothstep(0.0, u_blurEnd, v);
         float alpha = 1.0 - u_fadeStrength * f;
-        float dither = fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        float dither = $PIXEL_NOISE - 0.5;
         c = float4((c.rgb + dither * c.a / 255.0) * alpha, c.a * alpha);
     }
     return half4(c);

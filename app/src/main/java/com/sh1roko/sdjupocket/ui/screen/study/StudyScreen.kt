@@ -55,6 +55,7 @@ import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.segmentTextColor
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
@@ -229,12 +230,12 @@ private fun StudyTabs(selected: StudyTab, onSelect: (StudyTab) -> Unit) {
                 Box(
                     modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
+                        .background(if (active) colors.primary.copy(alpha = 0.18f) else Color.Transparent)
                         .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
                         .padding(8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val tint = if (active) colors.primary else colors.onSurfaceVariantSummary
+                    val tint = segmentTextColor(active)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,

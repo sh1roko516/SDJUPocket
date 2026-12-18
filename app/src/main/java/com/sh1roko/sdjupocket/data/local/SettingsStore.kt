@@ -28,9 +28,7 @@ data class UserSettings(
     val manualThemeColor: Int = DEFAULT_MANUAL_COLOR,
     /** 未手动设置时沿用深浅主题各自的默认不透明度。 */
     val wallpaperOpacity: Int? = null,
-    val blurCards: Boolean = false,
-    val cardBlurRadiusDp: Int = DEFAULT_CARD_BLUR_RADIUS_DP,
-    val cardOpacity: Int? = null,
+    val cards: CardEffects = CardEffects(),
     /** 模糊顶栏（半透明磨砂，低版本降级为半透明）；悬浮顶栏开启时不生效 */
     val blurTopBar: Boolean = false,
     /** 模糊底栏；悬浮底栏开启时不生效 */
@@ -54,8 +52,6 @@ data class UserSettings(
 
     internal companion object {
         val DEFAULT_MANUAL_COLOR = 0xFF3482FF.toInt()
-        const val DEFAULT_CARD_BLUR_RADIUS_DP = 20
-        val CARD_BLUR_RADIUS_RANGE_DP = 2..48
         val BAR_BLUR_RANGE = 50..200
         val BAR_BLUR_STRENGTH = 0..200
     }
@@ -97,13 +93,9 @@ class SettingsStore private constructor(context: Context) {
 
     fun setWallpaperOpacity(percent: Int?) = update { it.copy(wallpaperOpacity = percent?.coerceIn(0, 100)) }
 
-    fun setBlurCards(enabled: Boolean) = update { it.copy(blurCards = enabled) }
+    fun setCardEffect(effect: CardEffect) = update { it.copy(cards = it.cards.copy(selected = effect)) }
 
-    fun setCardOpacity(percent: Int?) = update { it.copy(cardOpacity = percent?.coerceIn(0, 100)) }
-
-    fun setCardBlurRadius(radiusDp: Int) = update {
-        it.copy(cardBlurRadiusDp = radiusDp.coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP))
-    }
+    fun setCardTuning(tuning: CardTuning) = update { it.copy(cards = it.cards.tune(tuning)) }
 
     fun setBlurTopBar(enabled: Boolean) = update { it.copy(blurTopBar = enabled) }
 
@@ -145,6 +137,40 @@ class SettingsStore private constructor(context: Context) {
         _settings.value = next
     }
 
+    private fun readCards(): CardEffects {
+        val id = prefs.getString(KEY_CARD_EFFECT, null)
+        if (id == null) return CardEffects.legacy(
+            blur = prefs.getBoolean(KEY_BLUR_CARDS, false),
+            opacity = prefs.getInt(KEY_CARD_OPACITY, -1).takeIf { it in 0..100 },
+            radius = prefs.getInt(KEY_CARD_BLUR_RADIUS, CardEffect.Gaussian.defaults.radiusDp),
+        )
+        val selected = CardEffect.entries.firstOrNull { it.id == id } ?: CardEffect.None
+        val profiles = CardEffect.entries.filterNot { it == CardEffect.None }.associateWith { effect ->
+            val prefix = "card_${effect.id}_"
+            val defaults = effect.defaults
+            CardTuning(
+                opacity = prefs.getInt(prefix + "opacity", -1).takeIf { it in 0..100 },
+                radiusDp = prefs.getInt(prefix + "radius", defaults.radiusDp),
+                strength = prefs.getInt(prefix + "strength", defaults.strength),
+            ).normalized(effect)
+        }
+        return CardEffects(selected, profiles)
+    }
+
+    private fun SharedPreferences.Editor.putCards(cards: CardEffects) {
+        val migrating = !prefs.contains(KEY_CARD_EFFECT)
+        putString(KEY_CARD_EFFECT, cards.selected.id)
+        for (effect in CardEffect.entries) {
+            if (effect == CardEffect.None) continue
+            val tuning = cards[effect]
+            if (!migrating && tuning == current.cards[effect]) continue
+            val prefix = "card_${effect.id}_"
+            putInt(prefix + "opacity", tuning.opacity ?: -1)
+            if (effect.usesBlur) putInt(prefix + "radius", tuning.radiusDp)
+            if (effect.usesStrength) putInt(prefix + "strength", tuning.strength)
+        }
+    }
+
     private fun readSettings(): UserSettings {
         val mode = runCatching {
             ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, ThemeMode.System.name)!!)
@@ -156,10 +182,7 @@ class SettingsStore private constructor(context: Context) {
             }.getOrDefault(ThemeColorMode.Default),
             manualThemeColor = prefs.getInt(KEY_MANUAL_THEME_COLOR, UserSettings.DEFAULT_MANUAL_COLOR),
             wallpaperOpacity = prefs.getInt(KEY_WALLPAPER_OPACITY, -1).takeIf { it in 0..100 },
-            blurCards = prefs.getBoolean(KEY_BLUR_CARDS, false),
-            cardOpacity = prefs.getInt(KEY_CARD_OPACITY, -1).takeIf { it in 0..100 },
-            cardBlurRadiusDp = prefs.getInt(KEY_CARD_BLUR_RADIUS, UserSettings.DEFAULT_CARD_BLUR_RADIUS_DP)
-                .coerceIn(UserSettings.CARD_BLUR_RADIUS_RANGE_DP),
+            cards = readCards(),
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
             blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
             topBarBlurRange = prefs.getInt(KEY_TOP_BLUR_RANGE, 100).coerceIn(UserSettings.BAR_BLUR_RANGE),
@@ -180,10 +203,7 @@ class SettingsStore private constructor(context: Context) {
             putString(KEY_THEME_MODE, s.themeMode.name)
             putString(KEY_THEME_COLOR_MODE, s.themeColorMode.name)
             putInt(KEY_MANUAL_THEME_COLOR, s.manualThemeColor)
-            putBoolean(KEY_BLUR_CARDS, s.blurCards)
-            putInt(KEY_CARD_BLUR_RADIUS, s.cardBlurRadiusDp)
-            val cardOpacity = s.cardOpacity
-            if (cardOpacity == null) remove(KEY_CARD_OPACITY) else putInt(KEY_CARD_OPACITY, cardOpacity)
+            if (s.cards != current.cards) putCards(s.cards)
             putBoolean(KEY_BLUR_TOP, s.blurTopBar)
             putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
             putInt(KEY_TOP_BLUR_RANGE, s.topBarBlurRange)
@@ -260,6 +280,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_THEME_COLOR_MODE = "theme_color_mode"
         private const val KEY_MANUAL_THEME_COLOR = "manual_theme_color"
         private const val KEY_WALLPAPER_OPACITY = "wallpaper_opacity_percent"
+        private const val KEY_CARD_EFFECT = "card_effect"
         private const val KEY_BLUR_CARDS = "blur_cards"
         private const val KEY_CARD_BLUR_RADIUS = "card_blur_radius_dp"
         private const val KEY_CARD_OPACITY = "card_opacity_percent"

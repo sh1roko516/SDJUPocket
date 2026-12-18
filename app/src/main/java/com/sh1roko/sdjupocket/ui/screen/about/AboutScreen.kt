@@ -48,6 +48,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.R
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
@@ -55,7 +56,6 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -134,9 +134,8 @@ fun AboutScreen(
                     color = colors.onSurfaceVariantSummary,
                 )
             }
-            Card(
+            AppCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.defaultColors(color = colors.surfaceContainer.copy(alpha = 0.84f)),
                 insideMargin = PaddingValues(vertical = 4.dp),
             ) {
                 SettingNavRow(title = "在 GitHub 查看源码", subtitle = "sh1roko516/SDJUPocket") { openLink(REPO_URL) }

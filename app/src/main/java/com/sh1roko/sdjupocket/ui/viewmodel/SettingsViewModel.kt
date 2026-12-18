@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.data.local.CardTuning
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
@@ -68,11 +70,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setManualThemeColor(argb: Int) = store.setManualThemeColor(argb)
     fun setWallpaperOpacity(percent: Int?) = store.setWallpaperOpacity(percent)
 
-    fun setBlurCards(enabled: Boolean) = store.setBlurCards(enabled)
+    fun setCardEffect(effect: CardEffect) = store.setCardEffect(effect)
 
-    fun setCardOpacity(percent: Int?) = store.setCardOpacity(percent)
-
-    fun setCardBlurRadius(radiusDp: Int) = store.setCardBlurRadius(radiusDp)
+    fun setCardTuning(tuning: CardTuning) = store.setCardTuning(tuning)
 
     fun setBlurTopBar(enabled: Boolean) = store.setBlurTopBar(enabled)
 
