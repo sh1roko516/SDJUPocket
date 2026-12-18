@@ -82,7 +82,19 @@ internal fun StationDocument(
                             ready = page.matches(url) && page.matches(view.url.orEmpty())
                         }
                     }
-                    loadUrl(page.url)
+                    if (page == StationPage.Pending) {
+                        // The standalone school home can stall at its loading skeleton.
+                        // Host it once in a same-origin frame, as in the embedded H5 flow.
+                        val host = """
+                            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+                            <meta name="referrer" content="no-referrer">
+                            <iframe id="pickup-pending" style="position:fixed;inset:0;width:100%;height:100%;border:0"
+                                    src="${page.url}"></iframe>
+                        """.trimIndent()
+                        loadDataWithBaseURL(page.url, host, "text/html", "UTF-8", page.url)
+                    } else {
+                        loadUrl(page.url)
+                    }
                 } else failure = PickupResult.Error("无法隔离淘宝会话，请更新 Android 系统 WebView")
             }
         },
@@ -119,7 +131,12 @@ internal fun StationDocument(
             delay(if (verifying) 750 else 400)
             if (!ready || !page.matches(view.url.orEmpty())) continue
             // Allow one retry via the official refresh control when the code is slow to appear.
-            val action = if (page == StationPage.Identity && ++documentPolls == 6) "refresh" else phase
+            documentPolls++
+            val action = when {
+                page == StationPage.Identity && documentPolls == 6 -> "refresh"
+                page == StationPage.Pending && documentPolls >= 5 -> "lookup"
+                else -> phase
+            }
             val script = "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
             val raw = withTimeoutOrNull(3000) { view.project(script) }
             if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue

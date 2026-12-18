@@ -9,7 +9,16 @@
     const visible = n => !!(n && n.getClientRects().length && getComputedStyle(n).visibility !== "hidden");
     const text = node => (node && node.innerText || "").trim().replace(/\s+/g, " ").slice(0, 160);
     const field = (root, name) => text(one(root, '[class^="' + name + '--"],[class*=" ' + name + '--"]'));
-    for (const frame of document.querySelectorAll("iframe[src]")) {
+    // Inspect only our own same-origin pending page, never an authentication frame.
+    let doc = document;
+    if (path.endsWith("/home")) {
+        const frame = document.getElementById("pickup-pending");
+        if (frame) {
+            doc = frame.contentDocument;
+            if (!doc || doc.location.origin !== location.origin || doc.location.pathname !== path) return null;
+        }
+    }
+    for (const frame of doc.querySelectorAll("iframe[src]")) {
         if (!visible(frame)) continue;
         const bounds = frame.getBoundingClientRect();
         if (bounds.width < 40 || bounds.height < 40 || bounds.right <= 0 || bounds.bottom <= 0 ||
@@ -19,8 +28,8 @@
             return {kind:"login"};
         }
     }
-    const labels = document.body && document.body.innerText || "";
-    if (/请先登录淘宝|请登录后查看|登录淘宝后/.test(labels)) return {kind:"login"};
+    const labels = doc.body && doc.body.innerText || "";
+    if (/请先登录淘宝|请登录后查看|登录淘宝后|您需要登录才能继续访问/.test(labels)) return {kind:"login"};
 
     if (path.endsWith("/identity-code")) {
         const img = one(document, 'img[class*="width-origin--"], img[class*="width-rotate--"]');
@@ -36,8 +45,63 @@
         return {kind:"barcode", image:src.slice(22)};
     }
 
+    function pendingPackages(body) {
+        const components = body?.componentList;
+        if (!Array.isArray(components)) return null;
+        const part = code => components.find(c => c.componentCode === code)?.data;
+        const tab = part("tabInfo")?.find(t => t.tabKey === "PENDING_PICKUP");
+        const groups = part("stationPkgGroup")?.stationGroupList;
+        if (!tab?.active || !Array.isArray(groups)) return null;
+        const rows = [];
+        let empty = false;
+        const line = fields => Array.isArray(fields) ?
+            fields.map(f => typeof f.text === "string" ? f.text.trim() : "").filter(Boolean).join(" ").slice(0, 160) : "";
+        for (const group of groups) {
+            if (!Array.isArray(group.stationGroup)) return null;
+            let station = "";
+            for (const {componentCode, data} of group.stationGroup) {
+                if (componentCode === "noPackage") empty = true;
+                if (componentCode === "packageTitle") station = (data.stationName || "").slice(0, 160);
+                if (!["packageList", "groupList", "smartPackageList", "cabinetOpen"].includes(componentCode)) continue;
+                const lists = componentCode === "groupList" ? data.groupList : [data];
+                for (const list of lists) {
+                    for (const item of list.packageList) {
+                        // Only the two lines intended for display. Never forward the
+                        // recipient, internal IDs, or a separate hidden pickup code.
+                        const title = line(item.firstLine);
+                        const detail = line(item.thirdLine);
+                        if (!title && !detail) return null;
+                        if (rows.length >= 100) return {kind:"parcels", rows, limited:true};
+                        rows.push({station, title, detail});
+                    }
+                }
+            }
+        }
+        if (!rows.length && !(empty && (tab.count === 0 || tab.count === "0"))) return null;
+        return {kind:"parcels", rows};
+    }
+
     if (path.endsWith("/home")) {
-        const tabs = Array.from(document.querySelectorAll('[class*="tabItem--"]')).filter(visible);
+        // The school home sometimes stops after rendering the menu. Make at most
+        // one read through its own signed-in client if the list has not appeared.
+        const lookup = window.pickupLookup;
+        if (lookup?.result) return lookup.result;
+        if (!lookup && phase === "lookup" && doc.defaultView?.lib?.mtop?.request) {
+            const state = window.pickupLookup = {};
+            try {
+                const client = doc.defaultView.lib.mtop;
+                client.request({
+                    api: "mtop.cainiao.pickup.plus.queryMultiStaPackages4Xy",
+                    v: "1.0", data: {stationType:"XY", bizVersion:"5.2"},
+                    H5Request: true, valueType: "original", LoginRequest: false
+                }).then(response => {
+                    if (response?.ret?.[0]?.split("::")[0] !== "SUCCESS") return;
+                    const body = response.data?.result || response.data?.data;
+                    state.result = pendingPackages(body);
+                }).catch(() => { /* The rendered list can still complete. */ });
+            } catch (_) { /* A WebView can navigate during startup. */ }
+        }
+        const tabs = Array.from(doc.querySelectorAll('[class*="tabItem--"]')).filter(visible);
         const tab = tabs.find(n => text(n).startsWith("待取件"));
         if (!tab) return null;
         if (!tab.className.includes("tabItemActive--")) {
@@ -49,25 +113,40 @@
         }
         const rows = [];
         let station = "";
-        const nodes = document.querySelectorAll(
-            '[data-role="package-title"], [data-role="station"], [data-role="group-package-title"], [data-role="package-item"]'
+        const nodes = doc.querySelectorAll(
+            '[data-role="package-title"], [data-role="station"], [data-role="group-package-title"], [data-role="package-item"], [id^="package-"]'
         );
         for (const item of nodes) {
             if (!visible(item)) continue;
-            if (item.dataset.role !== "package-item") {
-                station = text(one(item, "strong")) || field(item, "name") || field(item, "title");
+            const legacy = item.dataset.role === "package-item";
+            if (!legacy && !item.id?.startsWith("package-")) {
+                station = field(item, "name") || text(one(item, "strong")) || field(item, "title");
                 continue;
             }
-            const content = one(item, '[class*="item--"]') || item;
-            const title = field(content, "title") || field(content, "cbTitle");
-            const detail = field(content, "desc");
+            // Current station and locker cards use three lines. Skip the recipient line,
+            // and never export the waybill stored in the DOM id.
+            const content = legacy ? one(item, '[class*="item--"]') || item : item;
+            const title = legacy ? field(content, "title") || field(content, "cbTitle") : field(content, "mainLine");
+            const detail = field(content, legacy ? "desc" : "bottomLine");
             if (!title && !detail) return {kind:"unsupported"};
             if (rows.length >= 100) return {kind:"parcels", rows, limited:true};
             rows.push({station, title, detail});
         }
         if (rows.length) return {kind:"parcels", rows};
-        const empty = one(document, '[data-role="empty"]');
-        if (visible(empty) && text(empty).includes("暂无待取包裹")) return {kind:"parcels",rows:[]};
+        // A missing card or a stale empty panel while switching tabs is not proof of zero.
+        if (/[1-9]/.test(text(tab))) return null;
+        const emptyPanels = doc.querySelectorAll('[data-role="empty"], [class^="empty--"], [class*=" empty--"]');
+        for (const panel of emptyPanels) {
+            if (!visible(panel)) continue;
+            const title = one(panel, '[class^="title--"], [class*=" title--"]');
+            if (title && !visible(title)) continue;
+            const message = text(title || panel).replace(/\s/g, "");
+            if (message === "暂无待取包裹" ||
+                /^未查到[+0-9*＊•·…xX()-]{3,32}的包裹$/.test(message) ||
+                /^您的\d+个手机号都未查到包裹$/.test(message)) {
+                return {kind:"parcels", rows:[]};
+            }
+        }
         return null;
     }
 
