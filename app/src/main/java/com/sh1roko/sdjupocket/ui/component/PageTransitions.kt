@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,7 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -43,6 +49,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.zIndex
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -95,25 +102,34 @@ internal fun <T> AnimatedDetailPage(
 
     var previewing by remember { mutableStateOf(false) }
     var swiping by remember { mutableStateOf(false) }
-    var committed by remember { mutableStateOf(false) }
+    var swipeCommitted by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
     var restoreJob by remember { mutableStateOf<Job?>(null) }
     var prepareJob by remember { mutableStateOf<Job?>(null) }
-    var exitJob by remember { mutableStateOf<Job?>(null) }
     var swipeJob by remember { mutableStateOf<Job?>(null) }
     val canPop = onBack != null && previousPage != null && active &&
-        detailOpen && !child.value && !committed
+        detailOpen && !child.value && !swipeCommitted && !returning
 
     LaunchedEffect(target) {
         prepareJob?.cancel()
-        exitJob?.cancel()
         restoreJob?.cancel()
         swipeJob?.cancel()
-        if (committed) state.snapTo(target) else state.animateTo(target)
-        committed = false
+        if (returning) {
+            // The destination already owns input. A new selection cancels this effect,
+            // so resume from the revealed page without popping the new selection.
+            val base = requireNotNull(previousPage)()
+            if (target == base) motion.exit()
+            state.snapTo(base)
+            returning = false
+        } else if (swipeCommitted) {
+            state.snapTo(target)
+        }
+        swipeCommitted = false
         previewing = false
         swiping = false
         motion.reset()
         if (motion.swipeTop.value != 1f) motion.swipeTop.snapTo(1f)
+        if (state.currentState != target || state.targetState != target) state.animateTo(target)
     }
 
     suspend fun preparePreview(previous: T) {
@@ -126,7 +142,7 @@ internal fun <T> AnimatedDetailPage(
     }
 
     fun finishBack(commit: Boolean) {
-        if (exitJob?.isActive == true || committed) return
+        if (returning || swipeCommitted) return
         if (swiping) {
             swipeJob?.cancel()
             swiping = false
@@ -144,12 +160,9 @@ internal fun <T> AnimatedDetailPage(
             return
         }
         if (commit) {
-            exitJob = scope.launch {
-                prepareJob?.join()
-                motion.exit()
-                committed = true
-                onBack?.invoke()
-            }
+            // Commit synchronously, even if the preview has not reached its first frame.
+            returning = previewing
+            onBack?.invoke()
         } else {
             prepareJob?.cancel()
             restoreJob = scope.launch {
@@ -181,7 +194,7 @@ internal fun <T> AnimatedDetailPage(
         snapshotFlow { navigation.transitionState }.collect { transitionState ->
             val progress = transitionState as? NavigationEventTransitionState.InProgress ?: return@collect
             if (progress.direction != NavigationEventTransitionState.TRANSITIONING_BACK ||
-                exitJob?.isActive == true
+                returning
             ) return@collect
             val event = progress.latestEvent
             // Only the system can advance or reverse a preview. A stationary finger
@@ -228,13 +241,19 @@ internal fun <T> AnimatedDetailPage(
             swipeJob = scope.launch {
                 preparation?.join()
                 withTimeoutOrNull(1500) { snapshotFlow { motion.swipeTop.value }.first { it <= 0.001f } }
-                committed = true
+                swipeCommitted = true
                 onBack?.invoke()
             }
         },
     )
 
+    val blocked = previewing && !returning
+    val preview = if (previewing && !swiping) {
+        val layer = rememberGraphicsLayer()
+        remember(layer, motion) { PreviewLayers(layer, motion) }
+    } else null
     Box(modifier.fillMaxSize().clipToBounds().then(swipe)) {
+        if (preview != null) Spacer(Modifier.matchParentSize().then(preview.overlay))
         if (retainBase) {
             // Only the root opts in. Preserve the active tab's scaffold, pager and bar layers
             // across detail visits. An unplaced base cannot draw or intercept input.
@@ -243,13 +262,13 @@ internal fun <T> AnimatedDetailPage(
                 label = "detail depth",
             ) { if (isDetail(it)) 1f else 0f }
             val visible = !detailOpen || !isDetail(state.currentState) || transition.isRunning || previewing
-            val interactive = !detailOpen && !previewing
+            val interactive = !detailOpen && !blocked
             val transform = when {
-                !previewing -> Modifier.graphicsLayer {
+                preview != null -> preview.destination
+                swiping -> Modifier.horizontalBack(motion, detail = false, rtl = rtl)
+                else -> Modifier.graphicsLayer {
                     translationX = (if (rtl) 1f else -1f) * size.width * 0.2f * depth.value
                 }
-                swiping -> Modifier.horizontalBack(motion, detail = false, rtl = rtl)
-                else -> motion.background
             }
             Box(
                 Modifier.fillMaxSize().layout { measurable, constraints ->
@@ -269,7 +288,7 @@ internal fun <T> AnimatedDetailPage(
             }
         }
         if (tabs != null) {
-            transition.TabLayers(tabs, target, retainTab, previewing, rtl, motion) { page ->
+            transition.TabLayers(tabs, target, retainTab, preview, blocked, rtl) { page ->
                 val selected = page == target
                 CompositionLocalProvider(
                     LocalChildDetail provides if (selected) child else null,
@@ -286,7 +305,7 @@ internal fun <T> AnimatedDetailPage(
                 if (previewing && !isDetail(targetState)) {
                     // Keep both pages composed; the finger drives the outgoing layer directly.
                     (fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)).apply {
-                        targetContentZIndex = -1f
+                        targetContentZIndex = if (swiping) -1f else 2f
                     }
                 } else {
                     slideDetail(forward = isDetail(targetState))
@@ -302,13 +321,12 @@ internal fun <T> AnimatedDetailPage(
             val isCurrent = contentKey(page) == contentKey(target)
             val detail = isDetail(page)
             Box(
-                Modifier.fillMaxSize().pageInteraction(isCurrent && !previewing)
+                Modifier.fillMaxSize().pageInteraction(isCurrent && !blocked)
                     .then(
                         when {
-                            !previewing -> Modifier
+                            preview != null -> if (detail) preview.outgoing else preview.destination
                             swiping -> Modifier.horizontalBack(motion, detail, rtl)
-                            detail -> motion.foreground
-                            else -> motion.background
+                            else -> Modifier
                         },
                     ),
             ) {
@@ -325,6 +343,17 @@ internal fun <T> AnimatedDetailPage(
     }
 }
 
+// Drawing above the destination with a normal clickable page would intercept its taps.
+// Keep the destination first in hit testing. Only a pointer-free Spacer draws the
+// moving page on top, reusing its display list without copying pixels.
+private class PreviewLayers(layer: GraphicsLayer, motion: BackPreviewMotion) {
+    val outgoing = Modifier.drawWithContent {
+        layer.record { this@drawWithContent.drawContent() }
+    }
+    val destination = Modifier.zIndex(1f).then(motion.background)
+    val overlay = Modifier.zIndex(2f).then(motion.foreground).drawBehind { drawLayer(layer) }
+}
+
 // Create tabs on demand. Only the two ends of a transition participate in layout,
 // even when jumping over several previously visited tabs.
 @Composable
@@ -332,9 +361,9 @@ private fun <T> Transition<T>.TabLayers(
     tabs: List<T>,
     selected: T,
     retainTab: (T) -> Boolean,
-    previewing: Boolean,
+    preview: PreviewLayers?,
+    blocked: Boolean,
     rtl: Boolean,
-    motion: BackPreviewMotion,
     content: @Composable (T) -> Unit,
 ) {
     tabs.forEachIndexed { index, page ->
@@ -346,7 +375,7 @@ private fun <T> Transition<T>.TabLayers(
 
                 val transform = when {
                     !visible -> Modifier
-                    previewing -> if (page == currentState) motion.foreground else motion.background
+                    preview != null -> if (page == targetState) preview.destination else preview.outgoing
                     else -> {
                         val offset = animateFloat(
                             transitionSpec = { tween(durationMillis = 280, easing = FastOutSlowInEasing) },
@@ -365,11 +394,11 @@ private fun <T> Transition<T>.TabLayers(
                         } else {
                             layout(constraints.minWidth, constraints.minHeight) {}
                         }
-                    }.then(transform).pageInteraction(page == selected && !previewing),
+                    }.then(transform).pageInteraction(page == selected && !blocked),
                 ) {
                     CardWallpaper(
-                        visible = visible && previewing,
-                        reuseParentBackdrop = previewing && page == targetState,
+                        visible = visible && preview != null,
+                        reuseParentBackdrop = preview != null && page == targetState,
                     ) {
                         content(page)
                     }
