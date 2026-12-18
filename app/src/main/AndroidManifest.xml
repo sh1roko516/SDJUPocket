@@ -47,6 +47,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.SDJUPocket.Starting"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">

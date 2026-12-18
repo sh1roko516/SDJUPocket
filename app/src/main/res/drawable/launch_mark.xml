@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The platform splash icon canvas without a separate background is 288dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="VectorRaster"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="192" android:viewportHeight="192">
+    <!-- Center the 72-unit visible region of the launcher artwork on the splash canvas. -->
+    <group android:translateX="42" android:translateY="42">
+        <group android:name="badge" android:pivotX="54" android:pivotY="54">
+            <path
+                android:fillColor="@color/ic_launcher_background"
+                android:pathData="M54,18 C82,18 90,26 90,54 S82,90 54,90 S18,82 18,54 S26,18 54,18 Z" />
+            <group android:name="card" android:pivotX="54" android:pivotY="36">
+                <path android:fillColor="#F3B29D" android:pathData="@string/launcher_card_path" />
+            </group>
+            <group android:name="pocket">
+                <path android:fillColor="#FFF8EC" android:fillType="evenOdd"
+                    android:pathData="@string/launcher_pocket_path" />
+            </group>
+        </group>
+    </group>
+</vector>

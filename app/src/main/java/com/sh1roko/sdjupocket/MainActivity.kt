@@ -27,17 +27,20 @@ class MainActivity : ComponentActivity() {
             SettingsStore.get(applicationContext).wallpaper.load()
         }
         enableEdgeToEdge()
-        // Keep the launch window until the first themed frame, including upgrades without a cached seed.
+        val legacySplash = LaunchMotion.install(this)
+        // On Android 12+ the system draws the animated icon during first-frame preparation.
         val decor = window.decorView
         val hold = ViewTreeObserver.OnPreDrawListener { false }
-        decor.viewTreeObserver.addOnPreDrawListener(hold)
+        if (legacySplash == null) decor.viewTreeObserver.addOnPreDrawListener(hold)
         lifecycleScope.launch {
             try {
+                legacySplash?.awaitFirstFrame()
                 wallpaper.await()
             } finally {
-                decor.viewTreeObserver.removeOnPreDrawListener(hold)
+                if (legacySplash == null) decor.viewTreeObserver.removeOnPreDrawListener(hold)
             }
             showContent()
+            legacySplash?.contentReady()
         }
     }
 
