@@ -9,7 +9,7 @@
 <p align="center">今日课表、待交作业、校园付款码和宿舍电量，打开一个 App 就能查看。</p>
 
 <p align="center">
-  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.1-90263C?style=flat-square" alt="Release v0.1.1"></a>
+  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.2-90263C?style=flat-square" alt="Release v0.1.2"></a>
   <a href="#开始使用"><img src="https://img.shields.io/badge/Android-8.0%2B-3D755D?style=flat-square&amp;logo=android&amp;logoColor=white" alt="Android 8.0 及以上"></a>
   <a href="https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml"><img src="https://img.shields.io/badge/Build-Android%20CI-416986?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="Android CI 构建"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-787774?style=flat-square" alt="MIT License"></a>
@@ -18,6 +18,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/sh1roko516/SDJUPocket/releases/latest">下载 APK</a></strong>
+  · <a href="CHANGELOG.md">更新日志</a>
   · <a href="#主要功能">主要功能</a>
   · <a href="#功能截图">功能截图</a>
   · <a href="#备份与恢复">备份与恢复</a>
@@ -26,13 +27,13 @@
 
 ## 开始使用
 
-1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.1.apk`。最低支持 Android 8.0。
+1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.2.apk`。最低支持 Android 8.0。
 2. 启动应用后，使用校园统一身份认证账号登录，即可使用课表、达达码和校园卡等功能。
 3. 在「更多 → 登录信息」管理学习通、微信小程序和淘宝账号。也可从「学习 → 账号」「宿舍用电 → 配置」或「菜鸟驿站 → 账号」进入。
 
 宿舍用电支持导入用户自备的 WeAppDev APK。协作者已在 MEIZU 20 上验证 2.0.2 的扫码授权和用电查询。1.1.0 测试版可能在扫码后授权失败。后台续期受系统调度和网络影响，登录过期后可以重新扫码。详见 [M12 实施记录](docs/M12-REVIEW.md)。
 
-> 从早期 Debug 测试版迁移到首个 Release 时，两者的签名不同。请先保留所需数据，再卸载测试版并安装 Release。
+> 已安装 GitHub 正式版的用户可直接覆盖升级。Debug 测试版与正式版签名不同，无法直接覆盖。卸载会清除本机数据，请先备份。
 
 ## 主要功能
 
@@ -51,7 +52,7 @@
 
 ### 菜鸟驿站
 
-> 此功能在主分支中提供，v0.1.1 尚未包含。已用真实淘宝账号验证身份码显示和无待取包裹时的列表。实际有件、添加运单及驿站现场扫码仍待验证。
+> 已用真实淘宝账号验证身份码显示和无待取包裹时的列表。实际有件、添加运单及驿站现场扫码仍待验证。
 
 在「更多 → 生活服务 → 菜鸟驿站」点右上角「账号」，通过淘宝官方网页登录。核验成功后自动返回驿站。身份码会在停留期间自动更新，包裹列表可单独重试。点「添加包裹」并输入本人运单号，确认后提交给淘宝。如果淘宝要求核验收件人，请在官方验证界面完成。
 
@@ -73,7 +74,7 @@
 
 ## 备份与恢复
 
-> 此功能已合入主分支，v0.1.1 发布包尚未包含。迁移前请确认两端都能打开「更多 → 账号与应用 → 备份与导出」。
+> 从 v0.1.2 起支持备份与恢复。换机前请确认两端都能打开「更多 → 账号与应用 → 备份与导出」。
 
 1. **旧设备**进入「导出备份」，设置 8 至 128 位的独立密码，选择保存位置。请将 `.sdjupocket` 文件与密码分开保管。密码遗失后无法找回。
 2. **新设备**先登录同一校园账号，在「导入备份」输入备份密码，点击「选择文件并合并」。完成后查看新增、更新和跳过的条数。账号不匹配或文件校验失败时不会写入记录。
