@@ -205,7 +205,9 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。有授权的发布者在本机或 CI 使用独立签名配置，再验证实际待发产物。
 
-日常开发在本地完成验证后，按改动范围逐次提交并推送。Android CI 在推送后自动运行，默认无需查询或等待其进度。成功后可从该次运行的 **Artifacts → SDJUPocket-APKs** 下载 Debug APK 和未签名的 Release APK。 [工作流配置](../.github/workflows/android-ci.yml)
+日常开发在本地验证后，按改动范围逐次提交并推送。Android CI 在推送后自动运行，默认无需查询或等待其进度。成功后可从该次运行的 **Artifacts → SDJUPocket-APKs** 下载 Debug APK 和未签名的 Release APK。 [工作流配置](../.github/workflows/android-ci.yml)
+
+Telegram 通知由 [.github/scripts/telegram_notify.py](../.github/scripts/telegram_notify.py) 和两个工作流组成，需要在仓库 **Settings → Secrets and variables → Actions** 配置 `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHANNEL_ID`、`TELEGRAM_GROUP_ID`。Android CI 在构建开始时向频道发送一条「构建中」消息，结束时编辑同一条消息为成功或失败结果；构建成功时把 Debug APK 和未签名 Release APK 作为该消息的回复发送（Telegram 编辑文字消息不能直接附带文件）。测试或构建失败时只更新文字并附运行链接。Release 发布（`release: published`，跳过 prerelease）时，[release-notify.yml](../.github/workflows/release-notify.yml) 读取 Release 正文与 `SDJUPocket-v*.apk` 正式包，发送到同一频道和 `TELEGRAM_GROUP_ID` 群组；已发布的旧版本可在 Actions 中手动运行 **Release Notify** 并填写 tag 补发。通知步骤设置了 `continue-on-error`，Telegram 故障不会改变 CI 结果；如需只对 main 分支发送 CI 通知，可在 finish 步骤的 `if` 中限定 `github.ref == 'refs/heads/main'`。
 
 | 改动 | 建议覆盖 |
 | --- | --- |
