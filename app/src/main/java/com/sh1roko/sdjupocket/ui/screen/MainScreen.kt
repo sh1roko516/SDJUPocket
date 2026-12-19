@@ -61,6 +61,7 @@ import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.screen.about.AboutScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
+import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
 import com.sh1roko.sdjupocket.ui.screen.account.AccountInfoScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.appearance.AppearanceScreen
@@ -102,6 +103,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar,
+    ExamsAndGrades, TrainingPlan,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -194,6 +196,8 @@ internal fun MainScreen(
                         },
                     )
                 }
+                Destination.ExamsAndGrades -> AcademicScreen(plan = false, onBack = back)
+                Destination.TrainingPlan -> AcademicScreen(plan = true, onBack = back)
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)

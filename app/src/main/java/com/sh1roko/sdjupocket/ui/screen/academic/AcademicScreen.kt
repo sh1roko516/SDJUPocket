@@ -1,0 +1,379 @@
+package com.sh1roko.sdjupocket.ui.screen.academic
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
+import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
+import com.sh1roko.sdjupocket.data.remote.jwgl.Fields
+import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
+import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
+import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
+import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
+import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicViewModel = viewModel()) {
+    val exams by model.exams.collectAsState()
+    val grades by model.grades.collectAsState()
+    val training by model.plan.collectAsState()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val state = when {
+        plan -> training
+        tab == 0 -> exams
+        else -> grades
+    }
+    val refresh = when {
+        plan -> model::loadPlan
+        tab == 0 -> model::loadExams
+        else -> model::loadGrades
+    }
+    LaunchedEffect(plan, tab) { if (state.data == null) refresh() }
+    val examScroll = rememberLazyListState()
+    val gradeScroll = rememberLazyListState()
+    val examRows = remember(exams.data) { mutableStateMapOf<Any, Boolean>() }
+    val gradeRows = remember(grades.data) { mutableStateMapOf<Any, Boolean>() }
+    val planRows = remember(training.data) { mutableStateMapOf<Any, Boolean>() }
+    val expanded = if (plan) planRows else if (tab == 0) examRows else gradeRows
+    var search by remember { mutableStateOf(TextFieldValue()) }
+    val query = search.text.trim()
+    val modules = remember(training.data, query) {
+        training.data?.modules?.let { if (query.isBlank()) it else it.mapNotNull { module -> module.filter(query) } }
+    }
+    InkScaffold(
+        title = if (plan) "培养方案" else "考试与成绩",
+        onBack = onBack,
+        actions = { RefreshAction(state.loading, refresh) },
+    ) { insets ->
+        Column(Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).imePadding()) {
+            if (!plan) {
+                SegmentedTextSwitch(
+                    listOf("考试安排", "成绩"), tab, { tab = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    equalWidth = true,
+                )
+            }
+            key(tab) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = if (tab == 0) examScroll else gradeScroll,
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 8.dp,
+                        bottom = insets.calculateBottomPadding() + 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (state.error != null) {
+                        item {
+                            RecordCard {
+                                Text(state.error)
+                                TopBarAction("重新加载", onClick = refresh)
+                            }
+                        }
+                    }
+                    if (state.data == null && state.error == null) {
+                        item { RecordCard { Meta("正在读取教务数据…") } }
+                    }
+                    when {
+                        plan -> training.data?.let { data ->
+                            item { PlanSummary(data, expanded) }
+                            item {
+                                TextField(
+                                    value = search, onValueChange = { search = it },
+                                    label = "搜索模块、课程或课程代码", useLabelAsPlaceholder = true,
+                                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (modules.isNullOrEmpty()) {
+                                item { Meta(if (query.isBlank()) "暂无课程模块" else "未找到对应课程或模块") }
+                            }
+                            modules?.forEach { module(it, expanded, query.isNotBlank(), depth = 0) }
+                        }
+                        tab == 0 -> exams.data?.let { examList(it, expanded) }
+                        else -> grades.data?.let { gradeList(it, expanded) }
+                    }
+                    state.updated?.let { item { Meta("教务系统  ·  更新于 $it") } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    AppCard(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+        val action = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)
+        Column(
+            Modifier.fillMaxWidth().then(action).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun Meta(text: String, modifier: Modifier = Modifier) {
+    if (text.isBlank()) return
+    Text(text, modifier, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+}
+
+@Composable
+private fun Heading(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MiuixTheme.textStyles.title4, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun Badge(text: String, color: Color = MiuixTheme.colorScheme.primary) {
+    if (text.isNotBlank()) {
+        Text(
+            text, modifier = Modifier.background(color.copy(alpha = 0.12f), CircleShape)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MiuixTheme.textStyles.footnote2, color = color,
+        )
+    }
+}
+
+@Composable
+private fun Details(fields: Fields) {
+    fields.forEach { (label, value) ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Meta(label, Modifier.weight(0.32f))
+            Text(value, Modifier.weight(0.68f), style = MiuixTheme.textStyles.footnote1)
+        }
+    }
+}
+
+private fun LazyListScope.examList(groups: List<ExamGroup>, expanded: MutableMap<Any, Boolean>) {
+    if (groups.isEmpty()) item { RecordCard { Meta("暂无考试安排") } }
+    groups.forEach { group ->
+        val open = expanded[group] ?: (!group.finished || groups.none { !it.finished && it.entries.isNotEmpty() })
+        val name = if (group.finished) "已结束" else "待参加"
+        item {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded[group] = !open }.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Heading(name + "  ·  " + group.entries.size + " 场", Modifier.weight(1f))
+                TopBarAction(if (open) "收起" else "展开") { expanded[group] = !open }
+            }
+        }
+        if (open) {
+            if (group.entries.isEmpty()) item { RecordCard { Meta("暂无" + name + "的考试") } }
+            items(group.entries) { exam ->
+                RecordCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Heading(exam.title, Modifier.weight(1f))
+                        Badge(exam.type)
+                    }
+                    Text(
+                        exam.time.ifBlank { "考试时间待公布" }, style = MiuixTheme.textStyles.body1,
+                        color = if (group.finished) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Meta(exam.place.ifBlank { "考试地点待公布" })
+                    Details(exam.fields)
+                }
+            }
+            if (group.notes.isNotEmpty()) item {
+                RecordCard {
+                    Heading("考试须知")
+                    group.notes.forEach { Meta(it) }
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.gradeList(terms: List<GradeTerm>, expanded: MutableMap<Any, Boolean>) {
+    if (terms.isEmpty()) item { RecordCard { Meta("暂无已公布的成绩") } }
+    terms.forEach { term ->
+        val visible = expanded[term] != false
+        item {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded[term] = !visible }.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val count = if (term.problem == null) "  ·  " + term.entries.size + " 门" else ""
+                Heading(term.name + count, Modifier.weight(1f))
+                TopBarAction(if (visible) "收起" else "展开") { expanded[term] = !visible }
+            }
+        }
+        if (!visible) return@forEach
+        if (term.entries.isEmpty() || term.problem != null) {
+            item { RecordCard { Meta(term.problem ?: "该学期暂无已公布的成绩") } }
+        }
+        items(term.entries) { grade ->
+            val open = expanded[grade] == true
+            RecordCard(onClick = { expanded[grade] = !open }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Heading(grade.title, Modifier.weight(1f))
+                    Text(
+                        grade.score.ifBlank { "—" },
+                        style = MiuixTheme.textStyles.title2,
+                        color = if (grade.passed == false) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.primary,
+                    )
+                }
+                Meta(
+                    listOfNotNull(
+                        grade.credits.takeIf { it.isNotBlank() }?.let { "$it 学分" },
+                        grade.points.takeIf { it.isNotBlank() }?.let { "绩点 $it" },
+                        grade.fields["修读要求"], grade.fields["修读方式"],
+                        grade.passed?.let { if (it) "通过" else "未通过" },
+                    ).joinToString("  ·  "),
+                )
+                if (grade.fields.isNotEmpty()) {
+                    if (open) Details(grade.fields)
+                    Meta(if (open) "收起明细  ∧" else "查看明细  ∨")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanSummary(plan: TrainingPlan, expanded: MutableMap<Any, Boolean>) {
+    val totals = plan.totals
+    val open = expanded[plan] == true
+    RecordCard(onClick = { expanded[plan] = !open }) {
+        Heading(plan.title)
+        Meta("已完成学分 / 要求学分")
+        Text(
+            totals.passed.ifBlank { "—" } + " / " + totals.required.ifBlank { "—" },
+            style = MiuixTheme.textStyles.title1, color = MiuixTheme.colorScheme.primary,
+        )
+        CreditBar(totals)
+        Meta(totals.subtitle())
+        if (totals.details.isNotEmpty()) {
+            if (open) Details(totals.details)
+            Meta(if (open) "收起学分明细  ∧" else "查看学分明细  ∨")
+        }
+    }
+}
+
+private fun Credits.subtitle() = listOfNotNull(
+    taking.takeIf(String::isNotBlank)?.let { "在读 $it 学分" },
+    failed.takeIf(String::isNotBlank)?.let { "未完成 $it 学分" },
+).joinToString("  ·  ")
+
+@Composable
+private fun CreditBar(credits: Credits) {
+    val fraction = credits.fraction ?: return
+    val primary = MiuixTheme.colorScheme.primary
+    Box(Modifier.fillMaxWidth().height(7.dp).background(primary.copy(alpha = 0.13f), CircleShape)) {
+        Box(Modifier.fillMaxWidth(fraction).height(7.dp).background(primary, CircleShape))
+    }
+}
+
+private fun PlanModule.filter(query: String): PlanModule? {
+    if (title.contains(query, true)) return this
+    val matches = courses.filter { it.title.contains(query, true) || it.code.contains(query, true) }
+    val nested = children.mapNotNull { it.filter(query) }
+    if (matches.isEmpty() && nested.isEmpty()) return null
+    return PlanModule(title, status, credits, matches, nested)
+}
+
+private fun LazyListScope.module(
+    node: PlanModule,
+    expanded: MutableMap<Any, Boolean>,
+    searching: Boolean,
+    depth: Int,
+) {
+    val indent = (depth.coerceAtMost(3) * 10).dp
+    val open = searching || expanded[node] == true
+    item {
+        val credits = node.credits
+        RecordCard(
+            modifier = Modifier.padding(start = indent),
+            onClick = if (searching) null else ({ expanded[node] = !open }),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Heading(node.title, Modifier.weight(1f))
+                Badge(node.status)
+            }
+            val amount = credits.passed.ifBlank { "—" } +
+                if (credits.required.isBlank()) " 学分" else " / " + credits.required + " 学分"
+            Text("已完成 $amount", style = MiuixTheme.textStyles.body1)
+            CreditBar(credits)
+            Meta(credits.subtitle())
+            if (open) Details(credits.details)
+            Meta(listOfNotNull(
+                node.children.size.takeIf { it > 0 }?.let { "$it 个子模块" },
+                node.courses.size.takeIf { it > 0 }?.let { "$it 门课程" },
+                if (searching) null else if (open) "收起  ∧" else "展开  ∨",
+            ).joinToString("  ·  "))
+        }
+    }
+    if (open) {
+        items(node.courses) { course ->
+            val show = expanded[course] == true
+            RecordCard(
+                modifier = Modifier.padding(start = indent + 8.dp),
+                onClick = { expanded[course] = !show },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(course.title, Modifier.weight(1f), style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
+                    Badge(
+                        course.status,
+                        when (course.status) {
+                            "未通过" -> MiuixTheme.colorScheme.error
+                            "未修", "跳过" -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else -> MiuixTheme.colorScheme.primary
+                        },
+                    )
+                }
+                Meta(listOf(course.code, course.kind, course.credits.let { if (it.isBlank()) "" else "$it 学分" })
+                    .filter(String::isNotBlank).joinToString("  ·  "))
+                if (course.terms.isNotBlank()) Meta("建议学期  " + course.terms)
+                if (course.details.isNotEmpty()) {
+                    if (show) Details(course.details)
+                    Meta(if (show) "收起课程明细  ∧" else "查看课程明细  ∨")
+                }
+            }
+        }
+        node.children.forEach { module(it, expanded, searching, depth + 1) }
+    }
+}

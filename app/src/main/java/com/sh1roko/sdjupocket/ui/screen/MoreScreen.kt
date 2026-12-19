@@ -19,6 +19,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
+import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Backup
@@ -28,6 +29,7 @@ import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Store
+import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.icon.extended.Theme
 
 @Composable
@@ -48,6 +50,19 @@ internal fun MoreScreen(
                 bottom = contentPadding.calculateBottomPadding() + 24.dp,
             ),
     ) {
+        SettingsSection("学习") {
+            SettingNavRow(
+                "考试与成绩",
+                subtitle = "教务考试安排与已公布成绩",
+                leading = { FeatureIcon(MiuixIcons.Tasks) },
+            ) { onOpen(Destination.ExamsAndGrades) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                "培养方案",
+                subtitle = "学分进度与课程完成情况",
+                leading = { FeatureIcon(TabStudyIcon) },
+            ) { onOpen(Destination.TrainingPlan) }
+        }
         SettingsSection("生活服务") {
             SettingNavRow(
                 "宿舍用电",

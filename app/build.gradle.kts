@@ -89,4 +89,5 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
 
     testImplementation(libs.junit)
+    testImplementation(libs.json.test)
 }

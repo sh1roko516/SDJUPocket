@@ -10,7 +10,7 @@
 | 统一登录 | authserver.sdju.edu.cn (lyuapServer CAS) | ✅ 已验证（含验证码处理） |
 | 达达码 60s | mportal `/application/mobile/dada/getDadaQrcode` | ✅ 已验证（返回 qrcode 密文串） |
 | 学生信息 | mportal `/application/mobile/getMobileCasUser` | ✅ 已验证 |
-| 课表 | jwgl.sdju.edu.cn（EAMS uniapp） | 🔄 已打通 CAS→JWT idToken，接口待确认 |
+| 课表 | jwgl.sdju.edu.cn（EAMS uniapp） | CAS 换取 idToken 后读取课表 |
 | 校园卡余额/消费 | i电机 `/openservice/miniprogram/*` 或 epay（aTrust 后） | ⏳ 待 token |
 | 宿舍用电 | i电机 elecQuery（aTrust 后） / zhhq | ⏳ 待 token |
 
@@ -80,7 +80,7 @@ GET https://authserver.sdju.edu.cn/lyuapServer/kaptcha
 {"msg":"操作成功","code":0,"data":{"code":"0","qrcode":"SWO5_rPDw6ipvZxMt4lqg0hRV6I4flUZG7DS/cG3mQEY2SrrIM1rSZae7cbtXdSvL9raAIGXUw0Vb3i0HgIVtCEMaF7IFlHBFwNVh/W7TbJM="}}
 ```
 
-## 3. 教务 EAMS（课表）
+## 3. 教务 EAMS
 
 - 域名 `https://jwgl.sdju.edu.cn`（**校外可直连**，非 aTrust），uniapp 入口 `/uniapp/index.html`（200）
 - CAS service：
@@ -93,7 +93,22 @@ GET https://jwgl.sdju.edu.cn/eams-door/jwt/cas/login?ticket=ST-...&redirect_uri=
 → 302 https://jwgl.sdju.edu.cn/uniapp/index.html?state=null&idToken=eyJhbGciOiJIUzI1NiJ9...
 idToken payload: {"iss":"supwisdom","exp":...,"username":"<学号>"}
 ```
-- 待确认：uniapp 业务接口（课表）的 base 与鉴权头（大概率 `Authorization: Bearer <idToken>` 或先调登录换取业务 token）。
+- 课表请求 `GET /eams-door/api/v1/protal-schedule/getSchedules?date=YYYY-MM`，带 `X-Id-Token`，兼容请求头见 `JwglClient`。
+
+### 3.1 教务 Web 通道
+
+考试、成绩和培养方案使用同域独立网页会话。先访问 `/login`，用 `https://jwgl.sdju.edu.cn/sso/login` 作为 CAS service 取得票据，在相同的内存 CookieJar 中完成回跳。教务读取限定为本站 HTTPS，重定向至登录页时刷新会话。所有业务读取使用 GET。
+
+| 菜单或用途 | 路径 | 解析方式 |
+| --- | --- | --- |
+| 教务菜单 | `/home/menu` | 按标题查找同源学生端入口 |
+| 考试信息 | `/for-std/exam-arrange` | 跟随至个人页，读取 `table.exam-table`，`.finished` 为已结束组，`.precautions-cell` 为须知 |
+| 我的成绩 | `/for-std/grade/sheet` | 从个人页路径或内联变量取得学生内部编号，从学期选项取得学期编号 |
+| 学期成绩 | `/for-std/grade/sheet/info/{studentId}?semester={semesterId}` | 读取 `semesterId2studentGrades` 对应学期，仅显示 `published` 为真的记录 |
+| 重修标记 | `/for-std/grade/sheet/get-not-retake-grade/{studentId}` | 非空的 `notRetakeGradeIds` 中未包含的记录按教务页规则标记为重修 |
+| 培养方案完成情况 | `/for-std/program-completion-preview` | 读取内联 `model` 中的 `requireInfo`、`completionSummary`、`moduleList` 及 `outerCourseList`。只保留课程和进度字段，不保留个人档案 |
+
+内部编号由登录后的入口返回，不接受手工输入。只读展示不调用教务页面中的提交、申请、认定及浏览记录写入操作。
 
 ## 4. 一卡通 xncard（i电机）
 

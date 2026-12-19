@@ -22,9 +22,11 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpayElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
+import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
+import com.sh1roko.sdjupocket.data.repository.AcademicRepository
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
@@ -69,6 +71,8 @@ object ServiceLocator {
     }
 
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
+
+    internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore))
 
     val scheduleRepository: ScheduleRepository by lazy {
         ScheduleRepository(jwglClient, jwglCacheStore, sessionStore, appDatabase) { sessionManager }
