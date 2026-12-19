@@ -17,6 +17,14 @@ data class CardTuning(val opacity: Int?, val radiusDp: Int = 0, val strength: In
     fun opacityPercent(wallpaperPercent: Int): Int =
         opacity ?: 46 + (wallpaperPercent.coerceIn(0, 100) * 32 + 50) / 100
 
+    /**
+     * Opacity used for drawing. A migrated Gaussian with no explicit opacity keeps the old
+     * opaque cards when blur cannot run (Android < 13 or no visible wallpaper).
+     */
+    fun resolvedOpacityPercent(wallpaperPercent: Int, effect: CardEffect, blurAvailable: Boolean): Int =
+        if (opacity == null && effect == CardEffect.Gaussian && !blurAvailable) 100
+        else opacityPercent(wallpaperPercent)
+
     fun normalized(effect: CardEffect): CardTuning = CardTuning(
         opacity = opacity?.coerceIn(0, 100) ?: effect.defaults.opacity,
         radiusDp = if (effect.usesBlur) radiusDp.coerceIn(RADIUS_RANGE) else 0,

@@ -29,6 +29,18 @@ class CardEffectsTest {
         assertEquals(78, adaptive.opacityPercent(100))
     }
 
+    @Test fun adaptiveGaussianStaysOpaqueWhenBlurCannotRun() {
+        val adaptive = CardEffects.legacy(true, null, 20).current
+        assertEquals(100, adaptive.resolvedOpacityPercent(70, CardEffect.Gaussian, blurAvailable = false))
+        assertEquals(68, adaptive.resolvedOpacityPercent(70, CardEffect.Gaussian, blurAvailable = true))
+        assertEquals(100, adaptive.resolvedOpacityPercent(0, CardEffect.Gaussian, blurAvailable = false))
+        // Explicit opacity and non-adaptive presets are not rewritten.
+        val explicit = CardTuning(62, 20)
+        assertEquals(62, explicit.resolvedOpacityPercent(70, CardEffect.Gaussian, blurAvailable = false))
+        val frosted = CardTuning(null, 18, 40)
+        assertEquals(68, frosted.resolvedOpacityPercent(70, CardEffect.Frosted, blurAvailable = false))
+    }
+
     @Test fun editsAndResetOnlyAffectTheSelectedProfile() {
         val frost = CardTuning(44, 8, 92)
         val liquid = CardTuning(19, 7, 77)

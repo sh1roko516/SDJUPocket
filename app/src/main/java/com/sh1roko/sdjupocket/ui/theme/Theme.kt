@@ -131,8 +131,9 @@ fun SdjupocketTheme(
     val wallpaperOpacity = wallpaperPercent / 100f
     val effect = settings.cards.selected
     val tuning = settings.cards.current
-    val opacity = tuning.opacityPercent(wallpaperPercent) / 100f
     val hasBackdrop = wallpaper != null && wallpaperPercent > 0
+    val blurAvailable = supportsCardBlur && hasBackdrop
+    val opacity = tuning.resolvedOpacityPercent(wallpaperPercent, effect, blurAvailable) / 100f
     val needsShader = effect.usesBlur && supportsCardBlur && opacity < 1f &&
         (hasBackdrop || effect != CardEffect.Gaussian)
     val cardStyle = CardStyle(

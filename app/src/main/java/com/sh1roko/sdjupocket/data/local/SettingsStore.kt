@@ -169,6 +169,11 @@ class SettingsStore private constructor(context: Context) {
             if (effect.usesBlur) putInt(prefix + "radius", tuning.radiusDp)
             if (effect.usesStrength) putInt(prefix + "strength", tuning.strength)
         }
+        if (migrating) {
+            remove(KEY_BLUR_CARDS)
+            remove(KEY_CARD_OPACITY)
+            remove(KEY_CARD_BLUR_RADIUS)
+        }
     }
 
     private fun readSettings(): UserSettings {

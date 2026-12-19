@@ -43,7 +43,9 @@ internal fun CardEffectSettings(
 ) {
     val effect = cards.selected
     val tuning = cards.current
-    val opacity = tuning.opacityPercent(wallpaperOpacity)
+    val opacity = tuning.resolvedOpacityPercent(
+        wallpaperOpacity, effect, supportsCardBlur && hasWallpaper && wallpaperOpacity > 0,
+    )
     SettingsSection("卡片效果") {
         WindowDropdownPreference(
             items = effectNames,
@@ -55,9 +57,10 @@ internal fun CardEffectSettings(
         SettingsRowDivider()
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             val note = when {
-                effect.usesBlur && !supportsCardBlur -> "此效果需要 Android 13 或更高版本，当前使用半透明。"
+                effect.usesBlur && !supportsCardBlur -> "此效果需要 Android 13 或更高版本，当前不启用模糊。"
+                effect.usesBlur && (!hasWallpaper || wallpaperOpacity == 0) ->
+                    "设置可见的全局壁纸后可使用背景效果。"
                 effect.usesBlur && opacity == 100 -> "降低不透明度后可看到背景效果。"
-                !hasWallpaper || wallpaperOpacity == 0 -> "设置可见的全局壁纸后，背景效果更明显。"
                 else -> null
             }
             if (note != null) {
