@@ -72,7 +72,7 @@ object ServiceLocator {
 
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
 
-    internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore))
+    internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase)
 
     val scheduleRepository: ScheduleRepository by lazy {
         ScheduleRepository(jwglClient, jwglCacheStore, sessionStore, appDatabase) { sessionManager }

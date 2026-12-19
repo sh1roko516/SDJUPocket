@@ -1,6 +1,9 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
+import com.sh1roko.sdjupocket.data.local.db.AcademicRow
+import com.sh1roko.sdjupocket.data.local.db.AcademicSection
+import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
@@ -33,7 +36,7 @@ class BackupCodecTest {
         assertEquals(sample.courses, decoded.courses)
         assertEquals("synthetic-user", decoded.study?.account)
         assertEquals(" synthetic密码 ", decoded.study?.password)
-        assertEquals(2, file[7].toInt())
+        assertEquals(3, file[7].toInt())
         file[7] = 1
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
@@ -52,7 +55,7 @@ class BackupCodecTest {
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
-        file[7] = 3
+        file[7] = 4
         assertThrows(BackupFailure::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
@@ -98,6 +101,71 @@ class BackupCodecTest {
         val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
         assertEquals(null, restored.study)
         assertFalse(restored.legacyStudy)
+    }
+
+    @Test fun v2PreservesPasswordAndHasNoAcademicCache() {
+        val bytes = java.util.Base64.getDecoder().decode(
+            "U0RKVVBLVAIAAQIDBAUGBwgJCgsMDQ4PAAECAwQFBgcICQoLkbrRWZp3vkCutLw3V36nQfWjJSu6AENDRPJnhlZ96y6N64RaO4Ih/ExBZdGvU6A1BmRQGWhEmXwEYx6MO2Dn3Hrk9ej6ThEy+kYnKr5/N9T0RgP9LvCgrNwmHaSPe343LWFaNfDqOIjCONcEYCWB2Xg=",
+        )
+        val data = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+        assertEquals(sample.balances, data.balances)
+        assertEquals("test-password", data.study?.password)
+        assertEquals(0, data.academic.size)
+    }
+
+    private fun academic(rows: List<AcademicRow>) =
+        AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), emptyList(), academic = rows)
+
+    @Test fun academicDataPreservesNestedDetailsAndDuplicates() {
+        val fields = linkedMapOf("座位" to "01", "备注" to "示例")
+        val exam = Exam("示例", "期末", "明天", "教学楼", fields)
+        val exams = listOf(ExamGroup(false, listOf(exam), listOf("须知")))
+        val credits = Credits("4", "2", "0", "2", fields)
+        val course = PlanCourse("示例", "AB", "在读", "2", "必修", "第一学期", fields)
+        val child = PlanModule("子模块", "", credits, listOf(course, course), emptyList())
+        val plan = TrainingPlan("方案", credits, listOf(PlanModule("模块", "", credits, emptyList(), listOf(child))))
+        val grades = listOf(null, true, false).map { Grade("示例", "0", it, "2", "", fields) }
+        val terms = listOf(GradeTerm("第一学期", grades, "1"))
+        val rows = AcademicSection.Exams.encode(exams, 10) + AcademicSection.Plan.encode(plan, 20) +
+            AcademicSection.Grades.encode(terms, 30)
+        val file = BackupCodec.encode(academic(rows), password)
+        val data = BackupCodec.decode(file.inputStream(), password, sample.owner)
+        assertEquals(4, data.size)
+        val group = AcademicSection.Exams.restore(data.academic)!!.data.single()
+        assertEquals(fields, group.entries.single().fields)
+        assertEquals("须知", group.notes.single())
+        val restored = AcademicSection.Plan.restore(data.academic)!!
+        assertEquals(20L, restored.fetchedAt)
+        val courses = restored.data.modules.single().children.single().courses
+        assertEquals(2, courses.size)
+        assertEquals(fields, courses.last().details)
+        val term = AcademicSection.Grades.restore(data.academic)!!.data.single()
+        assertEquals(listOf(null, true, false), term.entries.map { it.passed })
+        assertEquals("0", term.entries.first().score)
+    }
+
+    @Test fun failedSemesterKeepsOriginalTimeAndSuccessfulEmptyTermClearsIt() {
+        val grade = Grade("示例", "优", true, "3", "4", emptyMap())
+        val cache = AcademicSection.Grades
+        val old = cache.encode(listOf(GradeTerm("一", listOf(grade), "1"), GradeTerm("二", listOf(grade), "2")), 10)
+        val fresh = cache.encode(listOf(GradeTerm("二", emptyList(), "2"), GradeTerm("一", emptyList(), "1", "失败")), 20)
+        assertFalse(fresh.any { it.key == "grade:1" })
+        val terms = cache.restore(old + fresh)!!.data
+        assertEquals("2", terms.first().semester)
+        assertEquals(0, terms.first().entries.size)
+        assertEquals("优", terms.last().entries.single().score)
+        assertFalse(terms.last().problem.isNullOrBlank())
+        assertEquals(0, cache.restore(old + cache.encode(emptyList(), 30))!!.data.size)
+    }
+
+    @Test fun rejectsInvalidOrDuplicateAcademicRows() {
+        val row = AcademicSection.Exams.encode(emptyList(), 10).single()
+        for (rows in listOf(
+            listOf(row, row),
+            listOf(AcademicRow("unknown", 10, row.payload)),
+            listOf(AcademicRow("exams", 10, row.payload + 0.toByte())),
+            listOf(AcademicRow("plan", 10, byteArrayOf(1))),
+        )) assertThrows(BackupFailure::class.java) { BackupCodec.encode(academic(rows), password) }
     }
 
     @Test fun v1PreservesRecordsAndDiscardsCookies() {

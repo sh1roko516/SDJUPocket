@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.local.db.AcademicSection
 import com.sh1roko.sdjupocket.data.model.CasException
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
@@ -10,7 +11,8 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.data.remote.jwgl.WebExpired
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.io.IOException
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +24,11 @@ internal class AcademicState<T>(
     val loading: Boolean = false,
     val updated: String? = null,
     val error: String? = null,
-)
+    val fetchedAt: Long = 0,
+) {
+    fun needsRefresh(): Boolean = !loading &&
+        (data == null || error != null || System.currentTimeMillis() - fetchedAt !in 0L..60_000L)
+}
 
 internal class AcademicViewModel : ViewModel() {
     private val repository = ServiceLocator.academicRepository()
@@ -33,22 +39,45 @@ internal class AcademicViewModel : ViewModel() {
     val grades = gradeState.asStateFlow()
     val plan = planState.asStateFlow()
 
-    fun loadExams() = load(examState, repository::exams)
-    fun loadGrades() = load(gradeState) {
+    fun loadExams() = load(examState, AcademicSection.Exams, repository::exams)
+    fun loadGrades() = load(gradeState, AcademicSection.Grades) {
         val previous = gradeState.value.data.orEmpty().associateBy { it.semester }
         repository.grades().map { it.keepingPrevious(previous[it.semester]) }
     }
-    fun loadPlan() = load(planState, repository::plan)
+    fun loadPlan() = load(planState, AcademicSection.Plan, repository::plan)
 
-    private fun <T> load(state: MutableStateFlow<AcademicState<T>>, request: suspend () -> T) {
+    // A corrupt row or full disk must not prevent the online query or hide its result.
+    private suspend fun <T> optionalCache(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private fun updated(time: Long) = format.format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
+
+    private fun <T> load(
+        state: MutableStateFlow<AcademicState<T>>,
+        section: AcademicSection<T>,
+        request: suspend () -> T,
+    ) {
         val old = state.value
         if (old.loading) return
-        state.value = AcademicState(old.data, loading = true, updated = old.updated)
+        state.value = AcademicState(old.data, loading = true, updated = old.updated, fetchedAt = old.fetchedAt)
         viewModelScope.launch {
             try {
+                if (old.data == null) {
+                    optionalCache { repository.cached(section) }?.let {
+                        state.value = AcademicState(it.data, true, updated(it.fetchedAt), fetchedAt = it.fetchedAt)
+                    }
+                }
                 val result = request()
-                val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                state.value = AcademicState(result, updated = now)
+                val now = System.currentTimeMillis()
+                val saved = optionalCache { repository.save(section, result, now) }
+                val warning = if (saved == null) "已更新，但未能保存到本机，请检查存储空间" else null
+                state.value = AcademicState(result, updated = updated(now), error = warning, fetchedAt = now)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -59,7 +88,8 @@ internal class AcademicViewModel : ViewModel() {
                     is IOException -> "无法连接教务系统，请检查网络后重试"
                     else -> "教务数据格式异常，暂时无法显示"
                 }
-                state.value = AcademicState(old.data, updated = old.updated, error = notice)
+                val last = state.value
+                state.value = AcademicState(last.data, updated = last.updated, error = notice, fetchedAt = last.fetchedAt)
             }
         }
     }

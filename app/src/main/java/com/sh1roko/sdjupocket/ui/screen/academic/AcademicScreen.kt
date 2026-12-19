@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -68,12 +69,12 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
         tab == 0 -> model::loadExams
         else -> model::loadGrades
     }
-    LaunchedEffect(plan, tab) { if (state.data == null) refresh() }
+    LaunchedEffect(plan, tab) { if (state.needsRefresh()) refresh() }
     val examScroll = rememberLazyListState()
     val gradeScroll = rememberLazyListState()
-    val examRows = remember(exams.data) { mutableStateMapOf<Any, Boolean>() }
-    val gradeRows = remember(grades.data) { mutableStateMapOf<Any, Boolean>() }
-    val planRows = remember(training.data) { mutableStateMapOf<Any, Boolean>() }
+    val examRows = remember { mutableStateMapOf<Any, Boolean>() }
+    val gradeRows = remember { mutableStateMapOf<Any, Boolean>() }
+    val planRows = remember { mutableStateMapOf<Any, Boolean>() }
     val expanded = if (plan) planRows else if (tab == 0) examRows else gradeRows
     var search by remember { mutableStateOf(TextFieldValue()) }
     val query = search.text.trim()
@@ -107,6 +108,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                         item {
                             RecordCard {
                                 Text(state.error)
+                                state.updated?.let { Meta("当前数据更新于 $it") }
                                 TopBarAction("重新加载", onClick = refresh)
                             }
                         }
@@ -127,7 +129,9 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                             if (modules.isNullOrEmpty()) {
                                 item { Meta(if (query.isBlank()) "暂无课程模块" else "未找到对应课程或模块") }
                             }
-                            modules?.forEach { module(it, expanded, query.isNotBlank(), depth = 0) }
+                            modules?.forEachIndexed { index, node ->
+                                module(node, expanded, query.isNotBlank(), depth = 0, path = "$index")
+                            }
                         }
                         tab == 0 -> exams.data?.let { examList(it, expanded) }
                         else -> grades.data?.let { gradeList(it, expanded) }
@@ -190,15 +194,15 @@ private fun Details(fields: Fields) {
 private fun LazyListScope.examList(groups: List<ExamGroup>, expanded: MutableMap<Any, Boolean>) {
     if (groups.isEmpty()) item { RecordCard { Meta("暂无考试安排") } }
     groups.forEach { group ->
-        val open = expanded[group] ?: (!group.finished || groups.none { !it.finished && it.entries.isNotEmpty() })
+        val open = expanded[group.finished] ?: (!group.finished || groups.none { !it.finished && it.entries.isNotEmpty() })
         val name = if (group.finished) "已结束" else "待参加"
         item {
             Row(
-                Modifier.fillMaxWidth().clickable { expanded[group] = !open }.padding(horizontal = 6.dp),
+                Modifier.fillMaxWidth().clickable { expanded[group.finished] = !open }.padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Heading(name + "  ·  " + group.entries.size + " 场", Modifier.weight(1f))
-                TopBarAction(if (open) "收起" else "展开") { expanded[group] = !open }
+                TopBarAction(if (open) "收起" else "展开") { expanded[group.finished] = !open }
             }
         }
         if (open) {
@@ -231,24 +235,25 @@ private fun LazyListScope.examList(groups: List<ExamGroup>, expanded: MutableMap
 private fun LazyListScope.gradeList(terms: List<GradeTerm>, expanded: MutableMap<Any, Boolean>) {
     if (terms.isEmpty()) item { RecordCard { Meta("暂无已公布的成绩") } }
     terms.forEach { term ->
-        val visible = expanded[term] != false
+        val visible = expanded[term.semester] != false
         item {
             Row(
-                Modifier.fillMaxWidth().clickable { expanded[term] = !visible }.padding(horizontal = 6.dp),
+                Modifier.fillMaxWidth().clickable { expanded[term.semester] = !visible }.padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val count = if (term.problem == null) "  ·  " + term.entries.size + " 门" else ""
                 Heading(term.name + count, Modifier.weight(1f))
-                TopBarAction(if (visible) "收起" else "展开") { expanded[term] = !visible }
+                TopBarAction(if (visible) "收起" else "展开") { expanded[term.semester] = !visible }
             }
         }
         if (!visible) return@forEach
         if (term.entries.isEmpty() || term.problem != null) {
             item { RecordCard { Meta(term.problem ?: "该学期暂无已公布的成绩") } }
         }
-        items(term.entries) { grade ->
-            val open = expanded[grade] == true
-            RecordCard(onClick = { expanded[grade] = !open }) {
+        itemsIndexed(term.entries) { index, grade ->
+            val gradeKey = listOf(term.semester, index, grade.title, grade.fields["教学班"])
+            val open = expanded[gradeKey] == true
+            RecordCard(onClick = { expanded[gradeKey] = !open }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Heading(grade.title, Modifier.weight(1f))
                     Text(
@@ -277,8 +282,8 @@ private fun LazyListScope.gradeList(terms: List<GradeTerm>, expanded: MutableMap
 @Composable
 private fun PlanSummary(plan: TrainingPlan, expanded: MutableMap<Any, Boolean>) {
     val totals = plan.totals
-    val open = expanded[plan] == true
-    RecordCard(onClick = { expanded[plan] = !open }) {
+    val open = expanded["summary"] == true
+    RecordCard(onClick = { expanded["summary"] = !open }) {
         Heading(plan.title)
         Meta("已完成学分 / 要求学分")
         Text(
@@ -321,14 +326,15 @@ private fun LazyListScope.module(
     expanded: MutableMap<Any, Boolean>,
     searching: Boolean,
     depth: Int,
+    path: String,
 ) {
     val indent = (depth.coerceAtMost(3) * 10).dp
-    val open = searching || expanded[node] == true
+    val open = searching || expanded[path] == true
     item {
         val credits = node.credits
         RecordCard(
             modifier = Modifier.padding(start = indent),
-            onClick = if (searching) null else ({ expanded[node] = !open }),
+            onClick = if (searching) null else ({ expanded[path] = !open }),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Heading(node.title, Modifier.weight(1f))
@@ -348,11 +354,12 @@ private fun LazyListScope.module(
         }
     }
     if (open) {
-        items(node.courses) { course ->
-            val show = expanded[course] == true
+        itemsIndexed(node.courses) { index, course ->
+            val courseKey = listOf(path, index, course.title, course.code)
+            val show = expanded[courseKey] == true
             RecordCard(
                 modifier = Modifier.padding(start = indent + 8.dp),
-                onClick = { expanded[course] = !show },
+                onClick = { expanded[courseKey] = !show },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(course.title, Modifier.weight(1f), style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
@@ -374,6 +381,6 @@ private fun LazyListScope.module(
                 }
             }
         }
-        node.children.forEach { module(it, expanded, searching, depth + 1) }
+        node.children.forEachIndexed { index, child -> module(child, expanded, searching, depth + 1, "$path/$index") }
     }
 }

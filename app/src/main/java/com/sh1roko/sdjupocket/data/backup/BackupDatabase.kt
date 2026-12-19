@@ -5,6 +5,8 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.local.db.academicRows
+import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
@@ -38,6 +40,7 @@ internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCrede
         },
         balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) },
         courses = read("course_cache", "term,fetchedAt,payloadJson") { CourseBackup(getString(0), getLong(1), getString(2)) },
+        academic = academicRows(id),
         study = study,
     )
 }
@@ -111,6 +114,15 @@ internal fun AppDatabase.merge(
                     updated += db.update(
                         "course_cache", values, "accountId = ? AND term = ? AND fetchedAt < ?",
                         arrayOf(id.toString(), course.term, course.fetchedAt.toString()),
+                    )
+                }
+            }
+            data.academic.forEach { row ->
+                val values = row.values(id)
+                if (!add("academic_cache", values)) {
+                    updated += db.update(
+                        "academic_cache", values, "accountId = ? AND kind = ? AND fetchedAt < ?",
+                        arrayOf(id.toString(), row.key, row.fetchedAt.toString()),
                     )
                 }
             }

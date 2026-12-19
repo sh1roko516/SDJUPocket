@@ -84,6 +84,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_card_account_time ON card_tx(accountId, time)")
         db.execSQL("CREATE INDEX idx_balance_account_date ON balance_snapshot(accountId, date)")
         createCourseCacheTable(db)
+        createAcademicCache(db)
     }
 
     /**
@@ -92,6 +93,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      * v4：沿用 v3 表结构。历史查询起点由读写条件控制，升级时保留更早的本地记录。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 5) createAcademicCache(db)
         if (oldVersion < 2) createCourseCacheTable(db)
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE elec_reading RENAME TO elec_reading_old")
@@ -110,6 +112,18 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("DROP TABLE elec_reading_old")
             db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
         }
+    }
+
+    private fun createAcademicCache(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS academic_cache (
+                accountId INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                fetchedAt INTEGER NOT NULL,
+                payload BLOB NOT NULL,
+                PRIMARY KEY(accountId, kind)
+            )""",
+        )
     }
 
     private fun createCourseCacheTable(db: SQLiteDatabase) {
@@ -511,7 +525,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
     }
 }
 

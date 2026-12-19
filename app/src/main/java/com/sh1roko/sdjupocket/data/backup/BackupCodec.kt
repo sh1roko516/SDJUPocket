@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
+import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
@@ -30,8 +31,9 @@ internal class AccountBackup(
     val courses: List<CourseBackup>,
     val study: StudyCredentials? = null,
     val legacyStudy: Boolean = false,
+    val academic: List<AcademicRow> = emptyList(),
 ) {
-    val size get() = readings.size + transactions.size + balances.size + courses.size
+    val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size
 
     fun checkOwner(current: String) {
         if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
@@ -43,7 +45,8 @@ internal class BackupFailure(message: String) : Exception(message)
 /** Authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
 internal object BackupCodec {
     private val legacy = "SDJUPKT\u0001".toByteArray()
-    private val magic = "SDJUPKT\u0002".toByteArray()
+    private val v2 = "SDJUPKT\u0002".toByteArray()
+    private val magic = "SDJUPKT\u0003".toByteArray()
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -102,6 +105,8 @@ internal object BackupCodec {
             DataOutputStream(buffer).writeData(data)
         } catch (failure: BackupFailure) {
             throw failure
+        } catch (_: java.io.IOException) {
+            throw BackupFailure("本地缓存不完整，请刷新后重新导出")
         } catch (_: RuntimeException) {
             throw BackupFailure("当前数据无法导出，可能超出备份格式限制")
         }
@@ -148,6 +153,13 @@ internal object BackupCodec {
             field(it.account)
             field(it.password)
         }
+        writeInt(data.academic.size)
+        data.academic.forEach {
+            field(it.key)
+            writeLong(it.fetchedAt)
+            writeInt(it.payload.size)
+            write(it.payload)
+        }
     }
 
     fun decode(source: InputStream, password: CharArray, owner: String): AccountBackup {
@@ -155,7 +167,7 @@ internal object BackupCodec {
         val offset = magic.size + SALT + NONCE
         val version = bytes.copyOf(magic.size)
         val old = version.contentEquals(legacy)
-        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(magic))) {
+        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !version.contentEquals(magic))) {
             throw BackupFailure("文件不完整或备份版本不支持")
         }
         val salt = bytes.copyOfRange(magic.size, magic.size + SALT)
@@ -181,6 +193,13 @@ internal object BackupCodec {
                         require(values.isEmpty() || (values.size == 4 && values.any(String::isNotBlank)))
                         require(values.all { value -> value.all { it.code in 32..126 } })
                     }.isNotEmpty(),
+                    academic = if (version.contentEquals(magic)) rows(AcademicRow.MAX_ROWS) {
+                        val key = field(32)
+                        val time = readLong()
+                        val length = readInt()
+                        require(length in 1..minOf(AcademicRow.MAX_BYTES, available()))
+                        AcademicRow(key, time, ByteArray(length).also { readFully(it) })
+                    } else emptyList(),
                 )
                 require(available() == 0)
                 data.checkOwner(owner)
@@ -231,6 +250,9 @@ internal object BackupCodec {
             LocalDate.parse(it.date)
             require(it.balance.isFinite())
         }
+        require(data.academic.size <= AcademicRow.MAX_ROWS)
+        require(data.academic.distinctBy { it.key }.size == data.academic.size)
+        data.academic.forEach { it.validate() }
         data.courses.forEach { require(it.term.isNotBlank() && it.fetchedAt > 0 && it.payload.isNotBlank()) }
     }
 }

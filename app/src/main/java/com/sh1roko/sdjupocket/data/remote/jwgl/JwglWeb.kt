@@ -25,7 +25,8 @@ internal class WebPage(val url: HttpUrl, val body: String) {
 
 /** One student per instance. All calls are serialized by the academic repository. */
 internal class JwglWeb(private val session: SessionStore, private val credentials: CredentialStore) {
-    private val owner = session.loginName
+    val owner = session.loginName
+    val ownerName = session.userName
     private val generation = session.generation
     private val cookies = mutableListOf<Cookie>()
     private val http = OkHttpClient.Builder()

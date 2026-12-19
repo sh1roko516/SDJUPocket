@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.local.db.AcademicSection
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.local.db.academicRows
+import com.sh1roko.sdjupocket.data.local.db.saveAcademic
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicRecords
 import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
@@ -19,7 +23,20 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** Shared only by the current campus session's two screens. No disk cache of academic records. */
-internal class AcademicRepository(private val web: JwglWeb) {
+internal class AcademicRepository(private val web: JwglWeb, private val db: AppDatabase) {
+    // Cache reads never wait behind another tab's network request.
+    suspend fun <T> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
+        web.checkOwner()
+        val id = db.findAccount(web.owner)?.id ?: return@withContext null
+        section.restore(db.academicRows(id, section.key)).also { web.checkOwner() }
+    }
+
+    suspend fun <T> save(section: AcademicSection<T>, value: T, time: Long) = withContext(Dispatchers.IO) {
+        val rows = section.encode(value, time)
+        currentCoroutineContext().ensureActive()
+        db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner)
+    }
+
     private val lock = Mutex()
     private var menu: Map<String, String>? = null
 
