@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import android.content.ContentResolver
 import android.net.Uri
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
@@ -17,6 +18,7 @@ import kotlinx.coroutines.withContext
 internal class BackupRepository(
     private val resolver: ContentResolver,
     private val session: SessionStore,
+    private val settings: SettingsStore,
     private val db: AppDatabase,
     private val electricity: ElectricityRepository,
     private val schedule: ScheduleRepository,
@@ -29,7 +31,7 @@ internal class BackupRepository(
         }
     }
 
-    suspend fun export(uri: Uri, password: CharArray, includeStudy: Boolean): String = withContext(Dispatchers.IO) {
+    suspend fun export(uri: Uri, password: CharArray, includeStudy: Boolean, includeAppearance: Boolean): String = withContext(Dispatchers.IO) {
         checkSession()
         val study = if (includeStudy) {
             val blob = session.studyPassword(owner, generation)
@@ -40,8 +42,9 @@ internal class BackupRepository(
                 throw BackupFailure("无法读取学习通密码，请重新登录或取消勾选学习通账号密码")
             }
         } else null
-        val data = db.snapshot(owner, electricity.roomNo, study)
-        if (data.size == 0 && study == null) throw BackupFailure("当前账号还没有可备份的数据")
+        val appearance = if (includeAppearance) settings.current else null
+        val data = db.snapshot(owner, electricity.roomNo, study, appearance)
+        if (data.size == 0 && study == null && appearance == null) throw BackupFailure("当前账号还没有可备份的数据")
         val file = BackupCodec.encode(data, password)
         currentCoroutineContext().ensureActive()
         checkSession()
@@ -55,7 +58,8 @@ internal class BackupRepository(
             discardFailedExport(uri)
             throw error
         }
-        "已导出 " + data.size + " 条记录" + if (study == null) "" else "和学习通账号密码"
+        "已导出 " + data.size + " 条记录" + (if (appearance == null) "" else "、个性化设置") +
+            (if (study == null) "" else "、学习通账号密码")
     }
 
     /** A failed or partial export must not leave an empty or truncated backup behind. */
@@ -63,7 +67,7 @@ internal class BackupRepository(
         runCatching { resolver.delete(uri, null, null) }
     }
 
-    suspend fun restore(uri: Uri, password: CharArray, includeStudy: Boolean): String = withContext(Dispatchers.IO) {
+    suspend fun restore(uri: Uri, password: CharArray, includeStudy: Boolean, includeAppearance: Boolean): String = withContext(Dispatchers.IO) {
         checkSession()
         val stream = resolver.openInputStream(uri) ?: throw IOException()
         val data = stream.use { BackupCodec.decode(it, password, owner) }
@@ -89,7 +93,16 @@ internal class BackupRepository(
                 else -> "\n已保留本机的学习通账号"
             }
         }
+        val appearanceNote = when {
+            !includeAppearance -> ""
+            data.appearance == null -> "\n文件中没有个性化设置，已保留本机配置"
+            else -> withContext(Dispatchers.Main.immediate) {
+                checkSession()
+                settings.restoreAppearance(data.appearance)
+                "\n已恢复概览布局与外观设置"
+            }
+        }
         if (data.courses.isNotEmpty()) schedule.invalidateSchedule()
-        "新增 " + result.inserted + " 条，更新 " + result.updated + " 条，跳过 " + result.skipped + " 条" + note
+        "新增 " + result.inserted + " 条，更新 " + result.updated + " 条，跳过 " + result.skipped + " 条" + appearanceNote + note
     }
 }

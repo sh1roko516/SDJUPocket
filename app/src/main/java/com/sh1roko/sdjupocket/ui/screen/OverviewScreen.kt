@@ -1,6 +1,16 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import com.sh1roko.sdjupocket.ui.screen.station.StationCount
+import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +23,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,7 +52,6 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import com.sh1roko.sdjupocket.ui.component.AppCard
-import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
@@ -54,11 +60,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 
 /**
- * 概览聚合今日课表、作业、宿舍电量和校园卡，各卡片独立呈现错误。
+ * Render only configured cards. Keep page loads independent of lazy item composition.
  */
 @Composable
-fun OverviewScreen(
+internal fun OverviewScreen(
+    layout: OverviewLayout,
+    onOpen: (Destination) -> Unit,
     modifier: Modifier = Modifier,
+    academic: AcademicViewModel = viewModel(),
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: () -> Unit = {},
@@ -70,68 +79,93 @@ fun OverviewScreen(
     studyViewModel: StudyViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
-    val study by studyViewModel.state.collectAsState()
-
-    val clock = rememberCampusClock(active)
-    LaunchedEffect(active, viewModel, studyViewModel, clock) {
+    val visible = layout.visible
+    val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
+        it == OverviewItem.Clock || it == OverviewItem.Schedule || it == OverviewItem.Exams })
+    LaunchedEffect(active, visible, viewModel, studyViewModel, academic) {
         if (!active) return@LaunchedEffect
-        viewModel.onScreenShown()
-        studyViewModel.loadIfNeeded()
-        snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
+        viewModel.onScreenShown(visible)
+        if (OverviewItem.Homework in visible) studyViewModel.loadIfNeeded()
+        if (OverviewItem.Exams in visible && academic.exams.value.needsRefresh()) academic.loadExams()
+        if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
+        if (OverviewItem.Schedule in visible) snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
     }
-
-    val bars = LocalInkBars.current
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val topPadding = if (scrollUnderTopBar) 0.dp else contentPadding.calculateTopPadding()
-        val minScrollHeight = (maxHeight - topPadding).coerceAtLeast(0.dp) + 64.dp
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = topPadding)
-                .verticalScroll(rememberScrollState())
-                .then(if (bars.top || bars.bottom) Modifier.heightIn(min = minScrollHeight) else Modifier)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+    val scroll = rememberLazyListState()
+    val stationVisible by remember {
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == OverviewItem.Station.id } }
+    }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
+        val rows = remember(visible, wide) { overviewRows(visible, wide) }
+        val top = contentPadding.calculateTopPadding()
+        LazyColumn(
+            state = scroll,
+            modifier = Modifier.fillMaxSize().padding(top = if (scrollUnderTopBar) 0.dp else top),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = if (scrollUnderTopBar) top + 12.dp else 12.dp,
+                bottom = contentPadding.calculateBottomPadding() + 16.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (scrollUnderTopBar) {
-                Spacer(Modifier.height((contentPadding.calculateTopPadding() - 12.dp).coerceAtLeast(0.dp)))
+            item("greeting") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (state.userName.isEmpty()) "同学你好" else "你好，" + state.userName,
+                        style = MiuixTheme.textStyles.title2,
+                        color = MiuixTheme.colorScheme.onBackground,
+                    )
+                    if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
+                    state.error?.let { Text(it, color = MiuixTheme.colorScheme.error) }
+                }
             }
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = if (state.userName.isEmpty()) "同学你好" else "你好，" + state.userName,
-                    style = MiuixTheme.textStyles.title2,
-                    color = MiuixTheme.colorScheme.onBackground,
-                )
-                if (state.loginName.isNotBlank()) OverviewDetail(state.loginName)
+            if (visible.isEmpty()) item {
+                OverviewCard("自定义概览页", TabOverviewIcon, { onOpen(Destination.OverviewSettings) }) {
+                    OverviewDetail("所有卡片均已隐藏，点此选择要显示的卡片")
+                }
             }
-
-            state.error?.let { error ->
-                Text(
-                    text = error,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.error,
-                )
-            }
-
-            TodayScheduleCard(state, onOpenSchedule)
-            HomeworkSummary(study, clock, onOpenHomework)
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (maxWidth >= 580.dp && LocalDensity.current.fontScale <= 1.25f) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ElectricitySummary(Modifier.weight(1f), state, onOpenElectricity)
-                        CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
+            items(rows, key = { it.first().id }) { row ->
+                val card = row.first()
+                when {
+                    row.size == 2 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach {
+                            if (it == OverviewItem.Electricity) ElectricitySummary(Modifier.weight(1f), state, onOpenElectricity)
+                            else CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
+                        }
                     }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ElectricitySummary(Modifier, state, onOpenElectricity)
-                        CampusCardSummary(Modifier, state, onOpenCard)
+                    card == OverviewItem.Clock -> ClockSummary(clock)
+                    card == OverviewItem.Schedule -> TodayScheduleCard(state, onOpenSchedule)
+                    card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, onOpenHomework)
+                    card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock) {
+                        onOpen(Destination.ExamsAndGrades)
+                    }
+                    card == OverviewItem.Plan -> PlanSummaryCard(academic.plan.collectAsState().value) {
+                        onOpen(Destination.TrainingPlan)
+                    }
+                    card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, onOpenElectricity)
+                    card == OverviewItem.Card -> CampusCardSummary(Modifier, state, onOpenCard)
+                    card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
+                        StationCount(active && stationVisible) { count, hint ->
+                            OverviewCard(card.title, card.icon, { onOpen(Destination.Station) }) {
+                                Text(count, style = MiuixTheme.textStyles.title3)
+                                OverviewDetail(hint)
+                            }
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(contentPadding.calculateBottomPadding()))
+        }
+    }
+}
+
+// Preserve the tablet pair only if the user kept these two summaries adjacent.
+internal fun overviewRows(visible: List<OverviewItem>, wide: Boolean): List<List<OverviewItem>> {
+    val compact = setOf(OverviewItem.Electricity, OverviewItem.Card)
+    return buildList {
+        var i = 0
+        while (i < visible.size) {
+            val first = visible[i++]
+            if (wide && first in compact && visible.getOrNull(i) in compact) add(listOf(first, visible[i++]))
+            else add(listOf(first))
         }
     }
 }
@@ -236,7 +270,7 @@ private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, onOpen
 }
 
 @Composable
-private fun OverviewCard(
+internal fun OverviewCard(
     title: String,
     icon: ImageVector,
     onOpen: () -> Unit,
@@ -256,7 +290,7 @@ private fun OverviewCard(
 }
 
 @Composable
-private fun OverviewDetail(text: String) {
+internal fun OverviewDetail(text: String) {
     Text(text, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
 }
 

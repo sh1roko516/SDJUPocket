@@ -57,16 +57,18 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             state.failed = false
         }
     }
+    val settings = com.sh1roko.sdjupocket.data.local.SettingsStore.get(LocalContext.current)
     val resolver = LocalContext.current.contentResolver
     val focus = LocalFocusManager.current
     val session = ServiceLocator.sessionStore
     val repository = remember {
         BackupRepository(
-            resolver, session, ServiceLocator.appDatabase, ServiceLocator.electricityRepository,
+            resolver, session, settings, ServiceLocator.appDatabase, ServiceLocator.electricityRepository,
             ServiceLocator.scheduleRepository, session.loginName, session.generation,
         )
     }
     var importing by remember { mutableStateOf(false) }
+    var includeAppearance by remember { mutableStateOf(true) }
     var includeStudy by remember { mutableStateOf(false) }
     // Never persist either field in a Bundle or ViewModel.
     var password by remember { mutableStateOf(TextFieldValue()) }
@@ -83,6 +85,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         }
         val secret = password.text.toCharArray()
         val study = includeStudy
+        val appearance = includeAppearance
         password = TextFieldValue()
         confirmation = TextFieldValue()
         state.busy = true
@@ -91,9 +94,9 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         scope.launch {
             try {
                 state.report = if (restore) {
-                    repository.restore(uri, secret, study).also { onMerged() }
+                    repository.restore(uri, secret, study, appearance).also { onMerged() }
                 } else {
-                    repository.export(uri, secret, study)
+                    repository.export(uri, secret, study, appearance)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -139,6 +142,15 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                 title = "教务数据、宿舍用电与校园卡",
                 subtitle = if (importing) "仅导入同账号备份。自动跳过重复流水，补齐缺失电量，保留较新的课表、考试、各学期成绩和培养方案。"
                 else "包含课表、考试安排、已公布成绩、培养方案、各房间用电记录、校园卡交易与余额快照。",
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                title = if (importing) "恢复个性化设置" else "包含个性化设置",
+                checked = includeAppearance,
+                enabled = !state.busy,
+                onCheckedChange = { includeAppearance = it },
+                subtitle = if (importing) "用备份中的概览布局和外观设置覆盖本机配置，保留本机壁纸图片与安全设置。"
+                else "包括卡片显隐和顺序、配色、壁纸不透明度、卡片效果、导航栏和手势。壁纸图片不随文件导出。",
             )
             SettingsRowDivider()
             SettingSwitchRow(

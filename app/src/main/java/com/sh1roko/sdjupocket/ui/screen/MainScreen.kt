@@ -79,6 +79,9 @@ import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
@@ -103,7 +106,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar,
-    ExamsAndGrades, TrainingPlan,
+    ExamsAndGrades, TrainingPlan, OverviewSettings,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -202,6 +205,7 @@ internal fun MainScreen(
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
                 Destination.Station -> StationScreen(onBack = back, active = active)
+                Destination.OverviewSettings -> OverviewSettingsScreen(onBack = back)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
                 Destination.Backup -> BackupScreen(back, backup) { dataRevision++ }
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
@@ -328,7 +332,7 @@ private fun HomeScreen(
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
                                     modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
-                                    actions = { TopBarActions(page, studyViewModel, onOpen) },
+                                    actions = { TopBarActions(page, studyViewModel, onOpen, settings.overview.visible) },
                                 )
                             }
                         }
@@ -340,7 +344,7 @@ private fun HomeScreen(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
                                 color = Color.Transparent,
-                                actions = { TopBarActions(page, studyViewModel, onOpen) },
+                                actions = { TopBarActions(page, studyViewModel, onOpen, settings.overview.visible) },
                             )
                         }
                     }
@@ -386,6 +390,8 @@ private fun HomeScreen(
                                             active = pageActive,
                                             contentPadding = padding,
                                             scrollUnderTopBar = scrollUnderTopBar,
+                                            layout = settings.overview,
+                                            onOpen = onOpen,
                                             onOpenSchedule = { onSelect(MainTab.Schedule) },
                                             onOpenHomework = onOpenHomework,
                                             onOpenElectricity = { onOpen(Destination.Electricity) },
@@ -441,15 +447,26 @@ private fun RowScope.TopBarActions(
     page: MainTab,
     studyViewModel: StudyViewModel,
     onOpen: (Destination) -> Unit,
+    cards: List<OverviewItem>,
 ) {
     when (page) {
         MainTab.Overview -> {
             val overview: OverviewViewModel = viewModel()
             val state by overview.uiState.collectAsState()
             val studyState by studyViewModel.state.collectAsState()
-            RefreshAction(refreshing = state.loading || studyState.refreshing) {
-                overview.refresh()
-                studyViewModel.refresh()
+            val academic: AcademicViewModel = viewModel()
+            val exams by academic.exams.collectAsState()
+            val plan by academic.plan.collectAsState()
+            val station: StationCountModel = viewModel()
+            val refreshing = state.loading ||
+                (OverviewItem.Homework in cards && studyState.refreshing) ||
+                (OverviewItem.Exams in cards && exams.loading) || (OverviewItem.Plan in cards && plan.loading)
+            RefreshAction(refreshing) {
+                overview.refresh(cards)
+                if (OverviewItem.Homework in cards) studyViewModel.refresh()
+                if (OverviewItem.Exams in cards) academic.loadExams()
+                if (OverviewItem.Plan in cards) academic.loadPlan()
+                if (OverviewItem.Station in cards) station.refresh()
             }
         }
         MainTab.Schedule -> {

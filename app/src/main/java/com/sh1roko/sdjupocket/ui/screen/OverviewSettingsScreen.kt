@@ -1,0 +1,205 @@
+package com.sh1roko.sdjupocket.ui.screen
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.FeatureIcon
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel = viewModel()) {
+    val settings by model.settings.collectAsState()
+    val layout = settings.overview
+    val scroll = rememberScrollState()
+    val colors = MiuixTheme.colorScheme
+    val heights = remember { mutableStateMapOf<OverviewItem, Int>() }
+    var dragged by remember { mutableStateOf<OverviewItem?>(null) }
+    var center by remember { mutableFloatStateOf(0f) }
+    var pressScroll by remember { mutableFloatStateOf(0f) }
+    var distance by remember { mutableFloatStateOf(0f) }
+    val edge = with(LocalDensity.current) { 44.dp.toPx() }
+    val from = layout.order.indexOf(dragged)
+
+    fun destination(): Int {
+        var top = 0f
+        val y = center + distance + scroll.value - pressScroll
+        return layout.order.indexOfFirst {
+            top += heights[it] ?: 0
+            y < top
+        }.takeIf { it >= 0 } ?: layout.order.lastIndex
+    }
+
+    val target by remember(layout, dragged) {
+        derivedStateOf { if (from < 0) -1 else destination() }
+    }
+    LaunchedEffect(dragged) {
+        if (dragged == null) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            val y = center - pressScroll + distance
+            val change = when {
+                y < edge -> y - edge
+                y > scroll.viewportSize - edge -> y - scroll.viewportSize + edge
+                else -> 0f
+            }
+            if (change != 0f) scroll.scrollBy(change.coerceIn(-edge, edge) * 0.12f)
+        }
+    }
+    InkScaffold(
+        title = "自定义概览页",
+        onBack = onBack,
+        actions = {
+            TopBarAction("恢复默认", enabled = dragged == null && layout != OverviewLayout()) {
+                model.setOverview(OverviewLayout())
+            }
+        },
+    ) { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp)) {
+            Text(
+                "已显示 ${layout.visible.size} / ${layout.order.size} 张卡片 · 拖动右侧手柄排序",
+                style = MiuixTheme.textStyles.footnote1, color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
+            )
+            Column(Modifier.verticalScroll(scroll).padding(bottom = 24.dp)) {
+                layout.order.forEachIndexed { index, card ->
+                    key(card) {
+                        val checked = card !in layout.hidden
+                        val moving = card == dragged
+                        val step = (heights[dragged] ?: 0).toFloat()
+                        val shift = when {
+                            index > from && index <= target -> -step
+                            index >= target && index < from -> step
+                            else -> 0f
+                        }
+                        val offset by animateFloatAsState(shift, tween(if (dragged == null) 0 else 150), label = "swap")
+                        AppCard(
+                            modifier = Modifier.fillMaxWidth().onSizeChanged { heights[card] = it.height }
+                                .zIndex(if (moving) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (moving) distance + scroll.value - pressScroll else offset
+                                }
+                                .padding(vertical = 4.dp),
+                            insideMargin = PaddingValues(0.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(colors.primary.copy(alpha = if (moving) 0.12f else 0f))
+                                    .padding(start = 14.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    Modifier.weight(1f).toggleable(
+                                        checked, enabled = dragged == null, role = Role.Switch,
+                                        onValueChange = { model.setOverview(layout.show(card, it)) },
+                                    ).padding(vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FeatureIcon(card.icon)
+                                    Text(card.title, Modifier.weight(1f), color = if (checked) colors.onSurface else colors.onSurfaceVariantSummary)
+                                    Switch(checked = checked, onCheckedChange = null)
+                                }
+                                Box(
+                                    Modifier.size(48.dp)
+                                        .semantics {
+                                            contentDescription = "调整${card.title}的位置"
+                                            customActions = buildList {
+                                                if (index > 0) add(CustomAccessibilityAction("上移") {
+                                                    model.setOverview(layout.move(card, index - 1))
+                                                    true
+                                                })
+                                                if (index < layout.order.lastIndex) add(CustomAccessibilityAction("下移") {
+                                                    model.setOverview(layout.move(card, index + 1))
+                                                    true
+                                                })
+                                            }
+                                        }
+                                        .pointerInput(layout) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    center = layout.order.take(index).sumOf { heights[it] ?: 0 } +
+                                                        (heights[card] ?: 0) / 2f
+                                                    distance = 0f
+                                                    pressScroll = scroll.value.toFloat()
+                                                    dragged = card
+                                                },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    distance += amount.y
+                                                },
+                                                onDragCancel = { dragged = null },
+                                                onDragEnd = {
+                                                    model.setOverview(layout.move(card, destination()))
+                                                    dragged = null
+                                                },
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Canvas(Modifier.size(18.dp)) {
+                                        repeat(3) { i ->
+                                            val y = size.height * (i + 1) / 4
+                                            drawLine(colors.onSurfaceVariantSummary, Offset(0f, y), Offset(size.width, y),
+                                                1.7.dp.toPx(), StrokeCap.Round)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

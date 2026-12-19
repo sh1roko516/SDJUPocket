@@ -314,7 +314,7 @@ private fun Credits.subtitle() = listOfNotNull(
 ).joinToString("  ·  ")
 
 @Composable
-private fun CreditBar(credits: Credits) {
+internal fun CreditBar(credits: Credits) {
     val fraction = credits.fraction ?: return
     val primary = MiuixTheme.colorScheme.primary
     Box(Modifier.fillMaxWidth().height(7.dp).background(primary.copy(alpha = 0.13f), CircleShape)) {

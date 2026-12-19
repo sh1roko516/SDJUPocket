@@ -23,6 +23,7 @@ enum class ThemeColorMode { Default, Manual, Wallpaper }
 
 /** 全部用户可调设置项。默认值即「首次安装」的状态。 */
 data class UserSettings(
+    val overview: OverviewLayout = OverviewLayout(),
     val themeMode: ThemeMode = ThemeMode.System,
     val themeColorMode: ThemeColorMode = ThemeColorMode.Default,
     val manualThemeColor: Int = DEFAULT_MANUAL_COLOR,
@@ -82,6 +83,12 @@ class SettingsStore private constructor(context: Context) {
     val isPinEnabled: Boolean get() = _pinEnabled.value
 
     // ---------------------------------------------------------------- 设置项
+
+    fun setOverview(layout: OverviewLayout) = update { it.copy(overview = layout) }
+
+    internal fun restoreAppearance(settings: UserSettings) = update {
+        settings.copy(biometricUnlock = it.biometricUnlock)
+    }
 
     fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
 
@@ -181,6 +188,9 @@ class SettingsStore private constructor(context: Context) {
             ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, ThemeMode.System.name)!!)
         }.getOrDefault(ThemeMode.System)
         return UserSettings(
+            overview = prefs.getString(KEY_OVERVIEW, null)?.let {
+                runCatching { OverviewLayout.decode(it) }.getOrNull()
+            } ?: OverviewLayout(),
             themeMode = mode,
             themeColorMode = runCatching {
                 ThemeColorMode.valueOf(prefs.getString(KEY_THEME_COLOR_MODE, "").orEmpty())
@@ -205,6 +215,7 @@ class SettingsStore private constructor(context: Context) {
 
     private fun persist(s: UserSettings) {
         prefs.edit {
+            if (s.overview != current.overview) putString(KEY_OVERVIEW, s.overview.encode())
             putString(KEY_THEME_MODE, s.themeMode.name)
             putString(KEY_THEME_COLOR_MODE, s.themeColorMode.name)
             putInt(KEY_MANUAL_THEME_COLOR, s.manualThemeColor)
@@ -281,6 +292,7 @@ class SettingsStore private constructor(context: Context) {
         private const val SALT_BYTES = 16
         private const val KEY_LENGTH_BITS = 256
 
+        private const val KEY_OVERVIEW = "overview_layout"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_COLOR_MODE = "theme_color_mode"
         private const val KEY_MANUAL_THEME_COLOR = "manual_theme_color"

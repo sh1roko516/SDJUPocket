@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
@@ -85,6 +86,7 @@ internal fun expireStation(profile: String) {
 @Composable
 private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> Unit, addParcel: () -> Unit) {
     val session = ServiceLocator.sessionStore
+    val counts: StationCountModel = viewModel()
     var resumed by remember { mutableStateOf(false) }
     var expired by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -137,6 +139,7 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
                 }
                 if (packages == null) {
                     StationDocument(StationPage.Pending, profile, Modifier.fillMaxSize()) {
+                        counts.accept(profile, it)
                         if (it == PickupResult.LoginRequired) expire() else packages = it
                     }
                 }

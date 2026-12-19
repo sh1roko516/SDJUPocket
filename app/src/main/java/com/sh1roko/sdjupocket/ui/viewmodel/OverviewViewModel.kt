@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -75,7 +76,6 @@ class OverviewViewModel : ViewModel() {
     val uiState: StateFlow<OverviewUiState> = _uiState.asStateFlow()
 
     init {
-        loadAll(force = false)
         observeElecCredentials()
         observeElectricityHistory()
     }
@@ -84,7 +84,7 @@ class OverviewViewModel : ViewModel() {
     private fun observeElecCredentials() {
         viewModelScope.launch {
             com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus.events.collect {
-                loadElectricity(force = false)
+                if (OverviewItem.Electricity in visible) loadElectricity(force = false)
             }
         }
     }
@@ -92,6 +92,7 @@ class OverviewViewModel : ViewModel() {
     private fun observeElectricityHistory() {
         viewModelScope.launch {
             electricityRepository.historyUpdates.drop(1).collect {
+                if (OverviewItem.Electricity !in visible) return@collect
                 val generation = electricityGeneration
                 val fresh = runCatching { electricityRepository.load(localOnly = true) }
                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
@@ -111,11 +112,14 @@ class OverviewViewModel : ViewModel() {
         }
     }
 
-    /**
-     * 每次回到概览页时同步房间号：电费页保存房间号后，概览要立刻从「点击填写」变成用电状态。
-     */
-    fun onScreenShown() {
-        viewModelScope.launch {
+    private var visible = emptyList<OverviewItem>()
+    private var batches = 0
+
+    /** Load newly visible cards and reconcile room changes made on the detail screen. */
+    fun onScreenShown(items: List<OverviewItem>) {
+        val added = items - visible.toSet()
+        visible = items
+        if (OverviewItem.Electricity in items) {
             val room = electricityRepository.roomNo
             if (room != _uiState.value.roomNo) {
                 electricityGeneration++
@@ -128,29 +132,30 @@ class OverviewViewModel : ViewModel() {
                         electricityError = null,
                     )
                 }
-                loadElectricity(force = false)
+                if (OverviewItem.Electricity !in added) viewModelScope.launch { loadElectricity(force = false) }
             }
         }
+        if (added.isNotEmpty()) loadAll(added, force = false)
     }
 
     /** 右上角刷新：课表 + 电费 + 校园卡 + 用户信息 并行刷新 */
-    fun refresh() {
-        loadAll(force = true, refreshUser = true)
+    fun refresh(items: List<OverviewItem>) {
+        loadAll(items, force = true, refreshUser = true)
     }
 
-    private fun loadAll(force: Boolean, refreshUser: Boolean = false) {
-        if (_uiState.value.loading) return
+    private fun loadAll(items: List<OverviewItem>, force: Boolean, refreshUser: Boolean = false) {
+        batches++
         _uiState.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
                 coroutineScope {
-                    launch { loadSchedule(force) }
-                    launch { loadElectricity(force) }
-                    launch { loadCard(force) }
+                    if (OverviewItem.Schedule in items) launch { loadSchedule(force) }
+                    if (OverviewItem.Electricity in items) launch { loadElectricity(force) }
+                    if (OverviewItem.Card in items) launch { loadCard(force) }
                     if (refreshUser) launch { refreshUser() }
                 }
             } finally {
-                _uiState.update { it.copy(loading = false) }
+                if (--batches == 0) _uiState.update { it.copy(loading = false) }
             }
         }
     }
@@ -280,7 +285,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     fun onClockTick() {
-        if (schedule.size > 0) updateToday()
+        if (OverviewItem.Schedule in visible && schedule.size > 0) updateToday()
     }
 
     private fun updateToday() {

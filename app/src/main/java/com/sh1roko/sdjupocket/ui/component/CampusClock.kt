@@ -18,7 +18,7 @@ internal fun rememberCampusClock(active: Boolean): State<Instant> {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 value = Instant.now()
-                delay(30_000)
+                delay(30_000L - System.currentTimeMillis() % 30_000L)
             }
         }
     }

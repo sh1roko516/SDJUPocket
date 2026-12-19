@@ -1,5 +1,12 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.data.local.CardEffects
+import com.sh1roko.sdjupocket.data.local.CardTuning
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.data.local.ThemeColorMode
+import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AcademicSection
@@ -36,7 +43,7 @@ class BackupCodecTest {
         assertEquals(sample.courses, decoded.courses)
         assertEquals("synthetic-user", decoded.study?.account)
         assertEquals(" synthetic密码 ", decoded.study?.password)
-        assertEquals(3, file[7].toInt())
+        assertEquals(4, file[7].toInt())
         file[7] = 1
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
@@ -55,7 +62,7 @@ class BackupCodecTest {
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
-        file[7] = 4
+        file[7] = 5
         assertThrows(BackupFailure::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
@@ -101,6 +108,33 @@ class BackupCodecTest {
         val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
         assertEquals(null, restored.study)
         assertFalse(restored.legacyStudy)
+    }
+
+    @Test fun appearancePreservesAllCardsAndTuningButNeverDeviceSecurity() {
+        val cards = CardEffects(CardEffect.Frosted).tune(CardTuning(68, 26, 40))
+            .copy(selected = CardEffect.Liquid).tune(CardTuning(52, 15, 80))
+        val settings = UserSettings(
+            overview = OverviewLayout().move(OverviewItem.Station, 0).show(OverviewItem.Clock, false),
+            themeColorMode = ThemeColorMode.Manual, manualThemeColor = 0xFF77ABCD.toInt(),
+            cards = cards, wallpaperOpacity = 51, blurTopBar = true, topBarBlurRange = 123,
+            floatingBottomBar = true, liquidGlass = true, swipeBack = true, biometricUnlock = true,
+        )
+        val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), emptyList(), appearance = settings)
+        val file = BackupCodec.encode(data, password)
+        val restored = BackupCodec.decode(file.inputStream(), password, sample.owner).appearance!!
+        assertFalse(restored.biometricUnlock)
+        assertEquals(settings.copy(cards = restored.cards, biometricUnlock = false), restored)
+        assertEquals(settings.cards.selected, restored.cards.selected)
+        for (effect in CardEffect.entries) assertEquals(cards[effect], restored.cards[effect])
+    }
+
+    @Test fun v3PreservesAcademicRecordsWithoutOverwritingAppearance() {
+        val bytes = java.util.Base64.getDecoder().decode(
+            "U0RKVVBLVAMAAQIDBAUGBwgJCgsMDQ4PAAECAwQFBgcICQoLkbrRWZp3vkCutLw3V36nQfWjJSu6AENDRPJnhlZ96y+N64RQCbITymFwVf2fYuB1YxwxdBtEmXwEYx6I6WLn3H/rhpGUOo9+Ws8qEQvR7yDpqwmlWMA=",
+        )
+        val data = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+        assertEquals(1234L, AcademicSection.Exams.restore(data.academic)!!.fetchedAt)
+        assertEquals(null, data.appearance)
     }
 
     @Test fun v2PreservesPasswordAndHasNoAcademicCache() {

@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.local.CardTuning
+import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.ThemeMode
@@ -64,6 +65,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     /** 待确认的第一次 PIN（创建流程用），只存在于内存。 */
     private var pendingPin: String? = null
+
+    fun setOverview(layout: OverviewLayout) = store.setOverview(layout)
 
     fun setThemeMode(mode: ThemeMode) = store.setThemeMode(mode)
     fun setThemeColorMode(mode: ThemeColorMode) = store.setThemeColorMode(mode)

@@ -20,6 +20,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
+import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Backup
@@ -29,7 +30,7 @@ import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Location
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Store
-import top.yukonga.miuix.kmp.icon.extended.Tasks
+import top.yukonga.miuix.kmp.icon.extended.Notes
 import top.yukonga.miuix.kmp.icon.extended.Theme
 
 @Composable
@@ -54,7 +55,7 @@ internal fun MoreScreen(
             SettingNavRow(
                 "考试与成绩",
                 subtitle = "教务考试安排与已公布成绩",
-                leading = { FeatureIcon(MiuixIcons.Tasks) },
+                leading = { FeatureIcon(MiuixIcons.Notes) },
             ) { onOpen(Destination.ExamsAndGrades) }
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
@@ -99,6 +100,13 @@ internal fun MoreScreen(
                     ThemeMode.Dark -> "深色"
                 },
             ) { onOpen(Destination.Appearance) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                title = "自定义概览页",
+                subtitle = "卡片显示与排序",
+                value = "${settings.overview.visible.size} 张",
+                leading = { FeatureIcon(TabOverviewIcon) },
+            ) { onOpen(Destination.OverviewSettings) }
         }
         SettingsSection("账号与应用") {
             SettingNavRow(
