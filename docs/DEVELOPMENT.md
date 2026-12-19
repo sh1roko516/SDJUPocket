@@ -203,11 +203,29 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
 ```
 
-PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。有授权的发布者在本机或 CI 使用独立签名配置，再验证实际待发产物。
+PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
-日常开发在本地验证后，按改动范围逐次提交并推送。Android CI 在推送后自动运行，默认无需查询或等待其进度。成功后可从该次运行的 **Artifacts → SDJUPocket-APKs** 下载 Debug APK 和未签名的 Release APK。 [工作流配置](../.github/workflows/android-ci.yml)
+日常开发在本地验证后，按改动范围逐次提交并推送。[Android CI](../.github/workflows/android-ci.yml) 在分支推送后自动运行，默认无需查询或等待其进度。可在 Actions 页面手动运行。产物位于 **Artifacts → SDJUPocket-APKs**。
 
-Telegram 通知由 [.github/scripts/telegram_notify.py](../.github/scripts/telegram_notify.py) 和两个工作流组成，需要在仓库 **Settings → Secrets and variables → Actions** 配置 `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHANNEL_ID`、`TELEGRAM_GROUP_ID`。Android CI 在构建开始时向频道发送一条「构建中」消息，结束时编辑同一条消息为成功或失败结果；构建成功时把 Debug APK 和未签名 Release APK 作为该消息的回复发送（Telegram 编辑文字消息不能直接附带文件）。测试或构建失败时只更新文字并附运行链接。Release 发布（`release: published`，跳过 prerelease）时，[release-notify.yml](../.github/workflows/release-notify.yml) 读取 Release 正文与 `SDJUPocket-v*.apk` 正式包，发送到同一频道和 `TELEGRAM_GROUP_ID` 群组；已发布的旧版本可在 Actions 中手动运行 **Release Notify** 并填写 tag 补发。通知步骤设置了 `continue-on-error`，Telegram 故障不会改变 CI 结果；如需只对 main 分支发送 CI 通知，可在 finish 步骤的 `if` 中限定 `github.ref == 'refs/heads/main'`。
+### CI 测试包签名
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions → Repository secrets** 新增下列值。密钥库和密码均须妥善离线保管。切勿将任何密钥提交到仓库。正式发布密钥和个人调试密钥不得上传到 Actions。
+
+| Secret | 内容 |
+| --- | --- |
+| `CI_KEYSTORE_BASE64` | CI 专用 PKCS#12 文件的单行 Base64，别名固定为 `sdjupocket-ci` |
+| `CI_KEYSTORE_PASSWORD` | CI 密钥库及私钥共用的密码原文，无需 Base64 编码 |
+
+- 两项只传给 [签名步骤](../.github/scripts/sign_ci.py)。脚本在运行器临时目录解码密钥，使用 Build Tools 37.0.0 对齐并签名，核验证书 SHA-256、APK 签名和对齐后输出 `SDJUPocket-ci-<短哈希>-release.apk`。Gradle、本地正式发布及 Release Notify 均不使用这两项。
+- 两项都为空时兼容未配置的仓库，Actions 显示警告，存档保留 Debug 与未签名 Release。仅填一项、密码错误、签名或指纹不符时任务失败，不上传 APK。配置完成后可手动运行 Android CI 验证。
+- 仅使用同一签名和相同包名的后续版本覆盖安装。更换 CI 密钥须同步更新脚本中的公开证书指纹，旧 CI 包无法直接升级。不要将 CI 测试包改名上传为正式版。
+- 工作流覆盖全部推送分支。仓库 Secrets 应仅对可信写入者开放，变更工作流及脚本时审查密钥使用范围。
+
+### Telegram 通知
+
+仓库 Secret `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHANNEL_ID` 用于频道，`TELEGRAM_GROUP_ID` 用于正式发布群组。Android CI 开始时向频道发送消息，结束时更新结果和产物链接。成功时回复 Debug 和已签名的 CI Release，未签名的 APK 不发到频道。失败或取消时只更新状态。通知故障不改变构建结果。
+
+[Release Notify](../.github/workflows/release-notify.yml) 在正式版发布时读取 Release 正文和 `SDJUPocket-v*.apk`，发送至频道和群组。跳过预发布版本，已发布版本可在 Actions 手动填写 tag 补发。修改 [通知脚本](../.github/scripts/telegram_notify.py) 后运行 `python -m unittest discover -s .github/scripts -p 'test_*.py'` 进行离线测试。
 
 | 改动 | 建议覆盖 |
 | --- | --- |

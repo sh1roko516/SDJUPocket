@@ -12,6 +12,7 @@ import mimetypes
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -44,6 +45,10 @@ def split_text(text, limit=3900):
     return [chunk for chunk in chunks if chunk]
 
 
+class InvalidReply(RuntimeError):
+    """A rejected reply can be sent without reply parameters."""
+
+
 def call(token, method, fields, files=None):
     base = env("TG_API_BASE", "https://api.telegram.org").rstrip("/")
     url = f"{base}/bot{token}/{method}"
@@ -73,8 +78,13 @@ def call(token, method, fields, files=None):
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        # Do not print the request URL (it contains the bot token).
+        if error.code == 400 and "reply_parameters" in fields:
+            raise InvalidReply("Telegram rejected document reply") from None
+        raise RuntimeError(f"Telegram {method} failed (HTTP {error.code})") from None
     except Exception as error:
-        raise RuntimeError(f"Telegram {method} request failed: {error}") from error
+        raise RuntimeError(f"Telegram {method} failed ({type(error).__name__})") from None
     if not payload.get("ok"):
         raise RuntimeError(
             f"Telegram {method} rejected: {payload.get('description')} (code {payload.get('error_code')})"
@@ -101,6 +111,8 @@ def commit_rows():
     message = env("COMMIT_MESSAGE") or git_commit_message()
     lines = message.splitlines()
     subject = lines[0].strip() if lines else "(no commit message)"
+    if len(subject) > 240:
+        subject = subject[:240] + "…"
     details = "\n".join(lines[1:]).strip()
     if len(details) > 500:
         details = details[:500] + "…"
@@ -136,7 +148,8 @@ def ci_start():
     token = env("TG_BOT_TOKEN")
     chat = env("TG_CHANNEL_ID")
     if not token or not chat:
-        raise SystemExit("missing TG_BOT_TOKEN or TG_CHANNEL_ID")
+        print("::notice::CI Telegram notifications not configured.")
+        return
     text = "\n".join(["【口袋电机 CI】⏳ 构建中…", *commit_rows()])
     payload = call(
         token,
@@ -159,9 +172,7 @@ def send_file_reply(token, chat, message_id, path, caption):
         )
     try:
         call(token, "sendDocument", fields, [("document", path)])
-    except RuntimeError as first_error:
-        if "reply_parameters" not in fields:
-            raise
+    except InvalidReply as first_error:
         # Channels or older clients may reject replies; deliver the file on its own.
         print(f"reply failed ({first_error}); retrying without reply", file=sys.stderr)
         fallback = {"chat_id": chat, "caption": caption[:1024]}
@@ -172,19 +183,33 @@ def ci_finish():
     token = env("TG_BOT_TOKEN")
     chat = env("TG_CHANNEL_ID")
     if not token or not chat:
-        raise SystemExit("missing TG_BOT_TOKEN or TG_CHANNEL_ID")
+        print("::notice::CI Telegram notifications not configured.")
+        return
     build = env("BUILD_OUTCOME", "unknown")
     upload = env("UPLOAD_OUTCOME", "unknown")
-    ok = build == "success"
+    signing = env("SIGN_OUTCOME", "unknown")
+    signed = env("RELEASE_SIGNED") == "true"
+    status = env("JOB_STATUS", "unknown")
+    ok = status == "success" and build == signing == upload == "success"
+    if status == "cancelled":
+        label = "⏹ 已取消"
+    elif not ok:
+        label = "❌ 未通过"
+    elif signed:
+        label = "✅ 成功"
+    else:
+        label = "⚠️ 构建成功，未配置 CI 签名"
     sha = env("SHA")
     message_id = env("TG_MESSAGE_ID")
-    rows = ["【口袋电机 CI】" + ("✅ 成功" if ok else "❌ 未通过"), *commit_rows()]
+    rows = ["【口袋电机 CI】" + label, *commit_rows()]
     documents, skipped = [], []
     if ok:
-        for path, kind in (
-            (env("DEBUG_APK"), "debug 包（调试签名）"),
-            (env("RELEASE_APK"), "release 包（未签名 CI 产物）"),
-        ):
+        packages = [(env("DEBUG_APK"), "Debug 调试包")]
+        if signed:
+            packages.append((env("RELEASE_APK"), "Release 测试包（CI 专用签名，不能覆盖正式版）"))
+        else:
+            rows.append("未签名的 Release 仅保留在 Actions 构建产物中。")
+        for path, kind in packages:
             if not path or not os.path.isfile(path):
                 continue
             size = os.path.getsize(path)
@@ -201,10 +226,10 @@ def ci_finish():
             rows.append("产物：未找到可发送的 APK（请查看运行日志）")
         if skipped:
             rows.append("未上传：" + "；".join(skipped))
-        if upload != "success":
-            rows.append(f"注意：Artifact 上传结果={upload}")
+        if env("ARTIFACT_URL"):
+            rows.append(f"下载构建产物：{env('ARTIFACT_URL')}")
     else:
-        rows.append(f"结果：build={build}，upload={upload}，未发送 APK")
+        rows.append(f"构建 {build} · 签名 {signing} · 上传 {upload}，未发送 APK")
     text = "\n".join(rows)
     edited = False
     if message_id.isdigit():
@@ -231,8 +256,14 @@ def ci_finish():
         result = payload.get("result") or {}
         if result.get("message_id") is not None:
             message_id = str(result["message_id"])
-    for path, caption, _ in documents:
-        send_file_reply(token, chat, message_id, path, caption)
+    failed = []
+    for path, caption, name in documents:
+        try:
+            send_file_reply(token, chat, message_id, path, caption)
+        except (RuntimeError, OSError):
+            failed.append(name)
+    if failed:
+        raise SystemExit("Telegram document delivery failed: " + ", ".join(failed))
     print(
         f"CI finish notification sent: edited={edited}, message_id={message_id}, "
         f"documents={len(documents)}, skipped={len(skipped)}"
@@ -243,11 +274,12 @@ def github_request(url, token, accept="application/vnd.github+json"):
     request = urllib.request.Request(
         url,
         headers={
-            "Authorization": f"Bearer {token}",
             "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
+    # Asset redirects to storage hosts must not forward repository credentials.
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     return urllib.request.urlopen(request, timeout=180)
 
 

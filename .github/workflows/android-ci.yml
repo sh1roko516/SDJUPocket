@@ -14,6 +14,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+      ACTOR: ${{ github.actor }}
+      COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
     steps:
       - name: Check out sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,13 +34,6 @@ jobs:
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-          ACTOR: ${{ github.actor }}
-          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
-          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/scripts/telegram_notify.py ci-start
 
       - name: Set up JDK 21
@@ -48,6 +49,9 @@ jobs:
             sdkmanager --install 'platforms;android-37.0' 'build-tools;37.0.0'
           fi
 
+      - name: Test CI signing and notifications offline
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
       - name: Test parcel page parsing on offline fixtures
         run: node --test tools/station/projection.test.mjs
 
@@ -57,6 +61,13 @@ jobs:
           bash ./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" --no-daemon --console=plain
           :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
 
+      - name: Sign and verify CI Release APK
+        id: sign
+        env:
+          CI_KEYSTORE_BASE64: ${{ secrets.CI_KEYSTORE_BASE64 }}
+          CI_KEYSTORE_PASSWORD: ${{ secrets.CI_KEYSTORE_PASSWORD }}
+        run: python3 .github/scripts/sign_ci.py
+
       - name: Upload APKs
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -64,7 +75,7 @@ jobs:
           name: SDJUPocket-APKs
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/release/app-release-unsigned.apk
+            ${{ steps.sign.outputs.release_apk }}
           if-no-files-found: error
 
       - name: Notify Telegram finish
@@ -74,15 +85,12 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TG_MESSAGE_ID: ${{ steps.tg_start.outputs.message_id }}
+          JOB_STATUS: ${{ job.status }}
+          SIGN_OUTCOME: ${{ steps.sign.outcome }}
+          RELEASE_SIGNED: ${{ steps.sign.outputs.signed }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-          ACTOR: ${{ github.actor }}
-          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
-          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DEBUG_APK: ${{ github.workspace }}/app/build/outputs/apk/debug/app-debug.apk
-          RELEASE_APK: ${{ github.workspace }}/app/build/outputs/apk/release/app-release-unsigned.apk
+          RELEASE_APK: ${{ steps.sign.outputs.release_apk }}
         run: python3 .github/scripts/telegram_notify.py ci-finish
