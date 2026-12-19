@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -48,6 +49,8 @@ import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -75,7 +78,6 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     val examRows = remember { mutableStateMapOf<Any, Boolean>() }
     val gradeRows = remember { mutableStateMapOf<Any, Boolean>() }
     val planRows = remember { mutableStateMapOf<Any, Boolean>() }
-    val expanded = if (plan) planRows else if (tab == 0) examRows else gradeRows
     var search by remember { mutableStateOf(TextFieldValue()) }
     val query = search.text.trim()
     val modules = remember(training.data, query) {
@@ -94,26 +96,33 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                     equalWidth = true,
                 )
             }
-            key(tab) {
+            AnimatedContent(
+                targetState = tab,
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                transitionSpec = { slideBetweenTabs(targetState > initialState) },
+                label = "academic tab",
+            ) { page ->
+                val expanded = if (plan) planRows else if (page == 0) examRows else gradeRows
+                val pageState = if (plan) training else if (page == 0) exams else grades
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    state = if (tab == 0) examScroll else gradeScroll,
+                    modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
+                    state = if (page == 0) examScroll else gradeScroll,
                     contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = 8.dp,
                         bottom = insets.calculateBottomPadding() + 24.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (state.error != null) {
+                    if (pageState.error != null) {
                         item {
                             RecordCard {
-                                Text(state.error)
-                                state.updated?.let { Meta("当前数据更新于 $it") }
+                                Text(pageState.error)
+                                pageState.updated?.let { Meta("当前数据更新于 $it") }
                                 TopBarAction("重新加载", onClick = refresh)
                             }
                         }
                     }
-                    if (state.data == null && state.error == null) {
+                    if (pageState.data == null && pageState.error == null) {
                         item { RecordCard { Meta("正在读取教务数据…") } }
                     }
                     when {
@@ -133,10 +142,10 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                                 module(node, expanded, query.isNotBlank(), depth = 0, path = "$index")
                             }
                         }
-                        tab == 0 -> exams.data?.let { examList(it, expanded) }
+                        page == 0 -> exams.data?.let { examList(it, expanded) }
                         else -> grades.data?.let { gradeList(it, expanded) }
                     }
-                    state.updated?.let { item { Meta("教务系统  ·  更新于 $it") } }
+                    pageState.updated?.let { item { Meta("教务系统  ·  更新于 $it") } }
                 }
             }
         }

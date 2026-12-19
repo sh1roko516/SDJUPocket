@@ -120,6 +120,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         SegmentedTextSwitch(
             options = listOf("导出备份", "导入备份"),
             equalWidth = true,
+            enabled = !state.busy,
             selectedIndex = if (importing) 1 else 0,
             onSelect = { index ->
                 if (!state.busy && (index == 1) != importing) {

@@ -3,9 +3,14 @@ package com.sh1roko.sdjupocket.ui.component.miuix.animation
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatorMutex
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntSize
@@ -93,6 +98,29 @@ class DampedDragAnimation(
 
             if (isInside && wasInside) {
                 onDrag(size, dragAmount)
+            }
+        }
+    }
+
+    // In a list, leave taps to selectable and vertical gestures to the parent scroll container.
+    internal suspend fun trackHorizontalDrag(scope: PointerInputScope) {
+        scope.awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+                change.consume()
+            } ?: return@awaitEachGesture
+            onDragStarted(down.position)
+            press()
+            var completed = false
+            try {
+                onDrag(size, start.position - down.position)
+                completed = horizontalDrag(start.id) { change ->
+                    onDrag(size, change.position - change.previousPosition)
+                    change.consume()
+                }
+            } finally {
+                if (completed) onDragStopped() else onDragCancelled()
+                release()
             }
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -130,7 +131,6 @@ fun FloatingBottomBar(
     isBlurEnabled: Boolean = true,
     content: @Composable RowScope.((Int) -> Unit) -> Unit
 ) {
-    val isInDark = LocalIsDarkTheme.current
     val pillShape = FloatingBarShape
     val accentColor = MiuixTheme.colorScheme.primary
     val tabContentColor = MiuixTheme.colorScheme.onSurface
@@ -250,8 +250,6 @@ fun FloatingBottomBar(
         )
     }
 
-    val pillHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = 90f)
-
     val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
 
     Box(
@@ -340,42 +338,7 @@ fun FloatingBottomBar(
                             val progressOffset = dampedDragAnimation.value * tabWidthPx
                             translationX = if (isLtr) progressOffset + panelOffset else -progressOffset + panelOffset
                         }
-                        .drawBackdrop(
-                            backdrop = combinedBackdrop,
-                            shape = { pillShape },
-                            effects = {
-                                val progress = dampedDragAnimation.pressProgress
-                                lens(
-                                    refractionHeight = 10.dp.toPx() * progress,
-                                    refractionAmount = 14.dp.toPx() * progress,
-                                    depthEffect = true,
-                                    chromaticAberration = 0.5f,
-                                )
-                            },
-                            highlight = { pillHighlight.value.copy(alpha = dampedDragAnimation.pressProgress) },
-                            layerBlock = {
-                                scaleX = dampedDragAnimation.scaleX
-                                scaleY = dampedDragAnimation.scaleY
-                                val velocity = dampedDragAnimation.velocity / 10f
-                                scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                                scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                            },
-                            onDrawSurface = {
-                                val progress = dampedDragAnimation.pressProgress
-                                drawRect(
-                                    color = if (!isInDark) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
-                                    alpha = 1f - progress,
-                                )
-                                drawRect(Color.Black.copy(alpha = 0.03f * progress))
-                            },
-                        )
-                        .innerShadow(shape = pillShape) {
-                            InnerShadow(
-                                radius = 8.dp * dampedDragAnimation.pressProgress,
-                                color = Color.Black.copy(alpha = 0.15f),
-                                alpha = dampedDragAnimation.pressProgress,
-                            )
-                        }
+                        .liquidIndicator(combinedBackdrop, pillShape, dampedDragAnimation)
                         .height(56.dp)
                         .width(tabWidthDp)
                 )
@@ -412,4 +375,52 @@ fun FloatingBottomBar(
             }
         }
     }
+}
+
+/** The navigation pill and segmented switches use the same lens, velocity stretch and edge light. */
+@Composable
+internal fun Modifier.liquidIndicator(
+    backdrop: Backdrop,
+    shape: Shape,
+    motion: DampedDragAnimation,
+): Modifier {
+    val isInDark = LocalIsDarkTheme.current
+    val pillHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = 90f)
+    return this
+        .drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                val progress = motion.pressProgress
+                lens(
+                    refractionHeight = 10.dp.toPx() * progress,
+                    refractionAmount = 14.dp.toPx() * progress,
+                    depthEffect = true,
+                    chromaticAberration = 0.5f,
+                )
+            },
+            highlight = { pillHighlight.value.copy(alpha = motion.pressProgress) },
+            layerBlock = {
+                scaleX = motion.scaleX
+                scaleY = motion.scaleY
+                val velocity = motion.velocity / 10f
+                scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+            },
+            onDrawSurface = {
+                val progress = motion.pressProgress
+                drawRect(
+                    color = if (!isInDark) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
+                    alpha = 1f - progress,
+                )
+                drawRect(Color.Black.copy(alpha = 0.03f * progress))
+            },
+        )
+        .innerShadow(shape = shape) {
+            InnerShadow(
+                radius = 8.dp * motion.pressProgress,
+                color = Color.Black.copy(alpha = 0.15f),
+                alpha = motion.pressProgress,
+            )
+        }
 }

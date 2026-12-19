@@ -10,19 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,15 +33,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -55,7 +47,6 @@ import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
-import com.sh1roko.sdjupocket.ui.component.segmentTextColor
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
@@ -216,37 +207,14 @@ private fun openStudyApp(context: Context) {
 
 @Composable
 private fun StudyTabs(selected: StudyTab, onSelect: (StudyTab) -> Unit) {
-    val colors = MiuixTheme.colorScheme
-    AppCard(
+    SegmentedTextSwitch(
+        options = StudyTab.entries.map { it.label },
+        selectedIndex = selected.ordinal,
+        onSelect = { onSelect(StudyTab.entries[it]) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        insideMargin = PaddingValues(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            for (tab in StudyTab.entries) {
-                val active = tab == selected
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) colors.primary.copy(alpha = 0.18f) else Color.Transparent)
-                        .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val tint = segmentTextColor(active)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(tab.icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
-                        Text(tab.label, color = tint, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                    }
-                }
-            }
-        }
-    }
+        equalWidth = true,
+        icons = StudyTab.entries.map { it.icon },
+    )
 }
 
 @Composable
