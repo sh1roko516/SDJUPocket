@@ -60,7 +60,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val REPO_URL = "https://github.com/sh1roko516/SDJUPocket"
-private const val TELEGRAM_URL = "https://t.me/+UgPkuT-zfFUxNTNh"
+private const val TELEGRAM_CHANNEL = "SDJUPocketCI"
+private const val TELEGRAM_GROUP = "SDJUPocketGroup"
 private const val EASTER_EGG_TAPS = 7
 private const val MAX_TAP_GAP_MILLIS = 1_500L
 
@@ -140,7 +141,13 @@ fun AboutScreen(
             ) {
                 SettingNavRow(title = "在 GitHub 查看源码", subtitle = "sh1roko516/SDJUPocket") { openLink(REPO_URL) }
                 SettingsRowDivider()
-                SettingNavRow(title = "加入 Telegram 群组") { openLink(TELEGRAM_URL) }
+                SettingNavRow(title = "Telegram 频道", subtitle = "@$TELEGRAM_CHANNEL") {
+                    openLink("https://t.me/$TELEGRAM_CHANNEL")
+                }
+                SettingsRowDivider()
+                SettingNavRow(title = "Telegram CI 群组", subtitle = "@$TELEGRAM_GROUP") {
+                    openLink("https://t.me/$TELEGRAM_GROUP")
+                }
                 SettingsRowDivider()
                 SettingNavRow(title = "开源许可", value = "MIT / Apache 2.0") { showLicense = true }
             }

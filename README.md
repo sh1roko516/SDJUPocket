@@ -25,6 +25,12 @@
   · <a href="#开发与贡献">开发与贡献</a>
 </p>
 
+<p align="center">
+  <a href="https://t.me/SDJUPocketCI">Telegram 频道</a> · 获取 CI 构建与正式版更新
+  <br>
+  <a href="https://t.me/SDJUPocketGroup">Telegram CI 群组</a> · 交流使用体验与反馈问题
+</p>
+
 ## 开始使用
 
 1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.3.apk`。最低支持 Android 8.0。

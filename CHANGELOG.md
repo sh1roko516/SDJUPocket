@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### Telegram 入口
+
+- README 顶部和「更多 → 关于」新增 Telegram 频道与 CI 群组入口。关于页分别显示 @SDJUPocketCI 和 @SDJUPocketGroup，原群组邀请链接已替换为公开地址。
+
 ### CI 签名与 Telegram 通知
 
 - Android CI 在 Gradle 构建完成后独立签名 Release 测试包，核验 CI 证书指纹、APK 签名和对齐。文件名带提交短哈希。正式版签名、版本号及发布流程保持不变。
