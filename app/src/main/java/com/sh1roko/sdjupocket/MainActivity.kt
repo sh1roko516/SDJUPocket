@@ -13,9 +13,11 @@ import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 应用唯一 Activity。
@@ -34,14 +36,24 @@ class MainActivity : ComponentActivity() {
         if (legacySplash == null) decor.viewTreeObserver.addOnPreDrawListener(hold)
         lifecycleScope.launch {
             try {
-                legacySplash?.awaitFirstFrame()
-                wallpaper.await()
+                legacySplash?.let { withTimeoutOrNull(FIRST_FRAME_WAIT_MS) { it.awaitFirstFrame() } }
+                // A slow or failed wallpaper decode must never delay or skip the UI.
+                withTimeoutOrNull(WALLPAPER_WAIT_MS) { wallpaper.await() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Fall through to show the app without the optional wallpaper.
             } finally {
                 if (legacySplash == null) decor.viewTreeObserver.removeOnPreDrawListener(hold)
             }
             showContent()
             legacySplash?.contentReady()
         }
+    }
+
+    private companion object {
+        const val FIRST_FRAME_WAIT_MS = 800L
+        const val WALLPAPER_WAIT_MS = 1_200L
     }
 
     private fun showContent() {
