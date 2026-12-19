@@ -9,8 +9,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,12 +21,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
@@ -31,7 +44,10 @@ import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun StudyAccountScreen(
@@ -40,6 +56,7 @@ internal fun StudyAccountScreen(
     modifier: Modifier = Modifier,
     active: Boolean = true,
 ) {
+    SecureWindow()
     val state by viewModel.state.collectAsState()
     AnimatedDetailPage(
         target = state.signingIn,
@@ -60,31 +77,100 @@ internal fun StudyAccountScreen(
             )
             return@AnimatedDetailPage
         }
-        SubPageScaffold(title = "学习通账号", onBack = onBack) {
-            SettingsSection("学习通") {
-                Text(
-                    state.accountMessage ?: when {
-                        state.accountBusy -> "正在处理账号…"
-                        state.connected -> "已连接学习通"
-                        else -> "登录后同步该学习通账号的作业和考试。"
-                    },
-                    modifier = Modifier.padding(16.dp),
-                )
+        val focus = LocalFocusManager.current
+        var account by remember { mutableStateOf(TextFieldValue()) }
+        var password by remember { mutableStateOf(TextFieldValue()) }
+        SubPageScaffold(title = "学习通账号", onBack = onBack, modifier = Modifier.imePadding()) {
+            SettingsSection("账号密码登录") {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        state.accountMessage ?: when {
+                            state.accountBusy -> "正在处理账号…"
+                            state.connected && state.savedPassword -> "已开启自动登录。可在下方切换账号或更新密码。"
+                            state.connected -> "已通过网页登录。使用账号密码登录后可自动续期。"
+                            else -> "登录后可同步作业和考试。"
+                        },
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                    TextField(
+                        value = account,
+                        onValueChange = { account = it },
+                        label = "手机号或超星号",
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        singleLine = true,
+                        useLabelAsPlaceholder = true,
+                        enabled = !state.accountBusy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    )
+                    TextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = "学习通密码",
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        singleLine = true,
+                        useLabelAsPlaceholder = true,
+                        enabled = !state.accountBusy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    )
+                    Text(
+                        "账号密码经学习通官网验证后会在本机加密保存，登录过期时自动重登。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    StudyTerms()
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.accountBusy && account.text.isNotBlank() && password.text.isNotBlank(),
+                        onClick = {
+                            focus.clearFocus()
+                            viewModel.signIn(account.text, password.text)
+                            password = TextFieldValue()
+                        },
+                    ) { Text(if (state.accountBusy) "处理中…" else "登录并保存") }
+                }
+            }
+            if (!state.accountBusy || state.connected || state.savedPassword) SettingsSection("其他操作") {
                 if (!state.accountBusy) {
-                    SettingsRowDivider()
                     SettingActionRow(
-                        title = if (state.connected) "切换学习通账号" else "登录学习通",
-                        trailingText = "打开网页登录",
+                        title = "使用网页登录",
+                        trailingText = "扫码或验证码",
                         onClick = viewModel::startSignIn,
                     )
-                    if (state.connected) {
-                        SettingsRowDivider()
-                        SettingActionRow(title = "退出学习通", onClick = viewModel::signOut)
+                    if (state.savedPassword) {
+                        Text("网页登录成功后将移除已保存的密码，停止自动登录。", Modifier.padding(16.dp))
                     }
+                }
+                if (state.connected || state.savedPassword) {
+                    if (!state.accountBusy) SettingsRowDivider()
+                    SettingActionRow(
+                        title = if (state.savedPassword) "退出并删除学习通密码" else "退出学习通",
+                        onClick = {
+                            account = TextFieldValue()
+                            password = TextFieldValue()
+                            viewModel.signOut()
+                        },
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun StudyTerms() {
+    val links = TextLinkStyles(style = SpanStyle(color = MiuixTheme.colorScheme.primary))
+    val base = "https://homewh.chaoxing.com/agree/"
+    BasicText(
+        text = buildAnnotatedString {
+            append("点击登录即表示同意学习通")
+            withLink(LinkAnnotation.Url(base + "privacyPolicy?appId=900001", links)) { append("《隐私政策》") }
+            append("和")
+            withLink(LinkAnnotation.Url(base + "userAgreement?appId=900001", links)) { append("《用户协议》") }
+        },
+        style = MiuixTheme.textStyles.footnote1.copy(color = MiuixTheme.colorScheme.onSurfaceVariantSummary),
+        modifier = Modifier.padding(bottom = 12.dp),
+    )
 }
 
 @SuppressLint("SetJavaScriptEnabled")

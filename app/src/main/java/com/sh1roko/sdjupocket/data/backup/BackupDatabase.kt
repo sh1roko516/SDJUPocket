@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
@@ -11,7 +12,7 @@ import org.json.JSONObject
 
 internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int)
 
-internal fun AppDatabase.snapshot(owner: String, room: String, study: List<String>): AccountBackup = synchronized(this) {
+internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCredentials?): AccountBackup = synchronized(this) {
     val id = findAccount(owner)?.id ?: -1L
     var remaining = BackupCodec.MAX_ROWS
     fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {

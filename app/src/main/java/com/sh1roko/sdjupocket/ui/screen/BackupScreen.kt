@@ -141,14 +141,14 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             )
             SettingsRowDivider()
             SettingSwitchRow(
-                title = if (importing) "恢复学习通登录状态" else "包含学习通登录状态",
+                title = if (importing) "恢复学习通账号密码" else "包含学习通账号密码",
                 checked = includeStudy,
-                enabled = !state.busy && (importing || session.studyLinked),
+                enabled = !state.busy && (importing || session.hasStudyPassword),
                 onCheckedChange = { includeStudy = it },
                 subtitle = when {
-                    importing -> "仅从自己的备份恢复，保留本机已有登录。过期后需重新登录。"
-                    !session.studyLinked -> "登录学习通后可选"
-                    else -> "持有文件和密码的人可能使用此登录状态，请勿分享。"
+                    importing -> "恢复后自动登录。仅导入自己的备份，本机已有账号会保留。"
+                    !session.hasStudyPassword -> "使用账号密码登录学习通后可选"
+                    else -> "持有文件和备份密码的人可以读取学习通密码。请使用独立的备份密码，切勿分享。"
                 },
             )
         }

@@ -19,7 +19,10 @@ import org.json.JSONObject
 internal class StudySignInRequired : IOException()
 
 /** Read-only requests using the session established by the official login page. */
-internal class StudyWebClient(private val session: SessionStore) {
+internal class StudyWebClient(
+    private val session: SessionStore,
+    private val candidate: List<String>? = null,
+) {
     private val owner = session.loginName
     private val generation = session.generation
 
@@ -27,18 +30,16 @@ internal class StudyWebClient(private val session: SessionStore) {
     private fun cookieFor(url: HttpUrl): String {
         if (owner != session.loginName || generation != session.generation) throw StudySignInRequired()
         val imported = session.importedStudy
-        val value = if (imported == null) {
+        val value = if (candidate != null) {
+            candidate.getOrNull(ENDPOINTS.indexOf(url))
+        } else if (imported == null) {
+            if (!session.studyLinked) throw StudySignInRequired()
             CookieManager.getInstance().getCookie(url.toString())
         } else {
             openSession(imported, owner).getOrNull(ENDPOINTS.indexOf(url))
         }
         return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
     }
-
-    private val http = OkHttpClient.Builder()
-        .followRedirects(false)
-        .callTimeout(18, TimeUnit.SECONDS)
-        .build()
 
     suspend fun courses(): Map<String, String> {
         val page = read(COURSES)
@@ -116,17 +117,16 @@ internal class StudyWebClient(private val session: SessionStore) {
         private val EXAMS = "https://mooc1.chaoxing.com/exam-ans/exam/test/examcode/examlist?edition=1&nohead=0&fid=".toHttpUrl()
         private val MOBILE_EXAMS = "https://mooc1-api.chaoxing.com/exam-ans/exam/phone/examcode".toHttpUrl()
         private val COURSES = "https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&mcode=".toHttpUrl()
-        // Ordered by backup format v1. Only the app's own linked study session is portable.
+        // Ordered by backup format v1. Retain compatibility with locally stored sessions.
         private val ENDPOINTS = listOf(HOMEWORK, COURSES, EXAMS, MOBILE_EXAMS)
+        private val http = OkHttpClient.Builder()
+            .followRedirects(false)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .build()
         private val deviceCipher = DeviceCipher("sdjupocket_study_session_v1")
 
-        fun exportSession(session: SessionStore, owner: String): List<String> {
-            if (!session.studyLinked || owner != session.loginName) return emptyList()
-            val imported = session.importedStudy
-            return if (imported != null) openSession(imported, owner) else {
-                ENDPOINTS.map { CookieManager.getInstance().getCookie(it.toString()).orEmpty() }
-            }
-        }
+        fun capture(manager: CookieManager): List<String> =
+            ENDPOINTS.map { manager.getCookie(it.toString()).orEmpty() }
 
         fun sealSession(values: List<String>, owner: String): String {
             require(values.size == ENDPOINTS.size)

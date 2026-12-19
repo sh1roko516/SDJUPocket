@@ -1,13 +1,10 @@
 package com.sh1roko.sdjupocket.ui.screen.station
 
-import android.view.WindowManager
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +16,7 @@ import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
@@ -27,19 +25,8 @@ import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
-internal fun SecurePickupWindow() {
-    val window = LocalActivity.current?.window ?: return
-    DisposableEffect(window) {
-        val flag = WindowManager.LayoutParams.FLAG_SECURE
-        val secure = window.attributes.flags and flag != 0
-        if (!secure) window.addFlags(flag)
-        onDispose { if (!secure) window.clearFlags(flag) }
-    }
-}
-
-@Composable
 internal fun TaobaoAccountScreen(onBack: () -> Unit, active: Boolean) {
-    SecurePickupWindow()
+    SecureWindow()
     val session = ServiceLocator.sessionStore
     val supported = remember { StationProfiles.supported() }
     var linked by remember { mutableStateOf(session.stationLinked) }

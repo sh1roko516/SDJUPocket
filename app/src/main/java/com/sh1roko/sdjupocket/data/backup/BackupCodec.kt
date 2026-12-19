@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
@@ -19,7 +20,7 @@ import javax.crypto.spec.SecretKeySpec
 
 internal data class CourseBackup(val term: String, val fetchedAt: Long, val payload: String)
 
-// Keep the portable session out of generated toString() and saved UI state.
+// Keep the password out of generated toString() and saved UI state.
 internal class AccountBackup(
     val owner: String,
     val room: String,
@@ -27,7 +28,8 @@ internal class AccountBackup(
     val transactions: List<CardTx>,
     val balances: List<BalanceSnapshot>,
     val courses: List<CourseBackup>,
-    val study: List<String> = emptyList(),
+    val study: StudyCredentials? = null,
+    val legacyStudy: Boolean = false,
 ) {
     val size get() = readings.size + transactions.size + balances.size + courses.size
 
@@ -38,9 +40,10 @@ internal class AccountBackup(
 
 internal class BackupFailure(message: String) : Exception(message)
 
-/** v1 = authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
+/** Authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
 internal object BackupCodec {
-    private val magic = "SDJUPKT\u0001".toByteArray()
+    private val legacy = "SDJUPKT\u0001".toByteArray()
+    private val magic = "SDJUPKT\u0002".toByteArray()
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -74,7 +77,7 @@ internal object BackupCodec {
         }
     }
 
-    private fun cipher(mode: Int, password: CharArray, salt: ByteArray, nonce: ByteArray): Cipher {
+    private fun cipher(mode: Int, password: CharArray, salt: ByteArray, nonce: ByteArray, version: ByteArray): Cipher {
         val spec = PBEKeySpec(password, salt, 600_000, 256)
         val key = try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
@@ -84,7 +87,7 @@ internal object BackupCodec {
         return try {
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG * 8, nonce))
-                updateAAD(magic)
+                updateAAD(version)
             }
         } finally {
             key.fill(0)
@@ -107,7 +110,7 @@ internal object BackupCodec {
         val nonce = ByteArray(NONCE).also(random::nextBytes)
         val header = magic + salt + nonce
         if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
-        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce), header)
+        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, magic), header)
     }
 
     private fun DataOutputStream.writeData(data: AccountBackup) {
@@ -140,19 +143,24 @@ internal object BackupCodec {
             writeLong(it.fetchedAt)
             field(it.payload, MAX_COURSE)
         }
-        writeInt(data.study.size)
-        data.study.forEach { field(it) }
+        writeInt(if (data.study == null) 0 else 2)
+        data.study?.let {
+            field(it.account)
+            field(it.password)
+        }
     }
 
     fun decode(source: InputStream, password: CharArray, owner: String): AccountBackup {
         val bytes = LimitedBytes().also { source.copyTo(it) }.toByteArray()
         val offset = magic.size + SALT + NONCE
-        if (bytes.size <= offset + TAG || !bytes.copyOf(magic.size).contentEquals(magic)) {
+        val version = bytes.copyOf(magic.size)
+        val old = version.contentEquals(legacy)
+        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(magic))) {
             throw BackupFailure("文件不完整或备份版本不支持")
         }
         val salt = bytes.copyOfRange(magic.size, magic.size + SALT)
         val nonce = bytes.copyOfRange(magic.size + SALT, offset)
-        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce)
+        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce, version)
             .doFinal(bytes, offset, bytes.size - offset)
         try {
             return DataInputStream(ByteArrayInputStream(plain)).run {
@@ -163,7 +171,16 @@ internal object BackupCodec {
                     transactions = rows { CardTx(field(), field(), field(), readDouble(), field()) },
                     balances = rows { BalanceSnapshot(field(), readDouble()) },
                     courses = rows(128) { CourseBackup(field(), readLong(), field(MAX_COURSE)) },
-                    study = rows(4) { field() },
+                    study = if (old) null else when (readInt()) {
+                        0 -> null
+                        2 -> StudyCredentials(field(), field())
+                        else -> throw BackupFailure("学习通账号数据无效")
+                    },
+                    // Old cookies are not passwords. Consume the fields without restoring a session.
+                    legacyStudy = old && rows(4) { field() }.also { values ->
+                        require(values.isEmpty() || (values.size == 4 && values.any(String::isNotBlank)))
+                        require(values.all { value -> value.all { it.code in 32..126 } })
+                    }.isNotEmpty(),
                 )
                 require(available() == 0)
                 data.checkOwner(owner)
@@ -215,7 +232,5 @@ internal object BackupCodec {
             require(it.balance.isFinite())
         }
         data.courses.forEach { require(it.term.isNotBlank() && it.fetchedAt > 0 && it.payload.isNotBlank()) }
-        require(data.study.isEmpty() || (data.study.size == 4 && data.study.any(String::isNotBlank)))
-        require(data.study.all { value -> value.all { it.code in 32..126 } })
     }
 }

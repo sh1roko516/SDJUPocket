@@ -40,6 +40,7 @@ import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Button
@@ -51,7 +52,7 @@ private enum class Detail { Account, Add }
 
 @Composable
 internal fun StationScreen(onBack: () -> Unit, active: Boolean) {
-    SecurePickupWindow()
+    SecureWindow()
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val close = { detail = null }

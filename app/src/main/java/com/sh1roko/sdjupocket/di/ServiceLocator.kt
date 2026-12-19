@@ -24,6 +24,7 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
@@ -46,6 +47,7 @@ object ServiceLocator {
         com.sh1roko.sdjupocket.data.session.DebugTrace.init(appContext)
     }
 
+    internal val studyLogin by lazy { StudyLogin(appContext) }
     val sessionStore: SessionStore by lazy { SessionStore(appContext) }
 
     /** 账号密码加密存储（Android Keystore），供会话过期时静默续期 */

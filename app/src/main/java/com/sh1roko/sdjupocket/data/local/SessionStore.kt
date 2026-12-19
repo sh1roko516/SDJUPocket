@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.data.local
 import android.content.Context
 import androidx.core.content.edit
 
-/** 校园账号与当前会话。导入的学习通登录状态仅保存设备密钥加密后的密文。 */
+/** 校园账号与当前会话。学习通密码和独立会话仅保存设备密钥加密后的密文。 */
 class SessionStore(context: Context) {
     private val logoutGeneration = java.util.concurrent.atomic.AtomicLong()
     val generation: Long get() = logoutGeneration.get()
@@ -35,6 +35,8 @@ class SessionStore(context: Context) {
     fun setStudyLinked(linked: Boolean, owner: String, expectedGeneration: Long): Boolean {
         if (expectedGeneration != generation || owner.isBlank() || owner != loginName) return false
         prefs.edit {
+            remove(KEY_STUDY_PASSWORD)
+            remove(KEY_STUDY_PAUSED)
             remove(KEY_IMPORTED_STUDY)
             if (linked) putString(KEY_STUDY_OWNER, owner) else remove(KEY_STUDY_OWNER)
         }
@@ -50,6 +52,8 @@ class SessionStore(context: Context) {
                 staleStation = prefs.getString(KEY_STATION_PROFILE, null)
                 remove(KEY_STUDY_OWNER)
                 remove(KEY_IMPORTED_STUDY)
+                remove(KEY_STUDY_PASSWORD)
+                remove(KEY_STUDY_PAUSED)
                 remove(KEY_STATION_PROFILE)
                 remove(KEY_STATION_LINKED)
             }
@@ -70,12 +74,50 @@ class SessionStore(context: Context) {
     internal val importedStudy: String?
         get() = if (studyLinked) prefs.getString(KEY_IMPORTED_STUDY, null) else null
 
+    internal val hasStudyPassword get() = prefs.contains(KEY_STUDY_PASSWORD)
+    internal val canRenewStudy get() = hasStudyPassword && !prefs.getBoolean(KEY_STUDY_PAUSED, false)
+
     @Synchronized
-    internal fun restoreStudy(owner: String, expectedGeneration: Long, encrypted: String): Boolean {
-        if (!isLoggedIn || owner != loginName || expectedGeneration != generation || studyLinked) return false
+    internal fun studyPassword(owner: String, expectedGeneration: Long): String? =
+        if (isLoggedIn && owner == loginName && generation == expectedGeneration) {
+            prefs.getString(KEY_STUDY_PASSWORD, null)
+        } else null
+
+    @Synchronized
+    internal fun saveStudyLogin(owner: String, expectedGeneration: Long, password: String, cookies: String): Boolean {
+        if (!isLoggedIn || owner != loginName || expectedGeneration != generation) return false
         prefs.edit {
             putString(KEY_STUDY_OWNER, owner)
-            putString(KEY_IMPORTED_STUDY, encrypted)
+            putString(KEY_IMPORTED_STUDY, cookies)
+            putString(KEY_STUDY_PASSWORD, password)
+            remove(KEY_STUDY_PAUSED)
+        }
+        return true
+    }
+
+    @Synchronized
+    internal fun pauseStudyRenewal(owner: String, expectedGeneration: Long) {
+        if (owner == loginName && expectedGeneration == generation && hasStudyPassword) {
+            prefs.edit { putBoolean(KEY_STUDY_PAUSED, true) }
+        }
+    }
+
+    @Synchronized
+    internal fun expireStudy(owner: String, expectedGeneration: Long, pause: Boolean) {
+        if (owner != loginName || expectedGeneration != generation) return
+        prefs.edit {
+            remove(KEY_STUDY_OWNER)
+            remove(KEY_IMPORTED_STUDY)
+            if (pause && hasStudyPassword) putBoolean(KEY_STUDY_PAUSED, true)
+        }
+    }
+
+    @Synchronized
+    internal fun restoreStudy(owner: String, expectedGeneration: Long, encrypted: String): Boolean {
+        if (!isLoggedIn || owner != loginName || expectedGeneration != generation || studyLinked || hasStudyPassword) return false
+        prefs.edit {
+            putString(KEY_STUDY_PASSWORD, encrypted)
+            remove(KEY_STUDY_PAUSED)
         }
         return true
     }
@@ -109,6 +151,8 @@ class SessionStore(context: Context) {
     private companion object {
         const val KEY_STATION_PROFILE = "station_profile"
         const val KEY_STATION_LINKED = "station_linked"
+        const val KEY_STUDY_PASSWORD = "study_password"
+        const val KEY_STUDY_PAUSED = "study_paused"
         const val KEY_IMPORTED_STUDY = "imported_study"
         const val KEY_COOKIE = "cookie_snapshot"
         const val KEY_USERNAME = "username"

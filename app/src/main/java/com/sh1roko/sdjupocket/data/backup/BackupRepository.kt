@@ -3,9 +3,8 @@ package com.sh1roko.sdjupocket.data.backup
 import android.content.ContentResolver
 import android.net.Uri
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
-import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
-import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
 import java.io.IOException
@@ -33,20 +32,16 @@ internal class BackupRepository(
     suspend fun export(uri: Uri, password: CharArray, includeStudy: Boolean): String = withContext(Dispatchers.IO) {
         checkSession()
         val study = if (includeStudy) {
-            val values = try {
-                StudyWebClient.exportSession(session, owner)
-            } catch (_: StudySignInRequired) {
-                throw BackupFailure("学习通登录已失效，请重新登录或关闭登录状态备份")
+            val blob = session.studyPassword(owner, generation)
+                ?: throw BackupFailure("请先使用账号密码登录学习通，或取消勾选学习通账号密码")
+            try {
+                StudyCredentials.open(blob, owner)
+            } catch (_: Exception) {
+                throw BackupFailure("无法读取学习通密码，请重新登录或取消勾选学习通账号密码")
             }
-            if (values.none(String::isNotBlank)) {
-                throw BackupFailure("学习通登录已失效，请重新登录或关闭登录状态备份")
-            }
-            values
-        } else {
-            emptyList()
-        }
+        } else null
         val data = db.snapshot(owner, electricity.roomNo, study)
-        if (data.size == 0 && study.isEmpty()) throw BackupFailure("当前账号还没有可备份的数据")
+        if (data.size == 0 && study == null) throw BackupFailure("当前账号还没有可备份的数据")
         val file = BackupCodec.encode(data, password)
         currentCoroutineContext().ensureActive()
         checkSession()
@@ -60,7 +55,7 @@ internal class BackupRepository(
             discardFailedExport(uri)
             throw error
         }
-        "已导出 " + data.size + " 条记录" + if (study.isEmpty()) "" else "和学习通登录状态"
+        "已导出 " + data.size + " 条记录" + if (study == null) "" else "和学习通账号密码"
     }
 
     /** A failed or partial export must not leave an empty or truncated backup behind. */
@@ -72,8 +67,8 @@ internal class BackupRepository(
         checkSession()
         val stream = resolver.openInputStream(uri) ?: throw IOException()
         val data = stream.use { BackupCodec.decode(it, password, owner) }
-        val encrypted = if (includeStudy && data.study.isNotEmpty() && !session.studyLinked) {
-            StudyWebClient.sealSession(data.study, owner)
+        val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
+            data.study.seal(owner)
         } else {
             null
         }
@@ -87,10 +82,11 @@ internal class BackupRepository(
             if (electricity.roomNo.isBlank() && data.room.isNotBlank()) electricity.saveRoomNo(data.room)
             when {
                 !includeStudy -> ""
-                data.study.isEmpty() -> "\n文件中没有学习通登录状态"
+                data.legacyStudy -> "\n旧版备份仅含网页登录状态，请使用账号密码重新登录学习通"
+                data.study == null -> "\n文件中没有学习通账号密码"
                 encrypted != null && session.restoreStudy(owner, generation, encrypted) ->
-                    "\n已恢复学习通登录状态，打开学习页后联网验证"
-                else -> "\n已保留本机的学习通登录状态"
+                    "\n已恢复学习通账号密码，下次同步时将自动登录"
+                else -> "\n已保留本机的学习通账号"
             }
         }
         if (data.courses.isNotEmpty()) schedule.invalidateSchedule()
