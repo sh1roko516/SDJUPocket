@@ -89,6 +89,10 @@ class CardRepository(
     private var historyJob: Job? = null
     private var historyOwner: Pair<Long, Long>? = null
 
+    /**
+     * Loads card data. With [overview] only availability, balance, update date, today's spend
+     * and message are filled; history aggregates and transaction counts stay empty/zero.
+     */
     suspend fun load(forceRefresh: Boolean = false, overview: Boolean = false): CardData = withContext(Dispatchers.IO) {
         val generation = sessionStore.generation
         val account = resolveAccount()
@@ -141,7 +145,7 @@ class CardRepository(
     private fun aggregate(accountId: Long, overview: Boolean = false): CardData {
         val latest = db.latestBalanceSnapshot(accountId)
         val stats = db.cardStats(accountId, LocalDate.now(), overview)
-        if (latest == null && stats.count == 0) {
+        if (latest == null && !stats.hasAny) {
             return CardData(message = "校园卡数据获取失败，点右上角刷新重试")
         }
         return CardData(
@@ -149,7 +153,9 @@ class CardRepository(
             todaySpend = stats.today, weekSpend = stats.week, monthSpend = stats.month,
             yearSpend = stats.year, totalSpend = stats.total,
             topMerchants = stats.merchants.map { MerchantSpend(it.first, it.second) },
-            transactionCount = stats.count, earliestTransaction = stats.earliest,
+            // Overview mode deliberately skips the full count and history aggregates.
+            transactionCount = if (overview) 0 else stats.count,
+            earliestTransaction = stats.earliest,
         )
     }
 

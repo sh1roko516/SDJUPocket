@@ -382,9 +382,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         val total: Double = 0.0,
         val earliest: String = "",
         val merchants: List<Pair<String, Double>> = emptyList(),
+        /** True when any transaction exists for the account (overview mode does not count rows). */
+        val hasAny: Boolean = count > 0,
     )
 
-    /** Overview uses the account/time index for today and never builds the history list. */
+    /**
+     * Overview only needs whether history exists plus today's spend; it never counts all rows
+     * or builds history aggregates. Other callers receive the complete summary.
+     */
     @Synchronized
     internal fun cardStats(accountId: Long, day: LocalDate, overview: Boolean): CardStats {
         val id = accountId.toString()
@@ -392,14 +397,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         if (overview) {
             return db.rawQuery(
                 """
-                SELECT (SELECT COUNT(*) FROM card_tx WHERE accountId = ?),
+                SELECT EXISTS(SELECT 1 FROM card_tx WHERE accountId = ?),
                        TOTAL(CASE WHEN $SPEND THEN amount END)
                 FROM card_tx WHERE accountId = ? AND time >= ? AND time < ?
                 """.trimIndent(),
                 arrayOf(id, id, day.toString(), day.plusDays(1).toString()),
             ).use {
                 check(it.moveToFirst())
-                CardStats(it.getInt(0), it.getDouble(1))
+                CardStats(count = 0, today = it.getDouble(1), hasAny = it.getInt(0) != 0)
             }
         }
         val merchants = db.rawQuery(
