@@ -44,8 +44,9 @@ class AuthRepository(
             val ticket = casClient.login(username, password, MportalClient.CAS_SERVICE)
             mportalClient.exchangeTicket(ticket.ticket)
             val user = mportalClient.getUser()
+            var staleStation: String? = null
             val saved = cookieJar.commit(cookieGeneration) {
-                sessionStore.saveSession(
+                staleStation = sessionStore.saveSession(
                     username = username,
                     loginName = user.loginName.ifEmpty { username },
                     userName = user.userName,
@@ -53,6 +54,9 @@ class AuthRepository(
                 credentialStore.save(username, password)
             }
             if (!saved) throw CancellationException("会话已失效")
+            staleStation?.let { old ->
+                withContext(Dispatchers.Main.immediate) { StationProfiles.clear(old) }
+            }
             sessionManager.onLogout()
             // 顺手预热教务 idToken（课表用）；失败不阻塞登录
             scheduleRepository.warmUpToken(username, password)
@@ -77,7 +81,6 @@ class AuthRepository(
             runCatching { java.io.File(context.noBackupFilesDir, "electricity-runtime-import/active").delete() }
         }
         // 凭据 + 会话全部清除；课表本地缓存按 accountId 保留（下次登录同一账号仍可离线查看）
-        val stationProfile = sessionStore.stationProfile
         sessionManager.logout {
             cookieJar.clear()
             credentialStore.clear()
@@ -86,8 +89,8 @@ class AuthRepository(
             scheduleRepository.clearTokenState()
             epaySession.clearSession()
         }
-        if (stationProfile != null) withContext(Dispatchers.Main.immediate) {
-            StationProfiles.clear(stationProfile)
+        withContext(Dispatchers.Main.immediate) {
+            StationProfiles.clearAll()
         }
         val runtime = ImportedElectricityRuntime(context)
         val cleared = try {

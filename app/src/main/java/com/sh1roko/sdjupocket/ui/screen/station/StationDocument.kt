@@ -124,8 +124,11 @@ internal fun StationDocument(
 
     LaunchedEffect(browser, failure) {
         failure?.let {
+            // Once a parcel submission was sent, losing the session or page must not be
+            // reported as a plain login/parse failure; the add may already have succeeded.
+            val uncertain = submitted && (it is PickupResult.Error || it is PickupResult.LoginRequired)
             if (session.stationProfile == profile) {
-                deliver(if (submitted && it is PickupResult.Error) PickupResult.Unconfirmed else it)
+                deliver(if (uncertain) PickupResult.Unconfirmed else it)
             }
             return@LaunchedEffect
         }

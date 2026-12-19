@@ -106,7 +106,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 ### 菜鸟驿站与淘宝账号
 
 - 「更多 → 生活服务 → 菜鸟驿站」和「更多 → 登录信息 → 淘宝账号」通过同一个 `TaobaoAccountScreen` 管理会话。参考 HandyCode 的 [网页入口](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/java/com/fairycrane/handycode/UrlPolicy.java) 和 [身份码及包裹的读取方式](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/assets/taobao.html)。本项目自行解析字段，由 Compose 和 Miuix 显示身份码、列表、运单号输入框与查询结果。
-- `StationProfiles` 使用 AndroidX WebKit 的 [多配置接口](https://developer.android.com/reference/androidx/webkit/WebViewCompat) 隔离淘宝与学习通。缺少 `MULTI_PROFILE` 时提示升级系统 WebView。新登录创建随机的 `pickup-` 配置，淘宝会话由 WebView 管理。登录页面不注入脚本。登录回跳或手动验证后，只有成功读取身份码才能关联。校园会话保存配置名和关联状态，取消、退出或失效时解除关联并尝试清理该配置。WebView 仍持有的旧配置会在后续加载时再次尝试删除。
+- `StationProfiles` 使用 AndroidX WebKit 的 [多配置接口](https://developer.android.com/reference/androidx/webkit/WebViewCompat) 隔离淘宝与学习通。缺少 `MULTI_PROFILE` 时提示升级系统 WebView。新登录创建随机的 `pickup-` 配置，淘宝会话由 WebView 管理。登录页面不注入脚本。登录回跳或手动验证后，只有成功读取身份码才能关联。校园会话保存配置名和关联状态，取消、退出、失效或切换校园账号时解除关联并清理该配置；退出校园账号清除全部 `pickup-` 配置。WebView 仍持有的旧配置会延后重试，并在后续加载时再次尝试删除。
 - 页面显示期间使用 `FLAG_SECURE`。身份码和列表保存在页面内存，退出或切到后台后重新获取。系统备份规则排除 `app_webview` 和会话偏好，手动导出也不包含淘宝会话和包裹数据。调试时请使用虚构数据，避免记录网页、运单、条码或登录凭据。
 - `StationPage` 校验 HTTPS 来源和路径。`StationDocument` 在短生命周期 WebView 中加载对应页面，通过 [station.js](../app/src/main/assets/station.js) 读取指定字段。结束后销毁 WebView。登录跳转和可见登录框按会话失效处理，超时、未知结构与明确空列表分开处理。采样和超时只在页面处于前台（`RESUMED`）时推进，退到后台暂停并在返回后从原阶段继续；待取页内嵌框架跨域跳转到登录页时由宿主页面标记，同样按会话失效处理。
 
@@ -114,7 +114,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 | --- | --- |
 | `identity-code` | 仅接受已加载的内嵌 PNG 条码，解码前限制大小和尺寸。前台展示 150 秒后重新获取，可手动刷新 |
 | `m-end-school-tab/home` | 在同源框架中打开「待取件」，读取站点、包裹标题、快递描述。兼容新旧包裹卡片，以及无包裹、单个或多个手机号均未查到的提示。最多展示前 100 件 |
-| `school-search-ssr` 或 `school-search` | 用户点「搜索并添加」后填写运单号，核对页面显示的号码后提交一次。收件人核验交给用户完成。已添加、未到站、未查到和提交后超时应分别处理，结果不明时提示返回刷新 |
+| `school-search-ssr` 或 `school-search` | 用户点「搜索并添加」后填写运单号，核对页面显示的号码后提交一次。收件人核验交给用户完成。已添加、未到站、未查到和提交后超时应分别处理；提交后登录失效或解析失败同样按结果不明提示返回刷新。首次提交等待期间忽略返回，进入收件人核验后可返回 |
 
 真机上发现淘宝首页有时只显示菜单，待取区域停留在加载占位。若页面就绪后连续五次采样仍未得到结果，`station.js` 通过该页自带的 `lib.mtop` 发起一次 `queryMultiStaPackages4Xy` 只读查询。由淘宝客户端库携带同一 WebView 的会话，应用不复制 Cookie。仅解析成功响应中的待取分组，按页面的第一、三行展示，省略收件人行。空结果需要同时满足待取数量为零和存在 `noPackage` 标志。查询失败或结构不明时继续等待页面，不用超时推断空列表。
 

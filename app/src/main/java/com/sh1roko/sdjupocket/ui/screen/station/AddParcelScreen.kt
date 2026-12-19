@@ -37,7 +37,13 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean) {
     var outcome by remember { mutableStateOf<PickupResult?>(null) }
     var verification by remember { mutableStateOf(false) }
     val number = input.text.trim()
-    InkScaffold(title = if (verification) "淘宝验证" else "添加包裹", onBack = onBack) { insets ->
+    // Leaving while the initial submission is in flight would drop the only record of
+    // what was sent. Verification still allows leaving because it waits on the user.
+    val submitting = submitted != null && !verification
+    InkScaffold(
+        title = if (verification) "淘宝验证" else "添加包裹",
+        onBack = { if (!submitting) onBack() },
+    ) { insets ->
         if (!active) return@InkScaffold
         Box(Modifier.fillMaxSize().imePadding()) {
             val request = submitted

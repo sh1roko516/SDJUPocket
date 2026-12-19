@@ -41,10 +41,13 @@ class SessionStore(context: Context) {
         return true
     }
 
+    /** Saves the session and returns an old account's station profile that should be cleared. */
     @Synchronized
-    fun saveSession(username: String, loginName: String, userName: String) {
+    fun saveSession(username: String, loginName: String, userName: String): String? {
+        var staleStation: String? = null
         prefs.edit {
             if (loginName != this@SessionStore.loginName) {
+                staleStation = prefs.getString(KEY_STATION_PROFILE, null)
                 remove(KEY_STUDY_OWNER)
                 remove(KEY_IMPORTED_STUDY)
                 remove(KEY_STATION_PROFILE)
@@ -55,6 +58,7 @@ class SessionStore(context: Context) {
             putString(KEY_USER_NAME, userName)
             putLong(KEY_SAVED_AT, System.currentTimeMillis())
         }
+        return staleStation
     }
 
     @Synchronized

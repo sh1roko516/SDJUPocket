@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -124,13 +125,16 @@ class SessionManager(
             val ticket = casClient.login(username, password, MportalClient.CAS_SERVICE)
             mportalClient.exchangeTicket(ticket.ticket)
             val user = mportalClient.getUser()
-            synchronized(stateLock) {
+            val staleStation = synchronized(stateLock) {
                 if (generation != requestGeneration) throw CancellationException("会话已失效")
                 sessionStore.saveSession(
                     username = username,
                     loginName = user.loginName.ifEmpty { username },
                     userName = user.userName,
                 )
+            }
+            if (staleStation != null) withContext(Dispatchers.Main.immediate) {
+                StationProfiles.clear(staleStation)
             }
             // 顺手重建另外两个会话；失败不阻塞（页面按缓存/空态处理，下次请求再试）
             runCatching { scheduleTokenRefresh(username, password) }
