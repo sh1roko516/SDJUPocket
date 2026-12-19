@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,12 @@ internal fun ScheduleCalendarScreen(
     val weekToShow = selectedWeek.coerceIn(1, totalWeeks)
     val initialMonth = YearMonth.from(Semester.mondayOf(weekToShow))
     val list = rememberLazyListState(initialFirstVisibleItemIndex = months.indexOf(initialMonth).coerceAtLeast(0))
+    // Restored scroll state can point at an older month; keep the selected week visible.
+    LaunchedEffect(selectedWeek, totalWeeks) {
+        val month = YearMonth.from(Semester.mondayOf(weekToShow))
+        val index = months.indexOf(month)
+        if (index >= 0 && index != list.firstVisibleItemIndex) list.scrollToItem(index)
+    }
 
     InkScaffold(
         title = "教学日历",

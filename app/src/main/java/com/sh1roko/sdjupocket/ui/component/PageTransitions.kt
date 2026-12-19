@@ -56,6 +56,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -65,6 +66,9 @@ import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 
 // Offscreen timetable pages can wait until the bottom tab has finished entering.
 internal val LocalTabSettled = compositionLocalOf { true }
+
+// Long enough for the 380 ms exit animation; only fires if target never changed.
+private const val STUCK_PREVIEW_TIMEOUT_MS = 2_000L
 
 // A nested screen (including PIN entry) must own back before its enclosing detail.
 private val LocalChildDetail = compositionLocalOf<MutableState<Boolean>?> { null }
@@ -163,6 +167,20 @@ internal fun <T> AnimatedDetailPage(
             // Commit synchronously, even if the preview has not reached its first frame.
             returning = previewing
             onBack?.invoke()
+            if (returning) {
+                // target normally changes in the same frame and LaunchedEffect(target) clears
+                // returning. If a future onBack is asynchronous, never stay permanently
+                // unable to start another preview.
+                val committedTarget = target
+                scope.launch {
+                    delay(STUCK_PREVIEW_TIMEOUT_MS)
+                    if (returning && state.currentState == committedTarget && state.targetState == committedTarget) {
+                        returning = false
+                        previewing = false
+                        motion.reset()
+                    }
+                }
+            }
         } else {
             prepareJob?.cancel()
             restoreJob = scope.launch {
@@ -212,9 +230,10 @@ internal fun <T> AnimatedDetailPage(
         }
     }
 
+    val swipeEnabled = tabs == null && canPop && preferences.swipe && !systemBackActive &&
+        (!previewing || swiping)
     val swipe = Modifier.navSwipeDismiss(
-        enabled = tabs == null && canPop && preferences.swipe && !systemBackActive &&
-            (!previewing || swiping),
+        enabled = swipeEnabled,
         direction = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight,
         animatedTop = motion.swipeTop,
         topIndex = 1,
@@ -246,6 +265,19 @@ internal fun <T> AnimatedDetailPage(
             }
         },
     )
+
+    // If a horizontal gesture loses its permission (navigation commit, lifecycle pause or
+    // a switch of direction) without a cancel callback, restore the page instead of keeping
+    // the preview overlay and blocked input.
+    LaunchedEffect(swipeEnabled, swipeCommitted) {
+        if (!swipeEnabled && !swipeCommitted && swiping) {
+            swipeJob?.cancel()
+            swiping = false
+            previewing = false
+            motion.swipeTop.snapTo(1f)
+            state.snapTo(target)
+        }
+    }
 
     val blocked = previewing && !returning
     val preview = if (previewing && !swiping) {
