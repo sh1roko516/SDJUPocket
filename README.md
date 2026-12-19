@@ -9,7 +9,7 @@
 <p align="center">今日课表、待交作业、校园付款码和宿舍电量，打开一个 App 就能查看。</p>
 
 <p align="center">
-  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.2-90263C?style=flat-square" alt="Release v0.1.2"></a>
+  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.3-90263C?style=flat-square" alt="Release v0.1.3"></a>
   <a href="#开始使用"><img src="https://img.shields.io/badge/Android-8.0%2B-3D755D?style=flat-square&amp;logo=android&amp;logoColor=white" alt="Android 8.0 及以上"></a>
   <a href="https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml"><img src="https://img.shields.io/badge/Build-Android%20CI-416986?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="Android CI 构建"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-787774?style=flat-square" alt="MIT License"></a>
@@ -27,7 +27,7 @@
 
 ## 开始使用
 
-1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.2.apk`。最低支持 Android 8.0。
+1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.3.apk`。最低支持 Android 8.0。
 2. 启动应用后，使用校园统一身份认证账号登录，即可使用课表、达达码和校园卡等功能。
 3. 在「更多 → 登录信息」管理学习通、微信小程序和淘宝账号。也可从「学习 → 账号」「宿舍用电 → 配置」或「菜鸟驿站 → 账号」进入。
 
@@ -50,11 +50,11 @@
 | **校园地图** | 查看临港、闵行两校区的室外底图与地点，支持离线浏览、实时定位与回到当前位置 |
 | **菜鸟驿站** | 登录淘宝后出示取件身份码、查看待取包裹和站点，也可输入运单号搜索并添加本人包裹 |
 | **外观设置** | 调节深浅色、主题色、壁纸不透明度、卡片背景模糊与不透明度；顶栏和底栏可分别选墨水模糊或悬浮样式，悬浮栏支持液态玻璃；自选壁纸时可缩放、拖动裁剪。可独立设置预测性返回和横移返回 |
-| **备份与导出** | 将同一校园账号的数据导出为加密文件，换机时合并记录并自动查重。可选迁移学习通账号密码 |
+| **备份与导出** | 将同一校园账号的数据导出为加密文件，换机时合并记录并自动查重。支持迁移概览布局、外观设置和壁纸图片，可选带上壁纸原图和学习通账号密码 |
 
-### 卡片效果（主分支）
+### 卡片效果
 
-在「更多 → 外观设置 → 卡片效果」选择无、半透明、高斯模糊、毛玻璃或液态玻璃。各效果分别记住参数，可单独恢复默认。毛玻璃可调颗粒感，液态玻璃可调折射强度。模糊和玻璃效果需要 Android 13 及以上，旧系统使用半透明背景。此选项尚未包含在 GitHub 的 v0.1.2 安装包中。
+在「更多 → 外观设置 → 卡片效果」选择无、半透明、高斯模糊、毛玻璃或液态玻璃。各效果分别记住参数，可单独恢复默认。毛玻璃可调颗粒感，液态玻璃可调折射强度。模糊和玻璃效果需要 Android 13 及以上，旧系统使用半透明背景。
 
 ### 菜鸟驿站
 
