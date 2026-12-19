@@ -70,6 +70,11 @@ internal val LocalTabSettled = compositionLocalOf { true }
 // Long enough for the 380 ms exit animation; only fires if target never changed.
 private const val STUCK_PREVIEW_TIMEOUT_MS = 2_000L
 
+// AnimatedContent retains the entering page's z-index after a transition. Use the
+// same level for a forward push and a predictive pop so the newest page wins
+// drawing and hit testing in both directions, even after multiple round trips.
+private const val ENTERING_PAGE_Z = 1f
+
 // A nested screen (including PIN entry) must own back before its enclosing detail.
 private val LocalChildDetail = compositionLocalOf<MutableState<Boolean>?> { null }
 
@@ -335,7 +340,7 @@ internal fun <T> AnimatedDetailPage(
                 if (previewing && !isDetail(targetState)) {
                     // Keep both pages composed; the finger drives the outgoing layer directly.
                     (fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)).apply {
-                        targetContentZIndex = if (swiping) -1f else 2f
+                        targetContentZIndex = if (swiping) -1f else ENTERING_PAGE_Z
                     }
                 } else {
                     slideDetail(forward = isDetail(targetState))
@@ -449,7 +454,7 @@ private fun AnimatedContentTransitionScope<*>.slideDetail(forward: Boolean): Con
     val motion = tween<IntOffset>(durationMillis = 320, easing = FastOutSlowInEasing)
     val enter = slideIntoContainer(direction, motion) { if (forward) it else it / 5 }
     val exit = slideOutOfContainer(direction, motion) { if (forward) it / 5 else it }
-    return (enter togetherWith exit).apply { targetContentZIndex = if (forward) 1f else 0f }
+    return (enter togetherWith exit).apply { targetContentZIndex = if (forward) ENTERING_PAGE_Z else 0f }
 }
 
 internal fun Modifier.pageInteraction(active: Boolean): Modifier = if (active) this else {
