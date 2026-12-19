@@ -199,7 +199,7 @@ internal fun MainScreen(
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
                 Destination.Station -> StationScreen(onBack = back, active = active)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
-                Destination.Backup -> BackupScreen(back, scope, backup) { dataRevision++ }
+                Destination.Backup -> BackupScreen(back, backup) { dataRevision++ }
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)
                 Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)

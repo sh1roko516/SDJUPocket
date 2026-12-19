@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +35,6 @@ import java.io.IOException
 import java.time.LocalDate
 import javax.crypto.BadPaddingException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
@@ -47,7 +48,15 @@ internal class BackupState {
 }
 
 @Composable
-internal fun BackupScreen(onBack: () -> Unit, scope: CoroutineScope, state: BackupState, onMerged: () -> Unit) {
+internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -> Unit) {
+    // Leaving the page cancels any in-flight encode/decode; results never outlive the screen.
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        if (!state.busy) {
+            state.report = null
+            state.failed = false
+        }
+    }
     val resolver = LocalContext.current.contentResolver
     val focus = LocalFocusManager.current
     val session = ServiceLocator.sessionStore

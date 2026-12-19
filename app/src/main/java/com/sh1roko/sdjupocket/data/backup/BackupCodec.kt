@@ -93,40 +93,14 @@ internal object BackupCodec {
 
     fun encode(data: AccountBackup, password: CharArray): ByteArray {
         require(password.size in 8..128 && password.any { !it.isWhitespace() })
-        validate(data)
         val buffer = LimitedBytes()
-        DataOutputStream(buffer).apply {
-            field(data.owner)
-            field(data.room)
-            writeInt(data.readings.size)
-            data.readings.forEach {
-                field(it.roomId)
-                field(it.date)
-                writeDouble(it.usage)
-                writeBoolean(it.balance != null)
-                it.balance?.let(::writeDouble)
-            }
-            writeInt(data.transactions.size)
-            data.transactions.forEach {
-                field(it.txId)
-                field(it.time)
-                field(it.merchant)
-                writeDouble(it.amount)
-                field(it.type)
-            }
-            writeInt(data.balances.size)
-            data.balances.forEach {
-                field(it.date)
-                writeDouble(it.balance)
-            }
-            writeInt(data.courses.size)
-            data.courses.forEach {
-                field(it.term)
-                writeLong(it.fetchedAt)
-                field(it.payload, MAX_COURSE)
-            }
-            writeInt(data.study.size)
-            data.study.forEach { field(it) }
+        try {
+            validate(data)
+            DataOutputStream(buffer).writeData(data)
+        } catch (failure: BackupFailure) {
+            throw failure
+        } catch (_: RuntimeException) {
+            throw BackupFailure("当前数据无法导出，可能超出备份格式限制")
         }
         val random = SecureRandom()
         val salt = ByteArray(SALT).also(random::nextBytes)
@@ -134,6 +108,40 @@ internal object BackupCodec {
         val header = magic + salt + nonce
         if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
         return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce), header)
+    }
+
+    private fun DataOutputStream.writeData(data: AccountBackup) {
+        field(data.owner)
+        field(data.room)
+        writeInt(data.readings.size)
+        data.readings.forEach {
+            field(it.roomId)
+            field(it.date)
+            writeDouble(it.usage)
+            writeBoolean(it.balance != null)
+            it.balance?.let(::writeDouble)
+        }
+        writeInt(data.transactions.size)
+        data.transactions.forEach {
+            field(it.txId)
+            field(it.time)
+            field(it.merchant)
+            writeDouble(it.amount)
+            field(it.type)
+        }
+        writeInt(data.balances.size)
+        data.balances.forEach {
+            field(it.date)
+            writeDouble(it.balance)
+        }
+        writeInt(data.courses.size)
+        data.courses.forEach {
+            field(it.term)
+            writeLong(it.fetchedAt)
+            field(it.payload, MAX_COURSE)
+        }
+        writeInt(data.study.size)
+        data.study.forEach { field(it) }
     }
 
     fun decode(source: InputStream, password: CharArray, owner: String): AccountBackup {
@@ -162,6 +170,10 @@ internal object BackupCodec {
                 validate(data)
                 data
             }
+        } catch (failure: BackupFailure) {
+            throw failure
+        } catch (_: Exception) {
+            throw BackupFailure("备份内容无效或已损坏")
         } finally {
             plain.fill(0)
         }

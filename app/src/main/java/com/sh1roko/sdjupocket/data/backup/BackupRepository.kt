@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
@@ -32,9 +33,15 @@ internal class BackupRepository(
     suspend fun export(uri: Uri, password: CharArray, includeStudy: Boolean): String = withContext(Dispatchers.IO) {
         checkSession()
         val study = if (includeStudy) {
-            StudyWebClient.exportSession(session, owner).also {
-                if (it.none(String::isNotBlank)) throw BackupFailure("学习通登录已失效，请重新登录或关闭登录状态备份")
+            val values = try {
+                StudyWebClient.exportSession(session, owner)
+            } catch (_: StudySignInRequired) {
+                throw BackupFailure("学习通登录已失效，请重新登录或关闭登录状态备份")
             }
+            if (values.none(String::isNotBlank)) {
+                throw BackupFailure("学习通登录已失效，请重新登录或关闭登录状态备份")
+            }
+            values
         } else {
             emptyList()
         }
@@ -44,8 +51,21 @@ internal class BackupRepository(
         currentCoroutineContext().ensureActive()
         checkSession()
         val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
-        stream.use { it.write(file) }
+        try {
+            stream.use { it.write(file) }
+        } catch (error: IOException) {
+            discardFailedExport(uri)
+            throw error
+        } catch (error: SecurityException) {
+            discardFailedExport(uri)
+            throw error
+        }
         "已导出 " + data.size + " 条记录" + if (study.isEmpty()) "" else "和学习通登录状态"
+    }
+
+    /** A failed or partial export must not leave an empty or truncated backup behind. */
+    private fun discardFailedExport(uri: Uri) {
+        runCatching { resolver.delete(uri, null, null) }
     }
 
     suspend fun restore(uri: Uri, password: CharArray, includeStudy: Boolean): String = withContext(Dispatchers.IO) {

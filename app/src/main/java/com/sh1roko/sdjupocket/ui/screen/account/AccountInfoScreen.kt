@@ -18,7 +18,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 登录信息页：展示当前会话的姓名 / 学号 / 会话状态，并提供退出登录。
- * 退出动作复用 MainScreen 传入的 onLogout（内部会清 SessionStore + cookie + 课表缓存）。
+ * 退出动作复用 MainScreen 传入的 onLogout（清除会话、凭据与运行时；本地缓存按账号保留）。
  */
 @Composable
 fun AccountInfoScreen(

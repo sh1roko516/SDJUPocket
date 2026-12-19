@@ -57,7 +57,7 @@ class BackupCodecTest {
                 BackupCodec.decode(bytes.inputStream(), password, sample.owner)
             }
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(BackupFailure::class.java) {
             BackupCodec.encode(
                 AccountBackup("demo", "", emptyList(), emptyList(), listOf(BalanceSnapshot("2026-10-01", Double.NaN)), emptyList()),
                 password,
@@ -65,6 +65,31 @@ class BackupCodecTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             BackupCodec.encode(sample, "short".toCharArray())
+        }
+    }
+
+    @Test fun rejectsMalformedStructuredFieldsAsBackupFailure() {
+        fun variant(
+            room: String = sample.room,
+            readings: List<ElecReading> = sample.readings,
+            study: List<String> = sample.study,
+        ) = AccountBackup(sample.owner, room, readings, sample.transactions, sample.balances, sample.courses, study)
+
+        // Wrong room reference, invalid date, partial study list and non-printable study data.
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(variant(room = "999903"), password)
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(
+                variant(readings = listOf(ElecReading("999901", "not-a-date", 1.0, null))),
+                password,
+            )
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(variant(study = listOf("demo=synthetic")), password)
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(variant(study = listOf("bad\u0001", "", "", "")), password)
         }
     }
 }
