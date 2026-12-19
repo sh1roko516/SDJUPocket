@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +29,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 
 @Composable
-internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean) {
+internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: (Boolean) -> Unit) {
     val session = ServiceLocator.sessionStore
     val profile = session.stationProfile?.takeIf { session.stationLinked }
     val focus = LocalFocusManager.current
@@ -39,7 +41,12 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean) {
     val number = input.text.trim()
     // Leaving while the initial submission is in flight would drop the only record of
     // what was sent. Verification still allows leaving because it waits on the user.
-    val submitting = submitted != null && !verification
+    val submitting = active && profile != null && submitted != null && !verification
+    DisposableEffect(submitting) {
+        onSubmitting(submitting)
+        onDispose { onSubmitting(false) }
+    }
+    BackHandler(enabled = submitting) { /* Wait for the first result before leaving. */ }
     InkScaffold(
         title = if (verification) "淘宝验证" else "添加包裹",
         onBack = { if (!submitting) onBack() },

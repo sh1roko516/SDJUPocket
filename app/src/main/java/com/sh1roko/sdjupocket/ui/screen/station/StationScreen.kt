@@ -53,19 +53,20 @@ private enum class Detail { Account, Add }
 internal fun StationScreen(onBack: () -> Unit, active: Boolean) {
     SecurePickupWindow()
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
+    var submitting by remember { mutableStateOf(false) }
     val close = { detail = null }
     AnimatedDetailPage(
         target = detail,
         isDetail = { it != null },
         label = "pickup",
-        active = active,
+        active = active && !submitting,
         previousPage = { null },
         onBack = close,
     ) { page ->
         val visible = active && detail == page
         when (page) {
             Detail.Account -> TaobaoAccountScreen(close, active = visible)
-            Detail.Add -> AddParcelScreen(close, active = visible)
+            Detail.Add -> AddParcelScreen(close, active = visible) { submitting = it }
             null -> StationHome(
                 onBack = onBack,
                 active = visible,

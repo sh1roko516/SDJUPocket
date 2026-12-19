@@ -136,6 +136,18 @@ internal fun <T> AnimatedDetailPage(
         if (state.currentState != target || state.targetState != target) state.animateTo(target)
     }
 
+    // A committed preview is still seeking toward the previous page. Observe the
+    // actual route instead. A successful pop cancels this timer on the next frame.
+    LaunchedEffect(returning, target) {
+        if (!returning || !detailOpen) return@LaunchedEffect
+        delay(STUCK_PREVIEW_TIMEOUT_MS)
+        prepareJob?.cancelAndJoin()
+        state.snapTo(target)
+        motion.reset()
+        previewing = false
+        returning = false
+    }
+
     suspend fun preparePreview(previous: T) {
         restoreJob?.cancelAndJoin()
         restoreJob = null
@@ -167,20 +179,6 @@ internal fun <T> AnimatedDetailPage(
             // Commit synchronously, even if the preview has not reached its first frame.
             returning = previewing
             onBack?.invoke()
-            if (returning) {
-                // target normally changes in the same frame and LaunchedEffect(target) clears
-                // returning. If a future onBack is asynchronous, never stay permanently
-                // unable to start another preview.
-                val committedTarget = target
-                scope.launch {
-                    delay(STUCK_PREVIEW_TIMEOUT_MS)
-                    if (returning && state.currentState == committedTarget && state.targetState == committedTarget) {
-                        returning = false
-                        previewing = false
-                        motion.reset()
-                    }
-                }
-            }
         } else {
             prepareJob?.cancel()
             restoreJob = scope.launch {
