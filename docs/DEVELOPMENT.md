@@ -108,7 +108,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - 「更多 → 生活服务 → 菜鸟驿站」和「更多 → 登录信息 → 淘宝账号」通过同一个 `TaobaoAccountScreen` 管理会话。参考 HandyCode 的 [网页入口](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/java/com/fairycrane/handycode/UrlPolicy.java) 和 [身份码及包裹的读取方式](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/assets/taobao.html)。本项目自行解析字段，由 Compose 和 Miuix 显示身份码、列表、运单号输入框与查询结果。
 - `StationProfiles` 使用 AndroidX WebKit 的 [多配置接口](https://developer.android.com/reference/androidx/webkit/WebViewCompat) 隔离淘宝与学习通。缺少 `MULTI_PROFILE` 时提示升级系统 WebView。新登录创建随机的 `pickup-` 配置，淘宝会话由 WebView 管理。登录页面不注入脚本。登录回跳或手动验证后，只有成功读取身份码才能关联。校园会话保存配置名和关联状态，取消、退出或失效时解除关联并尝试清理该配置。WebView 仍持有的旧配置会在后续加载时再次尝试删除。
 - 页面显示期间使用 `FLAG_SECURE`。身份码和列表保存在页面内存，退出或切到后台后重新获取。系统备份规则排除 `app_webview` 和会话偏好，手动导出也不包含淘宝会话和包裹数据。调试时请使用虚构数据，避免记录网页、运单、条码或登录凭据。
-- `StationPage` 校验 HTTPS 来源和路径。`StationDocument` 在短生命周期 WebView 中加载对应页面，通过 [station.js](../app/src/main/assets/station.js) 读取指定字段。结束后销毁 WebView。登录跳转和可见登录框按会话失效处理，超时、未知结构与明确空列表分开处理。
+- `StationPage` 校验 HTTPS 来源和路径。`StationDocument` 在短生命周期 WebView 中加载对应页面，通过 [station.js](../app/src/main/assets/station.js) 读取指定字段。结束后销毁 WebView。登录跳转和可见登录框按会话失效处理，超时、未知结构与明确空列表分开处理。采样和超时只在页面处于前台（`RESUMED`）时推进，退到后台暂停并在返回后从原阶段继续；待取页内嵌框架跨域跳转到登录页时由宿主页面标记，同样按会话失效处理。
 
 | 页面 | 解析与刷新 |
 | --- | --- |
@@ -118,7 +118,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 真机上发现淘宝首页有时只显示菜单，待取区域停留在加载占位。若页面就绪后连续五次采样仍未得到结果，`station.js` 通过该页自带的 `lib.mtop` 发起一次 `queryMultiStaPackages4Xy` 只读查询。由淘宝客户端库携带同一 WebView 的会话，应用不复制 Cookie。仅解析成功响应中的待取分组，按页面的第一、三行展示，省略收件人行。空结果需要同时满足待取数量为零和存在 `noPackage` 标志。查询失败或结构不明时继续等待页面，不用超时推断空列表。
 
-运行 `node --test tools/station/projection.test.mjs` 验证离线页面和查询响应解析，`StationPageTest` 验证入口和运单号限制。MEIZU 20（Android 16，WebView 158.0.8127.92）使用无联网权限的独立测试包和模拟页面验证了登录、退出、身份码、站点和柜机列表、空列表、登录失效、页面结构变化、添加与收件人核验、提交超时后返回刷新。另用同机已登录的真实淘宝账号验证身份码显示、待取空列表、手动刷新及离开后重进。当前账号没有待取件，真实非空列表、添加运单及现场扫码仍需联调。
+运行 `node --test tools/station/projection.test.mjs` 用模拟 DOM 验证 `station.js` 的解析分支与提取规则（不校验真实页面选择器），`StationPageTest` 验证入口和运单号限制。MEIZU 20（Android 16，WebView 158.0.8127.92）使用无联网权限的独立测试包和模拟页面验证了登录、退出、身份码、站点和柜机列表、空列表、登录失效、页面结构变化、添加与收件人核验、提交超时后返回刷新。另用同机已登录的真实淘宝账号验证身份码显示、待取空列表、手动刷新及离开后重进。当前账号没有待取件，真实非空列表、添加运单及现场扫码仍需联调。
 
 ### 校园卡与宿舍用电
 

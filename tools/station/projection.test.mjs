@@ -194,6 +194,20 @@ function pendingResponse(blocks, count = 0, active = true) {
   ] } } }
 }
 
+test('a pending frame that navigated cross-origin reports login', () => {
+  const frame = { contentDocument: null }
+  const crossOrigin = fixture('/home', {
+    getElementById: () => frame,
+    documentElement: { dataset: { pickupFrame: 'cross-origin' } },
+  })
+  assert.equal(crossOrigin.query().kind, 'login')
+  const sameOrigin = fixture('/home', {
+    getElementById: () => frame,
+    documentElement: { dataset: { pickupFrame: 'same-origin' } },
+  })
+  assert.equal(sameOrigin.query(), null)
+})
+
 async function lookup(response) {
   let calls = 0
   const client = { request: async options => {

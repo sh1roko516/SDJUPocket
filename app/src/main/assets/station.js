@@ -14,6 +14,8 @@
     if (path.endsWith("/home")) {
         const frame = document.getElementById("pickup-pending");
         if (frame) {
+            // The host page records a completed cross-origin frame load (login page).
+            if (document.documentElement?.dataset?.pickupFrame === "cross-origin") return {kind:"login"};
             doc = frame.contentDocument;
             if (!doc || doc.location.origin !== location.origin || doc.location.pathname !== path) return null;
         }

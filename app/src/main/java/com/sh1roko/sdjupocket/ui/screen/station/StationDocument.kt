@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +51,7 @@ internal fun StationDocument(
     var verifying by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<PickupResult?>(null) }
     val session = ServiceLocator.sessionStore
+    val lifecycleOwner = LocalLifecycleOwner.current
     AndroidView(
         modifier = if (verifying) modifier else modifier.alpha(0f).clearAndSetSemantics { },
         factory = { context ->
@@ -90,6 +94,16 @@ internal fun StationDocument(
                             <meta name="referrer" content="no-referrer">
                             <iframe id="pickup-pending" style="position:fixed;inset:0;width:100%;height:100%;border:0"
                                     src="${page.url}"></iframe>
+                            <script>
+                              (function () {
+                                var frame = document.getElementById("pickup-pending");
+                                frame.addEventListener("load", function () {
+                                  var cross = false;
+                                  try { cross = !frame.contentDocument || !frame.contentWindow; } catch (e) { cross = true; }
+                                  document.documentElement.dataset.pickupFrame = cross ? "cross-origin" : "same-origin";
+                                });
+                              })();
+                            </script>
                         """.trimIndent()
                         loadDataWithBaseURL(page.url, host, "text/html", "UTF-8", page.url)
                     } else {
@@ -123,44 +137,48 @@ internal fun StationDocument(
         var phase = "start"
         var polls = 0
         var documentPolls = 0
-        while (session.stationProfile == profile) {
-            if (!verifying && ++polls > 55) {
-                deliver(if (submitted) PickupResult.Unconfirmed else if (ready) parseError else loadError)
-                break
-            }
-            delay(if (verifying) 750 else 400)
-            if (!ready || !page.matches(view.url.orEmpty())) continue
-            // Allow one retry via the official refresh control when the code is slow to appear.
-            documentPolls++
-            val action = when {
-                page == StationPage.Identity && documentPolls == 6 -> "refresh"
-                page == StationPage.Pending && documentPolls >= 5 -> "lookup"
-                else -> phase
-            }
-            val script = "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
-            val raw = withTimeoutOrNull(3000) { view.project(script) }
-            if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
-            // An uncertain form submission must never be replayed by polling.
-            if (raw == null && phase == "filled") {
-                deliver(PickupResult.Unconfirmed)
-                break
-            }
-            if (raw == null || raw == "null") continue
-            val fields = runCatching { JSONObject(raw) }.getOrNull() ?: continue
-            when (val kind = fields.optString("kind")) {
-                "selecting", "filled" -> phase = kind
-                "submitted" -> {
-                    submitted = true
-                    phase = kind
-                }
-                "verify" -> if (page == StationPage.Add && !verifying) {
-                    verifying = true
-                    verify()
-                }
-                else -> {
-                    val result = withContext(Dispatchers.Default) { decodePickup(fields) }
-                    if (session.stationProfile == profile) deliver(result)
+        // Pause sampling and timeouts while the app is in the background; resume the
+        // same page and phase when the activity is visible again.
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (session.stationProfile == profile) {
+                if (!verifying && ++polls > 55) {
+                    deliver(if (submitted) PickupResult.Unconfirmed else if (ready) parseError else loadError)
                     break
+                }
+                delay(if (verifying) 750 else 400)
+                if (!ready || !page.matches(view.url.orEmpty())) continue
+                // Allow one retry via the official refresh control when the code is slow to appear.
+                documentPolls++
+                val action = when {
+                    page == StationPage.Identity && documentPolls == 6 -> "refresh"
+                    page == StationPage.Pending && documentPolls >= 5 -> "lookup"
+                    else -> phase
+                }
+                val script = "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
+                val raw = withTimeoutOrNull(3000) { view.project(script) }
+                if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
+                // An uncertain form submission must never be replayed by polling.
+                if (raw == null && phase == "filled") {
+                    deliver(PickupResult.Unconfirmed)
+                    break
+                }
+                if (raw == null || raw == "null") continue
+                val fields = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                when (val kind = fields.optString("kind")) {
+                    "selecting", "filled" -> phase = kind
+                    "submitted" -> {
+                        submitted = true
+                        phase = kind
+                    }
+                    "verify" -> if (page == StationPage.Add && !verifying) {
+                        verifying = true
+                        verify()
+                    }
+                    else -> {
+                        val result = withContext(Dispatchers.Default) { decodePickup(fields) }
+                        if (session.stationProfile == profile) deliver(result)
+                        break
+                    }
                 }
             }
         }
