@@ -38,17 +38,21 @@ internal object ElectricityRenewalRunner {
         val session = SessionStore(app)
         val tokens = ElecTokenStore(app)
         val account = tokens.authorizedAccount
-        if (!RenewalPolicy.eligible(session.isLoggedIn, true, account, session.loginName)) {
-            Log.i(TAG, "stage=skip reason=session-unavailable")
-            return
-        }
         val apk = ElectricityRuntimeBootstrap.activeApk(app)
-        if (apk == null) {
-            Log.i(TAG, "stage=skip reason=no-runtime")
+        if (!RenewalPolicy.eligible(session.isLoggedIn, apk != null, account, session.loginName)) {
+            Log.i(
+                TAG,
+                "stage=skip reason=" + when {
+                    !session.isLoggedIn -> "logged-out"
+                    apk == null -> "no-runtime"
+                    else -> "account-mismatch"
+                },
+            )
             return
         }
+        val runtimeApk = requireNotNull(apk)
         val directory = try {
-            ElectricityRuntimeBootstrap.initialize(app, apk)
+            ElectricityRuntimeBootstrap.initialize(app, runtimeApk)
         } catch (error: Throwable) {
             Log.w(TAG, "stage=initialize-failed " + error.javaClass.simpleName)
             return

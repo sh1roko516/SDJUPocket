@@ -18,7 +18,10 @@ class ElectricityRenewalJobService : JobService() {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onStartJob(params: JobParameters): Boolean {
-        if (active != null) return false
+        if (active != null) {
+            Log.i(TAG, "stage=job-skipped reason=already-running")
+            return false
+        }
         active = params
         Thread({
             try {
