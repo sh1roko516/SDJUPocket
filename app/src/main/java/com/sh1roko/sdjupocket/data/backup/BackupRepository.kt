@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
 import java.io.IOException
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,7 +32,14 @@ internal class BackupRepository(
         }
     }
 
-    suspend fun export(uri: Uri, password: CharArray, includeStudy: Boolean, includeAppearance: Boolean): String = withContext(Dispatchers.IO) {
+    suspend fun export(
+        uri: Uri,
+        password: CharArray,
+        includeStudy: Boolean,
+        includeAppearance: Boolean,
+        includeWallpaper: Boolean,
+        includeOriginal: Boolean,
+    ): String = withContext(Dispatchers.IO) {
         checkSession()
         val study = if (includeStudy) {
             val blob = session.studyPassword(owner, generation)
@@ -44,22 +52,33 @@ internal class BackupRepository(
         } else null
         val appearance = if (includeAppearance) settings.current else null
         val data = db.snapshot(owner, electricity.roomNo, study, appearance)
-        if (data.size == 0 && study == null && appearance == null) throw BackupFailure("当前账号还没有可备份的数据")
-        val file = BackupCodec.encode(data, password)
-        currentCoroutineContext().ensureActive()
-        checkSession()
-        val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
-        try {
-            stream.use { it.write(file) }
-        } catch (error: IOException) {
-            discardFailedExport(uri)
-            throw error
-        } catch (error: SecurityException) {
-            discardFailedExport(uri)
-            throw error
+        val context = currentCoroutineContext()
+        fun write(files: WallpaperFiles?): String {
+            if (data.size == 0 && study == null && appearance == null && files == null) {
+                throw BackupFailure("当前账号还没有可备份的数据")
+            }
+            var opened = false
+            try {
+                BackupCodec.write(data, password, files, {
+                    context.ensureActive()
+                    checkSession()
+                }) {
+                    val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+                    opened = true
+                    stream
+                }
+            } catch (failure: Exception) {
+                if (opened) discardFailedExport(uri)
+                throw failure
+            }
+            return listOfNotNull(
+                if (data.size > 0) "离线记录 " + data.size + " 条" else null,
+                if (appearance != null) "个性化设置" else null,
+                if (files?.original != null) "壁纸及原图" else if (files != null) "壁纸图片" else null,
+                if (study != null) "学习通账号密码" else null,
+            ).joinToString("、", prefix = "已导出 ")
         }
-        "已导出 " + data.size + " 条记录" + (if (appearance == null) "" else "、个性化设置") +
-            (if (study == null) "" else "、学习通账号密码")
+        if (includeWallpaper) settings.wallpaper.exportFiles(includeOriginal, ::write) else write(null)
     }
 
     /** A failed or partial export must not leave an empty or truncated backup behind. */
@@ -67,19 +86,56 @@ internal class BackupRepository(
         runCatching { resolver.delete(uri, null, null) }
     }
 
-    suspend fun restore(uri: Uri, password: CharArray, includeStudy: Boolean, includeAppearance: Boolean): String = withContext(Dispatchers.IO) {
+    suspend fun restore(
+        uri: Uri,
+        password: CharArray,
+        includeStudy: Boolean,
+        includeAppearance: Boolean,
+        includeWallpaper: Boolean,
+    ): String = withContext(Dispatchers.IO) {
         checkSession()
+        if (includeWallpaper) settings.wallpaper.stageImport { directory ->
+            merge(uri, password, includeStudy, includeAppearance, directory)
+        } else merge(uri, password, includeStudy, includeAppearance, null)
+    }
+
+    private suspend fun merge(
+        uri: Uri,
+        password: CharArray,
+        includeStudy: Boolean,
+        includeAppearance: Boolean,
+        directory: File?,
+    ): String {
+        val context = currentCoroutineContext()
+        var images: WallpaperFiles? = null
         val stream = resolver.openInputStream(uri) ?: throw IOException()
-        val data = stream.use { BackupCodec.decode(it, password, owner) }
+        val data = stream.use { input ->
+            BackupCodec.decode(input, password, owner, directory, {
+                context.ensureActive()
+                checkSession()
+            }) { images = it }
+        }
+        context.ensureActive()
+        checkSession()
+        val files = images
+        val prepared = files?.let { settings.wallpaper.prepareImport(it) }
         val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
             data.study.seal(owner)
         } else {
             null
         }
-        val context = currentCoroutineContext()
         val result = db.merge(owner, session.userName, data) {
             context.ensureActive()
             checkSession()
+        }
+        val wallpaperNote = when {
+            directory == null -> ""
+            files == null || prepared == null -> "\n文件中没有壁纸图片，已保留本机壁纸"
+            else -> {
+                checkSession()
+                settings.wallpaper.installImport(files, prepared)
+                if (files.original == null) "\n已恢复壁纸图片" else "\n已恢复壁纸和可重新裁剪的原图"
+            }
         }
         val note = synchronized(session) {
             if (generation != session.generation || session.loginName != owner) return@synchronized ""
@@ -103,6 +159,6 @@ internal class BackupRepository(
             }
         }
         if (data.courses.isNotEmpty()) schedule.invalidateSchedule()
-        "新增 " + result.inserted + " 条，更新 " + result.updated + " 条，跳过 " + result.skipped + " 条" + appearanceNote + note
+        return "新增 " + result.inserted + " 条，更新 " + result.updated + " 条，跳过 " + result.skipped + " 条" + appearanceNote + wallpaperNote + note
     }
 }

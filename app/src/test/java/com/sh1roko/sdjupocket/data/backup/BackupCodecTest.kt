@@ -14,7 +14,11 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -30,6 +34,58 @@ class BackupCodecTest {
         listOf(CourseBackup("2026-2027-1", 1234, """{"2026-10-01":[]}""")),
         StudyCredentials("synthetic-user", " synthetic密码 "),
     )
+
+    @get:Rule val temp = TemporaryFolder()
+
+    private fun archive(files: WallpaperFiles?): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        BackupCodec.write(sample, password, files, {}) { buffer }
+        return buffer.toByteArray()
+    }
+
+    @Test fun wallpaperRoundTripAndOptionalSource() {
+        val crop = temp.newFile().apply { writeBytes(ByteArray(1024 * 1024 + 37) { it.toByte() }) }
+        val original = temp.newFile().apply { writeText("synthetic private original") }
+        for (source in listOf(original, null)) {
+            val bytes = archive(WallpaperFiles(crop, source, 123))
+            assertEquals(5, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains("synthetic private original"))
+            val restored = mutableListOf<WallpaperFiles>()
+            val data = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                restored.add(it)
+            }
+            assertEquals(sample.courses, data.courses)
+            val images = restored.single()
+            assertEquals(123, images.seed)
+            assertArrayEquals(crop.readBytes(), images.crop.readBytes())
+            assertArrayEquals(source?.readBytes(), images.original?.readBytes())
+        }
+        assertEquals(4, archive(null)[7].toInt())
+    }
+
+    @Test fun verifyEvenWhenSkippingImagesAndRejectInvalidArchivesBeforeInstalling() {
+        val crop = temp.newFile().apply { writeText("private crop") }
+        val bytes = archive(WallpaperFiles(crop, null, null))
+        val dir = temp.newFolder()
+        val skipped = BackupCodec.decode(bytes.inputStream(), password, sample.owner) { error("unexpected restore") }
+        assertEquals(sample.courses, skipped.courses)
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.decode(bytes.inputStream(), password, "other", dir)
+        }
+        assertThrows(GeneralSecurityException::class.java) {
+            BackupCodec.decode(bytes.inputStream(), "bad-password".toCharArray(), sample.owner, dir)
+        }
+        assertEquals(0, dir.listFiles()!!.size)
+        for (bad in listOf(bytes.copyOf(bytes.size - 1), bytes + byteArrayOf(1))) {
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decode(bad.inputStream(), password, sample.owner, dir) { error("invalid restore") }
+            }
+        }
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        assertThrows(GeneralSecurityException::class.java) {
+            BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+        }
+    }
 
     @Test fun portableAndRandomized() {
         val file = BackupCodec.encode(sample, password)
@@ -62,7 +118,7 @@ class BackupCodecTest {
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
-        file[7] = 5
+        file[7] = 6
         assertThrows(BackupFailure::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }

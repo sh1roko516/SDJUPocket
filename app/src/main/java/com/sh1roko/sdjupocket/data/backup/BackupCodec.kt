@@ -10,7 +10,10 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.SecureRandom
 import java.time.LocalDate
 import java.time.LocalTime
@@ -50,6 +53,7 @@ internal object BackupCodec {
     private val v2 = "SDJUPKT\u0002".toByteArray()
     private val v3 = "SDJUPKT\u0003".toByteArray()
     private val magic = "SDJUPKT\u0004".toByteArray()
+    private val withImages = "SDJUPKT\u0005".toByteArray()
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -100,12 +104,39 @@ internal object BackupCodec {
         }
     }
 
-    fun encode(data: AccountBackup, password: CharArray): ByteArray {
+    // Leave files without attachments readable by v4 clients.
+    fun encode(data: AccountBackup, password: CharArray): ByteArray = encodeData(data, password, null)
+
+    fun write(
+        data: AccountBackup,
+        password: CharArray,
+        files: WallpaperFiles?,
+        checkActive: () -> Unit,
+        open: () -> OutputStream,
+    ) {
+        files?.let(WallpaperAttachment::create).use { images ->
+            val records = encodeData(data, password, images)
+            checkActive()
+            DataOutputStream(open()).use { output ->
+                if (images != null && files != null) {
+                    output.write(withImages)
+                    output.writeInt(records.size)
+                    output.write(records, withImages.size, records.size - withImages.size)
+                    images.write(files, output, checkActive)
+                } else output.write(records)
+            }
+        }
+    }
+
+    private fun encodeData(data: AccountBackup, password: CharArray, images: WallpaperAttachment?): ByteArray {
         require(password.size in 8..128 && password.any { !it.isWhitespace() })
         val buffer = LimitedBytes()
         try {
             validate(data)
-            DataOutputStream(buffer).writeData(data)
+            DataOutputStream(buffer).apply {
+                writeData(data)
+                images?.header(this)
+            }
         } catch (failure: BackupFailure) {
             throw failure
         } catch (_: java.io.IOException) {
@@ -116,9 +147,10 @@ internal object BackupCodec {
         val random = SecureRandom()
         val salt = ByteArray(SALT).also(random::nextBytes)
         val nonce = ByteArray(NONCE).also(random::nextBytes)
-        val header = magic + salt + nonce
+        val version = if (images == null) magic else withImages
+        val header = version + salt + nonce
         if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
-        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, magic), header)
+        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, version), header)
     }
 
     private fun DataOutputStream.writeData(data: AccountBackup) {
@@ -166,12 +198,45 @@ internal object BackupCodec {
         writeAppearance(data.appearance)
     }
 
-    fun decode(source: InputStream, password: CharArray, owner: String): AccountBackup {
-        val bytes = LimitedBytes().also { source.copyTo(it) }.toByteArray()
+    fun decode(
+        source: InputStream,
+        password: CharArray,
+        owner: String,
+        destination: File? = null,
+        checkActive: () -> Unit = {},
+        onImages: (WallpaperFiles) -> Unit = {},
+    ): AccountBackup {
+        val input = DataInputStream(source)
+        try {
+            val version = ByteArray(magic.size).also { input.readFully(it) }
+            val bytes = if (version.contentEquals(withImages)) {
+                val size = input.readInt()
+                if (size !in (magic.size + SALT + NONCE + TAG + 1)..MAX_BYTES) {
+                    throw BackupFailure("备份数据长度无效")
+                }
+                version.copyOf(size).also { input.readFully(it, version.size, size - version.size) }
+            } else LimitedBytes().also {
+                it.write(version)
+                input.copyTo(it)
+            }.toByteArray()
+            val (data, attachment) = decodeData(bytes, password, owner)
+            attachment?.use { it.read(input, destination, checkActive)?.let(onImages) }
+            return data
+        } catch (_: EOFException) {
+            throw BackupFailure("备份文件不完整，请重新导出")
+        }
+    }
+
+    private fun decodeData(
+        bytes: ByteArray,
+        password: CharArray,
+        owner: String,
+    ): Pair<AccountBackup, WallpaperAttachment?> {
         val offset = magic.size + SALT + NONCE
         val version = bytes.copyOf(magic.size)
         val old = version.contentEquals(legacy)
-        val hasAppearance = version.contentEquals(magic)
+        val hasImages = version.contentEquals(withImages)
+        val hasAppearance = hasImages || version.contentEquals(magic)
         val hasAcademic = hasAppearance || version.contentEquals(v3)
         if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic)) {
             throw BackupFailure("文件不完整或备份版本不支持")
@@ -208,10 +273,11 @@ internal object BackupCodec {
                     } else emptyList(),
                     appearance = if (hasAppearance) readAppearance() else null,
                 )
-                require(available() == 0)
                 data.checkOwner(owner)
                 validate(data)
-                data
+                val attachment = if (hasImages) WallpaperAttachment.parse(this) else null
+                require(available() == 0)
+                data to attachment
             }
         } catch (failure: BackupFailure) {
             throw failure

@@ -10,6 +10,9 @@ import android.net.Uri
 import android.os.Build
 import android.util.AtomicFile
 import androidx.exifinterface.media.ExifInterface
+import com.sh1roko.sdjupocket.data.backup.WallpaperFiles
+import com.sh1roko.sdjupocket.data.backup.BackupFailure
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +55,8 @@ class WallpaperStore(context: Context) {
     private val palette = AtomicFile(File(appContext.noBackupFilesDir, "wallpaper_palette"))
     private val source = AtomicFile(File(appContext.noBackupFilesDir, "wallpaper_source"))
     private val lock = Mutex()
+    private val incoming = File(appContext.noBackupFilesDir, "wallpaper-incoming")
+    private val ready = File(incoming, "ready")
     private var loaded = false
     private val current = MutableStateFlow<WallpaperImage?>(null)
     val image = current.asStateFlow()
@@ -68,6 +73,9 @@ class WallpaperStore(context: Context) {
     suspend fun load() = withContext(Dispatchers.IO) {
         lock.withLock {
             if (!loaded) {
+                // Resume an interrupted installation, discard any unverified staged bytes.
+                if (ready.exists()) finishInstallation()
+                cleanStaging()
                 current.value = try {
                     file.openRead().use { BitmapFactory.decodeStream(it) }?.let { bitmap ->
                         bitmap.prepareToDraw()
@@ -201,6 +209,103 @@ class WallpaperStore(context: Context) {
             loaded = true
             _hasSource.value = false
         }
+    }
+
+    /** Called on the backup IO dispatcher. Keep the crop and its source from different edits apart. */
+    internal suspend fun <T> exportFiles(includeOriginal: Boolean, block: (WallpaperFiles?) -> T): T {
+        load()
+        return lock.withLock {
+            val files = current.value?.let { image ->
+                WallpaperFiles(file.baseFile, source.baseFile.takeIf { includeOriginal && it.exists() }, image.seed)
+            }
+            block(files)
+        }
+    }
+
+    internal suspend fun <T> stageImport(block: suspend (File) -> T): T {
+        load()
+        return lock.withLock {
+            if (ready.exists()) throw BackupFailure("上次壁纸恢复中断，请重启应用后重试")
+            cleanStaging()
+            if (!incoming.mkdir()) throw IOException("无法暂存壁纸")
+            try {
+                block(incoming)
+            } finally {
+                if (!ready.exists()) cleanStaging()
+            }
+        }
+    }
+
+    /** Verify both images before the account merge. Decode only a small preview of the original. */
+    internal fun prepareImport(files: WallpaperFiles): WallpaperImage {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(files.crop.path, bounds)
+        if (bounds.outWidth !in 1..DECODE_MAX_EDGE || bounds.outHeight !in 1..DECODE_MAX_EDGE ||
+            bounds.outMimeType !in setOf("image/jpeg", "image/png")
+        ) throw BackupFailure("备份中的壁纸格式或尺寸无效")
+        files.original?.let { decodeUpright(it, PREVIEW_MAX_EDGE).recycle() }
+        val bitmap = decodeUpright(files.crop, DECODE_MAX_EDGE)
+        bitmap.prepareToDraw()
+        return WallpaperImage(bitmap, files.seed ?: wallpaperSeedColor(bitmap))
+    }
+
+    /** After this marker is committed, each same-directory rename can be resumed at startup. */
+    internal fun installImport(files: WallpaperFiles, image: WallpaperImage) {
+        check(files.crop == File(incoming, "crop"))
+        val marker = File(incoming, "pending")
+        val action = when {
+            files.original != null -> "both"
+            source.baseFile.exists() && sameCrop(files.crop) -> "keep"
+            else -> "crop"
+        }
+        marker.writeText(action)
+        if (!marker.renameTo(ready)) throw IOException("无法保存壁纸")
+        finishInstallation()
+        saveSeed(image.seed)
+        discardCropLocked()
+        current.value = image
+        _hasSource.value = source.baseFile.exists()
+    }
+
+    // Re-importing a crop-only backup should not remove the matching local original.
+    private fun sameCrop(candidate: File): Boolean {
+        var remaining = candidate.length()
+        if (remaining != file.baseFile.length()) return false
+        val a = ByteArray(64 * 1024)
+        val b = ByteArray(a.size)
+        DataInputStream(candidate.inputStream()).use { incoming ->
+            DataInputStream(file.openRead()).use { current ->
+                while (remaining > 0) {
+                    val size = minOf(remaining, a.size.toLong()).toInt()
+                    incoming.readFully(a, 0, size)
+                    current.readFully(b, 0, size)
+                    if (!a.contentEquals(b)) return false
+                    remaining -= size
+                }
+            }
+        }
+        return true
+    }
+
+    private fun finishInstallation() {
+        val action = ready.readText()
+        fun promote(name: String, target: AtomicFile) {
+            val staged = File(incoming, name)
+            if (staged.exists() && !staged.renameTo(target.baseFile)) throw IOException("无法恢复壁纸")
+        }
+        palette.delete()
+        promote("crop", file)
+        when (action) {
+            "both" -> promote("original", source)
+            "keep" -> Unit
+            else -> source.delete()
+        }
+        if (!ready.delete()) throw IOException("无法完成壁纸恢复")
+    }
+
+    private fun cleanStaging() {
+        for (name in listOf("pending", "crop", "original")) File(incoming, name).delete()
+        incoming.delete()
     }
 
     private fun discardCropLocked() {

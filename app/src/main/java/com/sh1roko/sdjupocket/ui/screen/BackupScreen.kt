@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,6 +70,10 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
     }
     var importing by remember { mutableStateOf(false) }
     var includeAppearance by remember { mutableStateOf(true) }
+    val wallpaper by settings.wallpaper.image.collectAsState()
+    val hasSource by settings.wallpaper.hasSource.collectAsState()
+    var includeWallpaper by remember { mutableStateOf(true) }
+    var includeOriginal by remember { mutableStateOf(false) }
     var includeStudy by remember { mutableStateOf(false) }
     // Never persist either field in a Bundle or ViewModel.
     var password by remember { mutableStateOf(TextFieldValue()) }
@@ -86,6 +91,8 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         val secret = password.text.toCharArray()
         val study = includeStudy
         val appearance = includeAppearance
+        val images = includeWallpaper && (restore || wallpaper != null)
+        val original = images && includeOriginal && hasSource
         password = TextFieldValue()
         confirmation = TextFieldValue()
         state.busy = true
@@ -94,9 +101,9 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         scope.launch {
             try {
                 state.report = if (restore) {
-                    repository.restore(uri, secret, study, appearance).also { onMerged() }
+                    repository.restore(uri, secret, study, appearance, images).also { onMerged() }
                 } else {
-                    repository.export(uri, secret, study, appearance)
+                    repository.export(uri, secret, study, appearance, images, original)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -129,6 +136,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                 if (!state.busy && (index == 1) != importing) {
                     importing = index == 1
                     includeStudy = false
+                    includeOriginal = false
                     password = TextFieldValue()
                     confirmation = TextFieldValue()
                     state.report = null
@@ -149,9 +157,31 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                 checked = includeAppearance,
                 enabled = !state.busy,
                 onCheckedChange = { includeAppearance = it },
-                subtitle = if (importing) "用备份中的概览布局和外观设置覆盖本机配置，保留本机壁纸图片与安全设置。"
-                else "包括卡片显隐和顺序、配色、壁纸不透明度、卡片效果、导航栏和手势。壁纸图片不随文件导出。",
+                subtitle = if (importing) "用备份中的概览布局和外观设置覆盖本机配置，保留设备安全设置。"
+                else "包括卡片显隐和顺序、配色、壁纸不透明度、卡片效果、导航栏和手势。",
             )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                title = if (importing) "恢复壁纸图片" else "包含壁纸图片",
+                checked = includeWallpaper && (importing || wallpaper != null),
+                enabled = !state.busy && (importing || wallpaper != null),
+                onCheckedChange = { includeWallpaper = it },
+                subtitle = when {
+                    importing -> "用备份中的壁纸和随附原图替换本机图片。文件没有壁纸时保留当前壁纸。"
+                    wallpaper == null -> "当前未设置自定义壁纸"
+                    else -> "加密保存当前裁剪后的壁纸，换机后可直接显示。"
+                },
+            )
+            if (!importing && wallpaper != null && includeWallpaper && hasSource) {
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    title = "同时包含壁纸原图",
+                    checked = includeOriginal,
+                    onCheckedChange = { includeOriginal = it },
+                    enabled = !state.busy,
+                    subtitle = "恢复后可以重新裁剪。原图可能包含裁剪区域外的内容和拍摄位置等信息。",
+                )
+            }
             SettingsRowDivider()
             SettingSwitchRow(
                 title = if (importing) "恢复学习通账号密码" else "包含学习通账号密码",
