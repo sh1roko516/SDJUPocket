@@ -38,7 +38,8 @@ object EpayHtmlParser {
         val account = ACCOUNT_REGEX.find(html)?.groupValues?.get(1).orEmpty()
         return EpayBalance(
             account = account,
-            balance = match.groupValues[1].toDoubleOrNull() ?: 0.0,
+            balance = match.groupValues[1].toDoubleOrNull()?.takeIf { it.isFinite() }
+                ?: throw EpayException("校园卡余额格式无效"),
             raw = match.groupValues[1],
         )
     }

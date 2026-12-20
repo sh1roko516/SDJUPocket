@@ -93,7 +93,7 @@ object ServiceLocator {
         )
     }
 
-    val dadaRepository: DadaRepository by lazy { DadaRepository(mportalClient, sessionManager) }
+    internal fun dadaRepository() = DadaRepository(mportalClient, sessionManager, sessionStore) { epayClient }
 
     /**
      * 统一会话管理：请求前检查 + 过期静默续期（Lazily 依赖 repositories，用 lambda 打断循环）。

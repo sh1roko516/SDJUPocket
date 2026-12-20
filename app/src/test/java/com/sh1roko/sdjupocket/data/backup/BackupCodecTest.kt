@@ -1,6 +1,9 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.data.local.DadaLogo
+import com.sh1roko.sdjupocket.data.local.DadaShape
+import com.sh1roko.sdjupocket.data.local.DadaStyle
 import com.sh1roko.sdjupocket.data.local.CardEffects
 import com.sh1roko.sdjupocket.data.local.CardTuning
 import com.sh1roko.sdjupocket.data.local.OverviewItem
@@ -44,6 +47,38 @@ class BackupCodecTest {
         val buffer = ByteArrayOutputStream()
         BackupCodec.write(sample, password, files, {}) { buffer }
         return buffer.toByteArray()
+    }
+
+    @Test fun dadaStyleIncludesLogoEvenWithoutWallpaperAndCoexistsWithRules() {
+        val tile = java.util.Base64.getEncoder().encodeToString(ByteArray(96 * 96 * 4) { it.toByte() })
+        val style = DadaStyle(DadaShape.Horizontal, 0xff147592.toInt(), true, 0xff244297.toInt(),
+            transparent = true, logo = DadaLogo.Image, image = tile, receipts = false)
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        for (files in listOf(null, WallpaperFiles(crop, null, 123))) {
+            val rules = if (files == null) emptyList() else listOf(ScheduleRule(RuleKind.Hide, "测试课程"))
+            val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(dada = style), rules = rules)
+            val buffer = ByteArrayOutputStream()
+            BackupCodec.write(data, password, files, {}) { buffer }
+            val bytes = buffer.toByteArray()
+            assertEquals(7, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains(tile.take(80)))
+            val restored = mutableListOf<WallpaperFiles>()
+            val parsed = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                restored.add(it)
+            }
+            assertEquals(style, parsed.appearance?.dada)
+            assertEquals(rules, parsed.rules)
+            assertEquals(files?.crop?.readText(), restored.singleOrNull()?.crop?.readText())
+        }
+    }
+
+    @Test fun invalidDadaImageIsRejectedAndOldArchivesHaveNoStyle() {
+        for (bad in listOf("", "truncated", "!".repeat(49152))) {
+            val logo = DadaStyle(logo = DadaLogo.Image, image = bad)
+            assertThrows(IllegalArgumentException::class.java) { DadaStyle.decode(logo.encode()) }
+        }
+        assertEquals(null, BackupCodec.decode(archive(null).inputStream(), password, sample.owner).appearance?.dada)
     }
 
     @Test fun rulesRoundTripWithOrWithoutWallpaperAndRejectDuplicateIds() {
@@ -155,7 +190,7 @@ class BackupCodecTest {
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
-        file[7] = 7
+        file[7] = 8
         assertThrows(BackupFailure::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }

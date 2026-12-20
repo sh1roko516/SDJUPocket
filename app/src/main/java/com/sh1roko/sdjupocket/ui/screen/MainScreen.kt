@@ -106,7 +106,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, OverviewSettings,
+    ExamsAndGrades, TrainingPlan, Notices, OverviewSettings, DadaStyle,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -209,6 +209,7 @@ internal fun MainScreen(
                     )
                 }
                 Destination.ExamsAndGrades -> AcademicScreen(plan = false, onBack = back)
+                Destination.DadaStyle -> DadaStyleScreen(back)
                 Destination.Notices -> NoticeScreen(active, back)
                 Destination.TrainingPlan -> AcademicScreen(plan = true, onBack = back)
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
@@ -418,6 +419,7 @@ private fun HomeScreen(
                                             onOpenAccount = { onOpen(Destination.StudyAccount) },
                                         )
                                         MainTab.Payment -> DadaCodeScreen(
+                                            custom = settings.dada,
                                             contentPadding = padding,
                                             scrollUnderBottomBar = floatingBottom,
                                             active = pageActive,
@@ -481,6 +483,7 @@ private fun RowScope.TopBarActions(
                 if (OverviewItem.Station in cards) station.refresh()
             }
         }
+        MainTab.Payment -> TopBarAction("自定义") { onOpen(Destination.DadaStyle) }
         MainTab.Schedule -> {
             val schedule: ScheduleViewModel = viewModel()
             val state by schedule.uiState.collectAsState()

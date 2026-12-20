@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
+import com.sh1roko.sdjupocket.data.local.DadaStyle
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
@@ -58,6 +59,8 @@ internal object BackupCodec {
     private val magic = "SDJUPKT\u0004".toByteArray()
     private val withImages = "SDJUPKT\u0005".toByteArray()
     private val withRules = "SDJUPKT\u0006".toByteArray()
+    private val withDada = "SDJUPKT\u0007".toByteArray()
+    private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada)
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -125,7 +128,7 @@ internal object BackupCodec {
             val records = encodeData(data, password, images)
             checkActive()
             DataOutputStream(open()).use { output ->
-                if (images != null || data.rules.isNotEmpty()) {
+                if (images != null || data.rules.isNotEmpty() || data.appearance?.dada != null) {
                     output.write(records, 0, magic.size)
                     output.writeInt(records.size)
                     output.write(records, magic.size, records.size - magic.size)
@@ -142,7 +145,8 @@ internal object BackupCodec {
             validate(data)
             DataOutputStream(buffer).apply {
                 writeData(data)
-                if (data.rules.isNotEmpty()) {
+                data.appearance?.dada?.let { writeUTF(it.encode()) }
+                if (data.rules.isNotEmpty() || data.appearance?.dada != null) {
                     writeInt(data.rules.size)
                     for (rule in data.rules) {
                         val bytes = ScheduleRuleCodec.encode(rule)
@@ -164,6 +168,7 @@ internal object BackupCodec {
         val salt = ByteArray(SALT).also(random::nextBytes)
         val nonce = ByteArray(NONCE).also(random::nextBytes)
         val version = when {
+            data.appearance?.dada != null -> withDada
             data.rules.isNotEmpty() -> withRules
             images != null -> withImages
             else -> magic
@@ -229,7 +234,7 @@ internal object BackupCodec {
         val input = DataInputStream(source)
         try {
             val version = ByteArray(magic.size).also { input.readFully(it) }
-            val bytes = if (version.contentEquals(withImages) || version.contentEquals(withRules)) {
+            val bytes = if (version.contentEquals(withImages) || version.hasRules()) {
                 val size = input.readInt()
                 if (size !in (magic.size + SALT + NONCE + TAG + 1)..MAX_BYTES) {
                     throw BackupFailure("备份数据长度无效")
@@ -242,8 +247,8 @@ internal object BackupCodec {
             val (data, attachment) = decodeData(bytes, password, owner)
             if (attachment != null) {
                 attachment.use { it.read(input, destination, checkActive)?.let(onImages) }
-            } else if (version.contentEquals(withRules) && input.read() != -1) {
-                throw BackupFailure("课表规则备份末尾包含多余数据")
+            } else if (version.hasRules() && input.read() != -1) {
+                throw BackupFailure("备份末尾包含多余数据")
             }
             return data
         } catch (_: EOFException) {
@@ -260,7 +265,7 @@ internal object BackupCodec {
         val version = bytes.copyOf(magic.size)
         val old = version.contentEquals(legacy)
         val hasImages = version.contentEquals(withImages)
-        val hasRules = version.contentEquals(withRules)
+        val hasRules = version.hasRules()
         val hasAppearance = hasRules || hasImages || version.contentEquals(magic)
         val hasAcademic = hasAppearance || version.contentEquals(v3)
         if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic)) {
@@ -296,7 +301,11 @@ internal object BackupCodec {
                         require(length in 1..minOf(AcademicRow.MAX_BYTES, available()))
                         AcademicRow(key, time, ByteArray(length).also { readFully(it) })
                     } else emptyList(),
-                    appearance = if (hasAppearance) readAppearance() else null,
+                    appearance = when {
+                        version.contentEquals(withDada) -> requireNotNull(readAppearance()).copy(dada = DadaStyle.decode(readUTF()))
+                        hasAppearance -> readAppearance()
+                        else -> null
+                    },
                     rules = if (hasRules) rows {
                         val length = readInt()
                         require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
@@ -353,6 +362,7 @@ internal object BackupCodec {
             LocalDate.parse(it.date)
             require(it.balance.isFinite())
         }
+        data.appearance?.dada?.let { require(DadaStyle.decode(it.encode()) == it) }
         require(data.rules.distinctBy { it.id }.size == data.rules.size)
         require(data.academic.size <= AcademicRow.MAX_ROWS)
         require(data.academic.distinctBy { it.key }.size == data.academic.size)

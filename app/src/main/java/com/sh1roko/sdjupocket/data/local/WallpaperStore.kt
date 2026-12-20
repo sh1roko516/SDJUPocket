@@ -345,7 +345,7 @@ class WallpaperStore(context: Context) {
     }
 
     /** 解码整张图（转正方向），长边不超过 [maxEdge]；超过时等比缩小。 */
-    private fun decodeUpright(sourceFile: File, maxEdge: Int): Bitmap = decode(sourceFile, maxEdge.toDouble())
+    internal fun decodeUpright(sourceFile: File, maxEdge: Int): Bitmap = decode(sourceFile, maxEdge.toDouble())
 
     /**
      * 按 [targetLongEdge]（期望的解码长边，像素）解码整张图并转正方向。

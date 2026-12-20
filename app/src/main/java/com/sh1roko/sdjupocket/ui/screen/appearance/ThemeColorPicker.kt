@@ -104,6 +104,7 @@ internal fun ThemeColorPicker(
     initialColor: Int,
     onDismiss: () -> Unit,
     onApply: (Int) -> Unit,
+    title: String = "主题色调色板",
 ) {
     val initialHsv = remember(initialColor) { FloatArray(3).also { AndroidColor.colorToHSV(initialColor, it) } }
     var hue by rememberSaveable { mutableFloatStateOf(initialHsv[0]) }
@@ -120,7 +121,7 @@ internal fun ThemeColorPicker(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("主题色调色板", style = MiuixTheme.textStyles.title3)
+                Text(title, style = MiuixTheme.textStyles.title3)
                 ColorPlane(hue, saturation, brightness) { newSaturation, newBrightness ->
                     saturation = newSaturation
                     brightness = newBrightness

@@ -30,6 +30,7 @@ data class UserSettings(
     /** 未手动设置时沿用深浅主题各自的默认不透明度。 */
     val wallpaperOpacity: Int? = null,
     val cards: CardEffects = CardEffects(),
+    val dada: DadaStyle? = null,
     /** 模糊顶栏（半透明磨砂，低版本降级为半透明）；悬浮顶栏开启时不生效 */
     val blurTopBar: Boolean = false,
     /** 模糊底栏；悬浮底栏开启时不生效 */
@@ -86,8 +87,10 @@ class SettingsStore private constructor(context: Context) {
 
     fun setOverview(layout: OverviewLayout) = update { it.copy(overview = layout) }
 
+    fun setDada(style: DadaStyle) = update { it.copy(dada = style) }
+
     internal fun restoreAppearance(settings: UserSettings) = update {
-        settings.copy(biometricUnlock = it.biometricUnlock)
+        settings.copy(biometricUnlock = it.biometricUnlock, dada = settings.dada ?: it.dada)
     }
 
     fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
@@ -198,6 +201,7 @@ class SettingsStore private constructor(context: Context) {
             manualThemeColor = prefs.getInt(KEY_MANUAL_THEME_COLOR, UserSettings.DEFAULT_MANUAL_COLOR),
             wallpaperOpacity = prefs.getInt(KEY_WALLPAPER_OPACITY, -1).takeIf { it in 0..100 },
             cards = readCards(),
+            dada = prefs.getString(KEY_DADA, null)?.let { runCatching { DadaStyle.decode(it) }.getOrNull() },
             blurTopBar = prefs.getBoolean(KEY_BLUR_TOP, false),
             blurBottomBar = prefs.getBoolean(KEY_BLUR_BOTTOM, false),
             topBarBlurRange = prefs.getInt(KEY_TOP_BLUR_RANGE, 100).coerceIn(UserSettings.BAR_BLUR_RANGE),
@@ -220,6 +224,7 @@ class SettingsStore private constructor(context: Context) {
             putString(KEY_THEME_COLOR_MODE, s.themeColorMode.name)
             putInt(KEY_MANUAL_THEME_COLOR, s.manualThemeColor)
             if (s.cards != current.cards) putCards(s.cards)
+            if (s.dada != current.dada) putString(KEY_DADA, s.dada?.encode())
             putBoolean(KEY_BLUR_TOP, s.blurTopBar)
             putBoolean(KEY_BLUR_BOTTOM, s.blurBottomBar)
             putInt(KEY_TOP_BLUR_RANGE, s.topBarBlurRange)
@@ -292,6 +297,7 @@ class SettingsStore private constructor(context: Context) {
         private const val SALT_BYTES = 16
         private const val KEY_LENGTH_BITS = 256
 
+        private const val KEY_DADA = "dada_appearance"
         private const val KEY_OVERVIEW = "overview_layout"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_COLOR_MODE = "theme_color_mode"
