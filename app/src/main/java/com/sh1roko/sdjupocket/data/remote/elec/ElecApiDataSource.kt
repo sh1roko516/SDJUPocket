@@ -75,7 +75,7 @@ class ElecApiDataSource(
                 throw CancellationException("用电凭据已更换")
             }
             client.elecFlow(room.ssdm, month, token).map { point ->
-                ElecReading(roomNo, point.date, point.usage, if (trusted) meterBalance(point) else null)
+                ElecReading(roomNo, point.date, point.yesterdayUsage, if (trusted) meterBalance(point) else null)
             }
         }
     }

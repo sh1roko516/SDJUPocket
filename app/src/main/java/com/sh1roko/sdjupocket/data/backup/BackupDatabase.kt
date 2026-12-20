@@ -90,7 +90,7 @@ internal fun AppDatabase.merge(
                 val values = ContentValues().apply {
                     put("roomId", row.roomId)
                     put("date", row.date)
-                    put("usage", row.usage)
+                    put("usage", row.yesterdayUsage)
                     put("balance", row.balance)
                 }
                 if (!add("elec_reading", values)) {
@@ -99,7 +99,7 @@ internal fun AppDatabase.merge(
                     val missing = db.rawQuery("SELECT usage,balance FROM elec_reading WHERE $key", args).use {
                         check(it.moveToFirst())
                         ContentValues().apply {
-                            if (it.getDouble(0) < 0 && row.usage >= 0) put("usage", row.usage)
+                            if (it.getDouble(0) < 0 && row.yesterdayUsage >= 0) put("usage", row.yesterdayUsage)
                             if (it.isNull(1) && row.balance != null) put("balance", row.balance)
                         }
                     }

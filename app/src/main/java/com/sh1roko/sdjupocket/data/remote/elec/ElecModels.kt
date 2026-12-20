@@ -25,8 +25,8 @@ data class ElecFlowPoint(
     val date: String,
     /** 抄表时间原文，如 2026-10-21 09:25:00 */
     val jlsj: String,
-    /** 当日用电量（度） */
-    val usage: Double,
+    /** 抄表日期的前一天用电量（度） */
+    val yesterdayUsage: Double,
     /** 总读数 */
     val totalReading: Double,
     /** 已用电量读数 */

@@ -160,7 +160,7 @@ internal object BackupCodec {
         data.readings.forEach {
             field(it.roomId)
             field(it.date)
-            writeDouble(it.usage)
+            writeDouble(it.yesterdayUsage)
             writeBoolean(it.balance != null)
             it.balance?.let(::writeDouble)
         }
@@ -312,7 +312,7 @@ internal object BackupCodec {
         require(data.room.isEmpty() || (roomNumber.matches(data.room) && data.readings.any { it.roomId == data.room }))
         data.readings.forEach {
             LocalDate.parse(it.date)
-            require(it.usage.isFinite() && it.balance?.isFinite() != false && it.roomId.length <= 64)
+            require(it.yesterdayUsage.isFinite() && it.balance?.isFinite() != false && it.roomId.length <= 64)
         }
         data.transactions.forEach {
             require(it.txId.isNotBlank() && it.amount.isFinite() && it.time.length == 16 && it.time[10] == ' ')

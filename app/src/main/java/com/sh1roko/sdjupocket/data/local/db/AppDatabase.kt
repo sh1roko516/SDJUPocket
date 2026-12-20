@@ -21,7 +21,7 @@ import java.time.LocalDate
  *
  * 表：
  * - account(id, studentNo UNIQUE, name)
- * - elec_reading(accountId, roomId, date, usage, balance) UNIQUE(accountId, roomId, date)
+ * - elec_reading(accountId, roomId, date, usage, balance) UNIQUE(accountId, roomId, date)，usage 为抄表日前一天用量
  * - card_tx(accountId, txId, time, merchant, amount, type) UNIQUE(accountId, txId)
  * - balance_snapshot(accountId, date, balance) UNIQUE(accountId, date)
  */
@@ -239,7 +239,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         try {
             readings.forEach { reading ->
                 if (reading.date < ElectricityHistory.firstDateKey) return@forEach
-                val previous = if (reading.usage < 0 || reading.balance == null) {
+                val previous = if (reading.yesterdayUsage < 0 || reading.balance == null) {
                     db.query(
                         "elec_reading", arrayOf("usage", "balance"),
                         "accountId = ? AND roomId = ? AND date = ?",
@@ -255,7 +255,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                     put("accountId", accountId)
                     put("roomId", reading.roomId)
                     put("date", reading.date)
-                    put("usage", if (reading.usage < 0) previous?.first ?: reading.usage else reading.usage)
+                    put("usage", if (reading.yesterdayUsage < 0) previous?.first ?: reading.yesterdayUsage else reading.yesterdayUsage)
                     put("balance", reading.balance ?: previous?.second)
                 }
                 val rowId = db.insertWithOnConflict(
@@ -300,7 +300,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                 ElecReading(
                     roomId = getString(0),
                     date = getString(1),
-                    usage = getDouble(2),
+                    yesterdayUsage = getDouble(2),
                     balance = if (isNull(3)) null else getDouble(3),
                 ),
             )

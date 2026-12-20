@@ -191,7 +191,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 | `account` | `studentNo` | 将校园账号映射到内部 `accountId` |
 | `academic_cache` | `accountId + kind` | 教务展示数据及采集时间，v5 新增 |
 | `course_cache` | `accountId + term` | 课表原始 JSON 与采集时间，v2 新增 |
-| `elec_reading` | `accountId + roomId + date` | 房间每日用量和余额，v3 允许余额为 `null` |
+| `elec_reading` | `accountId + roomId + date` | `date` 为抄表日，`balance` 为该日余额，`usage` 为前一日用量（负值表示未知）。旧缓存和备份格式不变，统一在 `dailyElectricityUsage` 中按实际用电日汇总 |
 | `card_tx` | `accountId + txId` | 消费、充值等流水防重 |
 | `balance_snapshot` | `accountId + date` | 校园卡日余额快照 |
 

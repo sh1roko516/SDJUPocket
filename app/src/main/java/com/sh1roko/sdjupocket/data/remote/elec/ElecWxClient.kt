@@ -96,7 +96,7 @@ class ElecWxClient(private val http: OkHttpClient) {
                 ElecFlowPoint(
                     date = date,
                     jlsj = jlsj,
-                    usage = item.optDouble("yestdayusage").takeIf { it.isFinite() && it >= 0 } ?: -1.0,
+                    yesterdayUsage = item.optDouble("yestdayusage").takeIf { it.isFinite() && it >= 0 } ?: -1.0,
                     totalReading = item.optDouble("zdl"),
                     usedReading = item.optDouble("yydl"),
                 ),

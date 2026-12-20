@@ -12,7 +12,7 @@ import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
  *
  * epay 只给「当前剩余电量」，没有历史每日用量，所以这里写一条当日读数：
  * - balance = restElecDegree（剩余电量）
- * - usage = -1（未知，由 ElectricityRepository 用相邻两天的余额差反推）
+ * - yesterdayUsage = -1（未知，由 ElectricityRepository 用相邻两天的余额差反推）
  * 房间号为空时返回 null（页面提示去填写）。
  */
 class EpayElectricityDataSource(
@@ -39,7 +39,7 @@ class EpayElectricityDataSource(
                 ElecReading(
                     roomId = roomNo,
                     date = today,
-                    usage = -1.0,
+                    yesterdayUsage = -1.0,
                     balance = degree,
                 ),
             ),

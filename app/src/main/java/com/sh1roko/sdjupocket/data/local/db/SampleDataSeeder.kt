@@ -26,7 +26,7 @@ object SampleDataSeeder {
             ElecReading(
                 roomId = roomId,
                 date = date.toString(),
-                usage = 1.0 + random.nextInt(30) / 10.0,
+                yesterdayUsage = 1.0 + random.nextInt(30) / 10.0,
                 balance = 20.0 + back * 0.8,
             )
         }

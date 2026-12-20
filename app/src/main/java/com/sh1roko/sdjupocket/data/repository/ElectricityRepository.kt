@@ -6,7 +6,6 @@ import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
-import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ElectricityPayload
 import com.sh1roko.sdjupocket.data.remote.elec.ElecApiDataSource
@@ -33,7 +32,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 import java.time.YearMonth
 
 /**
@@ -93,7 +91,6 @@ class ElectricityRepository(
         val estimatedDays: Double? = null,
         val yesterdayUsage: Double? = null,
         val yesterdayCost: Double? = null,
-        val todayUsage: Double? = null,
         /** 全部历史：日期（yyyy-MM-dd）-> 当日用电量，只含有数据的日期 */
         val usageByDate: Map<String, Double> = emptyMap(),
         /** 最早一条有用电量的日期 */
@@ -214,11 +211,9 @@ class ElectricityRepository(
             )
         }
 
-        // usage = -1 表示数据源只给了余额，用相邻两天余额差反推当日用量
-        val usageByDate = effectiveUsages(readings)
+        val usageByDate = dailyElectricityUsage(readings)
         val yesterday = today.minusDays(1).toString()
         val yesterdayUsage = usageByDate[yesterday]
-        val todayUsage = usageByDate[today.toString()]
         val latestBalance = latest.balance ?: return@withContext ElectricityData(message = "暂无余额数据")
         val estimatedDays = estimateElectricityDays(latestBalance, usageByDate, today)
 
@@ -229,7 +224,6 @@ class ElectricityRepository(
             estimatedDays = estimatedDays,
             yesterdayUsage = yesterdayUsage,
             yesterdayCost = yesterdayUsage?.times(DEFAULT_PRICE_PER_KWH),
-            todayUsage = todayUsage,
             usageByDate = usageByDate,
             earliestDate = usageByDate.keys.minOrNull().orEmpty(),
             // 余额（剩余电量）曲线直接用每日读数的 balance：接口可信时每天一条；
@@ -416,29 +410,6 @@ class ElectricityRepository(
         val id = db.upsertAccount(studentNo, name)
         if (id < 0L) return null
         return db.findAccount(studentNo) ?: Account(id, studentNo, name)
-    }
-
-    /** 相邻两天余额差 = 前一日用量；数据源显式给 usage(>=0) 时优先用显式值 */
-    private fun effectiveUsages(readings: List<ElecReading>): Map<String, Double> {
-        val sorted = readings.sortedBy { it.date }
-        val result = LinkedHashMap<String, Double>(sorted.size)
-        var previous: ElecReading? = null
-        for (reading in sorted) {
-            val explicit = reading.usage
-            val usage = if (explicit >= 0.0) {
-                explicit
-            } else {
-                val prev = previous
-                val previousBalance = prev?.balance
-                val currentBalance = reading.balance
-                if (prev != null && previousBalance != null && currentBalance != null &&
-                    LocalDate.parse(prev.date).plusDays(1).toString() == reading.date &&
-                    previousBalance >= currentBalance) previousBalance - currentBalance else null
-            }
-            if (usage != null) result[reading.date] = usage
-            previous = reading
-        }
-        return result
     }
 
     companion object {

@@ -26,7 +26,7 @@ internal fun meterBalance(point: ElecFlowPoint): Double? {
 internal fun meterBalancesTrusted(points: Collection<ElecFlowPoint>, remaining: Double): Boolean {
     val latest = points.maxByOrNull { it.date } ?: return false
     val balance = meterBalance(latest) ?: return false
-    return abs(balance - remaining) <= max(BALANCE_TOLERANCE_KWH, latest.usage * 3.0)
+    return abs(balance - remaining) <= max(BALANCE_TOLERANCE_KWH, latest.yesterdayUsage * 3.0)
 }
 
 /**
@@ -44,34 +44,34 @@ internal fun buildElecReadings(
 ): List<ElecReading> {
     val todayKey = today.toString()
     val all = points.sortedBy { it.date }
-    val usageByDate = all.filter { it.usage.isFinite() && it.usage >= 0 }.associate { it.date to it.usage }
+    val usageByMeterDate = all.filter { it.yesterdayUsage.isFinite() && it.yesterdayUsage >= 0 }.associate { it.date to it.yesterdayUsage }
     val readings = ArrayList<ElecReading>(all.size + 1)
     for (point in all) {
         if (point.date >= todayKey) continue
         readings += ElecReading(
             roomId = roomNo,
             date = point.date,
-            usage = point.usage,
+            yesterdayUsage = point.yesterdayUsage,
             balance = if (trustMeter) {
                 meterBalance(point)
             } else {
-                chainedBalance(point.date, today, remaining, usageByDate)
+                chainedBalance(point.date, today, remaining, usageByMeterDate)
             },
         )
     }
-    readings += ElecReading(roomId = roomNo, date = todayKey, usage = usageByDate[todayKey] ?: -1.0, balance = remaining)
+    readings += ElecReading(roomId = roomNo, date = todayKey, yesterdayUsage = usageByMeterDate[todayKey] ?: -1.0, balance = remaining)
     return readings
 }
 
 /** 从今天往前逐日累加，算出 [date] 那天的剩余电量 */
-private fun chainedBalance(date: String, today: LocalDate, remaining: Double, usageByDate: Map<String, Double>): Double? {
+private fun chainedBalance(date: String, today: LocalDate, remaining: Double, usageByMeterDate: Map<String, Double>): Double? {
     var balance = remaining
     var day = today
     while (true) {
-        balance += usageByDate[day.toString()] ?: return null
+        balance += usageByMeterDate[day.toString()] ?: return null
         day = day.minusDays(1)
         val previous = day.toString()
-        if (!usageByDate.containsKey(previous)) return null
+        if (!usageByMeterDate.containsKey(previous)) return null
         if (previous == date) return balance
     }
 }

@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
 import org.junit.Rule
@@ -95,6 +96,7 @@ class BackupCodecTest {
         assertEquals(sample.room, decoded.room)
         assertEquals(sample.transactions, decoded.transactions)
         assertEquals(sample.readings, decoded.readings)
+        assertEquals(mapOf("2026-09-30" to 2.4), dailyElectricityUsage(decoded.readings.take(1)))
         assertEquals(sample.balances, decoded.balances)
         assertEquals(sample.courses, decoded.courses)
         assertEquals("synthetic-user", decoded.study?.account)

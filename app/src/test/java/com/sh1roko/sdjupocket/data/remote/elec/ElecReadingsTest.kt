@@ -13,7 +13,7 @@ class ElecReadingsTest {
         usage: Double,
         totalReading: Double,
         usedReading: Double,
-    ) = ElecFlowPoint(date = date, jlsj = date + " 09:25:00", usage = usage, totalReading = totalReading, usedReading = usedReading)
+    ) = ElecFlowPoint(date = date, jlsj = date + " 09:25:00", yesterdayUsage = usage, totalReading = totalReading, usedReading = usedReading)
 
     private fun balanceOf(readings: List<com.sh1roko.sdjupocket.data.model.ElecReading>, date: String) =
         readings.first { it.date == date }.balance
@@ -25,7 +25,7 @@ class ElecReadingsTest {
         val missing = point("2026-10-22", -1.0, 100.0, Double.NaN)
         assertNull(meterBalance(missing))
         fun result(usage: Double) = buildElecReadings(
-            "room", today, 42.0, listOf(yesterday, missing.copy(usage = usage)),
+            "room", today, 42.0, listOf(yesterday, missing.copy(yesterdayUsage = usage)),
         )
         assertNull(result(-1.0).first().balance)
         assertEquals(42.0, result(0.0).first().balance!!, 0.0)
@@ -57,12 +57,12 @@ class ElecReadingsTest {
         assertEquals(136.1, balanceOf(readings, "2026-10-21")!!, 1e-9)
         // 今天还没有抄表记录：用电未知，余额用接口此刻的值
         val today = readings.last()
-        assertEquals(-1.0, today.usage, 0.0)
+        assertEquals(-1.0, today.yesterdayUsage, 0.0)
         assertEquals(130.0, today.balance!!, 0.0)
     }
 
     @Test
-    fun todayUsesTheLiveBalanceAndItsRecordedUsage() {
+    fun todayStoresLiveBalanceAlongsideYesterdayUsage() {
         val readings = buildElecReadings(
             roomNo = "122214",
             today = java.time.LocalDate.of(2026, 10, 21),
@@ -70,7 +70,7 @@ class ElecReadingsTest {
             points = listOf(point("2026-10-21", 12.83, 5995.18, 5858.9)),
         )
 
-        assertEquals(12.83, readings.last().usage, 1e-9)
+        assertEquals(12.83, readings.last().yesterdayUsage, 1e-9)
         assertEquals(130.0, readings.last().balance!!, 0.0)
     }
 
@@ -109,7 +109,7 @@ class ElecReadingsTest {
         assertEquals(136.28 + 12.83, balanceOf(readings, "2026-10-20")!!, 1e-9)
         assertEquals(136.28 + 12.83 + 10.0, balanceOf(readings, "2026-10-19")!!, 1e-9)
         // 用电量始终用抄表记录里的值
-        assertEquals(listOf(10.0, 10.0, 12.83), readings.map { it.usage })
+        assertEquals(listOf(10.0, 10.0, 12.83), readings.map { it.yesterdayUsage })
     }
 
     @Test

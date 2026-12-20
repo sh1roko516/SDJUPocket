@@ -52,7 +52,8 @@ data class ElectricityUiState(
 ) {
     /** 按当前的历史数据和翻页位置重算三张图 */
     fun withCharts(today: LocalDate = ElectricityHistory.today()): ElectricityUiState = copy(
-        trend = ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today, data.earliestDate),
+        // 当天用量要到次日抄表才公布，不把尚未结束的今天计为缺失。
+        trend = ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today.minusDays(1), data.earliestDate),
         heatmap = ElectricityCharts.heatmap(data.usageByDate, heatmapOffset, today, data.earliestDate),
         balance = ElectricityCharts.balance(data.balanceSeries, balanceRange, today),
     )

@@ -7,11 +7,11 @@ data class Account(
     val name: String,
 )
 
-/** 宿舍用电抄表（一天一条，唯一键 accountId+roomId+date） */
+/** 原始抄表快照。数据库和备份均以抄表日为键，只有用量属于前一天。 */
 data class ElecReading(
     val roomId: String,
     val date: String,        // yyyy-MM-dd
-    val usage: Double,       // 当日用电量 kWh
+    val yesterdayUsage: Double,       // 抄表日前一天的用电量 kWh，负值表示未知
     val balance: Double?,    // 当日剩余电量 kWh，未知时为空
 )
 
