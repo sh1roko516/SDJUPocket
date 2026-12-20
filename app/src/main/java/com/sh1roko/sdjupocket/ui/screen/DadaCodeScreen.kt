@@ -11,7 +11,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.DadaStyle
-import com.sh1roko.sdjupocket.data.model.EpayTransaction
+import com.sh1roko.sdjupocket.ui.viewmodel.DadaUiState
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.util.DadaBitmap
@@ -48,7 +48,7 @@ fun DadaCodeScreen(
             }
         }
     }
-    val showing = active && resumed && state.receipts.isEmpty()
+    val showing = active && resumed && !state.hasDialog && !state.processing
     if (showing) KeepScreenOnBrightnessEffect()
     val visibleCode = state.qrContent.takeIf { showing }
     var image by remember(visibleCode, style) { mutableStateOf<DadaBitmap?>(null) }
@@ -66,7 +66,7 @@ fun DadaCodeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         scrollUnderBottomBar = scrollUnderBottomBar,
     ) {
-        DadaHint("校园卡付款码 · 请出示给商户扫码")
+        DadaHint(if (state.miniProgram) "电机一卡通 · 请出示给商户扫码" else "校园卡付款码 · 请出示给商户扫码")
         Spacer(Modifier.height(20.dp))
         val current = image
         val error = if (failed) "二维码生成失败，请刷新" else state.error
@@ -76,6 +76,8 @@ fun DadaCodeScreen(
                     Image(current.bitmap.asImageBitmap(), "达达码二维码", Modifier.size(280.dp))
                 } else if (error != null) {
                     Text(error, color = MiuixTheme.colorScheme.error)
+                } else if (state.processing) {
+                    DadaHint("付款处理中，请勿重复扫码")
                 } else if (showing) {
                     DadaHint("加载中…")
                 }
@@ -86,7 +88,11 @@ fun DadaCodeScreen(
         Spacer(Modifier.height(16.dp))
         val amount = state.balance?.let(::yuan) ?: "—"
         Text("校园卡余额  $amount", style = MiuixTheme.textStyles.title3)
-        if (state.staleBalance) DadaHint(if (state.balance == null) "余额暂不可用" else "上次查询结果，余额更新失败")
+        if (state.staleBalance) DadaHint(when {
+            state.balance == null -> "余额暂不可用"
+            state.cachedDate != null -> "上次记录 · " + state.cachedDate
+            else -> "上次查询结果，余额更新失败"
+        })
         Spacer(Modifier.height(8.dp))
         when {
             current != null -> DadaHint("${state.secondsLeft} 秒后自动刷新")
@@ -105,7 +111,7 @@ fun DadaCodeScreen(
             }
         }
     }
-    if (active && resumed) state.receipts.firstOrNull()?.let { ReceiptDialog(it, viewModel::dismissReceipt) }
+    if (active && resumed && state.hasDialog) ReceiptDialog(state, viewModel::dismissReceipt)
 }
 
 @Composable
@@ -116,16 +122,33 @@ private fun DadaHint(text: String) {
 private fun yuan(amount: Double) = "¥%.2f".format(Locale.ROOT, amount)
 
 @Composable
-private fun ReceiptDialog(row: EpayTransaction, dismiss: () -> Unit) {
+private fun ReceiptDialog(state: DadaUiState, dismiss: () -> Unit) {
+    val row = state.receipts.firstOrNull()
+    val payment = state.payment
     Dialog(onDismissRequest = dismiss) {
         Card(insideMargin = PaddingValues(24.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("校园卡消费已入账", style = MiuixTheme.textStyles.title3)
-                Text(yuan(row.amount), style = MiuixTheme.textStyles.title1, color = MiuixTheme.colorScheme.primary)
-                if (row.peer.isNotBlank()) Text(row.peer, maxLines = 3)
-                DadaHint(row.date + "  " + row.time.chunked(2).joinToString(":"))
-                DadaHint("来自校园卡流水，可能包含实体卡消费")
+                val title = when {
+                    row != null -> "校园卡消费已入账"
+                    payment == null -> "付款结果待确认"
+                    payment.success -> "付款成功"
+                    else -> "付款失败"
+                }
+                Text(title, style = MiuixTheme.textStyles.title3)
+                (row?.amount ?: payment?.amount)?.let {
+                    Text(yuan(it), style = MiuixTheme.textStyles.title1, color = MiuixTheme.colorScheme.primary)
+                }
+                when {
+                    row != null -> {
+                        if (row.peer.isNotBlank()) Text(row.peer, maxLines = 3)
+                        DadaHint(row.date + "  " + row.time.chunked(2).joinToString(":"))
+                        DadaHint("来自校园卡流水，可能包含实体卡消费")
+                    }
+                    payment == null -> DadaHint("请先核对校园卡流水，避免重复付款")
+                    payment.success && payment.amount == null -> DadaHint("电机一卡通已确认，金额请查看校园卡流水")
+                    else -> DadaHint("来自电机一卡通付款通知")
+                }
                 Button(onClick = dismiss, modifier = Modifier.fillMaxWidth()) { Text("知道了") }
             }
         }

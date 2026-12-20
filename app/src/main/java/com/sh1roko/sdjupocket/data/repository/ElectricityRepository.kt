@@ -312,8 +312,8 @@ class ElectricityRepository(
         }
     }
 
-    private suspend fun renewToken(account: String, sessionGeneration: Long) = renewalMutex.withLock {
-        if (tokenStore.tokenStatus() == ElecTokenStore.TokenStatus.VALID ||
+    internal suspend fun renewToken(account: String, sessionGeneration: Long) = renewalMutex.withLock {
+        if (tokenStore.authorizedToken(account) != null ||
             tokenStore.authorizedAccount != account || sessionStore.generation != sessionGeneration ||
             sessionStore.loginName != account) return@withLock
 

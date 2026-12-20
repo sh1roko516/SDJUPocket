@@ -93,7 +93,17 @@ object ServiceLocator {
         )
     }
 
-    internal fun dadaRepository() = DadaRepository(mportalClient, sessionManager, sessionStore) { epayClient }
+    private val miniCardClient by lazy {
+        ElecWxClient(httpClient.newBuilder()
+            .followRedirects(false)
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build())
+    }
+
+    internal fun dadaRepository() = DadaRepository(
+        mportalClient, sessionManager, sessionStore, { epayClient },
+        elecTokenStore, miniCardClient, { appDatabase },
+    ) { owner, generation -> electricityRepository.renewToken(owner, generation) }
 
     /**
      * 统一会话管理：请求前检查 + 过期静默续期（Lazily 依赖 repositories，用 lambda 打断循环）。

@@ -4,189 +4,197 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.model.EpayTransaction
+import com.sh1roko.sdjupocket.data.remote.elec.CodeNotice
 import com.sh1roko.sdjupocket.data.repository.CardReceiptMonitor
 import com.sh1roko.sdjupocket.data.repository.DadaSource
+import com.sh1roko.sdjupocket.data.repository.ErrorMessages
+import com.sh1roko.sdjupocket.data.repository.PaymentCode
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
-data class DadaUiState(
+internal data class DadaUiState(
     val qrContent: String? = null,
+    val miniProgram: Boolean = false,
+    val processing: Boolean = false,
+    val pendingConfirmation: Boolean = false,
+    val payment: CodeNotice.Result? = null,
     val balance: Double? = null,
+    val cachedDate: String? = null,
     val staleBalance: Boolean = false,
     val receipts: List<EpayTransaction> = emptyList(),
     val receiptUnavailable: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val secondsLeft: Int = DadaViewModel.REFRESH_SECONDS,
-    val updatedAt: Long = 0L,
-)
+) {
+    val hasDialog get() = pendingConfirmation || payment != null || receipts.isNotEmpty()
+}
 
-/**
- * 达达码 MVVM：进页面自动拉取，之后每 60s 自动刷新（失败 5s 后重试），支持手动刷新。
- */
 class DadaViewModel internal constructor(private val source: () -> DadaSource) : ViewModel() {
     constructor() : this(ServiceLocator::dadaRepository)
 
-    private lateinit var dadaRepository: DadaSource
-    private val fetchMutex = Mutex()
-
     private val _uiState = MutableStateFlow(DadaUiState())
-    val uiState: StateFlow<DadaUiState> = _uiState.asStateFlow()
-
-    private var pollingJob: Job? = null
-    private var refreshJob: Job? = null
-
+    internal val uiState = _uiState.asStateFlow()
+    private var active: DadaSource? = null
+    private var cycle: Job? = null
     private var balanceJob: Job? = null
+    private var renewalJob: Job? = null
+    private var monitor: CardReceiptMonitor? = null
+    private var receiptsEnabled = false
 
     fun startPolling(receipts: Boolean) {
-        if (pollingJob?.isActive == true) return
-        dadaRepository = source()
-        pollingJob = viewModelScope.launch {
-            if (receipts) launch { watchReceipts() }
-            pollingLoop()
-        }
+        if (active != null) return
+        val repo = source()
+        active = repo
+        receiptsEnabled = receipts
+        // An expired mini program login renews in parallel. Never delay the portal code for it.
+        renewalJob = viewModelScope.launch { optional { repo.renewIfNeeded() } }
+        refresh()
     }
 
-    private fun refreshBalance() {
+    fun stopPolling() {
+        active = null
+        cycle?.cancel()
+        balanceJob?.cancel()
+        renewalJob?.cancel()
+        monitor = null
+        _uiState.value = DadaUiState()
+    }
+
+    private fun refreshBalance(repo: DadaSource) {
         balanceJob?.cancel()
         balanceJob = viewModelScope.launch {
-            try {
-                val amount = dadaRepository.balance()
-                currentCoroutineContext().ensureActive()
-                _uiState.update { it.copy(balance = amount, staleBalance = false) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-                _uiState.update { it.copy(staleBalance = true) }
+            val amount = optional { repo.balance() }
+            if (amount != null) {
+                _uiState.update { it.copy(balance = amount, cachedDate = null, staleBalance = false) }
+            } else {
+                val cache = if (_uiState.value.balance == null) optional { repo.cachedBalance() } else null
+                _uiState.update { it.copy(balance = it.balance ?: cache?.balance,
+                    cachedDate = cache?.date ?: it.cachedDate, staleBalance = true) }
             }
         }
     }
 
-    private suspend fun watchReceipts() {
-        uiState.first { it.qrContent != null }
-        val monitor = CardReceiptMonitor(System.currentTimeMillis())
-        var interval = RECEIPT_INTERVAL
+    fun dismissReceipt() {
+        if (!_uiState.value.hasDialog) return
+        _uiState.update { it.copy(receipts = it.receipts.drop(1), payment = null, pendingConfirmation = false) }
+        if (!_uiState.value.hasDialog) refresh()
+    }
+
+    fun refresh() {
+        val repo = active ?: return
+        val state = _uiState.value
+        if (state.loading || state.processing || state.hasDialog) return
+        cycle?.cancel()
+        cycle = viewModelScope.launch {
+            while (isActive) {
+                _uiState.update { it.copy(loading = true, qrContent = null, processing = false,
+                    error = null, receiptUnavailable = false) }
+                val code = try {
+                    repo.fetch().also { currentCoroutineContext().ensureActive() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    _uiState.update { it.copy(loading = false, error = ErrorMessages.friendly(e) ?: "达达码获取失败") }
+                    if (_uiState.value.balance == null && balanceJob?.isActive != true) refreshBalance(repo)
+                    delay(5_000L)
+                    continue
+                }
+
+                balanceJob?.cancel()
+                _uiState.update { state ->
+                    state.copy(loading = false, qrContent = code.content, miniProgram = code.query != null,
+                        secondsLeft = REFRESH_SECONDS, balance = code.balance ?: state.balance,
+                        cachedDate = if (code.balance == null) state.cachedDate else null,
+                        staleBalance = code.balance == null && state.staleBalance)
+                }
+                if (code.balance == null) refreshBalance(repo)
+                if (code.query != null) monitor = null
+                val deadline = SystemClock.elapsedRealtime() + REFRESH_SECONDS * 1000L
+                val watcher = if (receiptsEnabled) launch { watch(repo, code) } else null
+                while (isActive && !_uiState.value.hasDialog) {
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0 && !_uiState.value.processing) break
+                    _uiState.update { it.copy(secondsLeft = ((remaining + 999) / 1000).toInt().coerceAtLeast(0)) }
+                    delay(1000L)
+                }
+                watcher?.cancel()
+                if (_uiState.value.hasDialog) return@launch
+            }
+        }
+    }
+
+    private suspend fun watch(repo: DadaSource, code: PaymentCode) {
+        val query = code.query
+        val interval = if (query != null) 1_000L else 5_000L
+        var wait = interval
+        var processingSince: Long? = null
+        if (query == null && monitor == null) monitor = CardReceiptMonitor(System.currentTimeMillis())
         while (currentCoroutineContext().isActive) {
-            uiState.first { it.qrContent != null && it.receipts.isEmpty() }
             try {
-                val rows = dadaRepository.recent()
-                currentCoroutineContext().ensureActive()
-                val added = monitor.accept(rows, System.currentTimeMillis())
-                _uiState.update { it.copy(receipts = it.receipts + added, receiptUnavailable = false) }
-                if (added.isNotEmpty()) refreshBalance()
-                interval = RECEIPT_INTERVAL
+                if (query != null) {
+                    val notice = query()
+                    currentCoroutineContext().ensureActive()
+                    when (notice) {
+                        CodeNotice.Waiting -> Unit
+                        CodeNotice.Processing -> {
+                            if (processingSince == null) processingSince = SystemClock.elapsedRealtime()
+                            _uiState.update { it.copy(processing = true, qrContent = null) }
+                        }
+                        is CodeNotice.Result -> {
+                            _uiState.update { it.copy(payment = notice, qrContent = null, processing = false,
+                                receiptUnavailable = false) }
+                            refreshBalance(repo)
+                            return
+                        }
+                    }
+                } else {
+                    val rows = repo.recent()
+                    currentCoroutineContext().ensureActive()
+                    val added = requireNotNull(monitor).accept(rows, System.currentTimeMillis())
+                    if (added.isNotEmpty()) {
+                        _uiState.update { it.copy(receipts = added, qrContent = null, receiptUnavailable = false) }
+                        refreshBalance(repo)
+                        return
+                    }
+                }
+                _uiState.update { it.copy(receiptUnavailable = false) }
+                wait = interval
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 _uiState.update { it.copy(receiptUnavailable = true) }
-                interval = (interval * 2).coerceAtMost(60_000L)
+                wait = (wait * 2).coerceAtMost(20_000L)
             }
-            delay(interval)
+            if (processingSince != null && SystemClock.elapsedRealtime() - processingSince > 10_000L) {
+                _uiState.update { it.copy(processing = false, pendingConfirmation = true, receiptUnavailable = false) }
+                return
+            }
+            delay(if (processingSince != null) interval else wait)
         }
     }
 
-    fun dismissReceipt() {
-        if (_uiState.value.receipts.isEmpty()) return
-        _uiState.update { it.copy(receipts = it.receipts.drop(1), qrContent = null) }
-        if (_uiState.value.receipts.isEmpty()) refresh()
-    }
-
-    fun stopPolling() {
-        balanceJob?.cancel()
-        balanceJob = null
-        pollingJob?.cancel()
-        pollingJob = null
-        refreshJob?.cancel()
-        refreshJob = null
-        _uiState.value = DadaUiState()
-    }
-
-    fun refresh() {
-        if (_uiState.value.loading || pollingJob?.isActive != true || _uiState.value.receipts.isNotEmpty()) return
-        refreshJob = viewModelScope.launch { loadOnce() }
-    }
-
-    private suspend fun pollingLoop() {
-        loadOnce()
-        while (currentCoroutineContext().isActive) {
-            val state = _uiState.value
-            if (state.receipts.isNotEmpty() || state.loading) {
-                delay(500)
-                continue
-            }
-            if (state.qrContent == null) {
-                delay(ERROR_RETRY_SECONDS * 1000L)
-                if (_uiState.value.qrContent == null && !_uiState.value.loading) loadOnce(retry = true)
-                continue
-            }
-            delay(1_000L)
-            val current = _uiState.value
-            val elapsed = (SystemClock.elapsedRealtime() - current.updatedAt).coerceAtLeast(0L)
-            val left = (REFRESH_SECONDS - elapsed / 1_000L).coerceAtLeast(0L).toInt()
-            _uiState.update {
-                if (left == 0 && it.updatedAt == current.updatedAt) {
-                    it.copy(secondsLeft = 0, qrContent = null)
-                } else if (it.updatedAt == current.updatedAt) {
-                    it.copy(secondsLeft = left)
-                } else {
-                    it
-                }
-            }
-            if (left == 0) loadOnce()
-        }
-    }
-
-    private suspend fun loadOnce(retry: Boolean = false) = fetchMutex.withLock {
-        if (_uiState.value.receipts.isNotEmpty()) return@withLock
-        if (!retry) refreshBalance()
-        _uiState.update { it.copy(loading = true, error = null) }
-        runCatching { dadaRepository.fetch() }
-            .onSuccess { code ->
-                currentCoroutineContext().ensureActive()
-                if (retry) refreshBalance()
-                _uiState.update {
-                    it.copy(
-                        loading = false,
-                        error = null,
-                        qrContent = code.qrcode,
-                        secondsLeft = REFRESH_SECONDS,
-                        updatedAt = SystemClock.elapsedRealtime(),
-                    )
-                }
-            }
-            .onFailure { e ->
-                if (e is CancellationException) throw e
-                currentCoroutineContext().ensureActive()
-                _uiState.update {
-                    it.copy(
-                        loading = false,
-                        qrContent = null,
-                        secondsLeft = 0,
-                        error = com.sh1roko.sdjupocket.data.repository.ErrorMessages.friendly(e)
-                            ?: "达达码获取失败",
-                    )
-                }
-            }
+    private suspend fun <T> optional(action: suspend () -> T): T? = try {
+        action().also { currentCoroutineContext().ensureActive() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        null
     }
 
     companion object {
-        private const val RECEIPT_INTERVAL = 5_000L
         const val REFRESH_SECONDS = 60
-        const val ERROR_RETRY_SECONDS = 5
     }
 }

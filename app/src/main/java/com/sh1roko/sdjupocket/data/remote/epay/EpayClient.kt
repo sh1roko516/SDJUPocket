@@ -79,7 +79,7 @@ class EpayClient(
      */
     private fun requireRealCardPage(step: String, response: okhttp3.Response, body: String) {
         val challenge = body.contains(VERIFY_PATH) || body.contains("locationUrl")
-        if (challenge) {
+        if (challenge || EpayHtmlParser.isSessionChallenge(body)) {
             throw EpayException(step + " 命中 aTrust 挑战页（sdp_app_session 未建立）")
         }
         if (response.request.url.host != CARD_HOST) {
@@ -166,7 +166,9 @@ class EpayClient(
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
                 ?: Charsets.UTF_8
-            bytes.toString(charset)
+            bytes.toString(charset).also {
+                if (EpayHtmlParser.isSessionChallenge(it)) throw EpayException("校园卡会话已过期")
+            }
         }
     }
 

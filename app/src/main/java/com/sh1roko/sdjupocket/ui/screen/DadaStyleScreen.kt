@@ -148,7 +148,7 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
         }
         SettingsSection("消费提醒") {
             SettingSwitchRow("新消费弹窗", style.receipts, { store.setDada(style.copy(receipts = it)) },
-                subtitle = "仅在达达码前台展示期间检查校园卡新入账的消费。流水可能延迟，也可能来自实体卡。")
+                subtitle = "优先查询电机一卡通当前付款码的通知。使用融合门户码时改为检查校园卡流水，可能延迟或包含实体卡消费。")
         }
         Text("样式自动保存。浅色会自动加深，启用图标时使用高容错。图标及样式随个性化设置备份。",
             modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp), style = MiuixTheme.textStyles.footnote1,

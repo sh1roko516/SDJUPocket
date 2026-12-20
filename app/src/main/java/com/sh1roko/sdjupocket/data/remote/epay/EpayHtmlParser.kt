@@ -104,8 +104,15 @@ object EpayHtmlParser {
         )
     }
 
+    internal fun isSessionChallenge(html: String): Boolean =
+        html.contains("sdp", true) && html.contains("verify", true) &&
+            html.contains("session", true) && html.contains("<script", true) &&
+            org.jsoup.Jsoup.parse(html).body().text().isBlank()
+
     private fun looksLikeLoginPage(html: String): Boolean {
         if (html.isBlank()) return true
+        // A stale gateway cookie can produce HTTP 200 with only a script, no login form.
+        if (isSessionChallenge(html)) return true
         // 正常页面里含「余额」，登录页没有
         if (BALANCE_REGEX.containsMatchIn(html)) return false
         return LOGIN_PAGE_MARKERS.any { html.contains(it) }

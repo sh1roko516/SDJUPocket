@@ -42,6 +42,18 @@ class ElecWxClient(private val http: OkHttpClient) {
         return root.optJSONObject("data")?.optString("stuempno")?.trim().orEmpty()
     }
 
+    internal fun cardBalance(token: String, owner: String) = MiniCardParser.balance(
+        post("/openservice/miniprogram/accountinfo", "{}", token), owner,
+    )
+
+    internal fun paymentCode(token: String) = MiniCardParser.code(
+        post("/openservice/miniprogram/offline", "{}", token),
+    )
+
+    internal fun paymentNotice(token: String, code: String) = MiniCardParser.notice(
+        post("/openservice/miniprogram/queryQrcodeNotify", JSONObject().put("qrcode", code).toString(), token),
+    )
+
     /** 查询房间剩余电量等信息 */
     @Throws(ElecException::class)
     fun queryRoom(roomNo: String, token: String): ElecRoomInfo {

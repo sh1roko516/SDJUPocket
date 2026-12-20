@@ -88,6 +88,12 @@ class ElecTokenStore(context: Context) {
         return true
     }
 
+    /** Payment calls may use only the account-bound mini program login, never the legacy module. */
+    @Synchronized
+    internal fun authorizedToken(owner: String): String? = readAuthorizedToken()?.takeIf {
+        owner.isNotBlank() && it.account == owner && it.expiresAt > System.currentTimeMillis()
+    }?.token
+
     val authorizedAccount: String
         @Synchronized get() = readAuthorizedToken()?.account.orEmpty()
 

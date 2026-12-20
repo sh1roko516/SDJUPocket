@@ -101,8 +101,12 @@ class CardRepository(
         val snapshot = db.latestBalanceSnapshot(account.id)
         if (forceRefresh || snapshot == null) {
             // aTrust/epay 会话过期 -> 静默续期（失败则保留本地缓存并给友好提示）
-            runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }
-            val result = runCatching { dataSource.fetch(account) }
+            val result = runCatching {
+                sessionProvider().run(SessionManager.Scope.EPAY) {
+                    if (!isCurrent(account, generation)) throw CancellationException("账号已更改")
+                    dataSource.fetch(account)
+                }
+            }
             val payload = result.getOrNull()
             if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo) {
                 db.upsertBalanceSnapshots(
@@ -247,8 +251,10 @@ class CardRepository(
             fetchPage = { page ->
                 // 每页之间稍作停顿，不对服务器连续密集请求
                 delay(PAGE_INTERVAL_MILLIS)
-                checkSession()
-                dataSource.fetchPage(page)
+                sessionProvider().run(SessionManager.Scope.EPAY) {
+                    checkSession()
+                    dataSource.fetchPage(page)
+                }
             },
             store = { rows ->
                 synchronized(this) {
