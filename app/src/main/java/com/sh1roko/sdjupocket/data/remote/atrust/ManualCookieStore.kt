@@ -5,7 +5,7 @@ import com.sh1roko.sdjupocket.data.local.SessionStore
 import kotlinx.coroutines.asContextElement
 
 /**
- * 手写 cookie 表：host -> (name -> value)，**只在 aTrust + epay 链路上使用**。
+ * 手写 cookie 表：host -> (name -> value)，**用于校园网认证。资讯通知使用独立内存实例，不写入一卡通会话**。
  *
  * 不走 OkHttp CookieJar 的原因：这条链路的 cookie 是 host-only 的
  * （sid / sid.sig / sdp_app_session-443 / sdp_app_session-legacy-443 / JSESSIONID ...），
@@ -15,7 +15,7 @@ import kotlinx.coroutines.asContextElement
  * 发送规则：按请求 host **精确匹配**拼 Cookie 头。
  */
 class ManualCookieStore(
-    private val store: EpaySessionStore,
+    private val store: EpaySessionStore?,
     /** 旧版（OkHttp CookieJar）会话，用于一次性迁移 aTrust/card cookie，避免用户重新登录 */
     private val legacyStore: SessionStore? = null,
 ) {
@@ -124,11 +124,12 @@ class ManualCookieStore(
     fun clear(onClear: () -> Unit = {}) {
         generation++
         hostCookies.clear()
-        store.cookieSnapshot = ""
+        store?.cookieSnapshot = ""
         onClear()
     }
 
     private fun persist() {
+        if (store == null) return
         val lines = ArrayList<String>()
         hostCookies.forEach { (host, map) ->
             map.forEach { (name, value) -> lines.add(host + "\t" + name + "\t" + value) }
@@ -137,7 +138,7 @@ class ManualCookieStore(
     }
 
     private fun load() {
-        val snapshot = store.cookieSnapshot
+        val snapshot = store?.cookieSnapshot ?: return
         if (snapshot.isBlank()) return
         snapshot.split("\n").forEach { line ->
             val parts = line.split("\t")

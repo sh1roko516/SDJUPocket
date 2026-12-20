@@ -51,7 +51,7 @@ internal fun MoreScreen(
                 bottom = contentPadding.calculateBottomPadding() + 24.dp,
             ),
     ) {
-        SettingsSection("学习") {
+        SettingsSection("学校事务") {
             SettingNavRow(
                 "考试与成绩",
                 subtitle = "教务考试安排与已公布成绩",
@@ -63,6 +63,12 @@ internal fun MoreScreen(
                 subtitle = "学分进度与课程完成情况",
                 leading = { FeatureIcon(TabStudyIcon) },
             ) { onOpen(Destination.TrainingPlan) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                "资讯通知",
+                subtitle = "校务公告、一周安排与校内通知",
+                leading = { FeatureIcon(MiuixIcons.Info) },
+            ) { onOpen(Destination.Notices) }
         }
         SettingsSection("生活服务") {
             SettingNavRow(
