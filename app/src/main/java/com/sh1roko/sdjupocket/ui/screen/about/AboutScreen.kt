@@ -141,11 +141,11 @@ fun AboutScreen(
             ) {
                 SettingNavRow(title = "在 GitHub 查看源码", subtitle = "sh1roko516/SDJUPocket") { openLink(REPO_URL) }
                 SettingsRowDivider()
-                SettingNavRow(title = "Telegram 频道", subtitle = "@$TELEGRAM_CHANNEL") {
+                SettingNavRow(title = "Telegram CI 频道", subtitle = "@$TELEGRAM_CHANNEL") {
                     openLink("https://t.me/$TELEGRAM_CHANNEL")
                 }
                 SettingsRowDivider()
-                SettingNavRow(title = "Telegram CI 群组", subtitle = "@$TELEGRAM_GROUP") {
+                SettingNavRow(title = "Telegram 交流群组", subtitle = "@$TELEGRAM_GROUP") {
                     openLink("https://t.me/$TELEGRAM_GROUP")
                 }
                 SettingsRowDivider()
