@@ -14,6 +14,8 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.RuleKind
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
@@ -42,6 +44,39 @@ class BackupCodecTest {
         val buffer = ByteArrayOutputStream()
         BackupCodec.write(sample, password, files, {}) { buffer }
         return buffer.toByteArray()
+    }
+
+    @Test fun rulesRoundTripWithOrWithoutWallpaperAndRejectDuplicateIds() {
+        val rules = listOf(
+            ScheduleRule(RuleKind.Add, name = "synthetic-class", weekday = 2, slot = 2, weeks = setOf(1, 3, 6),
+                teacher = "老师", note = "示例", place = "图书馆"),
+            ScheduleRule(RuleKind.Hide, "示例课程", enabled = false),
+            ScheduleRule(RuleKind.Edit, "示例课程", 3, 1, 2, setOf(5), place = "B"),
+        )
+        fun backup(rows: List<ScheduleRule>) = AccountBackup(
+            sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses, rules = rows,
+        )
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        for (files in listOf(null, WallpaperFiles(crop, null, 123))) {
+            val buffer = ByteArrayOutputStream()
+            BackupCodec.write(backup(rules), password, files, {}) { buffer }
+            val bytes = buffer.toByteArray()
+            assertEquals(6, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains("synthetic-class"))
+            val restored = mutableListOf<WallpaperFiles>()
+            val data = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                restored.add(it)
+            }
+            assertEquals(rules, data.rules)
+            assertEquals(sample.courses, data.courses)
+            assertEquals(files?.crop?.readText(), restored.singleOrNull()?.crop?.readText())
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decode((bytes + byteArrayOf(1)).inputStream(), password, sample.owner)
+            }
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(backup(rules + rules.first().copy(name = "重复")), password)
+        }
     }
 
     @Test fun wallpaperRoundTripAndOptionalSource() {
@@ -120,7 +155,7 @@ class BackupCodecTest {
         assertThrows(GeneralSecurityException::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }
-        file[7] = 6
+        file[7] = 7
         assertThrows(BackupFailure::class.java) {
             BackupCodec.decode(file.inputStream(), password, sample.owner)
         }

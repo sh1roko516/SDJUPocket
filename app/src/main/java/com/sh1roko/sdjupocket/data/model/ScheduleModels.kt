@@ -42,6 +42,10 @@ data class ScheduleEntry(
     val slot: Int,
     /** 连续节数（跨节次课程为 2+） */
     val span: Int = 1,
+    val originalName: String = name,
+    val teacher: String = "",
+    val note: String = "",
+    val customId: String? = null,
 ) {
     companion object {
         /** 每日 5 个时段（教务课表口径） */

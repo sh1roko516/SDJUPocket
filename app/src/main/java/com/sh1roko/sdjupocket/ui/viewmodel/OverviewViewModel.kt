@@ -62,6 +62,7 @@ class OverviewViewModel : ViewModel() {
     private val electricityRepository = ServiceLocator.electricityRepository
 
     private var schedule = ScheduleIndex.Empty
+    private var rules = com.sh1roko.sdjupocket.data.model.ScheduleRules.Empty
     private var cachedDay: String? = null
     private var dayEntries: List<ScheduleEntry> = emptyList()
     private var electricityGeneration = 0L
@@ -76,6 +77,14 @@ class OverviewViewModel : ViewModel() {
     val uiState: StateFlow<OverviewUiState> = _uiState.asStateFlow()
 
     init {
+        val ruleSession = scheduleRepository.RuleSession()
+        viewModelScope.launch {
+            ruleSession.rules.collect {
+                rules = it
+                cachedDay = null
+                updateToday()
+            }
+        }
         observeElecCredentials()
         observeElectricityHistory()
     }
@@ -292,7 +301,7 @@ class OverviewViewModel : ViewModel() {
         val now = LocalDateTime.now()
         val todayKey = now.toLocalDate().toString()
         if (cachedDay != todayKey) {
-            dayEntries = schedule.entriesOn(todayKey)
+            dayEntries = rules.entriesOn(schedule, now.toLocalDate())
             cachedDay = todayKey
         }
         val todays = dayEntries

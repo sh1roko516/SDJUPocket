@@ -32,7 +32,12 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     DB_VERSION,
 ) {
 
+    private val ruleRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    internal val ruleChanges: kotlinx.coroutines.flow.StateFlow<Long> = ruleRevision
+    internal fun rulesChanged() { ruleRevision.value++ }
+
     override fun onCreate(db: SQLiteDatabase) {
+        createScheduleRules(db)
         db.execSQL(
             """
             CREATE TABLE account (
@@ -91,8 +96,10 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      * v2：新增 course_cache（课表离线缓存，按 accountId+term 唯一，不设 TTL）。
      * v3：用电记录按房间区分。
      * v4：沿用 v3 表结构。历史查询起点由读写条件控制，升级时保留更早的本地记录。
+     * v5：新增教务缓存。v6：新增账号隔离的课表规则，保留原始教务课表。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 6) createScheduleRules(db)
         if (oldVersion < 5) createAcademicCache(db)
         if (oldVersion < 2) createCourseCacheTable(db)
         if (oldVersion < 3) {
@@ -525,7 +532,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
     }
 }
 

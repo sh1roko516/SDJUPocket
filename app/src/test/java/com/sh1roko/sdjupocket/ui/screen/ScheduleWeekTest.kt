@@ -56,7 +56,7 @@ class ScheduleWeekTest {
         }
     }
 
-    @Test fun spanningCoursesConsumeSlotsAndTheFirstCourseWinsConflicts() {
+    @Test fun spanningCoursesKeepAllConflictingCoursesAccessible() {
         val date = Semester.firstMonday.toString()
         val index = ScheduleIndex.Builder().apply {
             add(date, 1, "第三节", "", "12:30", "14:00")
@@ -69,6 +69,7 @@ class ScheduleWeekTest {
         assertEquals(listOf(1, 3, 4, 5), cells.map { it.slot })
         assertEquals(2, cells.first().span)
         assertEquals("连堂", cells.first().entry?.name)
+        assertEquals(listOf("连堂", "重复", "冲突"), cells.first().entries.map { it.name })
         assertEquals("第三节", cells[1].entry?.name)
         assertNull(cells[2].entry)
         // The overview still receives all same-day entries, ordered by slot.

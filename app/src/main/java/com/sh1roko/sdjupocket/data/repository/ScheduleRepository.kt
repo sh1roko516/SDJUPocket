@@ -3,6 +3,12 @@ package com.sh1roko.sdjupocket.data.repository
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.local.db.saveRule
+import com.sh1roko.sdjupocket.data.local.db.scheduleRules
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
@@ -32,6 +38,26 @@ class ScheduleRepository(
     /** 延迟取 SessionManager（与 SessionManager 互相引用，用 lambda 打断循环依赖） */
     private val sessionProvider: () -> SessionManager,
 ) {
+
+    /** Each view model binds to the current login, even if a delayed write outlives the page. */
+    inner class RuleSession internal constructor() {
+        private val owner = sessionStore.loginName
+        private val generation = sessionStore.generation
+        private fun active() = owner.isNotBlank() && owner == sessionStore.loginName && generation == sessionStore.generation
+
+        val rules = db.ruleChanges.map {
+            val id = if (active()) db.findAccount(owner)?.id else null
+            val rows = id?.let { db.scheduleRules(it) }.orEmpty()
+            if (active()) ScheduleRules(rows) else ScheduleRules.Empty
+        }.flowOn(Dispatchers.IO)
+
+        suspend fun save(rule: ScheduleRule, remove: Boolean = false) = withContext(Dispatchers.IO) {
+            check(active())
+            val account = checkNotNull(resolveAccountId(owner))
+            check(active())
+            db.saveRule(account, rule.copy(updatedAt = maxOf(System.currentTimeMillis(), rule.updatedAt + 1)), remove)
+        }
+    }
 
     private val mutex = Mutex()
     private val tokenLock = Any()

@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +96,7 @@ internal val COURSE_RADIUS = 6.dp
 @Composable
 fun ScheduleScreen(
     onOpenCalendar: (Int) -> Unit,
+    onOpenCell: (String) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: ScheduleViewModel = viewModel(),
@@ -103,7 +107,8 @@ fun ScheduleScreen(
     val today by remember(clock) {
         derivedStateOf { clock.value.atZone(ZoneId.systemDefault()).toLocalDate() }
     }
-    val totalWeeks = state.schedule.totalWeeks
+    val totalWeeks = state.totalWeeks
+    val showGrid = state.rulesReady && (state.loaded || !state.refreshing || state.rules.lastWeek > 0)
     val density = LocalDensity.current
     var headerHeight by remember { mutableIntStateOf(0) }
     val bars = LocalInkBars.current
@@ -124,7 +129,12 @@ fun ScheduleScreen(
     var idlePage by remember(pagerState) { mutableIntStateOf(pagerState.currentPage) }
     LaunchedEffect(pagerState) {
         snapshotFlow { if (pagerState.isScrollInProgress) null else pagerState.currentPage }
-            .collect { page -> if (page != null) idlePage = page }
+            .collect { page ->
+                if (page != null) {
+                    idlePage = page
+                    viewModel.visibleWeek = page + 1
+                }
+            }
     }
     val center by remember(pagerState) {
         derivedStateOf {
@@ -135,7 +145,7 @@ fun ScheduleScreen(
     // Pager measures beyondViewportPageCount synchronously. During tab entry only
     // measure visible pages, then prepare each neighbour on a separate frame.
     var neighbours by remember(pagerState) { mutableIntStateOf(0) }
-    if (state.loaded && neighbours < 2 && LocalTabSettled.current) {
+    if (showGrid && neighbours < 2 && LocalTabSettled.current) {
         LaunchedEffect(pagerState) {
             withFrameNanos { }
             neighbours = 1
@@ -149,8 +159,8 @@ fun ScheduleScreen(
     Box(modifier = modifier.fillMaxSize()) {
         when {
             // Avoid building a full grid at the wrong height on the first slide frame.
-            state.loaded && headerHeight == 0 && !LocalTabSettled.current -> Unit
-            state.loaded -> ScheduleBackdrop {
+            showGrid && headerHeight == 0 && !LocalTabSettled.current -> Unit
+            showGrid -> ScheduleBackdrop {
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = if (neighbours == 0) 0 else 1,
@@ -168,13 +178,15 @@ fun ScheduleScreen(
                             week = page + 1,
                             today = today,
                             schedule = state.schedule,
+                            rules = state.rules,
+                            onOpenCell = onOpenCell,
                             topPadding = if (bars.top) topInset + fixedHeaderHeight else 0.dp,
                             bottomPadding = bottomInset,
                         )
                     }
                 }
             }
-            state.loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            !state.rulesReady || state.refreshing -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("课表加载中…", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
             else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -282,8 +294,11 @@ private fun WeekHeader(pagerState: PagerState, onOpenCalendar: (Int) -> Unit) {
 }
 
 @Composable
-private fun WeekGrid(week: Int, today: LocalDate, schedule: ScheduleIndex, topPadding: Dp, bottomPadding: Dp) {
-    val days = remember(week, schedule) { schedule.weekDays(week) }
+private fun WeekGrid(
+    week: Int, today: LocalDate, schedule: ScheduleIndex, rules: ScheduleRules,
+    onOpenCell: (String) -> Unit, topPadding: Dp, bottomPadding: Dp,
+) {
+    val days = remember(week, schedule, rules) { schedule.weekDays(week, rules) }
     val colors = MiuixTheme.colorScheme
     val todayShape = RoundedCornerShape(10.dp)
 
@@ -373,12 +388,19 @@ private fun WeekGrid(week: Int, today: LocalDate, schedule: ScheduleIndex, topPa
                                     .courseGrid(day.cells, isToday, if (liquid) null else tint),
                             ) {
                                 for (cell in day.cells) {
-                                    val entry = cell.entry ?: continue
-                                    CourseCell(
-                                        entry,
-                                        Modifier.offset(y = cellHeight * (cell.slot - 1)).height(cellHeight * cell.span)
-                                            .then(if (liquid) Modifier.courseLens(tint) else Modifier),
-                                    )
+                                    val entry = cell.entry
+                                    val tile = Modifier.offset(y = cellHeight * (cell.slot - 1))
+                                        .fillMaxWidth().height(cellHeight * cell.span)
+                                        .then(if (liquid && entry != null) Modifier.courseLens(tint) else Modifier)
+                                        .semantics {
+                                            contentDescription = "${day.label} 第${cell.slot}节 " +
+                                                (entry?.name ?: "添加课程")
+                                        }
+                                        .clickable(role = Role.Button) {
+                                            val action = if (entry == null) "add" else "details"
+                                            onOpenCell("${day.date}/${cell.slot}/$action")
+                                        }
+                                    if (entry == null) Spacer(tile) else CourseCell(entry, cell.entries.size, tile)
                                 }
                             }
                         }
@@ -425,7 +447,7 @@ private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean, fil
 }
 
 @Composable
-private fun CourseCell(entry: ScheduleEntry, modifier: Modifier) {
+private fun CourseCell(entry: ScheduleEntry, count: Int, modifier: Modifier) {
     val colors = MiuixTheme.colorScheme
     val titleColor = lerp(colors.onSurface, colors.primary, 0.30f)
     val roomColor = lerp(colors.onSurfaceVariantSummary, colors.primary, 0.24f)
@@ -442,6 +464,9 @@ private fun CourseCell(entry: ScheduleEntry, modifier: Modifier) {
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
+        if (count > 1 || entry.customId != null) {
+            Text(if (count > 1) "共${count}门" else "自定义", fontSize = 9.sp, color = colors.primary)
+        }
         if (entry.place.isNotEmpty()) {
             Text(
                 text = shortPlace(entry.place),

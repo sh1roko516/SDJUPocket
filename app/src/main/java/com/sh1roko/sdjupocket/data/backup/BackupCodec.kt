@@ -6,6 +6,8 @@ import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -37,8 +39,9 @@ internal class AccountBackup(
     val legacyStudy: Boolean = false,
     val academic: List<AcademicRow> = emptyList(),
     val appearance: UserSettings? = null,
+    val rules: List<ScheduleRule> = emptyList(),
 ) {
-    val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size
+    val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
 
     fun checkOwner(current: String) {
         if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
@@ -54,6 +57,7 @@ internal object BackupCodec {
     private val v3 = "SDJUPKT\u0003".toByteArray()
     private val magic = "SDJUPKT\u0004".toByteArray()
     private val withImages = "SDJUPKT\u0005".toByteArray()
+    private val withRules = "SDJUPKT\u0006".toByteArray()
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -104,8 +108,11 @@ internal object BackupCodec {
         }
     }
 
-    // Leave files without attachments readable by v4 clients.
-    fun encode(data: AccountBackup, password: CharArray): ByteArray = encodeData(data, password, null)
+    fun encode(data: AccountBackup, password: CharArray): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        write(data, password, null, {}) { buffer }
+        return buffer.toByteArray()
+    }
 
     fun write(
         data: AccountBackup,
@@ -118,11 +125,11 @@ internal object BackupCodec {
             val records = encodeData(data, password, images)
             checkActive()
             DataOutputStream(open()).use { output ->
-                if (images != null && files != null) {
-                    output.write(withImages)
+                if (images != null || data.rules.isNotEmpty()) {
+                    output.write(records, 0, magic.size)
                     output.writeInt(records.size)
-                    output.write(records, withImages.size, records.size - withImages.size)
-                    images.write(files, output, checkActive)
+                    output.write(records, magic.size, records.size - magic.size)
+                    if (images != null && files != null) images.write(files, output, checkActive)
                 } else output.write(records)
             }
         }
@@ -135,6 +142,15 @@ internal object BackupCodec {
             validate(data)
             DataOutputStream(buffer).apply {
                 writeData(data)
+                if (data.rules.isNotEmpty()) {
+                    writeInt(data.rules.size)
+                    for (rule in data.rules) {
+                        val bytes = ScheduleRuleCodec.encode(rule)
+                        writeInt(bytes.size)
+                        write(bytes)
+                    }
+                    writeBoolean(images != null)
+                }
                 images?.header(this)
             }
         } catch (failure: BackupFailure) {
@@ -147,7 +163,11 @@ internal object BackupCodec {
         val random = SecureRandom()
         val salt = ByteArray(SALT).also(random::nextBytes)
         val nonce = ByteArray(NONCE).also(random::nextBytes)
-        val version = if (images == null) magic else withImages
+        val version = when {
+            data.rules.isNotEmpty() -> withRules
+            images != null -> withImages
+            else -> magic
+        }
         val header = version + salt + nonce
         if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
         return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, version), header)
@@ -209,7 +229,7 @@ internal object BackupCodec {
         val input = DataInputStream(source)
         try {
             val version = ByteArray(magic.size).also { input.readFully(it) }
-            val bytes = if (version.contentEquals(withImages)) {
+            val bytes = if (version.contentEquals(withImages) || version.contentEquals(withRules)) {
                 val size = input.readInt()
                 if (size !in (magic.size + SALT + NONCE + TAG + 1)..MAX_BYTES) {
                     throw BackupFailure("备份数据长度无效")
@@ -220,7 +240,11 @@ internal object BackupCodec {
                 input.copyTo(it)
             }.toByteArray()
             val (data, attachment) = decodeData(bytes, password, owner)
-            attachment?.use { it.read(input, destination, checkActive)?.let(onImages) }
+            if (attachment != null) {
+                attachment.use { it.read(input, destination, checkActive)?.let(onImages) }
+            } else if (version.contentEquals(withRules) && input.read() != -1) {
+                throw BackupFailure("课表规则备份末尾包含多余数据")
+            }
             return data
         } catch (_: EOFException) {
             throw BackupFailure("备份文件不完整，请重新导出")
@@ -236,7 +260,8 @@ internal object BackupCodec {
         val version = bytes.copyOf(magic.size)
         val old = version.contentEquals(legacy)
         val hasImages = version.contentEquals(withImages)
-        val hasAppearance = hasImages || version.contentEquals(magic)
+        val hasRules = version.contentEquals(withRules)
+        val hasAppearance = hasRules || hasImages || version.contentEquals(magic)
         val hasAcademic = hasAppearance || version.contentEquals(v3)
         if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic)) {
             throw BackupFailure("文件不完整或备份版本不支持")
@@ -272,10 +297,15 @@ internal object BackupCodec {
                         AcademicRow(key, time, ByteArray(length).also { readFully(it) })
                     } else emptyList(),
                     appearance = if (hasAppearance) readAppearance() else null,
+                    rules = if (hasRules) rows {
+                        val length = readInt()
+                        require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
+                        ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
+                    } else emptyList(),
                 )
                 data.checkOwner(owner)
                 validate(data)
-                val attachment = if (hasImages) WallpaperAttachment.parse(this) else null
+                val attachment = if (hasImages || (hasRules && readBoolean())) WallpaperAttachment.parse(this) else null
                 require(available() == 0)
                 data to attachment
             }
@@ -323,6 +353,7 @@ internal object BackupCodec {
             LocalDate.parse(it.date)
             require(it.balance.isFinite())
         }
+        require(data.rules.distinctBy { it.id }.size == data.rules.size)
         require(data.academic.size <= AcademicRow.MAX_ROWS)
         require(data.academic.distinctBy { it.key }.size == data.academic.size)
         data.academic.forEach { it.validate() }

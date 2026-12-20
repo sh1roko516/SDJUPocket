@@ -148,8 +148,8 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         SettingsSection(if (importing) "合并到当前校园账号" else "当前校园账号") {
             SettingsRow(
                 title = "教务数据、宿舍用电与校园卡",
-                subtitle = if (importing) "仅导入同账号备份。自动跳过重复流水，补齐缺失电量，保留较新的课表、考试、各学期成绩和培养方案。"
-                else "包含课表、考试安排、已公布成绩、培养方案、各房间用电记录、校园卡交易与余额快照。",
+                subtitle = if (importing) "仅导入同账号备份。自动跳过重复流水，补齐缺失电量，保留较新的课表、规则、考试、各学期成绩和培养方案。"
+                else "包含课表与本地规则、考试安排、已公布成绩、培养方案、各房间用电记录、校园卡交易与余额快照。",
             )
             SettingsRowDivider()
             SettingSwitchRow(

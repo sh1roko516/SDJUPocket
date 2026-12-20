@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
 import java.time.YearMonth
@@ -26,7 +27,9 @@ internal inline fun shouldBuildWeek(page: Int, center: Int, neighbours: Int, nee
     return neighbours == 2 || (neighbours == 1 && page > center) || neededNow()
 }
 
-internal data class ScheduleCell(val slot: Int, val span: Int, val entry: ScheduleEntry?)
+internal data class ScheduleCell(val slot: Int, val span: Int, val entries: List<ScheduleEntry>) {
+    val entry get() = entries.firstOrNull()
+}
 
 internal data class ScheduleDay(
     val date: LocalDate,
@@ -35,19 +38,22 @@ internal data class ScheduleDay(
     val label: String = date.format(DAY_FORMAT)
 }
 
-internal fun ScheduleIndex.weekDays(week: Int): List<ScheduleDay> =
+internal fun ScheduleIndex.weekDays(week: Int, rules: ScheduleRules = ScheduleRules.Empty): List<ScheduleDay> =
     Semester.datesOf(week).map { date ->
-        val slots = mutableMapOf<Int, ScheduleEntry>()
-        for (entry in entriesOn(date.toString())) {
-            if (entry.weekIndex == week) slots.putIfAbsent(entry.slot, entry)
-        }
+        val entries = rules.entriesOn(this, date).filter { it.weekIndex == week }
+        // Connected overlaps share one tappable block. Keep every course accessible in details.
         val cells = buildList {
             var slot = 1
+            var next = 0
             while (slot <= ScheduleEntry.TIME_SLOTS.size) {
-                val entry = slots[slot]
-                val span = (entry?.span ?: 1).coerceIn(1, ScheduleEntry.TIME_SLOTS.size - slot + 1)
-                add(ScheduleCell(slot, span, entry))
-                slot += span
+                val first = next
+                var end = slot + 1
+                while (next < entries.size && entries[next].slot < end) {
+                    val entry = entries[next++]
+                    end = maxOf(end, entry.slot + entry.span).coerceAtMost(ScheduleEntry.TIME_SLOTS.size + 1)
+                }
+                add(ScheduleCell(slot, end - slot, entries.subList(first, next)))
+                slot = end
             }
         }
         ScheduleDay(date, cells)

@@ -24,6 +24,13 @@ class ScheduleIndex private constructor(
             )
         }
 
+    /** Only the rule picker needs the catalog, not the week pager. */
+    fun courseNames(): List<String> = buildSet {
+        for (week in 1..totalWeeks) for (date in Semester.datesOf(week)) {
+            days[date.toString()].orEmpty().filter { it.week == week }.forEach { add(it.lesson.name) }
+        }
+    }.sorted()
+
     class Builder {
         private val lessons = hashMapOf<Lesson, Lesson>()
         private val days = mutableMapOf<String, MutableList<Occurrence>>()

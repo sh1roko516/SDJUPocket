@@ -8,6 +8,7 @@ import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.values
+import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
@@ -42,6 +43,7 @@ internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCrede
         balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) },
         courses = read("course_cache", "term,fetchedAt,payloadJson") { CourseBackup(getString(0), getLong(1), getString(2)) },
         academic = academicRows(id),
+        rules = scheduleRules(id),
         appearance = appearance,
         study = study,
     )
@@ -119,6 +121,15 @@ internal fun AppDatabase.merge(
                     )
                 }
             }
+            data.rules.forEach { rule ->
+                val values = rule.values()
+                if (!add("schedule_rule", values)) {
+                    updated += db.update(
+                        "schedule_rule", values, "accountId = ? AND ruleId = ? AND updatedAt < ?",
+                        arrayOf(id.toString(), rule.id, rule.updatedAt.toString()),
+                    )
+                }
+            }
             data.academic.forEach { row ->
                 val values = row.values(id)
                 if (!add("academic_cache", values)) {
@@ -133,6 +144,7 @@ internal fun AppDatabase.merge(
             MergeResult(inserted, updated, data.size - inserted - updated)
         } finally {
             db.endTransaction()
+            if (data.rules.isNotEmpty()) rulesChanged()
         }
     }
 }

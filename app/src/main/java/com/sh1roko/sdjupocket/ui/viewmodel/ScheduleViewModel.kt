@@ -3,6 +3,8 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.di.ServiceLocator
@@ -23,13 +25,17 @@ data class ScheduleUiState(
     val loaded: Boolean = false,
     val error: String? = null,
     val schedule: ScheduleIndex = ScheduleIndex.Empty,
+    val rules: ScheduleRules = ScheduleRules.Empty,
+    val rulesReady: Boolean = false,
     val requestedWeek: Int? = null,
     val currentWeek: Int = Semester.weekOf(LocalDate.now()).coerceIn(1, Semester.TOTAL_WEEKS),
     /** 当前展示内容的缓存时间（毫秒） */
     val updatedAt: Long = 0L,
     /** 是否展示的是本地缓存（离线数据） */
     val fromCache: Boolean = false,
-)
+) {
+    val totalWeeks get() = maxOf(schedule.totalWeeks, rules.lastWeek)
+}
 
 /**
  * 课表 MVVM（M7 离线可用）：
@@ -44,7 +50,17 @@ class ScheduleViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ScheduleUiState())
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
 
+    private val ruleSession = scheduleRepository.RuleSession()
+    var visibleWeek = _uiState.value.currentWeek
+
+    suspend fun saveRule(rule: ScheduleRule, remove: Boolean = false) = ruleSession.save(rule, remove)
+
     init {
+        viewModelScope.launch {
+            ruleSession.rules.collect { rules ->
+                _uiState.update { it.copy(rules = rules, rulesReady = true) }
+            }
+        }
         load()
     }
 

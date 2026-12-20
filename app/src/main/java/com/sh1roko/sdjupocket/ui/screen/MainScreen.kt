@@ -105,7 +105,7 @@ import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
-    Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar,
+    Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
     ExamsAndGrades, TrainingPlan, OverviewSettings,
 }
 
@@ -152,6 +152,7 @@ internal fun MainScreen(
     val selectTab: (MainTab) -> Unit = { selectedTab = it }
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
+    var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     var calendarWeek by rememberSaveable { mutableIntStateOf(1) }
     val back = { destination = null }
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
@@ -171,7 +172,14 @@ internal fun MainScreen(
                     HomeScreen(
                         selectedTab = selectedTab,
                         onSelect = selectTab,
-                        onOpen = { destination = it },
+                        onOpen = {
+                            if (it == Destination.ScheduleRules) cellKey = null
+                            destination = it
+                        },
+                        onOpenCell = {
+                            cellKey = it
+                            destination = Destination.ScheduleRules
+                        },
                         onOpenCalendar = { week ->
                             calendarWeek = week
                             destination = Destination.ScheduleCalendar
@@ -186,12 +194,13 @@ internal fun MainScreen(
                         },
                     )
                 }
+                Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
                 Destination.ScheduleCalendar -> {
                     val schedule: ScheduleViewModel = viewModel()
                     val state by schedule.uiState.collectAsState()
                     ScheduleCalendarScreen(
                         selectedWeek = calendarWeek,
-                        totalWeeks = state.schedule.totalWeeks,
+                        totalWeeks = state.totalWeeks,
                         onBack = back,
                         onSelectWeek = { week ->
                             schedule.requestWeek(week)
@@ -265,6 +274,7 @@ private fun HomeScreen(
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenCalendar: (Int) -> Unit,
+    onOpenCell: (String) -> Unit,
     active: Boolean,
     studyViewModel: StudyViewModel,
     studyTab: StudyTab,
@@ -415,6 +425,7 @@ private fun HomeScreen(
                                             active = pageActive,
                                             contentPadding = padding,
                                             onOpenCalendar = onOpenCalendar,
+                                            onOpenCell = onOpenCell,
                                         )
                                         MainTab.More -> MoreScreen(
                                             contentPadding = padding,
@@ -473,6 +484,7 @@ private fun RowScope.TopBarActions(
             val schedule: ScheduleViewModel = viewModel()
             val state by schedule.uiState.collectAsState()
             RefreshAction(refreshing = state.loading || state.refreshing) { schedule.load(true) }
+            TopBarAction("规则") { onOpen(Destination.ScheduleRules) }
         }
         MainTab.Study -> {
             val studyState by studyViewModel.state.collectAsState()
