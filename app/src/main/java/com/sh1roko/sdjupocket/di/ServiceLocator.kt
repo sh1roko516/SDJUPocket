@@ -22,6 +22,7 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpayElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
+import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
@@ -71,6 +72,8 @@ object ServiceLocator {
     }
 
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
+
+    internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 
     internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase)
 

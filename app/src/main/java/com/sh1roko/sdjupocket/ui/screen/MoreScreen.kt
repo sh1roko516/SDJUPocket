@@ -20,6 +20,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
+import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -69,6 +70,12 @@ internal fun MoreScreen(
                 subtitle = "校务公告、一周安排与校内通知",
                 leading = { FeatureIcon(MiuixIcons.Info) },
             ) { onOpen(Destination.Notices) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                "座位预约",
+                subtitle = "图书馆座位、研讨室与预约记录",
+                leading = { FeatureIcon(TabScheduleIcon) },
+            ) { onOpen(Destination.Seats) }
         }
         SettingsSection("生活服务") {
             SettingNavRow(

@@ -106,7 +106,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, OverviewSettings, DadaStyle,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -211,6 +211,7 @@ internal fun MainScreen(
                 Destination.ExamsAndGrades -> AcademicScreen(plan = false, onBack = back)
                 Destination.DadaStyle -> DadaStyleScreen(back)
                 Destination.Notices -> NoticeScreen(active, back)
+                Destination.Seats -> SeatScreen(active, back)
                 Destination.TrainingPlan -> AcademicScreen(plan = true, onBack = back)
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
                 Destination.Card -> CardScreen(onBack = back)
