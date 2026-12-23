@@ -2,7 +2,6 @@ package com.sh1roko.sdjupocket.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -11,13 +10,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Icon
@@ -40,7 +46,7 @@ fun SettingsSection(
             text = title,
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+            modifier = Modifier.semantics { heading() }.padding(horizontal = 28.dp, vertical = 12.dp),
         )
         AppCard(
             modifier = Modifier
@@ -75,12 +81,13 @@ fun SettingsRow(
     leading: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    val clickableModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    val clickableModifier = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(modifier)
             .then(clickableModifier)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -94,7 +101,7 @@ fun SettingsRow(
                 style = MiuixTheme.textStyles.body1,
                 color = MiuixTheme.colorScheme.onSurface,
             )
-            if (subtitle != null) {
+            if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
@@ -105,7 +112,13 @@ fun SettingsRow(
         }
         if (trailing != null) {
             Spacer(modifier = Modifier.size(12.dp))
-            trailing()
+            // Row measures non-weighted children first. Reserve room for the title even
+            // when the value is a long account label or accessibility text is enlarged.
+            Box(Modifier.layout { measurable, constraints ->
+                val limit = if (constraints.hasBoundedWidth) constraints.maxWidth / 2 else constraints.maxWidth
+                val child = measurable.measure(constraints.copy(maxWidth = limit))
+                layout(child.width, child.height) { child.placeRelative(0, 0) }
+            }) { trailing() }
         }
     }
 }
@@ -156,7 +169,7 @@ fun SettingNavRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (value != null) {
                     Text(
-                        text = value,
+                        text = value, modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.End,
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -184,7 +197,7 @@ fun SettingChoiceRow(
     SettingsRow(
         title = title,
         subtitle = subtitle,
-        onClick = onClick,
+        modifier = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
         trailing = {
             if (selected) {
                 Icon(
@@ -213,7 +226,7 @@ fun SettingValueRow(
         onClick = onClick,
         trailing = {
             Text(
-                text = value,
+                text = value, textAlign = TextAlign.End,
                 style = MiuixTheme.textStyles.footnote1,
                 color = valueColor ?: MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -235,7 +248,7 @@ fun SettingActionRow(
         trailing = {
             if (trailingText != null) {
                 Text(
-                    text = trailingText,
+                    text = trailingText, textAlign = TextAlign.End,
                     style = MiuixTheme.textStyles.footnote1,
                     color = if (danger) {
                         MiuixTheme.colorScheme.error

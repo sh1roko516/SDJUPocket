@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.card
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,21 +24,27 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.sh1roko.sdjupocket.BuildConfig
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.repository.CardRange
 import com.sh1roko.sdjupocket.data.repository.groupByDay
 import com.sh1roko.sdjupocket.data.repository.isSpend
 import com.sh1roko.sdjupocket.ui.component.AppCard
-import com.sh1roko.sdjupocket.ui.component.cardControlSurface
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.QueryStatusCard
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.cardControlSurface
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
 import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -48,11 +53,6 @@ import top.yukonga.miuix.kmp.icon.extended.GridView
 import top.yukonga.miuix.kmp.icon.extended.Recent
 import top.yukonga.miuix.kmp.icon.extended.Store
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 
 /**
  * 校园卡页（M4）：
@@ -74,8 +74,8 @@ fun CardScreen(
     val density = LocalDensity.current
 
     // 流水还没显示完时，滚到接近底部就自动加载下一批
-    LaunchedEffect(state.transactions.hasMore, state.loading, density) {
-        if (!state.transactions.hasMore || state.loading) return@LaunchedEffect
+    LaunchedEffect(state.canLoadMore, density) {
+        if (!state.canLoadMore) return@LaunchedEffect
         val threshold = with(density) { 320.dp.toPx() }
         snapshotFlow { scrollState.maxValue > 0 && scrollState.value >= scrollState.maxValue - threshold }
             .distinctUntilChanged()
@@ -92,7 +92,7 @@ fun CardScreen(
         },
     ) { innerPadding ->
         PageContent(insets = innerPadding, scrollState = scrollState) {
-            state.error?.let { error ->
+            state.error?.takeIf { data.available }?.let { error ->
                 Text(
                     text = error,
                     style = MiuixTheme.textStyles.footnote1,
@@ -102,19 +102,11 @@ fun CardScreen(
             }
 
             if (!data.available) {
-                // debug 入口：连点「数据接入中」卡片 5 次才解锁（避免误触污染真实数据）
-                var debugTapCount by remember { mutableStateOf(0) }
-                var debugUnlocked by remember { mutableStateOf(false) }
-                EmptyCard(
-                    message = data.message ?: "接口尚未打通，接入后自动展示",
-                    modifier = Modifier.clickable {
-                        if (!debugUnlocked) {
-                            debugTapCount++
-                            if (debugTapCount >= 5) debugUnlocked = true
-                        }
-                    },
-                )
-                if (BuildConfig.DEBUG && debugUnlocked) {
+                QueryStatusCard(
+                    subject = "校园卡", loading = state.loading,
+                    message = state.error ?: data.message,
+                    onRetry = { viewModel.load(true) },
+                ) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = { viewModel.seedSampleData() }) {
                         Text("填入示例数据（调试）")
@@ -221,9 +213,16 @@ fun CardScreen(
                     options = CardRange.entries.map { it.label },
                     selectedIndex = CardRange.entries.indexOf(state.range),
                     onSelect = { index -> viewModel.setRange(CardRange.entries[index]) },
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+                if (state.transactionError) {
+                    Text("读取交易流水失败", color = MiuixTheme.colorScheme.error)
+                    TopBarAction("重试", onClick = viewModel::retryTransactions)
+                }
+                if (transactions.rows.isEmpty() && (state.readingTransactions || state.transactionError)) {
+                    if (state.readingTransactions) Text("正在读取流水…", style = MiuixTheme.textStyles.footnote1)
+                    return@AppCard
+                }
                 Text(
                     text = listOfNotNull(
                         transactions.rangeTitle.takeIf { it.isNotBlank() },
@@ -273,14 +272,11 @@ fun CardScreen(
                         }
                         day.rows.forEach { tx -> TransactionRow(tx) }
                     }
-                    if (transactions.hasMore) {
-                        Text(
-                            text = "加载更多（还有 " + (transactions.total - transactions.rows.size) + " 笔）",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { viewModel.loadMore() }
-                                .padding(vertical = 12.dp),
+                    if (transactions.hasMore && !state.transactionError) {
+                        val left = transactions.total - transactions.rows.size
+                        TopBarAction(
+                            if (state.readingTransactions) "正在读取流水…" else "加载更多（还有 $left 笔）",
+                            enabled = state.canLoadMore, onClick = viewModel::loadMore,
                         )
                     }
                 }
@@ -356,25 +352,6 @@ private fun StatCell(modifier: Modifier = Modifier, label: String, amount: Doubl
             style = MiuixTheme.textStyles.title3,
             color = MiuixTheme.colorScheme.onSurface,
         )
-    }
-}
-
-@Composable
-private fun EmptyCard(message: String, modifier: Modifier = Modifier) {
-    AppCard(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "数据接入中",
-                style = MiuixTheme.textStyles.title3,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = message,
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
     }
 }
 

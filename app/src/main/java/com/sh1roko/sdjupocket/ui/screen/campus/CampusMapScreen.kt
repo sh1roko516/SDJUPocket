@@ -5,9 +5,14 @@ import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.location.Location
 import android.location.LocationManager
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +65,8 @@ import com.sh1roko.sdjupocket.data.map.CampusPlaceLayer
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -68,8 +76,6 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.io.IOException
-import kotlin.math.roundToInt
 
 internal sealed interface CampusMapState {
     data object Loading : CampusMapState
@@ -130,8 +136,17 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
     var enabled by remember { mutableStateOf(false) }
     var fix by remember { mutableStateOf<Location?>(null) }
     val magneticHeading = remember { mutableStateOf<Float?>(null) }
+    val activity = LocalActivity.current
+    var openAppSettings by rememberSaveable { mutableStateOf(false) }
+    fun openSettings(intent: Intent) {
+        runCatching { context.startActivity(intent) }.onFailure {
+            Toast.makeText(context, "请在系统设置中检查定位服务和应用权限", Toast.LENGTH_SHORT).show()
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = context.readLocationAccess()
+        openAppSettings = access == LocationAccess.None &&
+            activity?.shouldShowRequestPermissionRationale(ACCESS_COARSE_LOCATION) == false
     }
     fun requestLocationPermission() {
         askedPermission = true
@@ -243,7 +258,15 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                 Text(stateDescription, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurface)
             }
             if (access == LocationAccess.None && askedPermission) {
-                TopBarAction("允许定位", onClick = ::requestLocationPermission)
+                if (openAppSettings) {
+                    TopBarAction("权限设置") {
+                        openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                    }
+                } else {
+                    TopBarAction("允许定位", onClick = ::requestLocationPermission)
+                }
+            } else if (access != LocationAccess.None && !enabled) {
+                TopBarAction("定位设置") { openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
             }
             if (ready != null) {
                 val note = when {
@@ -256,7 +279,7 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = if (ready.result.savedOffline && ready.places?.savedOffline == true) Modifier
-                    else Modifier.clickable(onClickLabel = "重新同步离线地图") { viewModel.load(campus) },
+                    else Modifier.clickable(onClickLabel = "重新同步离线地图") { viewModel.load(campus) }.heightIn(min = 48.dp),
                 )
             }
         }

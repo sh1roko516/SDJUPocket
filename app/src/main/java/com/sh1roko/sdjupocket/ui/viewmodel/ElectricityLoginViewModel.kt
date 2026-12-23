@@ -30,6 +30,7 @@ data class ElectricityLoginState(
     val expiresAt: Long = 0L,
     val connected: Boolean = false,
     val importing: Boolean = false,
+    val clearing: Boolean = false,
 )
 
 class ElectricityLoginViewModel(application: Application) : AndroidViewModel(application) {
@@ -152,6 +153,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun cancel() {
+        if (mutableState.value.clearing) return
         val wasRunning = job?.isActive == true
         generation++
         job?.cancel()
@@ -162,8 +164,9 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun clearLogin(removeRuntime: Boolean) {
+        if (mutableState.value.busy) return
         cancel()
-        mutableState.value = ElectricityLoginState(busy = true, message = "正在清除…")
+        mutableState.value = ElectricityLoginState(busy = true, clearing = true, message = "正在清除…")
         job = viewModelScope.launch {
             val cleared = runCatching {
                 if (removeRuntime) RuntimeApkImporter(getApplication()).remove()
@@ -175,7 +178,11 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
             if (cleared) tokens.clearAuthorizedToken()
             ElectricityRenewalScheduler.refresh(getApplication())
             mutableState.value = ElectricityLoginState(
-                message = if (cleared) "已清除用电登录" else "清除失败，请重试",
+                message = when {
+                    !cleared -> "清除失败，请重试"
+                    removeRuntime -> "已移除运行时和小程序登录状态"
+                    else -> "已退出小程序登录"
+                },
             )
         }
     }

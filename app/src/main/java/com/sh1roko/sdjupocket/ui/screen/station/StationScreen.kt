@@ -41,6 +41,7 @@ import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import kotlinx.coroutines.delay
@@ -88,18 +89,21 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
     val session = ServiceLocator.sessionStore
     val counts: StationCountModel = viewModel()
     var resumed by remember { mutableStateOf(false) }
-    var expired by remember { mutableStateOf(false) }
+    var expired by remember(active) { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumed = true
         onPauseOrDispose { resumed = false }
     }
-    val profile = session.stationProfile?.takeIf { session.stationLinked }
+    val profile = if (expired) null else session.stationProfile?.takeIf { session.stationLinked }
+    // A backgrounded or hidden page must discard its expired identity barcode.
+    var identity by remember(profile, refresh, active, resumed) { mutableStateOf<PickupResult?>(null) }
+    var packages by remember(profile, refresh, active, resumed) { mutableStateOf<PickupResult?>(null) }
     InkScaffold(
         title = "菜鸟驿站",
         onBack = onBack,
         actions = {
-            if (profile != null) TopBarAction("刷新") { refresh++ }
+            if (profile != null) RefreshAction(identity == null || packages == null) { refresh++ }
             TopBarAction("账号", onClick = openAccount)
         },
     ) { insets ->
@@ -119,8 +123,6 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
             return@InkScaffold
         }
         key(profile, refresh) {
-            var identity by remember { mutableStateOf<PickupResult?>(null) }
-            var packages by remember { mutableStateOf<PickupResult?>(null) }
             fun expire() {
                 expired = true
                 expireStation(profile)

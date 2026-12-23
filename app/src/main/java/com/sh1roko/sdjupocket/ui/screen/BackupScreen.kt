@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -10,8 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +52,14 @@ internal class BackupState {
 
 @Composable
 internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -> Unit) {
-    // Leaving the page cancels any in-flight encode/decode; results never outlive the screen.
+    // Keep the operation alive until it reports success or failure. A normal back gesture
+    // should not leave a partially written backup or hide the result of a database merge.
+    val context = LocalContext.current
+    val back: () -> Unit = {
+        if (state.busy) Toast.makeText(context, "正在处理备份，请稍候", Toast.LENGTH_SHORT).show()
+        else onBack()
+    }
+    BackHandler(enabled = state.busy, onBack = back)
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         if (!state.busy) {
@@ -126,7 +135,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { run(it, true) }
 
-    SubPageScaffold("备份与导出", onBack, Modifier.imePadding()) {
+    SubPageScaffold("备份与导出", back, Modifier.imePadding()) {
         SegmentedTextSwitch(
             options = listOf("导出备份", "导入备份"),
             equalWidth = true,
@@ -199,6 +208,10 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             Column(Modifier.padding(16.dp)) {
                 PasswordInput(if (importing) "导出时设置的密码" else "设置密码（8 至 128 位）", password, !state.busy) {
                     password = it
+                    state.report = null
+                }
+                if (password.text.isNotEmpty() && (password.text.length < 8 || password.text.isBlank())) {
+                    Text("密码至少需要 8 位，且不能全是空格", color = MiuixTheme.colorScheme.error)
                 }
                 if (!importing) {
                     PasswordInput("再次输入密码", confirmation, !state.busy) { confirmation = it }

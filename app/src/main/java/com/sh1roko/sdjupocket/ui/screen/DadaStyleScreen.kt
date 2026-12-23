@@ -141,7 +141,9 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
                     SettingsRow("使用已选图片", onClick = { store.setDada(style.copy(logo = DadaLogo.Image)) })
                     SettingsRowDivider()
                 }
-                SettingsRow("移除自定义图片", onClick = {
+                SettingsRow("移除自定义图片", onClick = confirmAction(
+                    "移除自定义图片？", "将删除应用内保存的图标。正在使用该图标时，二维码将不再显示图标。", "移除",
+                ) {
                     store.setDada(style.copy(image = "", logo = if (style.logo == DadaLogo.Image) DadaLogo.None else style.logo))
                 })
             }

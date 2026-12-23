@@ -162,6 +162,7 @@ internal fun MainScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
+            active = !backup.busy && !loggingOut,
             retainBase = true,
             previousPage = { null },
             onBack = back,
@@ -495,7 +496,7 @@ private fun RowScope.TopBarActions(
             val studyState by studyViewModel.state.collectAsState()
             TopBarAction(
                 label = if (studyState.refreshing) "刷新中" else "刷新",
-                enabled = studyState.connected && !studyState.refreshing,
+                enabled = studyState.connected && !studyState.accountBusy && !studyState.refreshing,
                 onClick = studyViewModel::refresh,
             )
             TopBarAction("账号") { onOpen(Destination.StudyAccount) }

@@ -21,8 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -52,6 +52,8 @@ import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureIcon
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.confirmAction
+import com.sh1roko.sdjupocket.ui.component.pageWidth
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -100,12 +102,15 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
         title = "自定义概览页",
         onBack = onBack,
         actions = {
-            TopBarAction("恢复默认", enabled = dragged == null && layout != OverviewLayout()) {
-                model.setOverview(OverviewLayout())
-            }
+            TopBarAction(
+                "恢复默认", enabled = dragged == null && layout != OverviewLayout(),
+                onClick = confirmAction("恢复默认布局？", "将重置概览卡片的显示和顺序，保留各项业务数据。", "恢复") {
+                    model.setOverview(OverviewLayout())
+                },
+            )
         },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(insets).pageWidth().padding(horizontal = 16.dp)) {
             Text(
                 "已显示 ${layout.visible.size} / ${layout.order.size} 张卡片 · 拖动右侧手柄排序",
                 style = MiuixTheme.textStyles.footnote1, color = colors.onSurfaceVariantSummary,

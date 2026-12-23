@@ -4,15 +4,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
+import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import com.sh1roko.sdjupocket.ui.component.confirmAction
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -48,14 +49,14 @@ fun AccountInfoScreen(
             SettingsRowDivider()
             SettingValueRow(
                 title = "会话状态",
-                value = if (loggedIn) "已登录（mportal 会话）" else "已失效 / 未登录",
+                value = if (loggedIn) "已登录" else "已失效 / 未登录",
             )
         }
 
         SettingsSection(title = "关联账号") {
             SettingNavRow("学习通账号", subtitle = "作业与考试", onClick = onStudy)
             SettingsRowDivider()
-            SettingNavRow("微信小程序账号", subtitle = "宿舍用电", onClick = onWeChat)
+            SettingNavRow("微信小程序账号", subtitle = "宿舍用电与达达码", onClick = onWeChat)
             SettingsRowDivider()
             SettingNavRow("淘宝账号", subtitle = "菜鸟驿站", onClick = onTaobao)
         }
@@ -63,20 +64,24 @@ fun AccountInfoScreen(
         SettingsSection(title = "会话") {
             SettingValueRow(
                 title = "登录方式",
-                value = "学校统一认证（CAS）",
+                value = "学校统一认证",
             )
             SettingsRowDivider()
             SettingActionRow(
-                title = "退出登录",
+                title = "退出校园账号",
                 trailingText = "退出",
                 danger = true,
-                onClick = onLogout,
+                onClick = confirmAction(
+                    "退出校园账号？",
+                    "将清除本机登录凭据及关联账号的会话。课表、用电和消费记录会保留，重新登录同一账号后可查看。",
+                    "退出", onLogout,
+                ),
             )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "退出登录会清除本机会话与加密凭据；课表、消费等本地缓存会保留，重新登录同一账号仍可查看。",
+            text = "只想更换学习通、微信或淘宝账号时，请在上方对应的账号页操作。",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

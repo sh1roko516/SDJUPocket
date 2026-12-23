@@ -7,7 +7,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.model.*
 import com.sh1roko.sdjupocket.ui.component.*
@@ -158,16 +157,9 @@ internal fun ScheduleRulesScreen(
         }
     }
     confirm?.let { action ->
-        Dialog(onDismissRequest = { confirm = null }) {
-            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
-                Text(action.title, style = MiuixTheme.textStyles.title3)
-                Spacer(Modifier.height(12.dp))
-                Text(action.description, style = MiuixTheme.textStyles.body2)
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-                    TopBarAction("取消") { confirm = null }
-                    TopBarAction("确定", enabled = !busy) { confirm = null; action.accept() }
-                }
-            }
+        ActionDialog(action.title, action.description, "确定", onDismiss = { confirm = null }, enabled = !busy) {
+            confirm = null
+            action.accept()
         }
     }
 }

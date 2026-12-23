@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -113,7 +114,7 @@ internal fun ScheduleRuleEditor(
                         RuleChoices(listOf("第${week}周", "单周", "双周", "全学期"), 4, { weeks == presets[it - 1] }) {
                             selected = presets[it - 1].toIntArray()
                         }
-                        RuleChoices((1..total).map(Int::toString), 6, { it in weeks }) {
+                        RuleChoices((1..total).map(Int::toString), 6, { it in weeks }, multiple = true) {
                             selected = (if (it in weeks) weeks - it else weeks + it).toIntArray()
                         }
                         RuleCaption("${ruleDays[day - 1]} · ${slotText(start, end - start + 1)} · ${weekText(weeks)}")
@@ -152,7 +153,8 @@ private fun RuleCaption(label: String) {
 /** One-based indexes match weekday, slot and teaching week numbers. */
 @Composable
 private fun RuleChoices(
-    labels: List<String>, columns: Int, checked: (Int) -> Boolean, minimum: Int = 1, select: (Int) -> Unit,
+    labels: List<String>, columns: Int, checked: (Int) -> Boolean, minimum: Int = 1,
+    multiple: Boolean = false, select: (Int) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
@@ -167,9 +169,12 @@ private fun RuleChoices(
                     }
                     val on = checked(index)
                     Box(
-                        modifier = Modifier.weight(1f).heightIn(min = 42.dp).clip(shape)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
                             .background(if (on) colors.primary else colors.primary.copy(alpha = 0.08f))
-                            .toggleable(value = on, enabled = index >= minimum, role = Role.Checkbox) { select(index) },
+                            .then(
+                                if (multiple) Modifier.toggleable(on, role = Role.Checkbox) { select(index) }
+                                else Modifier.selectable(on, enabled = index >= minimum, role = Role.RadioButton) { select(index) },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(labels[index - 1], style = MiuixTheme.textStyles.footnote1,

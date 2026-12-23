@@ -50,6 +50,7 @@ import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.pageWidth
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import top.yukonga.miuix.kmp.basic.Text
@@ -88,7 +89,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
         onBack = onBack,
         actions = { RefreshAction(state.loading, refresh) },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).imePadding()) {
+        Column(Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).pageWidth().imePadding()) {
             if (!plan) {
                 SegmentedTextSwitch(
                     listOf("考试安排", "成绩"), tab, { tab = it },
@@ -118,7 +119,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                             RecordCard {
                                 Text(pageState.error)
                                 pageState.updated?.let { Meta("当前数据更新于 $it") }
-                                TopBarAction("重新加载", onClick = refresh)
+                                TopBarAction("重试", enabled = !pageState.loading, onClick = refresh)
                             }
                         }
                     }

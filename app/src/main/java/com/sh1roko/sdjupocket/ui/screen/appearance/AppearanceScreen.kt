@@ -43,13 +43,14 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.confirmAction
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.roundToInt
 
 @Composable
 fun AppearanceScreen(
@@ -143,7 +144,10 @@ fun AppearanceScreen(
                             ) { Text("调整区域") }
                         }
                         Button(
-                            onClick = viewModel::clearWallpaper,
+                            onClick = confirmAction(
+                                "恢复默认背景？", "将移除应用内的壁纸和裁剪原图，不影响系统相册。", "恢复",
+                                viewModel::clearWallpaper,
+                            ),
                             enabled = !wallpaperStatus.busy,
                             modifier = Modifier.weight(1f),
                         ) { Text("恢复默认背景") }

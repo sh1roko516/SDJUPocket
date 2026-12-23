@@ -22,6 +22,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.confirmAction
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -67,7 +68,9 @@ internal fun TaobaoAccountScreen(onBack: () -> Unit, active: Boolean) {
                         SettingsRowDivider()
                         SettingActionRow(
                             title = "退出淘宝账号", danger = true, trailingText = "退出",
-                            onClick = { unlink(); message = "已退出本机淘宝会话" },
+                            onClick = confirmAction(
+                                "退出淘宝账号？", "将清除本机的淘宝登录状态。再次查看取件信息时需要重新登录。", "退出",
+                            ) { unlink(); message = "已退出本机淘宝会话" },
                         )
                     } else if (supported) {
                         SettingsRowDivider()
@@ -87,7 +90,7 @@ internal fun TaobaoAccountScreen(onBack: () -> Unit, active: Boolean) {
             InkScaffold(
                 title = "淘宝登录",
                 onBack = { cancel() },
-                actions = { TopBarAction("验证登录", enabled = !checking) { checking = true } },
+                actions = { TopBarAction(if (checking) "验证中" else "验证登录", enabled = !checking) { checking = true } },
             ) { padding ->
                 val size = Modifier.fillMaxSize().padding(padding).imePadding()
                 if (checking) {

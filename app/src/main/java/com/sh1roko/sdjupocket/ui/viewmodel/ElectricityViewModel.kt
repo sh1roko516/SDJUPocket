@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 
+internal fun validatedRoomNumber(input: String): String? =
+    input.trim().takeIf { value -> value.length == 6 && value.all { it in '0'..'9' } }
+
 data class ElectricityUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
@@ -30,8 +33,6 @@ data class ElectricityUiState(
     val error: String? = null,
     /** 已保存的房间号 */
     val roomNo: String = "",
-    /** 输入框里的草稿（未保存） */
-    val roomNoDraft: String = "",
     /** LSPosed 模块心跳（5 分钟内） */
     val moduleActive: Boolean = false,
     val tokenStatus: ElecTokenStore.TokenStatus = ElecTokenStore.TokenStatus.MISSING,
@@ -78,7 +79,7 @@ class ElectricityViewModel : ViewModel() {
 
     init {
         val savedRoom = repository.roomNo
-        _uiState.update { it.copy(roomNo = savedRoom, roomNoDraft = savedRoom) }
+        _uiState.update { it.copy(roomNo = savedRoom) }
         syncModuleState()
         observeModuleBroadcasts()
         observeHistoryBackfill()
@@ -139,16 +140,12 @@ class ElectricityViewModel : ViewModel() {
         }
     }
 
-    fun onRoomNoChange(value: String) {
-        _uiState.update { it.copy(roomNoDraft = value) }
-    }
-
-    /** 保存房间号并立即查询 */
-    fun saveRoomNo(): Boolean {
-        val value = _uiState.value.roomNoDraft.trim()
-        if (!value.matches(Regex("[0-9]{6}"))) {
-            _uiState.update { it.copy(error = "请输入 6 位数字房间号") }
-            return false
+    /** Validate the very same text the user confirmed, never an old ViewModel draft. */
+    fun saveRoomNo(input: String): Boolean {
+        val value = validatedRoomNumber(input) ?: return false
+        if (value == _uiState.value.roomNo) {
+            load(force = true)
+            return true
         }
         loadJob?.cancel()
         loadGeneration++
@@ -173,7 +170,7 @@ class ElectricityViewModel : ViewModel() {
         val generation = ++loadGeneration
         _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
         loadJob = viewModelScope.launch {
-            // 秒开：先渲染本地 SQLite 缓存（有缓存时不会先闪「数据接入中」）
+            // 先展示当前房间的本地数据，再更新在线读数。
             if (!_uiState.value.data.available) {
                 runCatching { repository.load(forceRefresh = false, localOnly = true) }
                     .getOrNull()

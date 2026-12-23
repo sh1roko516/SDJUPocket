@@ -5,6 +5,7 @@ import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -90,16 +91,19 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean, action: () -> Unit) {
+private fun Choice(label: String, selected: Boolean?, action: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     Box(
         Modifier.clip(RoundedCornerShape(14.dp))
-            .background(if (selected) colors.primary else colors.surface)
-            .selectable(selected, role = Role.Button, onClick = action)
+            .background(if (selected == true) colors.primary else colors.surface)
+            .then(
+                if (selected == null) Modifier.clickable(role = Role.Button, onClick = action)
+                else Modifier.selectable(selected, role = Role.RadioButton, onClick = action),
+            )
             .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) colors.onPrimary else colors.onSurface)
+        Text(label, color = if (selected == true) colors.onPrimary else colors.onSurface)
     }
 }
 
@@ -118,25 +122,33 @@ private fun BookingHome(
     open: (String) -> Unit,
     select: (Selection) -> Unit,
 ) {
-    var query by remember { mutableStateOf(SeatQuery()) }
+    // Keep the selected date and building when a user checks their records mid-booking.
+    var tab by remember { mutableStateOf(SeatTab.Book) }
+    val filters = remember { mutableStateMapOf<SeatTab, SeatQuery>() }
+    val query = filters[tab] ?: SeatQuery(tab)
     var refresh by remember { mutableIntStateOf(0) }
     val result = request(query, revision + refresh) { client.load(query) }
-    val tab = query.tab
     val list = rememberLazyListState()
     val dates = rememberLazyListState()
     fun change(next: SeatQuery) {
         if (query == next) return
         list.requestScrollToItem(0)
-        query = next
+        if (next.tab == SeatTab.Book && query.room != next.room) dates.requestScrollToItem(0)
+        filters[tab] = query
+        filters[next.tab] = next
+        tab = next.tab
     }
     InkScaffold("座位预约", onBack = back, actions = {
         RefreshAction(result.loading) { refresh++ }
         TopBarAction("学校页") { open(query.schoolRoute) }
     }) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(insets).pageWidth().padding(horizontal = 16.dp)) {
             SegmentedTextSwitch(
                 SeatTab.entries.map { it.label }, tab.ordinal,
-                { change(query.copy(tab = SeatTab.entries[it], page = 1)) },
+                { index ->
+                    val target = SeatTab.entries[index]
+                    change(filters[target] ?: SeatQuery(target, room = query.room))
+                },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), equalWidth = true,
             )
             LazyColumn(
@@ -148,7 +160,9 @@ private fun BookingHome(
                         WindowDropdownPreference(
                             title = "预约类型", items = listOf("图书馆座位", "研讨室"),
                             selectedIndex = if (query.room) 1 else 0,
-                            onSelectedIndexChange = { change(SeatQuery(tab, room = it == 1)) },
+                            onSelectedIndexChange = {
+                                if (query.room != (it == 1)) change(SeatQuery(tab, room = it == 1))
+                            },
                         )
                         if (tab == SeatTab.History || tab == SeatTab.Breaches) {
                             SettingsRowDivider()
@@ -181,6 +195,12 @@ private fun BookingHome(
                 }
                 if (tab == SeatTab.Book && page.day != null) {
                     item {
+                        LaunchedEffect(page.day, page.days) {
+                            val index = page.days.indexOf(page.day)
+                            if (index >= 0 && dates.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                                dates.scrollToItem(index)
+                            }
+                        }
                         LazyRow(state = dates, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(page.days) { date ->
                                 Choice(dayLabel.format(date), date == page.day) {
@@ -208,7 +228,7 @@ private fun BookingHome(
                             open(query.schoolRoute)
                         }
                     }
-                    if (tab == SeatTab.Current) item {
+                    if (tab == SeatTab.Current && page.records.isNotEmpty()) item {
                         Link("管理我的预约", "在学校页面查看详情或取消预约") { open(query.schoolRoute) }
                     }
                 }
@@ -237,7 +257,7 @@ private fun PlaceDetail(
         RefreshAction(result.loading) { refresh++ }
     }) { insets ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(62.dp), modifier = Modifier.fillMaxSize().padding(insets),
+            columns = GridCells.Adaptive(62.dp), modifier = Modifier.fillMaxSize().padding(insets).pageWidth(),
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -279,7 +299,7 @@ private fun PlaceDetail(
                 }
             }
             items(available, key = { it.id }) { seat ->
-                Choice(seat.name, false) { open(selection.route(seat)) }
+                Choice(seat.name, null) { open(selection.route(seat)) }
             }
         }
     }

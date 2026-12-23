@@ -22,11 +22,16 @@ data class CardUiState(
     val transactions: CardRepository.TransactionPage = CardRepository.TransactionPage(range = CardRange.ThisWeek),
     /** 「全部」等范围先显示这么多条，滚到底部再继续加载 */
     val visibleRows: Int = ROWS_PER_BATCH,
+    val readingTransactions: Boolean = false,
+    val transactionError: Boolean = false,
     /** 后台正在补全更早的流水 */
     val backfilling: Boolean = false,
     /** 本机保存的已经是全部历史流水 */
     val historyComplete: Boolean = false,
 ) {
+    val canLoadMore: Boolean
+        get() = transactions.hasMore && !loading && !readingTransactions && !transactionError
+
     companion object {
         const val ROWS_PER_BATCH = 200
     }
@@ -75,6 +80,7 @@ class CardViewModel : ViewModel() {
             it.copy(
                 range = range,
                 transactions = CardRepository.TransactionPage(range),
+                readingTransactions = true, transactionError = false,
                 visibleRows = CardUiState.ROWS_PER_BATCH,
             )
         }
@@ -84,8 +90,8 @@ class CardViewModel : ViewModel() {
     /** 流水还没显示完时再显示一批 */
     fun loadMore() {
         val current = _uiState.value
-        if (!current.transactions.hasMore || current.loading) return
-        _uiState.update { it.copy(visibleRows = it.visibleRows + CardUiState.ROWS_PER_BATCH) }
+        if (!current.canLoadMore) return
+        _uiState.update { it.copy(visibleRows = it.visibleRows + CardUiState.ROWS_PER_BATCH, readingTransactions = true) }
         viewModelScope.launch { reloadTransactions() }
     }
 
@@ -105,15 +111,20 @@ class CardViewModel : ViewModel() {
         }
     }
 
+    fun retryTransactions() {
+        if (_uiState.value.transactionError) viewModelScope.launch { reloadTransactions() }
+    }
+
     private suspend fun reloadTransactions() {
         val request = ++transactionRequest
+        _uiState.update { it.copy(readingTransactions = true, transactionError = false) }
         val current = _uiState.value
         val page = runCatching { repository.transactions(current.range, current.visibleRows) }
             .onFailure { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (request == transactionRequest) _uiState.update { it.copy(error = "读取交易流水失败，请刷新重试") }
+                if (request == transactionRequest) _uiState.update { it.copy(readingTransactions = false, transactionError = true) }
             }.getOrNull() ?: return
-        if (request == transactionRequest) _uiState.update { it.copy(transactions = page) }
+        if (request == transactionRequest) _uiState.update { it.copy(transactions = page, readingTransactions = false) }
     }
 
     /** 调试：注入示例数据后重新加载 */

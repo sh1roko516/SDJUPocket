@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -53,7 +55,7 @@ internal fun NoticeScreen(active: Boolean, onBack: () -> Unit, model: NoticeView
             InkScaffold("资讯通知", onBack = onBack, actions = {
                 RefreshAction(state.loading) { model.load(category) }
             }) { insets ->
-                Column(Modifier.fillMaxSize().padding(insets)) {
+                Column(Modifier.fillMaxSize().padding(insets).pageWidth()) {
                     AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         insideMargin = PaddingValues(0.dp)) {
                         WindowDropdownPreference(
@@ -127,7 +129,7 @@ private fun NoticeDetail(item: Headline, web: NoticeWeb, back: () -> Unit, open:
         Box(Modifier.fillMaxSize().padding(insets)) {
             val article = content
             if (article == null) {
-                AppCard(Modifier.fillMaxWidth().padding(16.dp), insideMargin = PaddingValues(18.dp)) {
+                AppCard(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(16.dp), insideMargin = PaddingValues(18.dp)) {
                     Text(item.title, style = MiuixTheme.textStyles.title3)
                     Spacer(Modifier.height(12.dp))
                     Text(error ?: "正在加载正文…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)

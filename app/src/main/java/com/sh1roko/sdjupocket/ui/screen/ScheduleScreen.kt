@@ -231,14 +231,7 @@ fun ScheduleScreen(
                         color = MiuixTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "重试",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable { viewModel.load(true) }
-                            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
-                    )
+                    TopBarAction("重试", enabled = !state.loading && !state.refreshing) { viewModel.load(true) }
                 }
             }
         }

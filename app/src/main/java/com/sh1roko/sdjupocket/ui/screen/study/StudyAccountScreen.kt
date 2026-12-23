@@ -42,6 +42,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.confirmAction
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Button
@@ -130,22 +131,27 @@ internal fun StudyAccountScreen(
                     ) { Text(if (state.accountBusy) "处理中…" else "登录并保存") }
                 }
             }
-            if (!state.accountBusy || state.connected || state.savedPassword) SettingsSection("其他操作") {
-                if (!state.accountBusy) {
-                    SettingActionRow(
-                        title = "使用网页登录",
-                        trailingText = "扫码或验证码",
-                        onClick = viewModel::startSignIn,
-                    )
-                    if (state.savedPassword) {
-                        Text("网页登录成功后将移除已保存的密码，停止自动登录。", Modifier.padding(16.dp))
-                    }
-                }
+            if (!state.accountBusy) SettingsSection("其他操作") {
+                SettingActionRow(
+                    title = "使用网页登录",
+                    trailingText = "扫码或验证码",
+                    onClick = if (state.connected || state.savedPassword) confirmAction(
+                        "切换为网页登录？",
+                        if (state.savedPassword) "网页登录成功后将移除已保存的学习通密码，并停止自动登录。"
+                        else "将先退出当前学习通网页会话，取消后也需要重新登录。",
+                        "继续", viewModel::startSignIn,
+                    ) else viewModel::startSignIn,
+                )
                 if (state.connected || state.savedPassword) {
-                    if (!state.accountBusy) SettingsRowDivider()
+                    SettingsRowDivider()
                     SettingActionRow(
-                        title = if (state.savedPassword) "退出并删除学习通密码" else "退出学习通",
-                        onClick = {
+                        title = "退出学习通账号", danger = true, trailingText = "退出",
+                        onClick = confirmAction(
+                            "退出学习通账号？",
+                            if (state.savedPassword) "将清除本机保存的学习通密码和登录状态，并停止自动登录。"
+                            else "将清除本机的学习通登录状态，查看作业和考试需要重新登录。",
+                            "退出",
+                        ) {
                             account = TextFieldValue()
                             password = TextFieldValue()
                             viewModel.signOut()
