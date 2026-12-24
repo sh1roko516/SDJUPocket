@@ -9,7 +9,7 @@
 <p align="center">今日课表、待交作业、校园付款码和宿舍电量，打开一个 App 就能查看。</p>
 
 <p align="center">
-  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.3-90263C?style=flat-square" alt="Release v0.1.3"></a>
+  <a href="https://github.com/sh1roko516/SDJUPocket/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.4-90263C?style=flat-square" alt="Release v0.1.4"></a>
   <a href="#开始使用"><img src="https://img.shields.io/badge/Android-8.0%2B-3D755D?style=flat-square&amp;logo=android&amp;logoColor=white" alt="Android 8.0 及以上"></a>
   <a href="https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml"><img src="https://img.shields.io/badge/Build-Android%20CI-416986?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="Android CI 构建"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-787774?style=flat-square" alt="MIT License"></a>
@@ -33,7 +33,7 @@
 
 ## 开始使用
 
-1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.3.apk`。最低支持 Android 8.0。
+1. 在 [GitHub Releases](https://github.com/sh1roko516/SDJUPocket/releases/latest) 的 **Assets** 中下载 `SDJUPocket-v0.1.4.apk`。最低支持 Android 8.0。
 2. 启动应用后，使用校园统一身份认证账号登录，即可使用课表、达达码和校园卡等功能。
 3. 在「更多 → 登录信息」管理学习通、微信小程序和淘宝账号。也可从「学习 → 账号」「宿舍用电 → 配置 → 微信小程序账号」或「菜鸟驿站 → 账号」进入。
 
