@@ -253,21 +253,4 @@ class ElectricityViewModel : ViewModel() {
     fun setBalanceRange(range: BalanceRange) {
         _uiState.update { it.copy(balanceRange = range).withCharts() }
     }
-
-    /** 调试：清空本地数据后重新加载（回到空态） */
-    fun clearLocalData() {
-        viewModelScope.launch {
-            runCatching { repository.clearLocalData() }
-            _uiState.update { it.copy(barOffset = 0, heatmapOffset = 0) }
-            load(force = true)
-        }
-    }
-
-    /** 调试：注入示例数据后重新加载 */
-    fun seedSampleData() {
-        viewModelScope.launch {
-            runCatching { repository.seedSampleData() }
-            load(force = true)
-        }
-    }
 }

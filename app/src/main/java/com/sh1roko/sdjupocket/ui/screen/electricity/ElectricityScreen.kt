@@ -2,7 +2,6 @@ package com.sh1roko.sdjupocket.ui.screen.electricity
 
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.repository.BalanceRange
@@ -40,14 +40,14 @@ import com.sh1roko.sdjupocket.data.repository.BarRange
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AppCard
-import com.sh1roko.sdjupocket.ui.component.FeatureIcon
-import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
+import com.sh1roko.sdjupocket.ui.component.FeatureIcon
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.QueryStatusCard
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.charts.BarChart
 import com.sh1roko.sdjupocket.ui.component.charts.CalendarHeatmap
@@ -57,6 +57,7 @@ import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.SamplePreview
 import com.sh1roko.sdjupocket.ui.viewmodel.validatedRoomNumber
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
@@ -78,7 +79,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * - 日历热力图：每天的用电量，可以往前翻月
  * - 余额折线：7 天 ~ 1 年、全部历史
  * 本地保存 2026-09-01 起的用电记录；近期之外的月份在拿到令牌后后台补全。
- * 数据源未接入时显示空态（不崩溃），debug 下可注入示例数据验证图表。
+ * 数据源未接入时显示空态（不崩溃），debug 下可预览示例数据验证图表。
  */
 @Composable
 fun ElectricityScreen(
@@ -87,7 +88,9 @@ fun ElectricityScreen(
     active: Boolean = true,
     viewModel: ElectricityViewModel = viewModel(),
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val live by viewModel.uiState.collectAsState()
+    var preview by remember { mutableStateOf<ElectricityUiState?>(null) }
+    val state = preview ?: live
     val data = state.data
     var configuring by rememberSaveable { mutableStateOf(false) }
     val readingsScroll = rememberScrollState()
@@ -110,11 +113,14 @@ fun ElectricityScreen(
             return@AnimatedDetailPage
         }
         InkScaffold(
-            title = "宿舍用电",
+            title = if (preview != null) "示例预览" else "宿舍用电",
             onBack = onBack,
             actions = {
-                if (state.roomNo.isNotBlank()) RefreshAction(state.loading) { viewModel.load(true) }
-                TopBarAction("配置") { configuring = true }
+                if (preview != null) TopBarAction("退出预览") { preview = null }
+                else {
+                    if (state.roomNo.isNotBlank()) RefreshAction(state.loading) { viewModel.load(true) }
+                    TopBarAction("配置") { configuring = true }
+                }
             },
         ) { innerPadding ->
             PageContent(insets = innerPadding, scrollState = readingsScroll) {
@@ -155,22 +161,9 @@ fun ElectricityScreen(
                         onConfigure = { configuring = true },
                     ) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = { viewModel.seedSampleData() }) {
-                            Text("填入示例数据（调试）")
+                        Button(onClick = { preview = SamplePreview.electricity() }) {
+                            Text("预览示例数据（不保存）")
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "清空本地数据（调试）",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.clickable { viewModel.clearLocalData() },
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "仅 debug 包可见；用于验证图表与聚合逻辑",
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
                     }
                     return@PageContent
                 }
@@ -205,14 +198,24 @@ fun ElectricityScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             FeatureCardHeader("用电趋势", MiuixIcons.ListView)
                         }
-                        TopBarAction("更早", enabled = state.trend.canGoEarlier) { viewModel.showEarlierBars() }
-                        TopBarAction("较近", enabled = state.barOffset > 0) { viewModel.showLaterBars() }
+                        TopBarAction("更早", enabled = state.trend.canGoEarlier) {
+                            if (preview == null) viewModel.showEarlierBars()
+                            else preview = state.copy(barOffset = state.barOffset + 1).withCharts()
+                        }
+                        TopBarAction("较近", enabled = state.barOffset > 0) {
+                            if (preview == null) viewModel.showLaterBars()
+                            else preview = state.copy(barOffset = state.barOffset - 1).withCharts()
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     SegmentedTextSwitch(
                         options = BarRange.entries.map { it.label },
                         selectedIndex = BarRange.entries.indexOf(state.barRange),
-                        onSelect = { index -> viewModel.setBarRange(BarRange.entries[index]) },
+                        onSelect = { index ->
+                            val range = BarRange.entries[index]
+                            if (preview == null) viewModel.setBarRange(range)
+                            else preview = state.copy(barRange = range, barOffset = 0).withCharts()
+                        },
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -258,8 +261,14 @@ fun ElectricityScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             FeatureCardHeader("每日用电", TabScheduleIcon)
                         }
-                        TopBarAction("上月", enabled = state.heatmap.canGoEarlier) { viewModel.showEarlierMonth() }
-                        TopBarAction("下月", enabled = state.heatmapOffset > 0) { viewModel.showLaterMonth() }
+                        TopBarAction("上月", enabled = state.heatmap.canGoEarlier) {
+                            if (preview == null) viewModel.showEarlierMonth()
+                            else preview = state.copy(heatmapOffset = state.heatmapOffset + 1).withCharts()
+                        }
+                        TopBarAction("下月", enabled = state.heatmapOffset > 0) {
+                            if (preview == null) viewModel.showLaterMonth()
+                            else preview = state.copy(heatmapOffset = state.heatmapOffset - 1).withCharts()
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -292,7 +301,11 @@ fun ElectricityScreen(
                     SegmentedTextSwitch(
                         options = BalanceRange.entries.map { it.label },
                         selectedIndex = BalanceRange.entries.indexOf(state.balanceRange),
-                        onSelect = { index -> viewModel.setBalanceRange(BalanceRange.entries[index]) },
+                        onSelect = { index ->
+                            val range = BalanceRange.entries[index]
+                            if (preview == null) viewModel.setBalanceRange(range)
+                            else preview = state.copy(balanceRange = range).withCharts()
+                        },
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     if (state.balance.size < 2) {
@@ -351,7 +364,7 @@ fun ElectricityScreen(
                     text = when (state.source) {
                         ElectricityRepository.Source.ELEC_API -> "数据源：电费服务"
                         ElectricityRepository.Source.EPAY -> "数据源：校园一卡通 epay（备用）"
-                        else -> "数据源：本地缓存 · 可点击右上角刷新"
+                        else -> if (preview == null) "数据源：本地缓存 · 可点击右上角刷新" else "示例数据，仅供预览"
                     },
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,

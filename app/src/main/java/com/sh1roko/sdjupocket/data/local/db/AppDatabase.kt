@@ -527,21 +527,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    @Synchronized
-    fun clearAll() {
-        writableDatabase.apply {
-            beginTransaction()
-            try {
-                delete("elec_reading", null, null)
-                delete("card_tx", null, null)
-                delete("balance_snapshot", null, null)
-                setTransactionSuccessful()
-            } finally {
-                endTransaction()
-            }
-        }
-    }
-
     companion object {
         private const val DB_NAME = "sdjupocket.db"
         private const val DB_VERSION = 6

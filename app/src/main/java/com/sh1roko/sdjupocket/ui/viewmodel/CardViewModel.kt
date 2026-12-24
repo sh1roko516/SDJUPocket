@@ -126,12 +126,4 @@ class CardViewModel : ViewModel() {
             }.getOrNull() ?: return
         if (request == transactionRequest) _uiState.update { it.copy(transactions = page, readingTransactions = false) }
     }
-
-    /** 调试：注入示例数据后重新加载 */
-    fun seedSampleData() {
-        viewModelScope.launch {
-            runCatching { repository.seedSampleData() }
-            load(force = true)
-        }
-    }
 }

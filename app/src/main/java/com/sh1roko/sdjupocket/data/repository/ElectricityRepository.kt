@@ -412,15 +412,6 @@ class ElectricityRepository(
         return remoteError?.let { it + suffix }
     }
 
-    /** 调试用：清空本地库（验证空态/重置示例） */
-    suspend fun clearLocalData() = withContext(Dispatchers.IO) { db.clearAll() }
-
-    /** 调试用：写入示例数据（仅 debug 页面按钮调用） */
-    suspend fun seedSampleData(): Int = withContext(Dispatchers.IO) {
-        val account = resolveAccount() ?: return@withContext 0
-        com.sh1roko.sdjupocket.data.local.db.SampleDataSeeder.seed(db, account.id)
-    }
-
     private fun resolveAccount(): Account? {
         val studentNo = sessionStore.loginName
         if (studentNo.isBlank()) return null

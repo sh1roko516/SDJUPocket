@@ -39,7 +39,9 @@ import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.cardControlSurface
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
+import com.sh1roko.sdjupocket.ui.viewmodel.CardUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.SamplePreview
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -60,7 +62,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * - 本周 / 本月 / 本年 / 累计 四个数字（按本机保存的全部流水聚合）
  * - 常消费商户 Top N 横向条形图（Canvas）
  * - 交易流水：按本周 / 上周 / 本月 / 上月 / 全部切换；「全部」滚到底部自动继续加载
- * 流水全部保存在本机，更早的由仓库在后台补全。数据源未接入时显示空态（不崩溃），debug 下可注入示例数据。
+ * 流水全部保存在本机，更早的由仓库在后台补全。数据源未接入时显示空态（不崩溃），debug 下可预览示例数据。
  */
 @Composable
 fun CardScreen(
@@ -68,7 +70,9 @@ fun CardScreen(
     modifier: Modifier = Modifier,
     viewModel: CardViewModel = viewModel(),
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val live by viewModel.uiState.collectAsState()
+    var preview by remember { mutableStateOf<CardUiState?>(null) }
+    val state = preview ?: live
     val data = state.data
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
@@ -84,11 +88,12 @@ fun CardScreen(
     }
 
     InkScaffold(
-        title = "校园卡",
+        title = if (preview != null) "示例预览" else "校园卡",
         onBack = onBack,
         modifier = modifier,
         actions = {
-            RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
+            if (preview != null) TopBarAction("退出预览") { preview = null }
+            else RefreshAction(refreshing = state.refreshing || state.loading) { viewModel.load(true) }
         },
     ) { innerPadding ->
         PageContent(insets = innerPadding, scrollState = scrollState) {
@@ -108,15 +113,9 @@ fun CardScreen(
                     onRetry = { viewModel.load(true) },
                 ) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = { viewModel.seedSampleData() }) {
-                        Text("填入示例数据（调试）")
+                    Button(onClick = { preview = SamplePreview.card(CardRange.ThisWeek) }) {
+                        Text("预览示例数据（不保存）")
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "仅 debug 包可见；用于验证聚合与图表",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
                 }
                 return@PageContent
             }
@@ -154,8 +153,8 @@ fun CardScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = buildString {
-                        append("统计基于本机保存的流水")
-                        if (data.transactionCount > 0) {
+                        append(if (preview == null) "统计基于本机保存的流水" else "示例流水仅供预览，不会保存")
+                        if (preview == null && data.transactionCount > 0) {
                             append("：已保存 " + data.transactionCount + " 笔，最早 " + data.earliestTransaction.take(10))
                         }
                         append("。")
@@ -212,7 +211,10 @@ fun CardScreen(
                 SegmentedTextSwitch(
                     options = CardRange.entries.map { it.label },
                     selectedIndex = CardRange.entries.indexOf(state.range),
-                    onSelect = { index -> viewModel.setRange(CardRange.entries[index]) },
+                    onSelect = { index ->
+                        val range = CardRange.entries[index]
+                        if (preview == null) viewModel.setRange(range) else preview = SamplePreview.card(range)
+                    },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 if (state.transactionError) {
