@@ -176,6 +176,15 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         ) >= 0L
     }
 
+    /** The semester picker needs only the indexed keys, not the schedule payloads. */
+    @Synchronized
+    fun courseCacheTerms(accountId: Long): List<String> =
+        readableDatabase.query(
+            "course_cache", arrayOf("term"), "accountId = ?", arrayOf(accountId.toString()), null, null, null,
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+
     /** Only the requested semester may be used as an offline fallback. */
     @Synchronized
     fun loadCourseCache(accountId: Long, term: String): CourseCacheRow? {

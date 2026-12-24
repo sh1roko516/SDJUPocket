@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,37 +12,55 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
-import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val spokenDate = DateTimeFormatter.ofPattern("yyyy年M月d日")
@@ -51,7 +70,7 @@ private val columnLabels = listOf("周次", "一", "二", "三", "四", "五", "
 internal fun ScheduleCalendarScreen(
     state: ScheduleUiState,
     selectedWeek: Int,
-    onSelectTerm: (Int) -> Unit,
+    onSelectTerm: (AcademicTerm) -> Unit,
     retry: () -> Unit,
     onBack: () -> Unit,
     onSelectWeek: (Int) -> Unit,
@@ -64,33 +83,32 @@ internal fun ScheduleCalendarScreen(
         title = "教学日历",
         onBack = onBack,
         actions = {
-            if (state.loaded && thisWeek in 1..state.totalWeeks) {
-                TopBarAction("回到本周") { onSelectWeek(thisWeek) }
-            }
+            TermMenu(state.term, state.cachedTermKeys, onSelectTerm)
         },
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 12.dp)) {
-                SegmentedTextSwitch(
-                    options = listOf("第一学期", "第二学期"),
-                    selectedIndex = state.term.number - 1,
-                    onSelect = { onSelectTerm(it + 1) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    equalWidth = true,
-                )
                 val status = when {
                     !state.loaded -> ""
                     state.refreshing -> " · 更新中"
                     state.fromCache -> " · 离线"
                     else -> ""
                 }
-                Text(
-                    text = "$year–${year + 1} 学年" +
-                        if (state.loaded) " · 共 ${state.totalWeeks} 周$status" else "",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$year–${year + 1} 学年" +
+                            if (state.loaded) " · 共 ${state.totalWeeks} 周$status" else "",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                    )
+                    if (state.loaded && thisWeek in 1..state.totalWeeks) {
+                        TopBarAction("回到本周") { onSelectWeek(thisWeek) }
+                    }
+                }
                 if (state.loaded) {
                     key(semester) {
                         CalendarMonths(semester, state.totalWeeks, selectedWeek, today, onSelectWeek)
@@ -99,6 +117,67 @@ internal fun ScheduleCalendarScreen(
                     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
                         Text(state.error ?: "正在读取${state.term.label}课表…")
                         if (state.error != null) TopBarAction("重试", onClick = retry)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TermMenu(selected: AcademicTerm, cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var height by remember { mutableIntStateOf(0) }
+    val angle by animateFloatAsState(if (expanded) -90f else 90f, label = "term menu arrow")
+    val colors = MiuixTheme.colorScheme
+    Box(Modifier.onSizeChanged { height = it.height }) {
+        Row(
+            Modifier
+                .clickable(role = Role.DropdownList, onClickLabel = "切换学期") { expanded = true }
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(selected.label, color = colors.primary, style = MiuixTheme.textStyles.footnote1, maxLines = 1)
+            Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp).rotate(angle), tint = colors.primary)
+        }
+        if (expanded) {
+            val terms = remember(selected, cachedKeys) {
+                AcademicTerm.choices(AcademicTerm.current(), cachedKeys + selected.key)
+            }
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, height),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 280.dp),
+                        state = rememberLazyListState(terms.indexOf(selected).coerceAtLeast(0)),
+                    ) {
+                        items(terms, key = { it.key }) { term ->
+                            val checked = term == selected
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .background(if (checked) colors.primary.copy(alpha = 0.1f) else Color.Transparent)
+                                    .selectable(checked, role = Role.RadioButton) {
+                                        expanded = false
+                                        if (!checked) onSelect(term)
+                                    }
+                                    .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    term.fullLabel, modifier = Modifier.weight(1f),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = if (checked) colors.primary else colors.onSurface,
+                                )
+                                if (checked) Text("✓", color = colors.primary, modifier = Modifier.padding(start = 6.dp))
+                            }
+                        }
                     }
                 }
             }

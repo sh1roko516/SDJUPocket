@@ -69,15 +69,18 @@ class ScheduleRepository(
 
     fun selectedTerm(): AcademicTerm {
         val current = AcademicTerm.current()
-        val number = cacheStore.selectedTerm(sessionStore.loginName, current.key) ?: return current
-        return current.copy(number = number)
+        return AcademicTerm.restore(current, cacheStore.selectedTerm(sessionStore.loginName, current.key))
     }
 
     fun rememberTerm(term: AcademicTerm) {
-        val current = AcademicTerm.current()
-        if (term.startYear == current.startYear) {
-            cacheStore.selectTerm(sessionStore.loginName, current.key, term.number)
-        }
+        cacheStore.selectTerm(sessionStore.loginName, AcademicTerm.current().key, term.key)
+    }
+
+    suspend fun cachedTermKeys(): List<String> = withContext(Dispatchers.IO) {
+        val owner = sessionStore.loginName
+        val generation = sessionStore.generation
+        val keys = db.findAccount(owner)?.let { db.courseCacheTerms(it.id) }.orEmpty()
+        if (generation == sessionStore.generation && owner == sessionStore.loginName) keys else emptyList()
     }
 
     fun hasValidToken(): Boolean =

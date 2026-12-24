@@ -31,6 +31,27 @@ class SemesterSwitchTest {
         }
     """.trimIndent()
 
+    @Test fun menuOrdersCachedTermsNewestFirstAndKeepsBothCurrentTerms() {
+        val older = AcademicTerm(2024, 2)
+        val previous = AcademicTerm(2025, 1)
+        assertEquals(
+            listOf(spring, autumn, previous, older),
+            AcademicTerm.choices(autumn, listOf(
+                older.key, previous.key, autumn.key, previous.key, "2025-2030-2", "broken", "2025-2026-3",
+            )),
+        )
+        assertEquals(listOf(spring, autumn), AcademicTerm.choices(spring, emptyList()))
+        assertEquals("2026-2027学年第2学期", spring.fullLabel)
+    }
+
+    @Test fun selectionRestoresLegacyNumbersAndFullYearKeys() {
+        val earlier = AcademicTerm(2025, 2)
+        assertEquals(spring, AcademicTerm.restore(autumn, "2"))
+        assertEquals(earlier, AcademicTerm.restore(autumn, earlier.key))
+        assertEquals(autumn, AcademicTerm.restore(autumn, ""))
+        assertEquals(autumn, AcademicTerm.restore(autumn, "2027-2028-2"))
+    }
+
     @Test fun monthAndCacheKeyFollowTheSchoolYearAcrossJanuary() {
         assertEquals(autumn, AcademicTerm.current(LocalDate.of(2027, 1, 2)))
         assertEquals(spring, AcademicTerm.current(LocalDate.of(2027, 2, 22)))

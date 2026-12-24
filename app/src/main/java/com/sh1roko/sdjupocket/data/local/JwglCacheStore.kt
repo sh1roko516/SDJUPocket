@@ -33,13 +33,12 @@ class JwglCacheStore(context: Context) {
         set(value) = prefs.edit().putLong(KEY_SCHEDULE_SAVED_AT, value).apply()
 
     // An explicit preview survives a restart, but never carries over into the next term.
-    fun selectedTerm(owner: String, current: String): Int? =
-        prefs.getString("selected_term_$owner", null)?.split('/')?.let {
-            if (it.firstOrNull() == current) it.getOrNull(1)?.toIntOrNull()?.takeIf { n -> n in 1..2 } else null
-        }
+    fun selectedTerm(owner: String, current: String): String =
+        prefs.getString("selected_term_$owner", null).orEmpty()
+            .takeIf { it.startsWith("$current/") }?.substringAfter('/').orEmpty()
 
-    fun selectTerm(owner: String, current: String, number: Int) {
-        prefs.edit { putString("selected_term_$owner", "$current/$number") }
+    fun selectTerm(owner: String, current: String, selection: String) {
+        prefs.edit { putString("selected_term_$owner", "$current/$selection") }
     }
 
     fun saveToken(token: String, expiresAtMillis: Long) {

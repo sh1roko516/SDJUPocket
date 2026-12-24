@@ -35,6 +35,7 @@ data class ScheduleUiState(
     val rulesReady: Boolean = false,
     val requestedWeek: Int? = null,
     val term: AcademicTerm = AcademicTerm.current(),
+    val cachedTermKeys: List<String> = emptyList(),
     /** 当前展示内容的缓存时间（毫秒） */
     val updatedAt: Long = 0L,
     /** 是否展示的是本地缓存（离线数据） */
@@ -77,6 +78,14 @@ class ScheduleViewModel : ViewModel() {
             }
         }
         load()
+        viewModelScope.launch {
+            val keys = try {
+                scheduleRepository.cachedTermKeys()
+            } catch (_: android.database.sqlite.SQLiteException) {
+                emptyList()
+            }
+            _uiState.update { it.copy(cachedTermKeys = keys) }
+        }
     }
 
     fun requestWeek(week: Int?) {
@@ -87,7 +96,7 @@ class ScheduleViewModel : ViewModel() {
         val state = _uiState.value
         val current = AcademicTerm.current()
         if (current != state.term) {
-            changeTerm(current)
+            selectTerm(current)
         } else if (state.loaded) {
             requestWeek(state.semester.weekOf(LocalDate.now()).takeIf { it in 1..state.totalWeeks } ?: 1)
         } else {
@@ -95,13 +104,13 @@ class ScheduleViewModel : ViewModel() {
         }
     }
 
-    fun selectTerm(number: Int) = changeTerm(_uiState.value.term.copy(number = number))
-
-    private fun changeTerm(term: AcademicTerm) {
+    fun selectTerm(term: AcademicTerm) {
         if (term == _uiState.value.term) return
         request?.cancel()
         visibleWeek = 1
-        _uiState.value = ScheduleUiState(term = term, rulesReady = allRules != null)
+        _uiState.value = ScheduleUiState(
+            term = term, rulesReady = allRules != null, cachedTermKeys = _uiState.value.cachedTermKeys,
+        )
         load()
     }
 

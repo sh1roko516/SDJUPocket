@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
@@ -202,7 +203,10 @@ fun ScheduleScreen(
                 .onSizeChanged { headerHeight = it.height },
         ) {
             if (state.loaded) {
-                WeekHeader(pagerState, state.semester, state.term.label, onOpenCalendar)
+                val term = state.term
+                val label = if (term.startYear == AcademicTerm.current(today).startYear) term.label
+                    else "${term.startYear}–${term.startYear + 1} ${term.label}"
+                WeekHeader(pagerState, state.semester, label, onOpenCalendar)
             } else {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TopBarAction("${state.term.label} · 教学日历 ▾", onClick = onOpenCalendar)

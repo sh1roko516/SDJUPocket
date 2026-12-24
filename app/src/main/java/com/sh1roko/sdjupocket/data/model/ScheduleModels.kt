@@ -87,11 +87,32 @@ data class AcademicTerm(val startYear: Int, val number: Int) {
     val key get() = "$startYear-${startYear + 1}-$number"
     val label get() = if (number == 1) "第一学期" else "第二学期"
 
+    val fullLabel get() = "$startYear-${startYear + 1}学年第${number}学期"
+
     // getSchedules returns a seven-month window, not a single semester.
     val queryMonth: YearMonth get() = if (number == 1) YearMonth.of(startYear, 11)
         else YearMonth.of(startYear + 1, 5)
 
     companion object {
+        private val termKey = Regex("""([0-9]{4})-([0-9]{4})-([12])""")
+
+        private fun parseKey(key: String): AcademicTerm? {
+            val (start, end, number) = termKey.matchEntire(key)?.destructured ?: return null
+            if (end.toInt() != start.toInt() + 1) return null
+            return AcademicTerm(start.toInt(), number.toInt())
+        }
+
+        fun choices(current: AcademicTerm, cachedKeys: List<String>): List<AcademicTerm> =
+            (cachedKeys.mapNotNull(::parseKey).filter { it.startYear < current.startYear } +
+                listOf(current.copy(number = 1), current.copy(number = 2)))
+                .distinct().sortedByDescending { it.key }
+
+        // Earlier previews stored only the semester number within the current school year.
+        fun restore(current: AcademicTerm, selection: String): AcademicTerm = when (selection) {
+            "1", "2" -> current.copy(number = selection.toInt())
+            else -> parseKey(selection)?.takeIf { it.startYear <= current.startYear } ?: current
+        }
+
         fun current(today: LocalDate = LocalDate.now()): AcademicTerm = when (today.monthValue) {
             in 9..12 -> AcademicTerm(today.year, 1)
             1 -> AcademicTerm(today.year - 1, 1)
