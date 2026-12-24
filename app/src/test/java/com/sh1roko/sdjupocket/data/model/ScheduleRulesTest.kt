@@ -6,10 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleRulesTest {
-    private val monday = Semester.firstMonday
+    private val monday = Semester.Legacy.firstMonday
     private fun schedule(room: String = "A") = ScheduleIndex.Builder().apply {
         for (week in 1..2) {
-            val date = Semester.mondayOf(week).toString()
+            val date = Semester.Legacy.mondayOf(week).toString()
             add(date, week, "机械设计", room, "08:10", "11:30")
             add(date, week, "机械设计", "B", "12:30", "14:00")
         }

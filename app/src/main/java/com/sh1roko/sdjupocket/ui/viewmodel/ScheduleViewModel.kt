@@ -1,23 +1,29 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
-import com.sh1roko.sdjupocket.data.model.ScheduleRules
-import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class ScheduleUiState(
     val loading: Boolean = false,
@@ -28,12 +34,13 @@ data class ScheduleUiState(
     val rules: ScheduleRules = ScheduleRules.Empty,
     val rulesReady: Boolean = false,
     val requestedWeek: Int? = null,
-    val currentWeek: Int = Semester.weekOf(LocalDate.now()).coerceIn(1, Semester.TOTAL_WEEKS),
+    val term: AcademicTerm = AcademicTerm.current(),
     /** 当前展示内容的缓存时间（毫秒） */
     val updatedAt: Long = 0L,
     /** 是否展示的是本地缓存（离线数据） */
     val fromCache: Boolean = false,
 ) {
+    val semester: Semester get() = schedule.semester
     val totalWeeks get() = maxOf(schedule.totalWeeks, rules.lastWeek)
 }
 
@@ -47,93 +54,104 @@ class ScheduleViewModel : ViewModel() {
 
     private val scheduleRepository = ServiceLocator.scheduleRepository
 
-    private val _uiState = MutableStateFlow(ScheduleUiState())
+    private val _uiState = MutableStateFlow(ScheduleUiState(term = scheduleRepository.selectedTerm()))
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
-
     private val ruleSession = scheduleRepository.RuleSession()
-    var visibleWeek = _uiState.value.currentWeek
+    private var allRules: List<ScheduleRule>? = null
+    private var request: Job? = null
+    var visibleWeek by mutableIntStateOf(1)
 
-    suspend fun saveRule(rule: ScheduleRule, remove: Boolean = false) = ruleSession.save(rule, remove)
+    suspend fun saveRule(rule: ScheduleRule, remove: Boolean = false) {
+        val state = _uiState.value
+        check(state.loaded && rule.term == state.semester.firstMonday.toString())
+        ruleSession.save(rule, remove)
+    }
 
     init {
         viewModelScope.launch {
-            ruleSession.rules.collect { rules ->
-                _uiState.update { it.copy(rules = rules, rulesReady = true) }
+            ruleSession.rules.collect { rows ->
+                allRules = rows
+                _uiState.update { state ->
+                    state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true)
+                }
             }
         }
         load()
     }
 
-    // Keep a calendar selection only until the returning pager has applied it.
     fun requestWeek(week: Int?) {
         _uiState.update { it.copy(requestedWeek = week) }
     }
 
-    fun load(forceRefresh: Boolean = false) {
-        if (_uiState.value.refreshing) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(refreshing = true, error = null) }
-
-            // 第一步：缓存秒开（内存/SQLite，不发网络）
-            if (!forceRefresh && !_uiState.value.loaded) {
-                val cached = runCatching { scheduleRepository.loadCached() }.getOrNull()
-                com.sh1roko.sdjupocket.data.session.DebugTrace.log(
-                    "schedule cached=" + (cached != null) + " entries=" + (cached?.schedule?.size ?: 0) +
-                        " updatedAt=" + (cached?.updatedAt ?: 0L),
-                )
-                if (cached != null) {
-                    apply(cached, refreshing = true)
-                } else {
-                    _uiState.update { it.copy(loading = true) }
-                }
-            }
-
-            // 第二步：网络刷新（失败时保留缓存）
-            com.sh1roko.sdjupocket.data.session.DebugTrace.log("schedule refresh start")
-            runCatching { scheduleRepository.refresh() }
-                .onSuccess { result ->
-                    com.sh1roko.sdjupocket.data.session.DebugTrace.log(
-                        "schedule refresh ok fromCache=" + result.fromCache + " entries=" + result.schedule.size,
-                    )
-                    apply(result, refreshing = false)
-                }
-                .onFailure { error ->
-                    com.sh1roko.sdjupocket.data.session.DebugTrace.log(
-                        "schedule refresh failed: " + error.javaClass.simpleName + " " + error.message,
-                    )
-                    _uiState.update { state ->
-                        if (state.loaded) {
-                            state.copy(
-                                loading = false,
-                                refreshing = false,
-                                fromCache = true,
-                                error = null,
-                            )
-                        } else {
-                            state.copy(
-                                loading = false,
-                                refreshing = false,
-                                error = com.sh1roko.sdjupocket.data.repository.ErrorMessages.friendly(error)
-                                    ?: "课表加载失败，请检查网络",
-                            )
-                        }
-                    }
-                }
+    fun showToday() {
+        val state = _uiState.value
+        val current = AcademicTerm.current()
+        if (current != state.term) {
+            changeTerm(current)
+        } else if (state.loaded) {
+            requestWeek(state.semester.weekOf(LocalDate.now()).takeIf { it in 1..state.totalWeeks } ?: 1)
+        } else {
+            load()
         }
     }
 
-    private fun apply(result: ScheduleLoadResult, refreshing: Boolean) {
-        _uiState.update {
-            it.copy(
-                loading = false,
-                refreshing = refreshing,
-                loaded = true,
-                error = null,
-                schedule = result.schedule,
-                updatedAt = result.updatedAt,
-                fromCache = result.fromCache,
-            )
+    fun selectTerm(number: Int) = changeTerm(_uiState.value.term.copy(number = number))
+
+    private fun changeTerm(term: AcademicTerm) {
+        if (term == _uiState.value.term) return
+        request?.cancel()
+        visibleWeek = 1
+        _uiState.value = ScheduleUiState(term = term, rulesReady = allRules != null)
+        load()
+    }
+
+    fun load(forceRefresh: Boolean = false) {
+        val start = _uiState.value
+        if (start.refreshing) return
+        val term = start.term
+        request = viewModelScope.launch {
+            _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
+            if (!forceRefresh && !start.loaded) {
+                val cached = try {
+                    scheduleRepository.loadCached(term)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (cached != null) apply(term, cached, refreshing = true)
+            }
+            try {
+                apply(term, scheduleRepository.refresh(term), refreshing = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { state ->
+                    if (state.term != term) state
+                    else state.copy(
+                        loading = false, refreshing = false, fromCache = state.loaded,
+                        error = if (state.loaded) null else "未能获取${term.label}课表，请检查网络或确认教务已发布",
+                    )
+                }
+            }
         }
+    }
+
+    private fun apply(term: AcademicTerm, result: ScheduleLoadResult, refreshing: Boolean) {
+        val state = _uiState.value
+        if (state.term != term) return
+        val semester = result.schedule.semester
+        val reset = !state.loaded || state.semester.firstMonday != semester.firstMonday
+        if (reset) {
+            visibleWeek = semester.weekOf(LocalDate.now()).takeIf { it in 1..result.schedule.totalWeeks } ?: 1
+            scheduleRepository.rememberTerm(term)
+        }
+        _uiState.value = state.copy(
+            loading = false, refreshing = refreshing, loaded = true, error = null,
+            schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
+            rules = ScheduleRules(allRules.orEmpty(), semester),
+            requestedWeek = if (reset) visibleWeek else state.requestedWeek,
+        )
     }
 
     companion object {

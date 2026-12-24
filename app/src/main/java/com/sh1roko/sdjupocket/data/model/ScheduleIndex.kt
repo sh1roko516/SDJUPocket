@@ -6,6 +6,7 @@ package com.sh1roko.sdjupocket.data.model
  */
 class ScheduleIndex private constructor(
     private val days: Map<String, List<Occurrence>>,
+    val semester: Semester,
     val totalWeeks: Int,
     val size: Int,
 ) {
@@ -26,15 +27,15 @@ class ScheduleIndex private constructor(
 
     /** Only the rule picker needs the catalog, not the week pager. */
     fun courseNames(): List<String> = buildSet {
-        for (week in 1..totalWeeks) for (date in Semester.datesOf(week)) {
+        for (week in 1..totalWeeks) for (date in semester.datesOf(week)) {
             days[date.toString()].orEmpty().filter { it.week == week }.forEach { add(it.lesson.name) }
         }
     }.sorted()
 
-    class Builder {
+    class Builder(private val semester: Semester = Semester.Legacy) {
         private val lessons = hashMapOf<Lesson, Lesson>()
         private val days = mutableMapOf<String, MutableList<Occurrence>>()
-        private var totalWeeks = Semester.TOTAL_WEEKS
+        private var totalWeeks = semester.teachingWeeks
         private var size = 0
 
         fun add(date: String, week: Int, name: String, place: String, start: String, end: String) {
@@ -47,11 +48,11 @@ class ScheduleIndex private constructor(
 
         fun build(): ScheduleIndex {
             val order = compareBy<Occurrence>({ it.lesson.slot }, { it.lesson.start })
-            return ScheduleIndex(days.mapValues { it.value.sortedWith(order) }, totalWeeks, size)
+            return ScheduleIndex(days.mapValues { it.value.sortedWith(order) }, semester, totalWeeks, size)
         }
     }
 
     companion object {
-        val Empty = ScheduleIndex(emptyMap(), Semester.TOTAL_WEEKS, 0)
+        val Empty = Builder().build()
     }
 }

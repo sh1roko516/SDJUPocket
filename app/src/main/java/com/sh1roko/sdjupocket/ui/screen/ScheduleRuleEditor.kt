@@ -53,7 +53,7 @@ internal fun ScheduleRuleEditor(
     val slots = ScheduleEntry.TIME_SLOTS
     val conflicts = remember(state.schedule, state.rules, day, weeks, start, end, enabled) {
         if (!custom || !enabled) emptySet() else weeks.filterTo(sortedSetOf()) { w ->
-            val date = Semester.mondayOf(w).plusDays(day - 1L)
+            val date = state.semester.mondayOf(w).plusDays(day - 1L)
             state.rules.entriesOn(state.schedule, date).any {
                 it.weekIndex == w && it.customId != rule.customId && it.slot <= end && it.slot + it.span > start
             }

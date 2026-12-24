@@ -158,7 +158,11 @@ Accept: application/json
 | GET | `/api/v1/messageCenter/*` | 消息中心 |
 | GET | `/api/v1/v1/personalData/getMyECard` | 待确认（404） |
 
-课表返回示例（按日期分组，默认返回今天±1 天，需要参数拉整学期，待补）：
+传入 `date=YYYY-MM` 时，实测返回指定月及前后各三个月的数据。2026 年 11 月查询范围为 8 月至次年 2 月，2027 年 5 月查询范围为 2 月至 8 月。不同学期可能同时出现在一份响应中。
+
+将每个日期退到当周周一，再减去 `weekIndex - 1` 周，得到对应学期的首周周一。按目标学期筛选，排除 `teachingWeek=false` 的假期。类型 0 的日历记录也参与统计周数。实测 2026–2027 学年第一学期始于 2026-09-14，共 18 周，第二学期始于 2027-02-22，共 21 周。不要把最后一节课的周次当成学期长度。
+
+按日期分组的响应示例如下。
 ```json
 {"2026-10-22":[{"type":1,"place":"临港校区 C教 C教114","context":"思想道德与法治","startTime":"08:10","endTime":"09:40",
  "startTimeApp":810,"endTimeApp":940,"scheduleDate":"2026-10-22","whatDay":"周四","weekIndex":6,
@@ -174,7 +178,7 @@ Accept: application/json
 | 登录 | CAS（authserver，jsbn RSA） | ✅ |
 | 学生姓名 | jwgl user-info 或 mportal getMobileCasUser | ✅ |
 | 达达码 | mportal `/application/mobile/dada/getDadaQrcode` | ✅ |
-| 课表 | jwgl `/eams-door/api/v1/protal-schedule/getSchedules` | ✅（整学期参数待补） |
+| 课表 | jwgl `/eams-door/api/v1/protal-schedule/getSchedules` | ✅（按学期代表月份查询，按首周周一分组） |
 | 一卡通余额/流水 | i电机 token / aTrust epay | ⏳ |
 | 宿舍用电 | i电机 token / aTrust zhhq | ⏳ |
 

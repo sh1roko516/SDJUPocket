@@ -35,7 +35,7 @@ class ScheduleWeekTest {
     }
 
     @Test fun windowCoversBothVisiblePagesDuringFastReversalsAndLongJumps() {
-        val pages = 0 until Semester.TOTAL_WEEKS
+        val pages = 0 until Semester.Legacy.teachingWeeks
         for (idle in pages) for (page in pages) {
             for (offset in listOf(-0.5f, -0.01f, 0f, 0.01f, 0.5f)) {
                 val center = weekWindowCenter(idle, page, offset)
@@ -49,7 +49,7 @@ class ScheduleWeekTest {
 
     @Test fun emptyWeekRetainsAllColumnsAndSlots() {
         val days = ScheduleIndex.Empty.weekDays(1)
-        assertEquals(Semester.datesOf(1), days.map { it.date })
+        assertEquals(Semester.Legacy.datesOf(1), days.map { it.date })
         for (day in days) {
             assertEquals((1..5).toList(), day.cells.map { it.slot })
             assertTrue(day.cells.all { it.span == 1 && it.entry == null })
@@ -57,7 +57,7 @@ class ScheduleWeekTest {
     }
 
     @Test fun spanningCoursesKeepAllConflictingCoursesAccessible() {
-        val date = Semester.firstMonday.toString()
+        val date = Semester.Legacy.firstMonday.toString()
         val index = ScheduleIndex.Builder().apply {
             add(date, 1, "第三节", "", "12:30", "14:00")
             add(date, 1, "连堂", "A", "08:10", "11:30")
@@ -78,7 +78,7 @@ class ScheduleWeekTest {
 
     @Test fun recurringLessonsKeepTheirOwnDatesWhenRevisitingWeeks() {
         val builder = ScheduleIndex.Builder()
-        fun sunday(week: Int) = Semester.datesOf(week).last().toString()
+        fun sunday(week: Int) = Semester.Legacy.datesOf(week).last().toString()
         for (week in 1..20) {
             builder.add(sunday(week), week, "课程", "A", "17:30", "19:05")
         }
@@ -96,10 +96,10 @@ class ScheduleWeekTest {
     @Test fun refreshReplacesTheRequestedDaysWithoutMutatingTheCachedSnapshot() {
         val builder = ScheduleIndex.Builder()
         val before = builder.build()
-        builder.add(Semester.firstMonday.toString(), 1, "新增", "", "08:10", "09:40")
+        builder.add(Semester.Legacy.firstMonday.toString(), 1, "新增", "", "08:10", "09:40")
         val after = builder.build()
         assertNull(before.weekDays(1).first().cells.first().entry)
         assertEquals("新增", after.weekDays(1).first().cells.first().entry?.name)
-        assertEquals(Semester.TOTAL_WEEKS, after.totalWeeks)
+        assertEquals(Semester.Legacy.teachingWeeks, after.totalWeeks)
     }
 }

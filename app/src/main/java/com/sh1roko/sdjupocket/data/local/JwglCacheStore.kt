@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * 教务侧缓存：idToken（含过期时间）+ 原始课表 JSON（按账号缓存）。
@@ -30,6 +31,16 @@ class JwglCacheStore(context: Context) {
     var scheduleSavedAt: Long
         get() = prefs.getLong(KEY_SCHEDULE_SAVED_AT, 0L)
         set(value) = prefs.edit().putLong(KEY_SCHEDULE_SAVED_AT, value).apply()
+
+    // An explicit preview survives a restart, but never carries over into the next term.
+    fun selectedTerm(owner: String, current: String): Int? =
+        prefs.getString("selected_term_$owner", null)?.split('/')?.let {
+            if (it.firstOrNull() == current) it.getOrNull(1)?.toIntOrNull()?.takeIf { n -> n in 1..2 } else null
+        }
+
+    fun selectTerm(owner: String, current: String, number: Int) {
+        prefs.edit { putString("selected_term_$owner", "$current/$number") }
+    }
 
     fun saveToken(token: String, expiresAtMillis: Long) {
         prefs.edit()

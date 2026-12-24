@@ -6,9 +6,16 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,10 +23,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
 
 data class OverviewUiState(
     val userName: String = "",
@@ -29,6 +32,7 @@ data class OverviewUiState(
     // ---- 今日课表 ----
     val todayTitle: String = "课表加载中…",
     val todayDetail: String = "",
+    val semester: Semester? = null,
     val todayCourses: List<ScheduleEntry> = emptyList(),
     val scheduleError: String? = null,
     /** 今日课表是否来自本地缓存（离线数据） */
@@ -62,7 +66,8 @@ class OverviewViewModel : ViewModel() {
     private val electricityRepository = ServiceLocator.electricityRepository
 
     private var schedule = ScheduleIndex.Empty
-    private var rules = com.sh1roko.sdjupocket.data.model.ScheduleRules.Empty
+    private var allRules = emptyList<ScheduleRule>()
+    private var rules = ScheduleRules.Empty
     private var cachedDay: String? = null
     private var dayEntries: List<ScheduleEntry> = emptyList()
     private var electricityGeneration = 0L
@@ -80,7 +85,8 @@ class OverviewViewModel : ViewModel() {
         val ruleSession = scheduleRepository.RuleSession()
         viewModelScope.launch {
             ruleSession.rules.collect {
-                rules = it
+                allRules = it
+                rules = ScheduleRules(it, schedule.semester)
                 cachedDay = null
                 updateToday()
             }
@@ -159,6 +165,13 @@ class OverviewViewModel : ViewModel() {
             try {
                 coroutineScope {
                     if (OverviewItem.Schedule in items) launch { loadSchedule(force) }
+                    else if (OverviewItem.Clock in items) launch {
+                        // The clock can reuse an offline calendar without triggering a course refresh.
+                        val calendar = runCatching { scheduleRepository.loadCached()?.schedule?.semester }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            .getOrNull()
+                        if (calendar != null) _uiState.update { it.copy(semester = calendar) }
+                    }
                     if (OverviewItem.Electricity in items) launch { loadElectricity(force) }
                     if (OverviewItem.Card in items) launch { loadCard(force) }
                     if (refreshUser) launch { refreshUser() }
@@ -198,9 +211,11 @@ class OverviewViewModel : ViewModel() {
 
     private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
         schedule = result.schedule
+        rules = ScheduleRules(allRules, schedule.semester)
         cachedDay = null
         _uiState.update {
             it.copy(
+                semester = schedule.semester,
                 scheduleError = if (result.fromCache) null else result.error,
                 scheduleFromCache = result.fromCache,
                 scheduleUpdatedAt = result.updatedAt,

@@ -160,26 +160,29 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /** 按 accountId+term 覆盖写入 */
     @Synchronized
-    fun saveCourseCache(accountId: Long, term: String, payloadJson: String): Boolean {
+    fun saveCourseCache(
+        accountId: Long, term: String, payloadJson: String, legacyTimestamp: Long? = null,
+    ): Boolean {
         if (accountId < 0L || payloadJson.isBlank()) return false
         val values = ContentValues().apply {
             put("accountId", accountId)
             put("term", term)
-            put("fetchedAt", System.currentTimeMillis())
+            put("fetchedAt", legacyTimestamp ?: System.currentTimeMillis())
             put("payloadJson", payloadJson)
         }
         return writableDatabase.insertWithOnConflict(
-            "course_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE,
+            "course_cache", null, values,
+            if (legacyTimestamp == null) SQLiteDatabase.CONFLICT_REPLACE else SQLiteDatabase.CONFLICT_IGNORE,
         ) >= 0L
     }
 
-    /** 取该账号最新一份课表缓存（不判断新旧，离线也要能看） */
+    /** Only the requested semester may be used as an offline fallback. */
     @Synchronized
-    fun loadCourseCache(accountId: Long): CourseCacheRow? {
+    fun loadCourseCache(accountId: Long, term: String): CourseCacheRow? {
         if (accountId < 0L) return null
         return readableDatabase.query(
             "course_cache", arrayOf("accountId", "term", "fetchedAt", "payloadJson"),
-            "accountId = ?", arrayOf(accountId.toString()), null, null, "fetchedAt DESC", "1",
+            "accountId = ? AND term = ?", arrayOf(accountId.toString(), term), null, null, null, "1",
         ).use { cursor ->
             if (cursor.moveToFirst()) {
                 CourseCacheRow(

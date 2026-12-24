@@ -18,7 +18,7 @@ data class ScheduleRule(
     val teacher: String = "",
     val note: String = "",
     val enabled: Boolean = true,
-    val term: String = Semester.firstMonday.toString(),
+    val term: String = Semester.Legacy.firstMonday.toString(),
     val customId: String = if (kind == RuleKind.Add) UUID.randomUUID().toString() else "",
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -48,18 +48,19 @@ data class ScheduleRule(
             val date = LocalDate.parse(entry.date)
             return ScheduleRule(
                 kind, target = entry.originalName,
+                term = Semester.startOf(date, entry.weekIndex).toString(),
                 weekday = if (whole) 0 else date.dayOfWeek.value,
                 slot = if (whole) 0 else entry.slot,
                 span = if (whole) 1 else entry.span,
-                weeks = if (whole) emptySet() else setOf(Semester.weekOf(date)),
+                weeks = if (whole) emptySet() else setOf(entry.weekIndex),
             )
         }
     }
 }
 
 /** Built only when rules change. Keep the original schedule and its per-day lazy expansion intact. */
-class ScheduleRules(rules: List<ScheduleRule>) {
-    val items = rules.filter { it.term == Semester.firstMonday.toString() }
+class ScheduleRules(rules: List<ScheduleRule>, private val semester: Semester = Semester.Legacy) {
+    val items = rules.filter { it.term == semester.firstMonday.toString() }
     private val enabled = items.filter { it.enabled }
     private val changes = enabled.filter { it.kind != RuleKind.Add }.groupBy { it.target }
     private val additions = enabled.filter { it.kind == RuleKind.Add }.groupBy { it.weekday }
@@ -67,8 +68,8 @@ class ScheduleRules(rules: List<ScheduleRule>) {
 
     fun entriesOn(index: ScheduleIndex, date: LocalDate): List<ScheduleEntry> {
         val raw = index.entriesOn(date.toString())
-        val week = Semester.weekOf(date)
-        if (enabled.isEmpty() || week !in 1..maxOf(index.totalWeeks, lastWeek)) return raw
+        val week = semester.weekOf(date)
+        if (index.semester.firstMonday != semester.firstMonday || enabled.isEmpty() || week !in 1..maxOf(index.totalWeeks, lastWeek)) return raw
         val day = date.dayOfWeek.value
         val result = raw.mapNotNullTo(mutableListOf()) { entry ->
             val candidates = changes[entry.name] ?: return@mapNotNullTo entry

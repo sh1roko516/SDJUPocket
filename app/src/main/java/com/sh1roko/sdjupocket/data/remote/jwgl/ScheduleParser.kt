@@ -1,26 +1,39 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.JwglException
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.Semester
+import java.time.LocalDate
 import org.json.JSONObject
 
-/**
- * 解析 jwgl getSchedules 响应：顶层是 {"yyyy-MM-dd": [item, ...]}。
- * item 里 type=1 才是课程（type=0 是日期占位/假期），context/startTime 可能为 null。
- */
+/** A response spans seven months. A week number alone cannot identify its semester. */
 object ScheduleParser {
+    private data class DatedItem(val firstMonday: LocalDate, val date: String, val item: JSONObject)
 
-    fun parse(raw: String): ScheduleIndex {
-        if (raw.isBlank()) return ScheduleIndex.Empty
-        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return ScheduleIndex.Empty
-        val result = ScheduleIndex.Builder()
-        val dateKeys = root.keys()
-        while (dateKeys.hasNext()) {
-            val date = dateKeys.next()
-            val dayItems = root.optJSONArray(date) ?: continue
-            for (i in 0 until dayItems.length()) {
-                val item = dayItems.optJSONObject(i) ?: continue
-                result.addItem(date, item)
+    fun parse(raw: String, term: AcademicTerm): ScheduleIndex {
+        val root = JSONObject(raw)
+        val weeksByMonday = mutableMapOf<LocalDate, MutableSet<Int>>()
+        val lessons = mutableListOf<DatedItem>()
+        for (key in root.keys()) {
+            val date = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
+            val items = root.optJSONArray(key) ?: continue
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val week = item.optInt("weekIndex")
+                if (week !in 1..60 || !item.optBoolean("teachingWeek", true)) continue
+                val monday = Semester.startOf(date, week)
+                if (!term.containsStart(monday)) continue
+                // type=0 carries calendar metadata even on days without a class.
+                weeksByMonday.getOrPut(monday) { mutableSetOf() }.add(week)
+                if (item.optInt("type", 1) != 0) lessons.add(DatedItem(monday, key, item))
             }
+        }
+        val first = weeksByMonday.maxByOrNull { it.value.size }
+            ?: throw JwglException("教务系统尚未返回该学期的教学日历")
+        val result = ScheduleIndex.Builder(Semester(first.key, first.value.max()))
+        for ((monday, date, item) in lessons) {
+            if (monday == first.key) result.addItem(date, item)
         }
         return result.build()
     }

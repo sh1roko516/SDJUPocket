@@ -132,7 +132,7 @@ internal fun OverviewScreen(
                             else CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Clock -> ClockSummary(clock)
+                    card == OverviewItem.Clock -> ClockSummary(clock, state.semester)
                     card == OverviewItem.Schedule -> TodayScheduleCard(state, onOpenSchedule)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, onOpenHomework)
                     card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock) {

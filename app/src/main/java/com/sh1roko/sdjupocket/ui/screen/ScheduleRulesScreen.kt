@@ -62,19 +62,25 @@ internal fun ScheduleRulesScreen(
     model: ScheduleViewModel = viewModel(),
 ) {
     val state by model.uiState.collectAsState()
+    if (!state.loaded) {
+        SubPageScaffold("课表规则", onBack) {
+            Text(if (state.refreshing) "正在读取课表…" else "请先在教学日历中选择可用学期")
+        }
+        return
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val stillActive by rememberUpdatedState(active)
     val date = remember(cellKey) { cellKey?.substringBefore('/')?.let(LocalDate::parse) }
     val slot = cellKey?.substringAfter('/')?.substringBefore('/')?.toInt() ?: 1
     val quickAdd = cellKey?.endsWith("/add") == true
-    val week = date?.let(Semester::weekOf) ?: model.visibleWeek.coerceIn(1, state.totalWeeks)
+    val week = date?.let(state.semester::weekOf) ?: model.visibleWeek.coerceIn(1, state.totalWeeks)
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Confirmation?>(null) }
     var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
     val initial = rememberSaveable {
-        ScheduleRule(kind = RuleKind.Add, weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
+        ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
             weeks = setOf(week), name = "新课程").let(ScheduleRuleCodec::encode)
     }
 
@@ -142,7 +148,7 @@ internal fun ScheduleRulesScreen(
             }
         } else if (date == null) {
             RuleList(state, busy, onBack, onAdd = {
-                open(ScheduleRule(kind = RuleKind.Add, name = "新课程", weekday = 1, slot = 1, weeks = setOf(week)))
+                open(ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), name = "新课程", weekday = 1, slot = 1, weeks = setOf(week)))
             }, onEdit = ::open, onToggle = { commit(it, close = false) })
         } else {
             CourseDetails(state, date, slot, onBack, ::open, ::hide) { rule ->
@@ -172,7 +178,7 @@ private fun RuleList(
     var picking by rememberSaveable { mutableStateOf(false) }
     val rules = state.rules.items
     SubPageScaffold("课表规则", onBack) {
-        SettingsSection("添加规则") {
+        SettingsSection("${state.term.label} · 添加规则") {
             SettingNavRow("添加自定义课程", "也可以点击课表空格，自动带入时间", onClick = onAdd)
             SettingsRowDivider()
             SettingNavRow("按课程设置", if (picking) "收起课程列表" else "隐藏或修改本学期的同名课程") { picking = !picking }
@@ -187,7 +193,7 @@ private fun RuleList(
                         Row {
                             for (kind in listOf(RuleKind.Hide, RuleKind.Edit)) {
                                 TopBarAction(if (kind == RuleKind.Hide) "隐藏" else "修改") {
-                                    val rule = ScheduleRule(kind, target = name)
+                                    val rule = ScheduleRule(kind, term = state.semester.firstMonday.toString(), target = name)
                                     onEdit(rules.find { it.id == rule.id } ?: rule)
                                 }
                             }
@@ -225,7 +231,7 @@ private fun CourseDetails(
     state: ScheduleUiState, date: LocalDate, slot: Int, onBack: () -> Unit,
     onEdit: (ScheduleRule) -> Unit, onHide: (ScheduleRule) -> Unit, onSkip: (ScheduleRule) -> Unit,
 ) {
-    val week = Semester.weekOf(date)
+    val week = state.semester.weekOf(date)
     val entries = remember(state.schedule, state.rules, date, slot) {
         state.schedule.weekDays(week, state.rules)[date.dayOfWeek.value - 1].cells
             .firstOrNull { slot in it.slot until it.slot + it.span }?.entries.orEmpty()
@@ -237,7 +243,7 @@ private fun CourseDetails(
             val custom = entry.customId?.let { id -> state.rules.items.find { it.customId == id } }
             val weeks = remember(state.schedule, entry, custom, state.totalWeeks) {
                 custom?.weeks ?: (1..state.totalWeeks).filterTo(sortedSetOf()) { index ->
-                    val day = Semester.mondayOf(index).plusDays(date.dayOfWeek.value - 1L)
+                    val day = state.semester.mondayOf(index).plusDays(date.dayOfWeek.value - 1L)
                     state.schedule.entriesOn(day.toString()).any {
                         it.weekIndex == index && it.name == entry.originalName && it.slot == entry.slot
                     }

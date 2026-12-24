@@ -63,15 +63,15 @@ private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
 private val dateFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 
 @Composable
-internal fun ClockSummary(clock: State<Instant>) {
+internal fun ClockSummary(clock: State<Instant>, semester: Semester?) {
     val now = clock.value.atZone(ZoneId.systemDefault())
-    val week = Semester.weekOf(now.toLocalDate())
+    val week = semester?.let { it.weekOf(now.toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
     val colors = MiuixTheme.colorScheme
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(timeFormat.format(now), fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.primary)
-                OverviewDetail(dateFormat.format(now) + if (week in 1..Semester.TOTAL_WEEKS) "  ·  第 $week 周" else "")
+                OverviewDetail(dateFormat.format(now) + if (week != null) "  ·  第 $week 周" else "")
             }
             Canvas(Modifier.size(76.dp)) {
                 val radius = size.minDimension / 2

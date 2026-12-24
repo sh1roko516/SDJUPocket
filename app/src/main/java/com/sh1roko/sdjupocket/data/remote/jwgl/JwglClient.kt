@@ -6,11 +6,10 @@ import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.time.YearMonth
 
 /**
- * 正方教务 EAMS（jwgl）客户端。
+ * 教务 EAMS（jwgl）客户端。
  *
  * 1) CAS 登录，service = eams-door jwt cas login（带 redirect_uri）；
  * 2) GET 该 service + ticket，**不跟随 302**，从 Location 里取 idToken=<JWT>；
@@ -45,10 +44,9 @@ class JwglClient(
         }
     }
 
-    /** 拉取整学期课表原始 JSON（date 参数传当前月份即可返回整学期） */
+    /** 拉取整学期课表原始 JSON（按学期内的代表月份查询） */
     @Throws(JwglException::class)
-    fun fetchSchedulesRaw(idToken: String): String {
-        val month = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
+    fun fetchSchedulesRaw(idToken: String, month: YearMonth): String {
         val url = SCHEDULE_URL + "?date=" + month
         val request = Request.Builder()
             .url(url)
@@ -62,14 +60,13 @@ class JwglClient(
         noRedirectHttp.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw JwglException("课表接口失败（HTTP " + response.code + "）：" + body.take(120))
+                throw JwglException("课表接口失败（HTTP " + response.code + "）")
             }
             if (body.isBlank()) throw JwglException("课表接口返回空响应")
             if (body.trimStart().startsWith("{")) {
                 val head = body.take(40)
                 if (head.contains("\"error\"") || head.contains("\"msg\"")) {
-                    // 保留原始串，交给上层展示
-                    throw JwglException("课表接口异常：" + body.take(160))
+                    throw JwglException("课表接口异常")
                 }
             }
             return body

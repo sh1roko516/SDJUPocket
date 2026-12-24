@@ -153,7 +153,6 @@ internal fun MainScreen(
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var calendarWeek by rememberSaveable { mutableIntStateOf(1) }
     val back = { destination = null }
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
         val studyViewModel: StudyViewModel = viewModel()
@@ -181,10 +180,7 @@ internal fun MainScreen(
                             cellKey = it
                             destination = Destination.ScheduleRules
                         },
-                        onOpenCalendar = { week ->
-                            calendarWeek = week
-                            destination = Destination.ScheduleCalendar
-                        },
+                        onOpenCalendar = { destination = Destination.ScheduleCalendar },
                         active = active,
                         studyViewModel = studyViewModel,
                         studyTab = studyTab,
@@ -200,8 +196,10 @@ internal fun MainScreen(
                     val schedule: ScheduleViewModel = viewModel()
                     val state by schedule.uiState.collectAsState()
                     ScheduleCalendarScreen(
-                        selectedWeek = calendarWeek,
-                        totalWeeks = state.totalWeeks,
+                        state = state,
+                        selectedWeek = state.requestedWeek ?: schedule.visibleWeek,
+                        onSelectTerm = schedule::selectTerm,
+                        retry = { schedule.load(true) },
                         onBack = back,
                         onSelectWeek = { week ->
                             schedule.requestWeek(week)
@@ -277,7 +275,7 @@ private fun HomeScreen(
     selectedTab: MainTab,
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
-    onOpenCalendar: (Int) -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
     active: Boolean,
     studyViewModel: StudyViewModel,
@@ -286,6 +284,7 @@ private fun HomeScreen(
     onOpenHomework: () -> Unit,
 ) {
     val tabStates = rememberSaveableStateHolder()
+    val sessionOwner = checkNotNull(LocalViewModelStoreOwner.current)
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
     val selectedIndex = selectedTab.ordinal
@@ -406,7 +405,11 @@ private fun HomeScreen(
                                             scrollUnderTopBar = scrollUnderTopBar,
                                             layout = settings.overview,
                                             onOpen = onOpen,
-                                            onOpenSchedule = { onSelect(MainTab.Schedule) },
+                                            onOpenSchedule = {
+                                                // Only create the schedule VM when the shortcut is actually tapped.
+                                                ViewModelProvider(sessionOwner)[ScheduleViewModel::class.java].showToday()
+                                                onSelect(MainTab.Schedule)
+                                            },
                                             onOpenHomework = onOpenHomework,
                                             onOpenElectricity = { onOpen(Destination.Electricity) },
                                             onOpenCard = { onOpen(Destination.Card) },
@@ -490,7 +493,7 @@ private fun RowScope.TopBarActions(
             val schedule: ScheduleViewModel = viewModel()
             val state by schedule.uiState.collectAsState()
             RefreshAction(refreshing = state.loading || state.refreshing) { schedule.load(true) }
-            TopBarAction("规则") { onOpen(Destination.ScheduleRules) }
+            TopBarAction("规则", enabled = state.loaded && state.rulesReady) { onOpen(Destination.ScheduleRules) }
         }
         MainTab.Study -> {
             val studyState by studyViewModel.state.collectAsState()

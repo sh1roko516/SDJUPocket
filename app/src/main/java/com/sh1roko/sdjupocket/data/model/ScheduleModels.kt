@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.model
 
 import java.time.LocalDate
+import java.time.YearMonth
 
 /** 教务登录态失效（idToken 过期且无法自动续期） */
 class ScheduleAuthExpiredException(message: String) : Exception(message)
@@ -23,7 +24,7 @@ class JwglException(message: String) : Exception(message)
 
 /**
  * 一节课。字段来自 jwgl 的 getSchedules 接口（date -> List<item>），
- * 只保留 type=1 且有课程名的条目。
+ * 忽略日期占位，保留带有名称和时间的教学安排。
  */
 data class ScheduleEntry(
     /** 上课日期，yyyy-MM-dd */
@@ -80,12 +81,46 @@ data class ScheduleEntry(
     }
 }
 
-/** 学期常量：第 1 教学周周一 = 2026-09-14，共 18 教学周 */
-object Semester {
-    val firstMonday: LocalDate = LocalDate.of(2026, 9, 14)
-    const val TOTAL_WEEKS = 18
+/** Matches the existing account + term keys in course_cache and backup files. */
+data class AcademicTerm(val startYear: Int, val number: Int) {
+    init { require(number in 1..2) }
+    val key get() = "$startYear-${startYear + 1}-$number"
+    val label get() = if (number == 1) "第一学期" else "第二学期"
 
-    /** 某日期属于第几教学周（可能 <1 或 >18） */
+    // getSchedules returns a seven-month window, not a single semester.
+    val queryMonth: YearMonth get() = if (number == 1) YearMonth.of(startYear, 11)
+        else YearMonth.of(startYear + 1, 5)
+
+    companion object {
+        fun current(today: LocalDate = LocalDate.now()): AcademicTerm = when (today.monthValue) {
+            in 9..12 -> AcademicTerm(today.year, 1)
+            1 -> AcademicTerm(today.year - 1, 1)
+            else -> AcademicTerm(today.year - 1, 2)
+        }
+    }
+
+    fun containsStart(monday: LocalDate): Boolean = if (number == 1) {
+        monday.year == startYear && monday.monthValue in 8..10
+    } else {
+        monday.year == startYear + 1 && monday.monthValue in 1..4
+    }
+}
+
+/** The actual teaching calendar is derived from dated records, including empty weeks. */
+data class Semester(val firstMonday: LocalDate, val teachingWeeks: Int) {
+    init {
+        require(firstMonday.dayOfWeek.value == 1 && teachingWeeks in 1..60)
+    }
+
+    companion object {
+        // Existing offline rules and the original bundled calendar predate multi-term support.
+        val Legacy = Semester(LocalDate.of(2026, 9, 14), 18)
+
+        fun startOf(date: LocalDate, week: Int): LocalDate =
+            date.minusDays(date.dayOfWeek.value - 1L).minusWeeks(week - 1L)
+    }
+
+    /** 某日期属于第几教学周，可超出本学期范围。 */
     fun weekOf(date: LocalDate): Int {
         val days = java.time.temporal.ChronoUnit.DAYS.between(firstMonday, date)
         return Math.floorDiv(days, 7L).toInt() + 1

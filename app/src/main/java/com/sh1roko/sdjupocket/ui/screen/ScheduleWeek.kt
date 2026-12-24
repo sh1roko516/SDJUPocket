@@ -39,7 +39,7 @@ internal data class ScheduleDay(
 }
 
 internal fun ScheduleIndex.weekDays(week: Int, rules: ScheduleRules = ScheduleRules.Empty): List<ScheduleDay> =
-    Semester.datesOf(week).map { date ->
+    semester.datesOf(week).map { date ->
         val entries = rules.entriesOn(this, date).filter { it.weekIndex == week }
         // Connected overlaps share one tappable block. Keep every course accessible in details.
         val cells = buildList {
@@ -60,12 +60,12 @@ internal fun ScheduleIndex.weekDays(week: Int, rules: ScheduleRules = ScheduleRu
     }
 
 /** The calendar only needs dates. Keep course expansion inside the timetable's three-page window. */
-internal fun teachingMonths(totalWeeks: Int): List<YearMonth> {
-    val last = YearMonth.from(Semester.mondayOf(totalWeeks).plusDays(6))
-    return generateSequence(YearMonth.from(Semester.firstMonday)) { it.plusMonths(1) }
+internal fun teachingMonths(totalWeeks: Int, semester: Semester): List<YearMonth> {
+    val last = YearMonth.from(semester.mondayOf(totalWeeks).plusDays(6))
+    return generateSequence(YearMonth.from(semester.firstMonday)) { it.plusMonths(1) }
         .takeWhile { it <= last }
         .toList()
 }
 
-internal fun YearMonth.teachingWeeks(totalWeeks: Int): IntRange =
-    maxOf(1, Semester.weekOf(atDay(1)))..minOf(totalWeeks, Semester.weekOf(atEndOfMonth()))
+internal fun YearMonth.teachingWeeks(totalWeeks: Int, semester: Semester): IntRange =
+    maxOf(1, semester.weekOf(atDay(1)))..minOf(totalWeeks, semester.weekOf(atEndOfMonth()))

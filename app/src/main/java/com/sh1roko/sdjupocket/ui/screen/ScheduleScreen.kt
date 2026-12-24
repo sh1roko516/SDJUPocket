@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +51,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +61,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
@@ -89,13 +90,13 @@ internal val COURSE_RADIUS = 6.dp
 /**
  * 课表页（M2）：
  * - 顶部周选择显示周次和日期区间，点周次打开教学日历
- * - HorizontalPager 左右滑动切周（默认 18 教学周）
+ * - HorizontalPager 左右滑动切周（按教务教学周计算）
  * - 仅为当前周及前后各一周构建网格，翻页不访问网络或数据库
  * - 固定显示周一至周日，跨节次课程按 span 占多行
  */
 @Composable
 fun ScheduleScreen(
-    onOpenCalendar: (Int) -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
@@ -108,18 +109,18 @@ fun ScheduleScreen(
         derivedStateOf { clock.value.atZone(ZoneId.systemDefault()).toLocalDate() }
     }
     val totalWeeks = state.totalWeeks
-    val showGrid = state.rulesReady && (state.loaded || !state.refreshing || state.rules.lastWeek > 0)
+    val showGrid = state.rulesReady && state.loaded
     val density = LocalDensity.current
     var headerHeight by remember { mutableIntStateOf(0) }
     val bars = LocalInkBars.current
     val topInset = contentPadding.calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
     val fixedHeaderHeight = with(density) { headerHeight.toDp() }
-    val pagerState = rememberPagerState(
-        initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
-    ) { totalWeeks }
+    val pagerState = key(state.term, state.loaded) {
+        rememberPagerState(initialPage = viewModel.visibleWeek.coerceIn(1, totalWeeks) - 1) { totalWeeks }
+    }
     // A restored pager may still point at the week from before the calendar opened.
-    LaunchedEffect(state.requestedWeek) {
+    LaunchedEffect(pagerState, state.requestedWeek) {
         val week = state.requestedWeek ?: return@LaunchedEffect
         pagerState.requestScrollToPage(week.coerceIn(1, totalWeeks) - 1)
         viewModel.requestWeek(null)
@@ -200,7 +201,13 @@ fun ScheduleScreen(
                 .background(if (bars.top) pageBackgroundColor() else Color.Transparent)
                 .onSizeChanged { headerHeight = it.height },
         ) {
-            WeekHeader(pagerState, onOpenCalendar)
+            if (state.loaded) {
+                WeekHeader(pagerState, state.semester, state.term.label, onOpenCalendar)
+            } else {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TopBarAction("${state.term.label} · 教学日历 ▾", onClick = onOpenCalendar)
+                }
+            }
 
             // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
             val cacheHint = when {
@@ -239,11 +246,13 @@ fun ScheduleScreen(
 }
 
 @Composable
-private fun WeekHeader(pagerState: PagerState, onOpenCalendar: (Int) -> Unit) {
+private fun WeekHeader(
+    pagerState: PagerState, semester: Semester, termLabel: String, onOpenCalendar: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val page = pagerState.currentPage
     val week = page + 1
-    val monday = Semester.mondayOf(week)
+    val monday = semester.mondayOf(week)
     fun showPage(requested: Int) {
         scope.launch { pagerState.animateScrollToPage(requested.coerceIn(0, pagerState.pageCount - 1)) }
     }
@@ -258,7 +267,7 @@ private fun WeekHeader(pagerState: PagerState, onOpenCalendar: (Int) -> Unit) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clickable(onClickLabel = "打开教学日历", role = Role.Button) { onOpenCalendar(week) }
+                .clickable(onClickLabel = "打开教学日历", role = Role.Button, onClick = onOpenCalendar)
                 .heightIn(min = 48.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -277,7 +286,7 @@ private fun WeekHeader(pagerState: PagerState, onOpenCalendar: (Int) -> Unit) {
                 )
             }
             Text(
-                text = monday.format(DAY_FORMAT) + " - " + sunday.format(DAY_FORMAT),
+                text = "$termLabel · " + monday.format(DAY_FORMAT) + " - " + sunday.format(DAY_FORMAT),
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
