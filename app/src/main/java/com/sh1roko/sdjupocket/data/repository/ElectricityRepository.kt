@@ -160,7 +160,7 @@ class ElectricityRepository(
         var source = Source.NONE
         val hasLocal = db.latestElecReading(account.id, roomNo, ElectricityHistory.today().toString()) != null
         // 有 token 时每次都尝试刷新（token 2h 有效，数据要跟手）；无 token 时首次/手动刷新才拉 epay
-        val shouldFetch = !localOnly &&
+        val shouldFetch = roomNo.isNotBlank() && !localOnly &&
             (forceRefresh || !hasLocal || canRenew || tokenStatus == ElecTokenStore.TokenStatus.VALID)
         if (shouldFetch) {
             var query: ElecApiDataSource.Query? = null
@@ -385,10 +385,10 @@ class ElectricityRepository(
     ): String {
         if (roomNo.isBlank()) return "请在配置中填写宿舍房间号"
         if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
-            return "用电登录已过期，请在配置中重新登录"
+            return "用电登录已过期，请在「配置 → 微信小程序账号」重新登录"
         }
         if (!state.moduleActive) {
-            return state.elecError ?: remoteError ?: "请在配置中登录用电服务，或使用微信查看"
+            return state.elecError ?: remoteError ?: "请在「配置 → 微信小程序账号」登录，或使用微信查看"
         }
         if (state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
             return "还没有收到电费令牌；在微信打开「电机一卡通」小程序后可自动获取"
@@ -404,10 +404,10 @@ class ElectricityRepository(
     ): String? {
         val suffix = if (updatedAt.isNotBlank()) "（数据更新于 $updatedAt）" else ""
         if (state.tokenStatus == ElecTokenStore.TokenStatus.EXPIRED) {
-            return "用电登录已过期，当前为本地缓存$suffix；请在配置中重新登录"
+            return "用电登录已过期，当前为本地缓存$suffix；请在「配置 → 微信小程序账号」重新登录"
         }
         if (!state.moduleActive && state.tokenStatus == ElecTokenStore.TokenStatus.MISSING) {
-            return "当前为本地缓存$suffix；请在配置中登录用电服务"
+            return "当前为本地缓存$suffix；请在「配置 → 微信小程序账号」登录"
         }
         return remoteError?.let { it + suffix }
     }

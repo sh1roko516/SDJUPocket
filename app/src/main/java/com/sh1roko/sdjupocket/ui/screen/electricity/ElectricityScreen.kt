@@ -2,9 +2,6 @@ package com.sh1roko.sdjupocket.ui.screen.electricity
 
 import android.content.Intent
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,17 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -46,28 +40,27 @@ import com.sh1roko.sdjupocket.data.repository.BarRange
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.FeatureIcon
+import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.QueryStatusCard
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
-import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.charts.BarChart
 import com.sh1roko.sdjupocket.ui.component.charts.CalendarHeatmap
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.LineChart
-import com.sh1roko.sdjupocket.ui.component.confirmAction
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
-import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityLoginViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.validatedRoomNumber
 import java.util.Locale
-import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -93,17 +86,15 @@ fun ElectricityScreen(
     modifier: Modifier = Modifier,
     active: Boolean = true,
     viewModel: ElectricityViewModel = viewModel(),
-    loginViewModel: ElectricityLoginViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val data = state.data
-    val context = LocalContext.current
-    val login by loginViewModel.state.collectAsState()
     var configuring by rememberSaveable { mutableStateOf(false) }
     val readingsScroll = rememberScrollState()
-    val configScroll = rememberScrollState()
-    // 进入页面时刷新「模块心跳/令牌」状态（心跳可能在上次离开后已过期）
-    LaunchedEffect(Unit) { viewModel.syncModuleState() }
+    if (active) LifecycleResumeEffect(viewModel) {
+        viewModel.syncModuleState()
+        onPauseOrDispose { }
+    }
 
     AnimatedDetailPage(
         target = configuring,
@@ -114,84 +105,26 @@ fun ElectricityScreen(
         onBack = { configuring = false },
         modifier = modifier,
     ) { showingConfig ->
+        if (showingConfig) {
+            ElectricitySettings(state, viewModel, active && configuring) { configuring = false }
+            return@AnimatedDetailPage
+        }
         InkScaffold(
-            modifier = if (showingConfig) Modifier.imePadding() else Modifier,
-            title = if (showingConfig) "用电配置" else "宿舍用电",
-            onBack = { if (showingConfig) configuring = false else onBack() },
+            title = "宿舍用电",
+            onBack = onBack,
             actions = {
-                if (!showingConfig) {
-                    if (state.roomNo.isNotBlank()) RefreshAction(state.loading) { viewModel.load(true) }
-                    TopBarAction("配置") { configuring = true }
-                }
+                if (state.roomNo.isNotBlank()) RefreshAction(state.loading) { viewModel.load(true) }
+                TopBarAction("配置") { configuring = true }
             },
         ) { innerPadding ->
-            PageContent(insets = innerPadding, scrollState = if (showingConfig) configScroll else readingsScroll) {
-                state.error?.takeIf { data.available && !showingConfig }?.let { error ->
+            PageContent(insets = innerPadding, scrollState = readingsScroll) {
+                state.error?.takeIf { data.available }?.let { error ->
                     Text(
                         text = error,
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.error,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                }
-
-                if (showingConfig) {
-                    var roomField by remember(state.roomNo) { mutableStateOf(TextFieldValue(state.roomNo)) }
-                    val valid = validatedRoomNumber(roomField.text) != null
-                    val focus = LocalFocusManager.current
-                    fun save() {
-                        if (!login.busy && viewModel.saveRoomNo(roomField.text)) {
-                            focus.clearFocus()
-                            configuring = false
-                        }
-                    }
-                    SectionCard {
-                        FeatureCardHeader("宿舍房间号", MiuixIcons.Location)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "请输入 6 位房间号，例如 131602。",
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextField(
-                                value = roomField,
-                                onValueChange = { roomField = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = "如 131602",
-                                useLabelAsPlaceholder = true,
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { if (valid) save() else focus.clearFocus() }),
-                            )
-                            if (roomField.text.isNotBlank() && !valid) {
-                                Text("房间号应为 6 位数字", color = MiuixTheme.colorScheme.error,
-                                    style = MiuixTheme.textStyles.footnote1)
-                            }
-                            Button(
-                                onClick = ::save,
-                                enabled = valid && !login.busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("保存并查询")
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    WeChatLoginCard(active && configuring, loginViewModel) {
-                        configuring = false
-                        viewModel.load(true)
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // LSPosed 模块 / 电机一卡通 令牌状态（M9b）
-                    ModuleStatusCard(
-                        state = state,
-                        onOpenWeixin = { openWeixinElectricity(context) },
-                    )
-                    return@PageContent
                 }
 
                 // 房间号为空：只给引导，不发起查询、不报错
@@ -376,16 +309,22 @@ fun ElectricityScreen(
                                 .fillMaxWidth()
                                 .height(130.dp),
                         )
+                        Text(
+                            text = "点击或拖动曲线查看当天剩余电量",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
                     }
-                    Text(
-                        text = "点击或拖动曲线查看当天剩余电量",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+                if (!state.loading && state.error == null && state.source == ElectricityRepository.Source.NONE) {
+                    data.message?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
                 if (state.backfilling) {
                     Text(
                         text = "正在补全更早的用电记录…",
@@ -412,7 +351,7 @@ fun ElectricityScreen(
                     text = when (state.source) {
                         ElectricityRepository.Source.ELEC_API -> "数据源：电费服务"
                         ElectricityRepository.Source.EPAY -> "数据源：校园一卡通 epay（备用）"
-                        else -> "数据源：本地缓存（打开电机一卡通电费页可刷新实时数据）"
+                        else -> "数据源：本地缓存 · 可点击右上角刷新"
                     },
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -455,13 +394,93 @@ private fun SectionCard(content: @Composable androidx.compose.foundation.layout.
     }
 }
 
-/**
- * 模块/令牌状态卡（M9b）：
- * - 电机一卡通 已接通 -> 显示已连接；
- * - 令牌过期 -> 引导打开 电机一卡通 刷新；
- * - 模块已激活但还没令牌 -> 等待微信小程序；
- * - 无模块 -> 提示启用 LSPosed 模块，同时保留微信跳转。
- */
+@Composable
+private fun ElectricitySettings(
+    state: ElectricityUiState,
+    viewModel: ElectricityViewModel,
+    active: Boolean,
+    onBack: () -> Unit,
+) {
+    var accountOpen by rememberSaveable { mutableStateOf(false) }
+    // Keep the draft and scroll position outside the animated destination.
+    var room by rememberSaveable(state.roomNo, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(state.roomNo))
+    }
+    val scroll = rememberScrollState()
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val closeAccount = {
+        accountOpen = false
+        viewModel.syncModuleState()
+    }
+    val valid = validatedRoomNumber(room.text) != null
+    fun save() {
+        if (viewModel.saveRoomNo(room.text)) {
+            focus.clearFocus()
+            onBack()
+        }
+    }
+
+    AnimatedDetailPage(
+        target = accountOpen,
+        isDetail = { it },
+        label = "electricity linked account",
+        previousPage = { false },
+        active = active,
+        onBack = closeAccount,
+    ) { showingAccount ->
+        if (showingAccount) {
+            WeChatAccountScreen(
+                onBack = closeAccount,
+                active = active && accountOpen,
+                onConnected = {
+                    closeAccount()
+                    if (state.roomNo.isNotBlank() && room.text == state.roomNo) onBack()
+                },
+            )
+            return@AnimatedDetailPage
+        }
+        InkScaffold(title = "用电配置", onBack = onBack, modifier = Modifier.imePadding()) { insets ->
+            PageContent(insets, scrollState = scroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionCard {
+                    FeatureCardHeader("宿舍房间号", MiuixIcons.Location)
+                    Spacer(Modifier.height(12.dp))
+                    TextField(
+                        value = room,
+                        onValueChange = { room = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "6 位房间号，如 131602",
+                        useLabelAsPlaceholder = true,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (valid) save() else focus.clearFocus() }),
+                    )
+                    if (room.text.isNotBlank() && !valid) {
+                        Text("房间号应为 6 位数字", color = MiuixTheme.colorScheme.error,
+                            style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = ::save, enabled = valid, modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) { Text(if (room.text == state.roomNo && valid) "查询用电" else "保存并查询") }
+                }
+                AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(vertical = 2.dp)) {
+                    SettingNavRow(
+                        "微信小程序账号", subtitle = "扫码登录与运行时管理",
+                        leading = { FeatureIcon(MiuixIcons.Scan) },
+                        onClick = {
+                            focus.clearFocus()
+                            accountOpen = true
+                        },
+                    )
+                }
+                ModuleStatusCard(state, onOpenWeixin = { openWeixinElectricity(context) })
+            }
+        }
+    }
+}
+
 @Composable
 private fun ModuleStatusCard(
     state: ElectricityUiState,
@@ -472,7 +491,7 @@ private fun ModuleStatusCard(
     val desc: String
     val actionLabel: String?
     when {
-        data.available && state.source == ElectricityRepository.Source.ELEC_API -> {
+        state.tokenStatus == ElecTokenStore.TokenStatus.VALID && data.available && state.source == ElectricityRepository.Source.ELEC_API -> {
             title = "用电服务已连接"
             desc = "当前显示电费服务的用电数据" + remainingTokenText(state.tokenExpiresInMillis) + "。"
             actionLabel = null
@@ -485,11 +504,14 @@ private fun ModuleStatusCard(
         }
 
         state.tokenStatus == ElecTokenStore.TokenStatus.VALID -> {
-            title = "电费令牌有效" + remainingTokenText(state.tokenExpiresInMillis)
+            title = "用电服务已授权"
             val cacheNote = if (data.updatedAt.isNotBlank()) "（本地缓存更新于 " + data.updatedAt + "）" else ""
-            desc = state.elecError
-                ?.let { it + cacheNote }
-                ?: "正在用 电机一卡通 令牌查询用电数据…（若长时间无数据，请检查房间号或点右上角刷新）"
+            desc = when {
+                state.roomNo.isBlank() -> "填写并保存房间号后即可查询。"
+                state.loading -> "正在查询用电数据…"
+                !state.elecError.isNullOrBlank() -> state.elecError + cacheNote
+                else -> "可点击上方的查询按钮更新用电数据。" + cacheNote
+            }
             actionLabel = null
         }
 
@@ -508,7 +530,7 @@ private fun ModuleStatusCard(
 
         else -> {
             title = "尚未登录用电服务"
-            desc = "可以在上方导入兼容的运行时并扫码登录，也可以直接在微信中查看。"
+            desc = "可前往「微信小程序账号」扫码登录，也可以直接在微信中查看。"
             actionLabel = "在微信中查看"
         }
     }
@@ -536,6 +558,7 @@ private fun ModuleStatusCard(
 /** 把剩余有效期格式化成「，剩余 1 小时 23 分钟」；未知返回空串 */
 private fun remainingTokenText(remainingMillis: Long): String {
     if (remainingMillis <= 0L) return ""
+    if (remainingMillis < 60_000L) return "，剩余不足 1 分钟"
     val minutes = remainingMillis / 60_000L
     return if (minutes >= 60L) {
         "，剩余 " + (minutes / 60L) + " 小时 " + (minutes % 60L) + " 分钟"
@@ -570,88 +593,3 @@ private fun openWeixinElectricity(context: android.content.Context) {
 private fun format1(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
 
 private fun formatMoney(value: Double): String = String.format(Locale.ROOT, "¥%.2f", value)
-
-@Composable
-internal fun WeChatAccountScreen(onBack: () -> Unit, active: Boolean) {
-    InkScaffold(title = "微信小程序账号", onBack = onBack) { padding ->
-        PageContent(insets = padding) {
-            WeChatLoginCard(active, viewModel(), onConnected = onBack)
-        }
-    }
-}
-
-@Composable
-private fun WeChatLoginCard(
-    active: Boolean,
-    loginViewModel: ElectricityLoginViewModel,
-    onConnected: () -> Unit,
-) {
-    val login by loginViewModel.state.collectAsState()
-    DisposableEffect(active) {
-        onDispose { if (active) loginViewModel.cancel() }
-    }
-    LaunchedEffect(login.connected, active) {
-        if (active && login.connected) {
-            loginViewModel.acknowledgeLogin()
-            onConnected()
-        }
-    }
-    var remainingSeconds by remember { mutableStateOf(0L) }
-    LaunchedEffect(login.expiresAt) {
-        while (login.expiresAt > 0) {
-            remainingSeconds = ((login.expiresAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-            if (remainingSeconds == 0L) break
-            delay(1000)
-        }
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && active) loginViewModel.start(uri)
-    }
-
-    SectionCard {
-        FeatureCardHeader("微信登录", MiuixIcons.Scan)
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            "用于宿舍用电和达达码。首次登录请选择 WeAppDev 2.4.0 APK，安装包仅在本机处理，登录渠道会自动选择。",
-            style = MiuixTheme.textStyles.footnote2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        if (!login.busy) {
-            Button(
-                onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("选择 APK 并扫码登录") }
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(onClick = { loginViewModel.start() }, modifier = Modifier.fillMaxWidth()) {
-                Text("使用已导入的运行时登录")
-            }
-        }
-        login.qr?.let { bitmap ->
-            SecureWindow()
-            Spacer(modifier = Modifier.height(10.dp))
-            Image(bitmap.asImageBitmap(), contentDescription = "微信登录二维码", modifier = Modifier.fillMaxWidth().height(220.dp))
-            Text("二维码剩余 ${remainingSeconds} 秒", style = MiuixTheme.textStyles.footnote2)
-        }
-        if (login.message.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(login.message, style = MiuixTheme.textStyles.footnote2)
-        }
-        if (login.busy && !login.clearing) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(onClick = { loginViewModel.cancel() }) {
-                Text(if (login.importing) "取消导入" else "取消登录")
-            }
-        }
-        if (!login.busy) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(modifier = Modifier.fillMaxWidth(), onClick = confirmAction(
-                "退出微信小程序账号？", "将清除本机授权，保留运行时和历史记录。宿舍用电和达达码将尝试使用其他可用来源。", "退出",
-            ) { loginViewModel.clearLogin(false) }) { Text("退出小程序登录") }
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(modifier = Modifier.fillMaxWidth(), onClick = confirmAction(
-                "移除运行时？", "将清除小程序登录状态并移除已导入的组件。再次使用扫码登录时需要重新选择 APK。", "移除",
-            ) { loginViewModel.clearLogin(true) }) { Text("移除运行时") }
-        }
-    }
-}

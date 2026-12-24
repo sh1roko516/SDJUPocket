@@ -18,6 +18,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -104,9 +105,11 @@ class ElectricityViewModel : ViewModel() {
 
     private fun observeModuleBroadcasts() {
         viewModelScope.launch {
-            ElecCredentialBus.events.collect {
+            ElecCredentialBus.events.conflate().collect {
                 syncModuleState()
-                load(force = false)
+                // A login can finish while the original request is still using the prior token.
+                loadJob?.join()
+                if (_uiState.value.roomNo.isNotBlank()) load(force = false)
             }
         }
     }

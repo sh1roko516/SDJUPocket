@@ -7,7 +7,11 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus
 import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
+import com.sh1roko.sdjupocket.data.runtime.ElectricityRuntimeBootstrap
+import com.sh1roko.sdjupocket.data.runtime.RuntimeApkIdentity
+import com.sh1roko.sdjupocket.data.runtime.RuntimeApkLayout
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import com.sh1roko.sdjupocket.data.runtime.LoginStatus
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ElectricityLoginState(
     val busy: Boolean = false,
@@ -33,6 +38,8 @@ data class ElectricityLoginState(
     val connected: Boolean = false,
     val importing: Boolean = false,
     val clearing: Boolean = false,
+    val scanned: Boolean = false,
+    val failed: Boolean = false,
 )
 
 class ElectricityLoginViewModel(application: Application) : AndroidViewModel(application) {
@@ -43,6 +50,19 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     @Volatile private var generation = 0L
+
+    internal suspend fun accountInfo(): WeChatAccountInfo = withContext(Dispatchers.IO) {
+        val staging = ElectricityRuntimeBootstrap.activeApk(getApplication())?.parentFile?.parentFile
+        val runtime = staging?.let {
+            when (RuntimeApkLayout.readIdentity(it)) {
+                RuntimeApkIdentity.BETA_110 -> "WeAppDev 1.1.0"
+                RuntimeApkIdentity.BETA_202 -> "WeAppDev 2.0.2"
+                RuntimeApkIdentity.STABLE_240 -> "WeAppDev 2.4.0"
+                null -> if (RuntimeApkLayout.hasIsolatedSession(it)) null else "WeAppDev（旧版）"
+            }
+        }
+        WeChatAccountInfo(runtime, tokens.authorizedExpiresAt(session.loginName))
+    }
 
     fun start(apk: Uri? = null) {
         if (mutableState.value.busy) return
@@ -73,6 +93,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                         RuntimeApkImporter(getApplication()).import(apk, ::current) {
                             if (current()) {
                                 tokens.clearAuthorizedToken()
+                                ElecCredentialBus.notifyUpdated()
                                 tokenGeneration = tokens.generation()
                                 ElectricityRenewalScheduler.refresh(getApplication())
                             }
@@ -113,7 +134,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                 mutableState.value = ElectricityLoginState(true, bitmap, "请使用微信扫码并确认", challenge.expiresAtMillis)
                 var scanned = false
                 while (isActive && current() && System.currentTimeMillis() < challenge.expiresAtMillis) {
-                    when (val result = runtime.pollLogin(challenge.id)) {
+                    val remaining = challenge.expiresAtMillis - System.currentTimeMillis()
+                    val result = withTimeoutOrNull(remaining) { runtime.pollLogin(challenge.id) } ?: break
+                    if (!current() || System.currentTimeMillis() >= challenge.expiresAtMillis) break
+                    when (result) {
                         is RuntimeResult.Failure -> {
                             fail(requestGeneration, if (scanned) {
                                 "扫码后未取得小程序授权，旧版运行时可能已失效。可先在微信中查看用电。"
@@ -122,16 +146,20 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                         }
                         is RuntimeResult.Success -> when (val status = result.value) {
                             is LoginStatus.Authorized -> {
-                                mutableState.update { it.copy(qr = null, message = "正在验证校园账号…") }
+                                mutableState.update { ElectricityLoginState(busy = true, message = "正在验证校园账号…") }
                                 val valid = withContext(Dispatchers.IO) {
                                     if (!current()) return@withContext false
                                     val auth = client.exchangeCode(status.code)
                                     current() && client.accountStudentNo(auth.token) == account && current() &&
                                         tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
                                 }
-                                if (generation != requestGeneration) return@launch
+                                if (!current()) {
+                                    fail(requestGeneration, "校园账号已变更，请重新登录")
+                                    return@launch
+                                }
                                 if (valid) {
                                     completed = true
+                                    ElecCredentialBus.notifyUpdated()
                                     ElectricityRenewalScheduler.refresh(getApplication())
                                     mutableState.value = ElectricityLoginState(message = "登录成功", connected = true)
                                 }
@@ -144,12 +172,12 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                             }
                             LoginStatus.Scanned -> {
                                 scanned = true
-                                mutableState.update { it.copy(message = "已扫码，请在微信中确认") }
+                                mutableState.update { it.copy(scanned = true, qr = null, message = "已扫码，请在微信中确认") }
                             }
                             LoginStatus.Waiting -> Unit
                         }
                     }
-                    delay(2_000)
+                    delay(minOf(2_000L, challenge.expiresAtMillis - System.currentTimeMillis()))
                 }
                 fail(requestGeneration, if (current()) "二维码已过期，请重新登录" else "校园账号已变更，请重新登录")
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -171,6 +199,12 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
 
     fun acknowledgeLogin() {
         mutableState.value = mutableState.value.copy(connected = false)
+    }
+
+    fun leavePage() {
+        if (mutableState.value.clearing) return
+        cancel()
+        mutableState.value = ElectricityLoginState()
     }
 
     fun cancel() {
@@ -197,11 +231,15 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                         true
                     }
                 }.getOrDefault(false)
-                if (success) tokens.clearAuthorizedToken()
+                if (success) {
+                    tokens.clearAuthorizedToken()
+                    ElecCredentialBus.notifyUpdated()
+                }
                 ElectricityRenewalScheduler.refresh(getApplication())
                 success
             }
             mutableState.value = ElectricityLoginState(
+                failed = !cleared,
                 message = when {
                     !cleared -> "清除失败，请重试"
                     removeRuntime -> "已移除运行时和小程序登录状态"
@@ -212,7 +250,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     }
 
     private fun fail(requestGeneration: Long, message: String) {
-        if (generation == requestGeneration) mutableState.value = ElectricityLoginState(message = message)
+        if (generation == requestGeneration) mutableState.value = ElectricityLoginState(message = message, failed = true)
     }
 
     override fun onCleared() {
