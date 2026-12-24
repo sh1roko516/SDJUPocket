@@ -13,6 +13,22 @@ class RuntimeApkLayoutTest {
     @get:Rule
     val temp = TemporaryFolder()
 
+    @Test fun discardedCandidateLeavesBothLegacyAndActiveSessionsUntouched() {
+        val root = temp.newFolder()
+        val old = RuntimeApkLayout.sessionDirectory(root, File(root, "runtime-old"))
+        assertEquals(File(root, "electricity-runtime-session"), old)
+        val active = RuntimeApkLayout.newStaging(root)
+        val candidate = RuntimeApkLayout.newStaging(root)
+        for (dir in listOf(old, RuntimeApkLayout.sessionDirectory(root, active),
+            RuntimeApkLayout.sessionDirectory(root, candidate))) {
+            assertTrue(dir.mkdirs())
+            File(dir, "state").writeText(dir.path)
+        }
+        assertTrue(candidate.deleteRecursively())
+        assertTrue(File(old, "state").isFile)
+        assertTrue(File(active, "session/state").isFile)
+    }
+
     @Test fun stagesSampleBelowHostDirectory() {
         val staging = File("electricity-runtime-import/runtime-1")
         val apk = RuntimeApkLayout.baseApk(staging)

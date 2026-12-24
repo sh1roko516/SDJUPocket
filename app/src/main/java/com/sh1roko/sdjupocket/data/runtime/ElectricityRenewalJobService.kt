@@ -4,14 +4,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.util.Log
 
-/**
- * Background renewal worker for the imported runtime.
- *
- * Declared with the spoofed runtime process, so the scheduled job can initialize and drive the
- * native runtime directly (no service binding from the background). The periodic entry is
- * installed by [ElectricityRenewalScheduler]; a one-shot entry is used for connectivity
- * triggers, mirroring WeAppDev's session renewal scheduler.
- */
+/** Runs in the main process so an in-flight renewal observes logout and account changes. */
 class ElectricityRenewalJobService : JobService() {
     // JobService callbacks run on the main thread. Coalesce overlapping periodic and network jobs.
     @Volatile private var active: JobParameters? = null

@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import com.sh1roko.sdjupocket.data.runtime.ElectricityRuntime
 import com.sh1roko.sdjupocket.data.runtime.LoginChallenge
 import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter.Result
+import com.sh1roko.sdjupocket.data.runtime.RuntimeFailure
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -49,6 +50,9 @@ internal suspend fun prepareElectricityLogin(
     if (!stillCurrent()) return stale
     return when (result) {
         is RuntimeResult.Success -> LoginPreparation.Ready(result.value)
-        is RuntimeResult.Failure -> LoginPreparation.Failed("无法生成二维码，请重试")
+        is RuntimeResult.Failure -> LoginPreparation.Failed(
+            if (result.reason == RuntimeFailure.NO_LOGIN_CHANNEL) "当前没有可用的微信登录渠道，请稍后重试"
+            else "无法生成二维码，请重试",
+        )
     }
 }

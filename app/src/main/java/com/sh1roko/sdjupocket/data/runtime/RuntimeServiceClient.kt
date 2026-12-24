@@ -12,7 +12,6 @@ import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,16 +25,19 @@ class RuntimeServiceClient(context: Context) {
     private var connection: ServiceConnection? = null
 
     suspend fun connect(): Boolean = withContext(Dispatchers.Main) {
-        if (service != null) return@withContext true
+        if (service?.binder?.isBinderAlive == true) return@withContext true
+        // Release a stale binding before it can reconnect.
+        close()
         withTimeoutOrNull(10_000) {
             suspendCancellableCoroutine { continuation ->
                 val next = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                        if (connection !== this) return
                         service = Messenger(binder)
                         if (continuation.isActive) continuation.resume(true)
                     }
-                    override fun onServiceDisconnected(name: ComponentName) { service = null }
-                    override fun onBindingDied(name: ComponentName) { service = null }
+                    override fun onServiceDisconnected(name: ComponentName) { if (connection === this) service = null }
+                    override fun onBindingDied(name: ComponentName) { if (connection === this) service = null }
                     override fun onNullBinding(name: ComponentName) {
                         if (continuation.isActive) continuation.resume(false)
                     }
@@ -55,18 +57,46 @@ class RuntimeServiceClient(context: Context) {
         // A local IPC deadline is a failed operation. Only caller cancellation should
         // cancel the view-model job and skip its normal error handling.
         withTimeoutOrNull(45_000) {
+            val target = service ?: return@withTimeoutOrNull null
+            val main = Handler(Looper.getMainLooper())
             suspendCancellableCoroutine { continuation ->
+                // Resolve death and replies on the same thread so a late reply cannot resume twice.
+                val death = IBinder.DeathRecipient {
+                    main.post { if (continuation.isActive) continuation.resume(null) }
+                }
+                fun detach() {
+                    runCatching { target.binder.unlinkToDeath(death, 0) }
+                }
                 val response = Messenger(Handler(Looper.getMainLooper()) { message ->
+                    detach()
                     if (continuation.isActive) {
                         continuation.resume(if (message.data.getBoolean("ok")) message.data.getString("result") else null)
                     }
                     true
                 })
                 val message = Message.obtain(null, command).apply { this.data = data; replyTo = response }
-                try { service?.send(message) ?: continuation.resume(null) }
-                catch (_: Exception) { continuation.resume(null) }
+                try {
+                    target.binder.linkToDeath(death, 0)
+                    continuation.invokeOnCancellation { detach() }
+                    target.send(message)
+                } catch (_: Exception) {
+                    detach()
+                    if (continuation.isActive) continuation.resume(null)
+                }
             }
         }
+    }
+
+    /** CLEAR acknowledges deletion before the old process exits. Wait before binding again. */
+    suspend fun clearAndAwaitExit(): Boolean = withContext(Dispatchers.Main) {
+        if (!connect()) return@withContext false
+        val binder = service?.binder ?: return@withContext false
+        val cleared = try {
+            request(RuntimeService.CLEAR) == "cleared"
+        } finally {
+            close()
+        }
+        cleared && awaitBinderDeath(binder, 2_000)
     }
 
     /** SHUTDOWN replies before the worker exits. Don't bind a new login to that dying worker. */

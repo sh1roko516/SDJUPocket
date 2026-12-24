@@ -20,7 +20,7 @@ class RuntimeService : Service() {
     private lateinit var messenger: Messenger
     private var initialized = false
     private var initializedPath: String? = null
-    private val runtimeDirectory by lazy { ElectricityRuntimeBootstrap.directory(this) }
+    private lateinit var runtimeDirectory: File
 
     override fun onCreate() {
         super.onCreate()
@@ -29,8 +29,9 @@ class RuntimeService : Service() {
             val reply = Message.obtain(null, request.what)
             try {
                 val data = request.data
-                // The renewal worker shares this process and the same native libraries;
-                // serialize every RustCore entry point through the bootstrap lock.
+                if (request.what != INITIALIZE && request.what != CLEAR && request.what != SHUTDOWN) {
+                    check(initialized)
+                }
                 val result = ElectricityRuntimeBootstrap.coreLock.withLock {
                     when (request.what) {
                         INITIALIZE -> initialize(File(data.getString("path") ?: ""))
@@ -42,7 +43,10 @@ class RuntimeService : Service() {
                             "renewed"
                         }
                         CLEAR -> {
-                            check(runtimeDirectory.deleteRecursively())
+                            val staging = ElectricityRuntimeBootstrap.activeApk(this)?.parentFile?.parentFile
+                            val session = RuntimeApkLayout.sessionDirectory(noBackupFilesDir, staging)
+                            check(!session.exists() || session.deleteRecursively())
+                            initialized = false
                             "cleared"
                         }
                         SHUTDOWN -> "stopped"
@@ -76,7 +80,7 @@ class RuntimeService : Service() {
             check(initializedPath == apk.canonicalPath)
             return "ready"
         }
-        ElectricityRuntimeBootstrap.initialize(this, apk)
+        runtimeDirectory = ElectricityRuntimeBootstrap.initialize(this, apk)
         initialized = true
         initializedPath = apk.canonicalPath
         return "ready"
@@ -98,30 +102,29 @@ class RuntimeService : Service() {
                 .put("message", "当前没有可用的微信登录渠道，请稍后重试")
                 .toString()
         }
-        var failure: String? = null
         for (channel in candidates) {
             val raw = try {
                 RustCore.o1i0l0O1l0i0O1l0i0O1l0i(channel) ?: continue
             } catch (error: Throwable) {
-                Log.w(TAG, "stage=start-login channel=" + channel + " error=" + error.javaClass.simpleName)
+                Log.w(TAG, "stage=start-login error=" + error.javaClass.simpleName)
                 continue
             }
             val parsed = runCatching { JSONObject(raw) }.getOrNull()
-            if (parsed != null && parsed.optBoolean("ok", false) &&
-                parsed.optString("qr_b64").isNotBlank() && parsed.optString("session_id").isNotBlank()
-            ) {
-                Log.i(TAG, "stage=start-login channel=" + channel + " ok=true")
-                return raw
+            if (parsed != null && RuntimeReply.challenge(parsed, requireOk = true) != null) {
+                Log.i(TAG, "stage=start-login ok=true")
+                return JSONObject().put("session_id", parsed.getString("session_id"))
+                    .put("qr_b64", parsed.getString("qr_b64"))
+                    .put("expires_in", parsed.getLong("expires_in")).toString()
             }
-            failure = raw
-            Log.w(TAG, "stage=start-login channel=" + channel + " ok=false code=" + parsed?.optString("code"))
+            Log.w(TAG, "stage=start-login ok=false")
         }
-        return failure ?: JSONObject().put("ok", false).toString()
+        return JSONObject().put("ok", false).toString()
     }
 
     private fun poll(session: String): String {
         val result = JSONObject(RustCore.oioio0ool10ol0O00ii0i1Ol(session))
         if (result.optString("status") in setOf("authorized", "confirmed")) {
+            check(!result.has("ok") || result.optBoolean("ok"))
             val finish = JSONObject(RustCore.i0oo0i11ilO1o0O1il10i0iO(runtimeDirectory.absolutePath))
             check(finish.optBoolean("ok", true))
             return requestCode(recover = false)
@@ -132,8 +135,7 @@ class RuntimeService : Service() {
     private fun requestCode(recover: Boolean = true): String {
         val code = ElectricityRuntimeBootstrap.requestLoginCode(runtimeDirectory, recover)
         val parsed = JSONObject(code)
-        check(parsed.optInt("ret", Int.MIN_VALUE) == 0 && parsed.optString("code").isNotBlank())
-        return code
+        return JSONObject().put("ret", 0).put("code", checkNotNull(RuntimeReply.loginCode(parsed))).toString()
     }
 
     override fun onDestroy() {

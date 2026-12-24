@@ -16,7 +16,7 @@ sealed interface RuntimeResult<out T> {
 }
 
 enum class RuntimeFailure {
-    UNSUPPORTED, UNAVAILABLE, EXPIRED, CANCELLED, INITIALIZATION_FAILED, LOGIN_FAILED,
+    UNSUPPORTED, UNAVAILABLE, EXPIRED, CANCELLED, INITIALIZATION_FAILED, LOGIN_FAILED, NO_LOGIN_CHANNEL,
 }
 
 /** QR contents and identifiers must stay in memory and must not be logged. */

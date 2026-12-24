@@ -38,10 +38,9 @@
             android:process="github.ryf5584.weappdev"
             android:exported="false" />
 
-        <!-- 定时自动续期：与前台运行时同一伪装进程，直接驱动导入的 native 运行时 -->
+        <!-- 主进程统一校验和写入凭据，原生调用仍由独立 RuntimeService 执行。 -->
         <service
             android:name=".data.runtime.ElectricityRenewalJobService"
-            android:process="github.ryf5584.weappdev"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
 

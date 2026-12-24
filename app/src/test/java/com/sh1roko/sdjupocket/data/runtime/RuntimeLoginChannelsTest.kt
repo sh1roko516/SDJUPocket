@@ -47,12 +47,28 @@ class RuntimeLoginChannelsTest {
     }
 
     @Test fun fallsBackToKnownChannelOrderWhenMetadataIsMissing() {
-        for (raw in listOf(null, "", "not json", "{}", """{"ok":false,"channels":[]}""")) {
+        for (raw in listOf(null, "", "not json", "{}")) {
             assertEquals(listOf("pcmgr", "qbbrowser"), RuntimeLoginChannels.candidates(raw))
         }
     }
 
-    @Test fun anExplicitlyEmptyChannelListIsNotTreatedAsParseFailure() {
+    @Test fun explicitEmptyInvalidOrRejectedListsNeverEnableFallback() {
+        for (raw in listOf(
+            listing("pcmgr"), """{"ok":false,"channels":[]}""", """{"channels":null}""",
+            """{"channels":[{"id":null},{"id":"  "},{"id":"x","enabled":null}]}""",
+            listing("pcmgr", channel("pcmgr", enabled = false), channel("pcmgr")),
+        )) assertTrue(RuntimeLoginChannels.candidates(raw).isEmpty())
+    }
+
+    @Test fun missingDefaultPrefersAutomaticRefreshAndNullDoesNotHideAnExplicitDefault() {
+        val a = channel("a", autoRefresh = false)
+        val b = channel("b")
+        assertEquals(listOf("b", "a"), RuntimeLoginChannels.candidates(listing("", a, b)))
+        val raw = """{"default_channel":null,"channels":[$b,${channel("a", isDefault = true)}]}"""
+        assertEquals(listOf("a", "b"), RuntimeLoginChannels.candidates(raw))
+    }
+
+    @Test fun anExplicitlyDisabledChannelListIsNotTreatedAsParseFailure() {
         val raw = listing("pcmgr", channel("pcmgr", available = false), channel("qbbrowser", enabled = false))
         assertEquals(emptyList<String>(), RuntimeLoginChannels.candidates(raw))
     }

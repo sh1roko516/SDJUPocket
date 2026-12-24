@@ -8,8 +8,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
 import android.util.Log
-import com.sh1roko.sdjupocket.data.local.ElecTokenStore
-import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -17,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * WeAppDev itself schedules a persisted 45-minute JobScheduler entry plus a connectivity
  * callback; those components cannot follow the imported runtime into another app, so this
- * scheduler recreates the same behaviour for the spoofed runtime process. The job only runs
+ * scheduler recreates the same behaviour through the shared runtime client. The job only runs
  * while a runtime sample is imported and the electricity login belongs to the current campus
  * account.
  */
@@ -47,13 +46,15 @@ object ElectricityRenewalScheduler {
             jobScheduler.cancel(RenewalPolicy.ON_DEMAND_JOB_ID)
             return
         }
+        // Startup may itself have been triggered by this job. Replacing it cancels the running pass.
+        if (jobScheduler.getPendingJob(RenewalPolicy.PERIODIC_JOB_ID) != null) return
         val result = schedulePeriodic(app)
         Log.i(TAG, "stage=schedule periodic result=" + result)
     }
 
     private fun eligible(context: Context): Boolean {
-        val session = SessionStore(context)
-        val tokens = ElecTokenStore(context)
+        val session = ServiceLocator.sessionStore
+        val tokens = ServiceLocator.elecTokenStore
         val runtimePresent = ElectricityRuntimeBootstrap.activeApk(context) != null
         return RenewalPolicy.eligible(session.isLoggedIn, runtimePresent, tokens.authorizedAccount, session.loginName)
     }
@@ -96,6 +97,7 @@ object ElectricityRenewalScheduler {
         if (!eligible(context)) return
         val jobScheduler = context.getSystemService(JobScheduler::class.java) ?: return
         val component = ComponentName(context, ElectricityRenewalJobService::class.java)
+        if (jobScheduler.getPendingJob(RenewalPolicy.ON_DEMAND_JOB_ID) != null) return
         val job = JobInfo.Builder(RenewalPolicy.ON_DEMAND_JOB_ID, component)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .build()

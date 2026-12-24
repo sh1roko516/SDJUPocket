@@ -15,6 +15,8 @@ import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +36,6 @@ data class ElectricityLoginState(
 )
 
 class ElectricityLoginViewModel(application: Application) : AndroidViewModel(application) {
-    private val runtime = ImportedElectricityRuntime(application)
     private val session = ServiceLocator.sessionStore
     private val tokens = ServiceLocator.elecTokenStore
     private val client = ServiceLocator.elecWxClient
@@ -44,11 +45,11 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     @Volatile private var generation = 0L
 
     fun start(apk: Uri? = null) {
-        if (job?.isActive == true) return
+        if (mutableState.value.busy) return
         val requestGeneration = ++generation
         val account = session.loginName
         val sessionGeneration = session.generation
-        val tokenGeneration = tokens.generation()
+        var tokenGeneration = tokens.generation()
         fun current() = generation == requestGeneration && session.generation == sessionGeneration &&
             session.loginName == account && tokens.generation() == tokenGeneration
         mutableState.value = ElectricityLoginState(
@@ -57,8 +58,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
             message = if (apk == null) "正在准备登录…" else "正在校验并导入安装包…",
         )
         job = viewModelScope.launch {
-            var loginStarted = false
+            val runtime = ImportedElectricityRuntime(getApplication())
+            var challengeId: String? = null
             var completed = false
+            ImportedElectricityRuntime.operations.lock()
             try {
                 if (account.isBlank()) {
                     fail(requestGeneration, "请先登录校园账号")
@@ -66,10 +69,17 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                 }
                 val preparation = prepareElectricityLogin(
                     runtime = runtime,
-                    importApk = if (apk == null) null else ({ RuntimeApkImporter(getApplication()).import(apk) }),
+                    importApk = if (apk == null) null else ({
+                        RuntimeApkImporter(getApplication()).import(apk, ::current) {
+                            if (current()) {
+                                tokens.clearAuthorizedToken()
+                                tokenGeneration = tokens.generation()
+                                ElectricityRenewalScheduler.refresh(getApplication())
+                            }
+                        }
+                    }),
                     current = ::current,
                     onStarting = {
-                        loginStarted = true
                         mutableState.value = ElectricityLoginState(busy = true, message = "正在生成二维码…")
                     },
                 )
@@ -80,11 +90,16 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                         return@launch
                     }
                 }
+                challengeId = challenge.id
                 val bitmap = withContext(Dispatchers.Default) {
                     runCatching {
                         val encoded = challenge.qrContent.substringAfter("base64,", challenge.qrContent)
                         val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048) {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        } else null
                     }.getOrNull()
                 }
                 if (bitmap == null) {
@@ -142,8 +157,14 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
             } catch (_: Exception) {
                 fail(requestGeneration, "登录失败，请检查网络并重试")
             } finally {
-                if (loginStarted && !completed) runtime.abandonLogin()
-                else runtime.close()
+                try {
+                    if (!completed && challengeId != null) withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { runtime.cancelLogin(challengeId) }
+                    }
+                } finally {
+                    runtime.close()
+                    ImportedElectricityRuntime.operations.unlock()
+                }
             }
         }
     }
@@ -154,7 +175,7 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
 
     fun cancel() {
         if (mutableState.value.clearing) return
-        val wasRunning = job?.isActive == true
+        val wasRunning = mutableState.value.busy
         generation++
         job?.cancel()
         job = null
@@ -168,15 +189,18 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
         cancel()
         mutableState.value = ElectricityLoginState(busy = true, clearing = true, message = "正在清除…")
         job = viewModelScope.launch {
-            val cleared = runCatching {
-                if (removeRuntime) RuntimeApkImporter(getApplication()).remove()
-                else {
-                    runtime.clearSession()
-                    true
-                }
-            }.getOrDefault(false)
-            if (cleared) tokens.clearAuthorizedToken()
-            ElectricityRenewalScheduler.refresh(getApplication())
+            val cleared = ImportedElectricityRuntime.operations.withLock {
+                val success = runCatching {
+                    if (removeRuntime) RuntimeApkImporter(getApplication()).remove()
+                    else {
+                        ImportedElectricityRuntime(getApplication()).clearSession()
+                        true
+                    }
+                }.getOrDefault(false)
+                if (success) tokens.clearAuthorizedToken()
+                ElectricityRenewalScheduler.refresh(getApplication())
+                success
+            }
             mutableState.value = ElectricityLoginState(
                 message = when {
                     !cleared -> "清除失败，请重试"
@@ -193,6 +217,5 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
 
     override fun onCleared() {
         cancel()
-        runtime.close()
     }
 }

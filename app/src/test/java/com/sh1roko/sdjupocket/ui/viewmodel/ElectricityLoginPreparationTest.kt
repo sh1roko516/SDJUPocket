@@ -35,6 +35,14 @@ class ElectricityLoginPreparationTest {
         assertEquals(listOf("import", "initialize", "starting", "challenge"), events)
     }
 
+    @Test fun unavailableChannelsShowAnActionableFailure() = runBlocking {
+        val unavailable = object : ElectricityRuntime by runtime {
+            override suspend fun startLogin() = RuntimeResult.Failure(RuntimeFailure.NO_LOGIN_CHANNEL)
+        }
+        val result = prepareElectricityLogin(unavailable, null, { true }) {}
+        assertEquals("当前没有可用的微信登录渠道，请稍后重试", (result as LoginPreparation.Failed).message)
+    }
+
     @Test fun rejectedSelectionNeverStartsPreviouslyActiveRuntime() = runBlocking {
         for (result in Result.entries.filterNot { it == Result.READY }) {
             val outcome = prepareElectricityLogin(runtime, { result }, { true }) { error("unexpected start") }

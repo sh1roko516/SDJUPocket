@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -94,7 +95,7 @@ class AuthRepository(
         }
         val runtime = ImportedElectricityRuntime(context)
         val cleared = try {
-            runtime.clearSession()
+            ImportedElectricityRuntime.operations.withLock { runtime.clearSession() }
             true
         } catch (cancelled: CancellationException) {
             throw cancelled

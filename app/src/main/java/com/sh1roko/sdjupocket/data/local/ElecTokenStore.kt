@@ -65,9 +65,15 @@ class ElecTokenStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_ERROR, value).apply()
 
     /** 最近一次后台自动续期完成的时间（epoch millis），用于诊断与去抖。 */
-    var lastRuntimeRenewAt: Long
+    val lastRuntimeRenewAt: Long
         get() = prefs.getLong(KEY_RUNTIME_RENEWED_AT, 0L)
-        set(value) = prefs.edit().putLong(KEY_RUNTIME_RENEWED_AT, value).apply()
+
+    @Synchronized
+    internal fun markRuntimeRenewed(expectedGeneration: Long) {
+        if (generation == expectedGeneration) {
+            prefs.edit().putLong(KEY_RUNTIME_RENEWED_AT, System.currentTimeMillis()).apply()
+        }
+    }
 
     /** 根据房间号推导的流水 ssdm（如 22#214），查询成功后缓存 */
     var lastSsdm: String
@@ -93,6 +99,10 @@ class ElecTokenStore(context: Context) {
     internal fun authorizedToken(owner: String): String? = readAuthorizedToken()?.takeIf {
         owner.isNotBlank() && it.account == owner && it.expiresAt > System.currentTimeMillis()
     }?.token
+
+    @Synchronized
+    internal fun authorizedExpiresAt(owner: String): Long? =
+        readAuthorizedToken()?.takeIf { owner.isNotBlank() && it.account == owner }?.expiresAt
 
     val authorizedAccount: String
         @Synchronized get() = readAuthorizedToken()?.account.orEmpty()
@@ -130,7 +140,7 @@ class ElecTokenStore(context: Context) {
     @Synchronized
     fun clearAuthorizedToken() {
         generation++
-        prefs.edit().remove(KEY_AUTHORIZED_BLOB).remove(KEY_AUTHORIZED_ACCOUNT).apply()
+        prefs.edit().remove(KEY_AUTHORIZED_BLOB).remove(KEY_AUTHORIZED_ACCOUNT).remove(KEY_RUNTIME_RENEWED_AT).apply()
     }
 
     @Synchronized

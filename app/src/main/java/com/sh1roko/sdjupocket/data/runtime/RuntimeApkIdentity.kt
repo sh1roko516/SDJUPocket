@@ -43,6 +43,17 @@ internal enum class RuntimeApkIdentity(val versionCode: Long, val digest: String
  * directory is part of the gate's host contract described in [RuntimeApkIdentity].
  */
 internal object RuntimeApkLayout {
+    private const val ISOLATED_PREFIX = "runtime-v2-"
+
+    fun newStaging(root: File): File = File(root, ISOLATED_PREFIX + java.util.UUID.randomUUID())
+
+    fun hasIsolatedSession(staging: File): Boolean = staging.name.startsWith(ISOLATED_PREFIX)
+
+    /** Old installations retain their session until a replacement has been committed. */
+    fun sessionDirectory(noBackup: File, staging: File?): File =
+        if (staging != null && hasIsolatedSession(staging)) File(staging, "session")
+        else File(noBackup, "electricity-runtime-session")
+
     private val rejectedPathMarkers = listOf(
         "/app_xwalk", "/app_xweb", "/xwalk", "/xweb", "webview", "trichrome", "chrome",
         "/files/", "/cache/", "/code_cache/", "/app_",

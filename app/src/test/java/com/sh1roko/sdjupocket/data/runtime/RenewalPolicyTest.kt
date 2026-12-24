@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.data.runtime
 
-import com.sh1roko.sdjupocket.data.local.ElecTokenStore
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,16 +19,33 @@ class RenewalPolicyTest {
         val hour = 60L * 60L * 1000L
         assertTrue(
             RenewalPolicy.needsTokenRefresh(
-                ElecTokenStore.TokenStatus.VALID, expiresAtMillis = now + 10L * 60L * 1000L, now = now,
+                expiresAtMillis = now + 10L * 60L * 1000L, now = now,
             ),
         )
         assertFalse(
             RenewalPolicy.needsTokenRefresh(
-                ElecTokenStore.TokenStatus.VALID, expiresAtMillis = now + 2L * hour, now = now,
+                expiresAtMillis = now + 2L * hour, now = now,
             ),
         )
-        assertTrue(RenewalPolicy.needsTokenRefresh(ElecTokenStore.TokenStatus.EXPIRED, 0L, now))
-        assertTrue(RenewalPolicy.needsTokenRefresh(ElecTokenStore.TokenStatus.MISSING, 0L, now))
+        assertTrue(RenewalPolicy.needsTokenRefresh(0L, now))
+        assertTrue(RenewalPolicy.needsTokenRefresh(now, now))
+        assertFalse(RenewalPolicy.needsTokenRefresh(now + RenewalPolicy.MIN_TOKEN_REMAINING_MS, now))
+    }
+
+    @Test fun failedRenewalCannotRecordSuccess() = runBlocking {
+        assertFalse(RenewalPolicy.renewIfCurrent({ true }, false, { false }) { error("token still valid") })
+        assertFalse(RenewalPolicy.renewIfCurrent({ true }, true, { true }) { false })
+        assertTrue(RenewalPolicy.renewIfCurrent({ true }, true, { false }) { true })
+        assertTrue(RenewalPolicy.renewIfCurrent({ true }, false, { true }) { error("token still valid") })
+    }
+
+    @Test fun logoutOrStopInvalidatesEachStageOfRenewal() = runBlocking {
+        var current = false
+        assertFalse(RenewalPolicy.renewIfCurrent({ current }, true, { error("stopped") }) { error("stopped") })
+        current = true
+        assertFalse(RenewalPolicy.renewIfCurrent({ current }, true, { current = false; true }) { error("logged out") })
+        current = true
+        assertFalse(RenewalPolicy.renewIfCurrent({ current }, true, { true }) { current = false; true })
     }
 
     @Test fun keepsWeappdevRenewalCadence() {

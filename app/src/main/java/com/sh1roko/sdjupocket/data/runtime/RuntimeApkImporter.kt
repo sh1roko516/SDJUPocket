@@ -20,7 +20,11 @@ class RuntimeApkImporter(private val context: Context) {
         UNSUPPORTED_HOST, IO_ERROR, READY,
     }
 
-    suspend fun import(uri: Uri): Result = withContext(Dispatchers.IO) { importMutex.withLock {
+    suspend fun import(
+        uri: Uri,
+        stillCurrent: () -> Boolean,
+        onCommitted: () -> Unit,
+    ): Result = withContext(Dispatchers.IO) { importMutex.withLock {
         if (!Build.SUPPORTED_ABIS.contains("arm64-v8a") || System.getProperty("os.arch") != "aarch64") return@withContext Result.UNSUPPORTED_DEVICE
         val directory = File(context.noBackupFilesDir, "electricity-runtime-import")
         var candidate: File? = null
@@ -71,7 +75,7 @@ class RuntimeApkImporter(private val context: Context) {
             // The native gate locates its APK through /proc/self/maps and classifies the
             // mapped path. Staging under the host directory keeps the copy inside that
             // contract; a plain cache/file path is rejected before decryption.
-            val staging = File(directory, "runtime-" + java.util.UUID.randomUUID())
+            val staging = RuntimeApkLayout.newStaging(directory)
             stagedDirectory = staging
             val base = RuntimeApkLayout.baseApk(staging)
             if (!RuntimeApkLayout.hostDirectory(staging).mkdirs()) return@withContext Result.IO_ERROR
@@ -82,11 +86,7 @@ class RuntimeApkImporter(private val context: Context) {
             // Remember which native bridge this staged sample has; a later runtime process
             // cannot infer the version from the opaque runtime-<uuid> directory name.
             RuntimeApkLayout.identityFile(staging).writeText(identity.name)
-            // The native runtime keeps per-sample state (accounts, locks, its decrypted
-            // libraries) under electricity-runtime-session. A changed sample or a previous
-            // failed start leaves state the new build may not accept, so every import
-            // starts that session from scratch.
-            resetNativeSession()
+            // Candidate state lives under staging. Do not clear the active login during validation.
             val client = RuntimeServiceClient(context)
             val initialized = try {
                 val ready = client.request(
@@ -108,11 +108,15 @@ class RuntimeApkImporter(private val context: Context) {
             val previous = if (active.isFile) active.readText() else ""
             val marker = File(directory, "active.new")
             marker.writeText(staging.name)
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if (!stillCurrent()) return@withContext Result.IO_ERROR
             if (!marker.renameTo(active)) {
                 staging.deleteRecursively()
                 return@withContext Result.IO_ERROR
             }
             committed = true
+            onCommitted()
+            RuntimeApkLayout.sessionDirectory(context.noBackupFilesDir, null).deleteRecursively()
             if (previous.startsWith("runtime-") && !previous.contains('/') && !previous.contains('\\')) {
                 File(directory, previous).deleteRecursively()
             }
@@ -135,28 +139,11 @@ class RuntimeApkImporter(private val context: Context) {
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    /** Ends any previous native session and removes its per-sample state. */
-    private suspend fun resetNativeSession() {
-        val session = File(context.noBackupFilesDir, "electricity-runtime-session")
-        if (!session.exists()) return
-        val client = RuntimeServiceClient(context)
-        try {
-            client.request(RuntimeService.CLEAR)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Fall through to the file removal; a fresh process recreates the directory.
-        } finally {
-            client.close()
-        }
-        session.deleteRecursively()
-    }
-
     suspend fun remove(): Boolean = withContext(Dispatchers.IO) { importMutex.withLock {
         val client = RuntimeServiceClient(context)
         try {
-            if (client.request(RuntimeService.CLEAR) != "cleared") return@withContext false
-            File(context.noBackupFilesDir, "electricity-runtime-import").deleteRecursively()
+            if (!client.clearAndAwaitExit()) return@withContext false
+            if (!File(context.noBackupFilesDir, "electricity-runtime-import").deleteRecursively()) return@withContext false
             ElectricityRenewalScheduler.refresh(context)
             true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

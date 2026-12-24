@@ -1,17 +1,6 @@
 package com.sh1roko.sdjupocket.data.runtime
 
-import com.sh1roko.sdjupocket.data.local.ElecTokenStore
-
-/**
- * Scheduling and refresh rules for the background runtime renewal.
- *
- * WeAppDev 2.x keeps its own WMPF session warm with a persisted JobScheduler entry
- * (`SessionRenewScheduler`: period 2_700_000 ms = 45 min, flex 10 min, network required) that
- * calls its Rust session sweep. 2.4.0 performs that sweep with the account channel and
- * falls back across enabled login channels when relogin is needed. The imported runtime
- * cannot run the upstream components, so this app runs the equivalent work from its own
- * spoofed runtime process with the same interval.
- */
+/** Shared renewal schedule and account-bound expiry rules. */
 internal object RenewalPolicy {
     /** Mirrors WeAppDev's session renewal period (45 minutes). */
     const val PERIOD_MS = 45L * 60L * 1000L
@@ -29,12 +18,20 @@ internal object RenewalPolicy {
     fun eligible(loggedIn: Boolean, runtimePresent: Boolean, authorizedAccount: String, activeAccount: String): Boolean =
         loggedIn && runtimePresent && authorizedAccount.isNotBlank() && authorizedAccount == activeAccount
 
-    fun needsTokenRefresh(
-        status: ElecTokenStore.TokenStatus,
-        expiresAtMillis: Long,
-        now: Long = System.currentTimeMillis(),
-    ): Boolean = when (status) {
-        ElecTokenStore.TokenStatus.VALID -> expiresAtMillis - now < MIN_TOKEN_REMAINING_MS
-        else -> true
+    /** A successful sweep alone does not count if a fresh token was required. */
+    suspend fun renewIfCurrent(
+        current: () -> Boolean,
+        refreshToken: Boolean,
+        sweep: suspend () -> Boolean,
+        refresh: suspend () -> Boolean,
+    ): Boolean {
+        if (!current()) return false
+        val swept = sweep()
+        if (!current()) return false
+        val renewed = if (refreshToken) refresh() else swept
+        return renewed && current()
     }
+
+    fun needsTokenRefresh(expiresAtMillis: Long, now: Long = System.currentTimeMillis()): Boolean =
+        expiresAtMillis <= now || expiresAtMillis - now < MIN_TOKEN_REMAINING_MS
 }

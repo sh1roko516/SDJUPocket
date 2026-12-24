@@ -13,6 +13,7 @@ import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
+import com.sh1roko.sdjupocket.data.runtime.RenewalPolicy
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.Dispatchers
@@ -312,30 +313,47 @@ class ElectricityRepository(
         }
     }
 
-    internal suspend fun renewToken(account: String, sessionGeneration: Long) = renewalMutex.withLock {
-        if (tokenStore.authorizedToken(account) != null ||
-            tokenStore.authorizedAccount != account || sessionStore.generation != sessionGeneration ||
-            sessionStore.loginName != account) return@withLock
-
+    internal suspend fun renewToken(
+        account: String,
+        sessionGeneration: Long,
+        background: Boolean = false,
+        stopped: () -> Boolean = { false },
+    ) {
         val tokenGeneration = tokenStore.generation()
-        val runtime = runtimeFactory()
-        try {
-            if (runtime.initialize() !is RuntimeResult.Success) return@withLock
-            // Keep the WeAppDev session warm before asking it for a fresh login code;
-            // without this sweep the stored session can expire between app launches.
-            runtime.renewSession()
-            val code = (runtime.requestCode() as? RuntimeResult.Success)?.value ?: return@withLock
-            val auth = wxClient.exchangeCode(code)
-            if (wxClient.accountStudentNo(auth.token) != account ||
-                sessionStore.generation != sessionGeneration || sessionStore.loginName != account ||
-                tokenStore.authorizedAccount != account) return@withLock
-            tokenStore.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // 保持缓存和备用来源可用，用户可在配置页重新登录。
-        } finally {
-            runCatching { runtime.close() }
+        fun current() = !stopped() && sessionStore.generation == sessionGeneration &&
+            sessionStore.loginName == account && tokenStore.generation() == tokenGeneration
+
+        renewalMutex.withLock {
+            if (!current()) return
+            val expiry = tokenStore.authorizedExpiresAt(account) ?: return
+            val now = System.currentTimeMillis()
+            if (!background && expiry > now) return
+            // Never queue a data refresh behind an interactive QR challenge.
+            if (!ImportedElectricityRuntime.operations.tryLock()) return
+            try {
+                runtimeFactory().use { runtime ->
+                    if (!current() || runtime.initialize() !is RuntimeResult.Success || !current()) return
+                    val success = RenewalPolicy.renewIfCurrent(
+                        current = ::current,
+                        refreshToken = RenewalPolicy.needsTokenRefresh(expiry, now),
+                        sweep = runtime::renewSession,
+                    ) {
+                        val code = (runtime.requestCode() as? RuntimeResult.Success)?.value
+                            ?: return@renewIfCurrent false
+                        if (!current()) return@renewIfCurrent false
+                        val auth = wxClient.exchangeCode(code)
+                        current() && wxClient.accountStudentNo(auth.token) == account && current() &&
+                            tokenStore.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                    }
+                    if (background && success) tokenStore.markRuntimeRenewed(tokenGeneration)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // 保持缓存和备用来源可用，用户可在配置页重新登录。
+            } finally {
+                ImportedElectricityRuntime.operations.unlock()
+            }
         }
     }
 

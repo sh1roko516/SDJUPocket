@@ -1,112 +1,22 @@
 package com.sh1roko.sdjupocket.data.runtime
 
 import android.content.Context
-import android.util.Log
-import com.sh1roko.sdjupocket.data.local.ElecTokenStore
-import com.sh1roko.sdjupocket.data.local.SessionStore
-import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.withLock
-import okhttp3.OkHttpClient
+import com.sh1roko.sdjupocket.di.ServiceLocator
+import kotlinx.coroutines.runBlocking
 
-/**
- * One background renewal pass, running inside the spoofed runtime process.
- *
- * Mirrors WeAppDev's own SessionRenewJobService: restore the runtime, call its Rust session
- * sweep, and — when the electricity token is missing or about to expire — request a fresh
- * mini-program login code, exchange it for a token and store it. The code is only stored when
- * the runtime account still matches the token owner, so an account switch or logout wins the
- * race.
- */
+/** Called only on the JobService worker thread. The native service does not own app credentials. */
 internal object ElectricityRenewalRunner {
-    private const val TAG = "ElecRenew"
-
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-    }
-
     fun run(context: Context, stopped: () -> Boolean) {
-        val app = context.applicationContext
-        val session = SessionStore(app)
-        val tokens = ElecTokenStore(app)
-        val account = tokens.authorizedAccount
-        val apk = ElectricityRuntimeBootstrap.activeApk(app)
-        if (!RenewalPolicy.eligible(session.isLoggedIn, apk != null, account, session.loginName)) {
-            Log.i(
-                TAG,
-                "stage=skip reason=" + when {
-                    !session.isLoggedIn -> "logged-out"
-                    apk == null -> "no-runtime"
-                    else -> "account-mismatch"
-                },
+        val session = ServiceLocator.sessionStore
+        val generation = session.generation
+        val account = session.loginName
+        if (stopped() || !RenewalPolicy.eligible(
+                session.isLoggedIn, ElectricityRuntimeBootstrap.activeApk(context) != null,
+                ServiceLocator.elecTokenStore.authorizedAccount, account,
             )
-            return
-        }
-        val runtimeApk = requireNotNull(apk)
-        val directory = try {
-            ElectricityRuntimeBootstrap.initialize(app, runtimeApk)
-        } catch (error: Throwable) {
-            Log.w(TAG, "stage=initialize-failed " + error.javaClass.simpleName)
-            return
-        }
-        if (stopped()) return
-        val now = System.currentTimeMillis()
-        val refreshToken = RenewalPolicy.needsTokenRefresh(tokens.tokenStatus(now), tokens.expiresAt, now)
-        var codeJson: String? = null
-        var renewed = false
-        ElectricityRuntimeBootstrap.coreLock.withLock {
-            renewed = runCatching { ElectricityRuntimeBootstrap.renewSession(directory) }
-                .onFailure { Log.w(TAG, "stage=session-renew-failed " + it.javaClass.simpleName) }
-                .getOrDefault(false)
-            if (stopped()) return
-            if (refreshToken) {
-                // On 2.4.0 this first retries with the saved account channel and, if the
-                // session cannot issue a code, asks the native relogin path to fall back
-                // across the other enabled channels.
-                codeJson = runCatching {
-                    ElectricityRuntimeBootstrap.requestLoginCode(directory)
-                }.onFailure {
-                    Log.w(TAG, "stage=code-request-failed " + it.javaClass.simpleName)
-                }.getOrNull()
-            }
-        }
-        if (stopped()) return
-        tokens.lastRuntimeRenewAt = System.currentTimeMillis()
-        if (!refreshToken) {
-            Log.i(TAG, if (renewed) "stage=session-renewed token=valid" else "stage=session-renew-failed token=valid")
-            return
-        }
-        val code = parseLoginCode(codeJson)
-        if (code == null) {
-            Log.i(TAG, "stage=token-renew-skipped reason=no-code")
-            return
-        }
-        exchangeToken(session, tokens, account, code, stopped)
-    }
-
-    private fun parseLoginCode(raw: String?): String? = ElectricityRuntimeBootstrap.loginCode(raw)
-
-    private fun exchangeToken(session: SessionStore, tokens: ElecTokenStore, account: String, code: String, stopped: () -> Boolean) {
-        try {
-            val generation = tokens.generation()
-            val client = ElecWxClient(httpClient)
-            val auth = client.exchangeCode(code)
-            if (session.loginName != account || tokens.authorizedAccount != account) return
-            if (client.accountStudentNo(auth.token) != account) {
-                Log.i(TAG, "stage=token-renew-skipped reason=account-mismatch")
-                return
-            }
-            if (stopped() || session.loginName != account || tokens.authorizedAccount != account) return
-            val saved = tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, generation)
-            Log.i(TAG, "stage=token-renewed saved=" + saved)
-        } catch (error: Throwable) {
-            Log.w(TAG, "stage=token-renew-failed " + error.javaClass.simpleName)
+        ) return
+        runBlocking {
+            ServiceLocator.electricityRepository.renewToken(account, generation, background = true, stopped = stopped)
         }
     }
 }
