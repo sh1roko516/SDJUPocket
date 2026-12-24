@@ -5,10 +5,12 @@ import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 /**
  * Scheduling and refresh rules for the background runtime renewal.
  *
- * WeAppDev 2.0.2 keeps its own WMPF session warm with a persisted JobScheduler entry
+ * WeAppDev 2.x keeps its own WMPF session warm with a persisted JobScheduler entry
  * (`SessionRenewScheduler`: period 2_700_000 ms = 45 min, flex 10 min, network required) that
- * calls its Rust session sweep. The imported runtime cannot run those components, so this app
- * runs the equivalent work from its own spoofed runtime process with the same interval.
+ * calls its Rust session sweep. 2.4.0 performs that sweep with the account channel and
+ * falls back across enabled login channels when relogin is needed. The imported runtime
+ * cannot run the upstream components, so this app runs the equivalent work from its own
+ * spoofed runtime process with the same interval.
  */
 internal object RenewalPolicy {
     /** Mirrors WeAppDev's session renewal period (45 minutes). */

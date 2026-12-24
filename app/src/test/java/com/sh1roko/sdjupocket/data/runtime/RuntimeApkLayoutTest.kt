@@ -34,6 +34,15 @@ class RuntimeApkLayoutTest {
         assertEquals("sample", migrated.readText())
     }
 
+    @Test fun storesTheImportedRuntimeIdentityBesideTheStagingDirectory() {
+        val staging = temp.newFolder("runtime-3")
+        RuntimeApkLayout.identityFile(staging).writeText("STABLE_240")
+        assertEquals(RuntimeApkIdentity.STABLE_240, RuntimeApkLayout.readIdentity(staging))
+        assertTrue(RuntimeApkLayout.readIdentity(staging)!!.hasLoginChannels)
+        RuntimeApkLayout.identityFile(staging).writeText("unknown")
+        assertEquals(null, RuntimeApkLayout.readIdentity(staging))
+    }
+
     @Test fun leavesMissingSampleMissing() {
         val staging = temp.newFolder("runtime-2")
         assertEquals(RuntimeApkLayout.baseApk(staging), RuntimeApkLayout.migrateLegacy(staging))

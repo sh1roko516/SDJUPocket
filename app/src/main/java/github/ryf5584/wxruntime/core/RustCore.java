@@ -4,14 +4,12 @@ package github.ryf5584.wxruntime.core;
  * Host-side declarations of the imported runtime's Rust bridge.
  *
  * The shipped libwad_core registers its natives by name from JNI_OnLoad, so every method
- * its builds know about must exist here with the exact signature; a missing declaration
- * makes that registration entry fail even though this app calls only a few of them. This
- * list is the union of the 1.1.0 (110) and 2.0.2 (202) bridges, so either imported sample
- * can register the subset it ships.
+ * its builds know about must exist here with the exact signature. This list is the union
+ * of 1.1.0 (110), 2.0.2 (202) and 2.4.0 (240), so an imported sample can register its
+ * subset. The 2.4.0 bridge adds login-channel selection and channel policy entry points.
  */
 public final class RustCore {
     private RustCore() { }
-
     public static native String Ii0l0lIOIlilO1i1llo1i0O0l(String str);
     public static native String i011o0o1ol1oOii1lilllioo(String str, String str2, int i);
     public static native String i0O1l0iO1o0l1iO0o1ilO(String str, String str2, boolean z);
@@ -34,6 +32,9 @@ public final class RustCore {
     public static native String ioliiOiiliO0iOoillillilO(String str, String str2);
     public static native String l00O0OOOii010llOl1O10o1o();
     public static native String l00OOlioilioo01o0i100ioi(String str, String str2);
+    public static native String l0i1O0l1i0O1l0i0O1l0i0O();
+    public static native String l0i1O0l1i0O1l0i0O1p0l1c(String str);
+    public static native String l1O0i1Ol0iO1l0o1iO0l1iO0(String str);
     public static native String lOOl110O1O11lO100ooo0ill(String str, String str2);
     public static native String ll0O1i100iioOOOiliOo010l(String str);
     public static native String ll1oOo1o0olOo1ool01lii0l();
@@ -65,10 +66,12 @@ public final class RustCore {
     public static native String o1O0l1iO0l1Oo0i1l0O1i0lO(String str, String str2);
     public static native String o1OlOi0l0O1li0Oo01lOi0O1(String str);
     public static native String o1Oo0l1i0OolO1i0oi1O0l1o(String str);
+    public static native String o1i0l0O1l0i0O1l0i0O1l0i(String str);
     public static native String o1i0lOllioi0lO1looO10001(String str, String str2, int i, int i2);
     public static native String o1iO0l1o0Oli01iO0l1oO(String str, String str2);
     public static native String o1iOl0i1OlO0l1iOoi10Ool1(String str);
     public static native String o1iOl1O0ol1i0OoO1l0i1O0l(String str);
+    public static native String o1l0OiO0l1iO1o0O1l0iO1l0(String str);
     public static native String o1l0OoOoi0l1OoiO00l0i1O(String str, String str2, String str3, String str4, boolean z);
     public static native String o1oi11lo11li1O100OiiiiO0(String str);
     public static native String oO001iilioOOOo0lOlOOOli0(String str);
@@ -87,4 +90,5 @@ public final class RustCore {
     public static native String olOoilo0i0l1Ooio0l0O1i0(String str, String str2, String str3, boolean z);
     public static native String oo1lO0i1Oo0l1iO0Ol1iO1ol(String str);
     public static native String oo1o0OllliOiooi0iOOolllo(String str);
+    public static native String recentWindowPage(String str, int i, int i2);
 }

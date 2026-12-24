@@ -34,6 +34,12 @@ internal object ElectricityRuntimeBootstrap {
     @Volatile
     private var initializedPath: String? = null
 
+    /** True only for an imported 2.4.0+ sample, whose Rust bridge has channel APIs. */
+    @Volatile
+    private var channelLoginSupported = false
+
+    fun hasLoginChannels(): Boolean = channelLoginSupported
+
     fun directory(context: Context): File =
         File(context.noBackupFilesDir, "electricity-runtime-session").apply { mkdirs() }
 
@@ -116,14 +122,79 @@ internal object ElectricityRuntimeBootstrap {
             System.load(coreFile.absolutePath)
         }
         Log.i(TAG, "stage=libraries-loaded")
-        val rawInit = RustCore.loi11Ooool00oolli1lOiOlO(runtimeDirectory.absolutePath)
-        val init = JSONObject(rawInit)
-        check(init.optBoolean("ok", true))
+        val staging = apk.parentFile?.parentFile
+        val identity = staging?.let(RuntimeApkLayout::readIdentity)
+        val hasChannels = identity?.hasLoginChannels == true
+        if (hasChannels) {
+            // WeAppDev 2.4.0 stores accounts and channel/renewal state in this SQLite file.
+            // Keep it in the runtime's session directory (the same location the 2.0.2 runtime
+            // used); the runtime itself owns schema migration when the file is opened.
+            val accountsDb = File(runtimeDirectory, "weappdev_accounts.db")
+            val migration = runCatching {
+                JSONObject(RustCore.o0i1l0O1i0lO1o0l1iO0l1Oo(runtimeDirectory.absolutePath, accountsDb.absolutePath))
+            }.getOrNull()
+            Log.i(TAG, "stage=accounts-migration ok=" + (migration?.optBoolean("ok", false) ?: false) +
+                " status=" + (migration?.optString("status") ?: "error"))
+            val rawInit = RustCore.o1O0l1iO0l1Oo0i1l0O1i0lO(runtimeDirectory.absolutePath, accountsDb.absolutePath)
+            val init = JSONObject(rawInit)
+            check(init.optBoolean("ok", false))
+        } else {
+            val rawInit = RustCore.loi11Ooool00oolli1lOiOlO(runtimeDirectory.absolutePath)
+            val init = JSONObject(rawInit)
+            check(init.optBoolean("ok", true))
+        }
         RustCore.ilO1l1olOioO10l1iOl1ilOl()
         initializedPath = target
-        Log.i(TAG, "stage=core-ready")
+        channelLoginSupported = hasChannels
+        Log.i(TAG, "stage=core-ready channels=" + hasChannels)
         runtimeDirectory
         }
+    }
+
+    /**
+     * Asks the core for a fresh mini-program login code. On 2.4.0, if the current
+     * session cannot produce one, first ask the native relogin path to restore the
+     * account. That path falls back across the enabled login channels using the channel
+     * policy and renewal settings stored in the runtime database.
+     */
+    fun requestLoginCode(runtimeDirectory: File, recover: Boolean = true): String {
+        val request = JSONObject().put("appid", RuntimeService.APPID).toString()
+        val first = RustCore.o1iOl0i1OlO0l1iOoi10Ool1(request) ?: ""
+        if (!recover || !channelLoginSupported || loginCode(first) != null) return first
+        Log.i(TAG, "stage=relogin reason=no-login-code")
+        val relogged = runCatching { reloginCurrent(runtimeDirectory) }
+            .onFailure { Log.w(TAG, "stage=relogin-failed " + it.javaClass.simpleName) }
+            .getOrDefault(false)
+        if (!relogged) return first
+        Log.i(TAG, "stage=relogin-ready")
+        return RustCore.o1iOl0i1OlO0l1iOoi10Ool1(request) ?: ""
+    }
+
+    fun loginCode(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val json = JSONObject(raw)
+            if (json.optInt("ret", Int.MIN_VALUE) != 0) return null
+            json.optString("code").takeIf { it.isNotBlank() && it != "null" }
+        }.getOrNull()
+    }
+
+    private fun reloginCurrent(runtimeDirectory: File): Boolean {
+        val accountsRaw = RustCore.o0Oloo0ii01o111100O0OOoO(runtimeDirectory.absolutePath) ?: ""
+        val accounts = runCatching { JSONObject(accountsRaw) }.getOrNull() ?: return false
+        val current = accounts.optString("current").trim().ifEmpty {
+            val list = accounts.optJSONArray("accounts") ?: return false
+            (0 until list.length()).firstNotNullOfOrNull { index ->
+                val account = list.optJSONObject(index) ?: return@firstNotNullOfOrNull null
+                account.optString("id").takeIf { it.isNotBlank() && account.optBoolean("current", false) }
+            }.orEmpty()
+        }
+        if (current.isEmpty()) return false
+        val result = JSONObject(RustCore.o0O1i0lOo1il0O1i0o1ilO(runtimeDirectory.absolutePath, current))
+        val ok = result.optBoolean("ok", false)
+        Log.i(TAG, "stage=relogin ok=" + ok + " status=" + result.optString("status") +
+            " kind=" + result.optString("failure_kind"))
+        return ok
     }
 
     /** WeAppDev's session sweep: keeps the restored WMPF login session alive. */

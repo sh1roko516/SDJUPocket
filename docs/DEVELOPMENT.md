@@ -148,7 +148,9 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - 宿舍用电的读取入口是 `ElectricityRepository`。概览和独立详情可先读当前账号与房间的缓存。远端优先使用可用的电费接口会话，失败或不可用时回落 epay，最终仍可显示同一账号与房间的本地记录。微信查看为独立回落入口。
 - 用电首屏查询最近三个月，`ElecHistoryBackfill` 使用同次查询核验的房间和凭据，逐月向前补到 2026 年 9 月。空列表表示空月，缺失列表或请求失败时保留断点。换房、退出或取消任务后，未写入的月份留到下次重试。趋势图按 14 天、8 周或 6 个月显示，余额曲线按校园时区的自然日筛选，缺失日期不会用更早的读数补足。
 - `RuntimeApkImporter` 和 `ElectricityRuntime` 界定用户自备组件的导入与生命周期。`ElectricityLoginViewModel` 管理扫码、等待、取消和清除会话，取得电费凭据后通过校园账号核对再关联。配置页与查询页分开，退出用电登录与移除运行时是两个操作。
-- M12 已在 Android 15 模拟器完成导入、扫码、查电量和冷启动刷新。用户也在 MEIZU 20（Android 16、arm64）验证了运行时导入和电量查询。普通 Release 包通过构建，Release 页内登录、升级回滚、双账号和双房间并发、真实历史流水对照与 24／48／72 小时会话状态仍待补测。详情见 [M12 实施与审阅记录](M12-REVIEW.md)。
+- WeAppDev 2.4.0（`STABLE_240`，versionCode 240）的 Rust bridge 新增登录渠道接口；`RustCore` 同时声明 1.1.0、2.0.2 与 2.4.0 的 native 方法并集（81 个，2.4.0 实际注册 79 个）。导入成功时在 staging 目录写入 `identity`，后续运行时进程据此选择桥接路径；旧导入没有该标记，仍走 2.0.2 的旧入口。2.4.0 初始化前会调用账号迁移入口，并继续使用 `electricity-runtime-session/weappdev_accounts.db` 保存账号、渠道与续期配置，再调用带账号库路径的初始化。重新导入仍会按既有规则清空运行时会话，需要重新扫码。
+- 2.4.0 登录通过 `wmpf_login_channels` 的 `default_channel` 和 `channels` 选择一个已启用且可用的渠道（默认渠道优先，支持自动续期的优先），逐个用渠道专用入口生成二维码；渠道不可用时自动尝试下一个。自动续期请求 code 失败时调用当前账号的 native 重登，native 会按账号保存的渠道和 `all_switch_channel_on_fail`／`all_switch_channel` 配置尝试其他已启用渠道，成功后重试取码一次。该 helper 同时用于后台 `ElectricityRenewalRunner` 与前台 `RuntimeService.REQUEST_CODE`；刚完成 QR 确认的取码不触发重登。
+- M12 已在 Android 15 模拟器完成导入、扫码、查电量和冷启动刷新。用户也在 MEIZU 20（Android 16、arm64）验证了运行时导入和电量查询。普通 Release 包通过构建，Release 页内登录、升级回滚、双账号和双房间并发、真实历史流水对照与 24／48／72 小时会话状态仍待补测。2026-12-24 以 MEIZU 20 独立探针验证 WeAppDev 2.4.0 的 gate 解密、旧账号库迁移与新初始化、pcmgr 和 qbbrowser 的渠道二维码；完整扫码授权与跨渠道续登仍待真机补测。详情见 [M12 实施与审阅记录](M12-REVIEW.md)。
 
 ### 同账号备份与合并
 

@@ -612,7 +612,7 @@ private fun WeChatLoginCard(
         FeatureCardHeader("微信登录", MiuixIcons.Scan)
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            "用于宿舍用电和达达码。首次登录请选择 WeAppDev 2.0.2 APK，安装包仅在本机处理。",
+            "用于宿舍用电和达达码。首次登录请选择 WeAppDev 2.4.0 APK，安装包仅在本机处理，登录渠道会自动选择。",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )

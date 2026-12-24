@@ -34,7 +34,7 @@ class RuntimeService : Service() {
                 val result = ElectricityRuntimeBootstrap.coreLock.withLock {
                     when (request.what) {
                         INITIALIZE -> initialize(File(data.getString("path") ?: ""))
-                        START -> RustCore.ii01i0iOloili01OoO0oi1OO()
+                        START -> startLogin()
                         POLL -> poll(data.getString("session") ?: "")
                         REQUEST_CODE -> requestCode()
                         RENEW_SESSION -> {
@@ -82,18 +82,55 @@ class RuntimeService : Service() {
         return "ready"
     }
 
+    /**
+     * WeAppDev 2.4.0 needs a channel name for every QR session and advertises its enabled
+     * channels first. Pick the runtime's default, then fail over through the others; the
+     * older builds keep the single-channel entry point.
+     */
+    private fun startLogin(): String {
+        if (!ElectricityRuntimeBootstrap.hasLoginChannels()) return RustCore.ii01i0iOloili01OoO0oi1OO()
+        val listing = runCatching { RustCore.l0i1O0l1i0O1l0i0O1l0i0O() }.getOrNull()
+        val candidates = RuntimeLoginChannels.candidates(listing)
+        if (candidates.isEmpty()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "no_login_channel")
+                .put("message", "当前没有可用的微信登录渠道，请稍后重试")
+                .toString()
+        }
+        var failure: String? = null
+        for (channel in candidates) {
+            val raw = try {
+                RustCore.o1i0l0O1l0i0O1l0i0O1l0i(channel) ?: continue
+            } catch (error: Throwable) {
+                Log.w(TAG, "stage=start-login channel=" + channel + " error=" + error.javaClass.simpleName)
+                continue
+            }
+            val parsed = runCatching { JSONObject(raw) }.getOrNull()
+            if (parsed != null && parsed.optBoolean("ok", false) &&
+                parsed.optString("qr_b64").isNotBlank() && parsed.optString("session_id").isNotBlank()
+            ) {
+                Log.i(TAG, "stage=start-login channel=" + channel + " ok=true")
+                return raw
+            }
+            failure = raw
+            Log.w(TAG, "stage=start-login channel=" + channel + " ok=false code=" + parsed?.optString("code"))
+        }
+        return failure ?: JSONObject().put("ok", false).toString()
+    }
+
     private fun poll(session: String): String {
         val result = JSONObject(RustCore.oioio0ool10ol0O00ii0i1Ol(session))
         if (result.optString("status") in setOf("authorized", "confirmed")) {
             val finish = JSONObject(RustCore.i0oo0i11ilO1o0O1il10i0iO(runtimeDirectory.absolutePath))
             check(finish.optBoolean("ok", true))
-            return requestCode()
+            return requestCode(recover = false)
         }
         return result.toString()
     }
 
-    private fun requestCode(): String {
-        val code = RustCore.o1iOl0i1OlO0l1iOoi10Ool1(JSONObject().put("appid", APPID).toString())
+    private fun requestCode(recover: Boolean = true): String {
+        val code = ElectricityRuntimeBootstrap.requestLoginCode(runtimeDirectory, recover)
         val parsed = JSONObject(code)
         check(parsed.optInt("ret", Int.MIN_VALUE) == 0 && parsed.optString("code").isNotBlank())
         return code

@@ -79,6 +79,9 @@ class RuntimeApkImporter(private val context: Context) {
                 staging.deleteRecursively()
                 return@withContext Result.IO_ERROR
             }
+            // Remember which native bridge this staged sample has; a later runtime process
+            // cannot infer the version from the opaque runtime-<uuid> directory name.
+            RuntimeApkLayout.identityFile(staging).writeText(identity.name)
             // The native runtime keeps per-sample state (accounts, locks, its decrypted
             // libraries) under electricity-runtime-session. A changed sample or a previous
             // failed start leaves state the new build may not accept, so every import
