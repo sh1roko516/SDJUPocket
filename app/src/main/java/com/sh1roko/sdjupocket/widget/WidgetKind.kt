@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.RemoteViews
 import com.sh1roko.sdjupocket.MainActivity
 import com.sh1roko.sdjupocket.R
+import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import java.util.Locale
 
@@ -24,8 +25,16 @@ internal enum class WidgetKind(
     Week(WeekWidget::class.java, R.string.widget_week, R.layout.widget_week, "4 × 4"),
     Power(PowerWidget::class.java, R.string.widget_power, R.layout.widget_power, "2 × 2");
 
-    fun build(context: Context, data: WidgetData, height: Int, preview: Boolean = false): RemoteViews {
+    fun build(
+        context: Context,
+        data: WidgetData,
+        height: Int,
+        style: WidgetAppearance,
+        preview: Boolean = false,
+    ): RemoteViews {
         val views = RemoteViews(context.packageName, layout)
+        val palette = WidgetPalette(context, style)
+        palette.panel(views, this)
         if (!preview) {
             val intent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_OPEN
@@ -64,8 +73,8 @@ internal enum class WidgetKind(
                 views.setTextViewText(R.id.widget_message, empty.orEmpty())
                 views.visible(R.id.widget_message, empty != null)
                 views.visible(R.id.widget_badge, problem == null)
-                if (this == Day) views.daily(context, if (problem == null) agenda else null, height)
-                else views.weekly(context, if (empty == null) agenda else null, if (problem == null) agenda?.week else null)
+                if (this == Day) views.daily(context, palette, if (problem == null) agenda else null, height)
+                else views.weekly(context, palette, if (empty == null) agenda else null, if (problem == null) agenda?.week else null)
             }
         }
         return views
@@ -108,15 +117,14 @@ internal enum class WidgetKind(
             )
         }
 
-        private fun RemoteViews.daily(context: Context, agenda: WidgetAgenda?, height: Int) {
+        private fun RemoteViews.daily(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, height: Int) {
             val count = dayRowCount(height, context.resources.configuration.fontScale)
             val lessons = agenda?.visibleToday(count).orEmpty()
             val date = agenda?.now?.toLocalDate()
             val heading = if (date == null) "" else "${date.monthValue}/${date.dayOfMonth} 周${"一二三四五六日"[agenda.dayIndex]} · ${agenda.today.size} 节"
             val ongoing = agenda != null && agenda.today.any(agenda::ongoing)
             visible(R.id.widget_badge, agenda != null)
-            setInt(R.id.widget_badge, "setBackgroundResource", if (ongoing) R.drawable.widget_green else R.drawable.widget_tint)
-            setTextColor(R.id.widget_badge, context.getColor(if (ongoing) R.color.widget_mint else R.color.widget_blue))
+            palette.badge(this, ongoing)
             setTextViewText(R.id.widget_badge, heading)
             rows.indices.forEach { i ->
                 val entry = lessons.getOrNull(i)
@@ -125,14 +133,16 @@ internal enum class WidgetKind(
                 setTextViewText(names[i], entry?.name.orEmpty())
                 setTextViewText(places[i], entry?.place.orEmpty())
                 val live = entry != null && agenda?.ongoing(entry) == true
-                val color = context.getColor(if (live) R.color.widget_mint else R.color.widget_blue)
-                setTextColor(times[i], color)
-                setTextColor(names[i], if (live) color else context.getColor(R.color.widget_ink))
+                palette.timeDivider(this, times[i])
+                palette.text(this, times[i], if (live) palette.secondary else palette.primary)
+                palette.text(this, names[i], if (live) palette.secondary else palette.ink)
+                palette.text(this, places[i], palette.muted)
             }
         }
 
-        private fun RemoteViews.weekly(context: Context, agenda: WidgetAgenda?, week: Int?) {
+        private fun RemoteViews.weekly(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?) {
             setTextViewText(R.id.widget_badge, week?.let { "第 $it 周" }.orEmpty())
+            palette.badge(this, false)
             visible(R.id.widget_badge, week != null)
             visible(R.id.widget_days, agenda != null)
             visible(R.id.widget_grid, agenda != null)
@@ -140,11 +150,13 @@ internal enum class WidgetKind(
             if (agenda == null) return
             days.forEachIndexed { i, id ->
                 setInt(id, "setBackgroundResource", if (i == agenda.dayIndex) R.drawable.widget_active else 0)
-                setTextColor(id, if (i == agenda.dayIndex) android.graphics.Color.WHITE else context.getColor(R.color.widget_muted))
+                palette.tint(this, id, R.color.widget_monet_active)
+                palette.text(this, id, if (i == agenda.dayIndex) palette.onActive else palette.muted)
             }
             ScheduleEntry.TIME_SLOTS.forEachIndexed { index, (time, _) ->
                 val row = RemoteViews(context.packageName, R.layout.widget_week_row)
                 row.setTextViewText(R.id.widget_slot, time)
+                palette.text(row, R.id.widget_slot, palette.muted)
                 cells.forEachIndexed { day, id ->
                     val matches = agenda.cell(day, index + 1)
                     val first = matches.firstOrNull()
@@ -161,7 +173,12 @@ internal enum class WidgetKind(
                         first != null -> R.drawable.widget_tint
                         else -> R.drawable.widget_line
                     })
-                    row.setTextColor(id, if (live) android.graphics.Color.WHITE else context.getColor(R.color.widget_blue))
+                    palette.tint(row, id, when {
+                        live -> R.color.widget_monet_active
+                        first != null -> R.color.widget_monet_tint
+                        else -> R.color.widget_monet_line
+                    })
+                    palette.text(row, id, if (live) palette.onActive else palette.primary)
                 }
                 addView(R.id.widget_grid, row)
             }

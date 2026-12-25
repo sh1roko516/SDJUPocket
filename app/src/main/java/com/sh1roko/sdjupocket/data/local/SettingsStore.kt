@@ -21,6 +21,9 @@ enum class ThemeMode {
 
 enum class ThemeColorMode { Default, Manual, Wallpaper }
 
+/** Launcher-specific preferences. Never persist colors sampled from this device. */
+data class WidgetAppearance(val monet: Boolean = false, val showIcons: Boolean = true)
+
 /** 全部用户可调设置项。默认值即「首次安装」的状态。 */
 data class UserSettings(
     val overview: OverviewLayout = OverviewLayout(),
@@ -49,6 +52,7 @@ data class UserSettings(
     val liquidGlass: Boolean = false,
     /** 生物识别解锁（启动时） */
     val biometricUnlock: Boolean = false,
+    val widgets: WidgetAppearance = WidgetAppearance(),
 ) {
     fun wallpaperOpacityPercent(isDark: Boolean): Int = wallpaperOpacity ?: if (isDark) 24 else 18
 
@@ -84,6 +88,8 @@ class SettingsStore private constructor(context: Context) {
     val isPinEnabled: Boolean get() = _pinEnabled.value
 
     // ---------------------------------------------------------------- 设置项
+
+    fun setWidgetAppearance(style: WidgetAppearance) = update { it.copy(widgets = style) }
 
     fun setOverview(layout: OverviewLayout) = update { it.copy(overview = layout) }
 
@@ -145,6 +151,7 @@ class SettingsStore private constructor(context: Context) {
         if (next == current) return
         persist(next)
         _settings.value = next
+        if (current.widgets != next.widgets) CampusDataChanges.notifyChanged()
     }
 
     private fun readCards(): CardEffects {
@@ -191,6 +198,10 @@ class SettingsStore private constructor(context: Context) {
             ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, ThemeMode.System.name)!!)
         }.getOrDefault(ThemeMode.System)
         return UserSettings(
+            widgets = WidgetAppearance(
+                monet = prefs.getBoolean(KEY_WIDGET_MONET, false),
+                showIcons = prefs.getBoolean(KEY_WIDGET_ICONS, true),
+            ),
             overview = prefs.getString(KEY_OVERVIEW, null)?.let {
                 runCatching { OverviewLayout.decode(it) }.getOrNull()
             } ?: OverviewLayout(),
@@ -219,6 +230,8 @@ class SettingsStore private constructor(context: Context) {
 
     private fun persist(s: UserSettings) {
         prefs.edit {
+            putBoolean(KEY_WIDGET_MONET, s.widgets.monet)
+            putBoolean(KEY_WIDGET_ICONS, s.widgets.showIcons)
             if (s.overview != current.overview) putString(KEY_OVERVIEW, s.overview.encode())
             putString(KEY_THEME_MODE, s.themeMode.name)
             putString(KEY_THEME_COLOR_MODE, s.themeColorMode.name)
@@ -300,6 +313,8 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_LENGTH_BITS = 256
 
         private const val KEY_DADA = "dada_appearance"
+        private const val KEY_WIDGET_MONET = "widget_monet"
+        private const val KEY_WIDGET_ICONS = "widget_icons"
         private const val KEY_OVERVIEW = "overview_layout"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_COLOR_MODE = "theme_color_mode"

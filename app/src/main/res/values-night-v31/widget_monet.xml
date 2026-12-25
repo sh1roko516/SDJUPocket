@@ -1,0 +1,15 @@
+<resources>
+    <color name="widget_monet_paper">@android:color/system_accent2_900</color>
+    <color name="widget_monet_lesson">@android:color/system_accent1_800</color>
+    <color name="widget_monet_power">@android:color/system_accent3_800</color>
+    <color name="widget_monet_ink">@android:color/system_accent2_50</color>
+    <color name="widget_monet_muted">@android:color/system_neutral2_200</color>
+    <color name="widget_monet_primary">@android:color/system_accent1_100</color>
+    <color name="widget_monet_secondary">@android:color/system_accent3_100</color>
+    <color name="widget_monet_tint">@android:color/system_accent1_700</color>
+    <color name="widget_monet_live">@android:color/system_accent3_700</color>
+    <color name="widget_monet_line">@android:color/system_neutral2_800</color>
+    <color name="widget_monet_divider">@android:color/system_accent1_400</color>
+    <color name="widget_monet_active">@android:color/system_accent1_200</color>
+    <color name="widget_monet_on_active">@android:color/system_accent1_900</color>
+</resources>

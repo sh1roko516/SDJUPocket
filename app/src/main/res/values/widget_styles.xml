@@ -32,7 +32,6 @@
     <style name="WidgetLabel" parent="WidgetText">
         <item name="android:layout_width">match_parent</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:drawablePadding">6dp</item>
         <item name="android:autoSizeTextType">uniform</item>
         <item name="android:autoSizeMinTextSize">10sp</item>
         <item name="android:autoSizeMaxTextSize">13sp</item>
@@ -47,8 +46,11 @@
         <item name="android:autoSizeMinTextSize">12sp</item>
         <item name="android:autoSizeMaxTextSize">36sp</item>
     </style>
-    <style name="WidgetHeading" parent="WidgetTitle">
-        <item name="android:drawablePadding">7dp</item>
+    <style name="WidgetIcon">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">6dp</item>
+        <item name="android:importantForAccessibility">no</item>
     </style>
     <style name="WidgetHour" parent="WidgetText">
         <item name="android:textColor">@color/widget_blue</item>

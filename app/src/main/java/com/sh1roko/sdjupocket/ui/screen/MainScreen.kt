@@ -233,7 +233,7 @@ internal fun MainScreen(
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
                 Destination.Station -> StationScreen(onBack = back, active = active)
-                Destination.Widgets -> WidgetGalleryScreen(onBack = back)
+                Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
                 Destination.OverviewSettings -> OverviewSettingsScreen(onBack = back)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
                 Destination.Backup -> BackupScreen(back, backup) {

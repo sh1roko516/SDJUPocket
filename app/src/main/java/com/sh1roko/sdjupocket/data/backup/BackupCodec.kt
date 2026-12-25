@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
+import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.local.DadaStyle
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
@@ -60,7 +61,17 @@ internal object BackupCodec {
     private val withImages = "SDJUPKT\u0005".toByteArray()
     private val withRules = "SDJUPKT\u0006".toByteArray()
     private val withDada = "SDJUPKT\u0007".toByteArray()
-    private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada)
+    private val withWidgets = "SDJUPKT\u0008".toByteArray()
+    private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || contentEquals(withWidgets)
+
+    // Only opt into v8 when there are non-default widget preferences to transfer.
+    private fun AccountBackup.version(images: Boolean) = when {
+        appearance != null && appearance.widgets != WidgetAppearance() -> withWidgets
+        appearance?.dada != null -> withDada
+        rules.isNotEmpty() -> withRules
+        images -> withImages
+        else -> magic
+    }
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -125,10 +136,11 @@ internal object BackupCodec {
         open: () -> OutputStream,
     ) {
         files?.let(WallpaperAttachment::create).use { images ->
-            val records = encodeData(data, password, images)
+            val version = data.version(images != null)
+            val records = encodeData(data, password, images, version)
             checkActive()
             DataOutputStream(open()).use { output ->
-                if (images != null || data.rules.isNotEmpty() || data.appearance?.dada != null) {
+                if (images != null || version.hasRules()) {
                     output.write(records, 0, magic.size)
                     output.writeInt(records.size)
                     output.write(records, magic.size, records.size - magic.size)
@@ -138,15 +150,20 @@ internal object BackupCodec {
         }
     }
 
-    private fun encodeData(data: AccountBackup, password: CharArray, images: WallpaperAttachment?): ByteArray {
+    private fun encodeData(data: AccountBackup, password: CharArray, images: WallpaperAttachment?, version: ByteArray): ByteArray {
         require(password.size in 8..128 && password.any { !it.isWhitespace() })
         val buffer = LimitedBytes()
         try {
             validate(data)
             DataOutputStream(buffer).apply {
                 writeData(data)
-                data.appearance?.dada?.let { writeUTF(it.encode()) }
-                if (data.rules.isNotEmpty() || data.appearance?.dada != null) {
+                if (version.contentEquals(withWidgets)) {
+                    val appearance = requireNotNull(data.appearance)
+                    writeUTF(appearance.dada?.encode().orEmpty())
+                    writeBoolean(appearance.widgets.monet)
+                    writeBoolean(appearance.widgets.showIcons)
+                } else data.appearance?.dada?.let { writeUTF(it.encode()) }
+                if (version.hasRules()) {
                     writeInt(data.rules.size)
                     for (rule in data.rules) {
                         val bytes = ScheduleRuleCodec.encode(rule)
@@ -167,12 +184,6 @@ internal object BackupCodec {
         val random = SecureRandom()
         val salt = ByteArray(SALT).also(random::nextBytes)
         val nonce = ByteArray(NONCE).also(random::nextBytes)
-        val version = when {
-            data.appearance?.dada != null -> withDada
-            data.rules.isNotEmpty() -> withRules
-            images != null -> withImages
-            else -> magic
-        }
         val header = version + salt + nonce
         if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
         return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, version), header)
@@ -302,6 +313,10 @@ internal object BackupCodec {
                         AcademicRow(key, time, ByteArray(length).also { readFully(it) })
                     } else emptyList(),
                     appearance = when {
+                        version.contentEquals(withWidgets) -> requireNotNull(readAppearance()).copy(
+                            dada = readUTF().takeIf { it.isNotEmpty() }?.let { DadaStyle.decode(it) },
+                            widgets = WidgetAppearance(monet = readBoolean(), showIcons = readBoolean()),
+                        )
                         version.contentEquals(withDada) -> requireNotNull(readAppearance()).copy(dada = DadaStyle.decode(readUTF()))
                         hasAppearance -> readAppearance()
                         else -> null

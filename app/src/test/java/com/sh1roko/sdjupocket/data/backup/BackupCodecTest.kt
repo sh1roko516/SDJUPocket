@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
+import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AcademicSection
@@ -236,6 +237,40 @@ class BackupCodecTest {
         val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
         assertEquals(null, restored.study)
         assertFalse(restored.legacyStudy)
+    }
+
+    @Test fun widgetPreferencesCoexistWithWallpaperAndCourseRules() {
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        val rules = listOf(ScheduleRule(RuleKind.Hide, "测试课程"))
+        val settings = UserSettings(widgets = WidgetAppearance(showIcons = false))
+        val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+            appearance = settings, rules = rules)
+        val buffer = ByteArrayOutputStream()
+        BackupCodec.write(data, password, WallpaperFiles(crop, null, 123), {}) { buffer }
+        val images = mutableListOf<WallpaperFiles>()
+        val parsed = BackupCodec.decode(buffer.toByteArray().inputStream(), password, sample.owner, temp.newFolder()) {
+            images.add(it)
+        }
+        assertEquals(settings.widgets, parsed.appearance?.widgets)
+        assertEquals(rules, parsed.rules)
+        assertEquals(crop.readText(), images.single().crop.readText())
+    }
+
+    @Test fun widgetPreferencesRoundTripIndependentlyOfTheApplicationTheme() {
+        for (style in listOf(null, DadaStyle())) {
+            val settings = UserSettings(
+                widgets = WidgetAppearance(monet = true, showIcons = false),
+                themeColorMode = ThemeColorMode.Manual,
+                dada = style,
+            )
+            val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), emptyList(), appearance = settings)
+            val bytes = BackupCodec.encode(data, password)
+            assertEquals(8, bytes[7].toInt())
+            val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+            assertEquals(settings.widgets, restored.appearance?.widgets)
+            assertEquals(ThemeColorMode.Manual, restored.appearance?.themeColorMode)
+            assertEquals(style, restored.appearance?.dada)
+        }
     }
 
     @Test fun appearancePreservesAllCardsAndTuningButNeverDeviceSecurity() {

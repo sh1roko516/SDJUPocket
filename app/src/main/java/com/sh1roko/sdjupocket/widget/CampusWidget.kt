@@ -128,13 +128,14 @@ internal object WidgetUpdates {
             WidgetData(agenda, power, room.isNotBlank())
         }.getOrElse { WidgetData(hidden = "点击重新加载") }
 
+        val appearance = settings.current.widgets
         for ((kind, ids) in widgets) for (id in ids) {
             val options = manager.getAppWidgetOptions(id)
             val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
                 else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
             val safe = privacyMessage()?.let { WidgetData(hidden = it) } ?: data
-            runCatching { manager.updateAppWidget(id, kind.build(context, safe, height)) }
+            runCatching { manager.updateAppWidget(id, kind.build(context, safe, height, appearance)) }
                 .onFailure { Log.w("CampusWidgets", "Render failed: " + it.javaClass.simpleName) }
         }
         val boundary = data.agenda?.nextChange() ?: data.power?.let { now.toLocalDate().plusDays(1).atStartOfDay() }

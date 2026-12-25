@@ -10,7 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,11 +26,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
+import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
+import com.sh1roko.sdjupocket.ui.component.SettingsSection
+import com.sh1roko.sdjupocket.widget.supportsWidgetMonet
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.widget.WidgetAgenda
@@ -39,7 +51,7 @@ import java.time.LocalDateTime
 private const val MANUAL_ADD = "长按桌面空白处，在小组件中找到「口袋电机」并拖到桌面。"
 
 @Composable
-internal fun WidgetGalleryScreen(onBack: () -> Unit) {
+internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
     val context = LocalContext.current
     val manager = remember(context) { AppWidgetManager.getInstance(context) }
     val canPin = remember(manager) { manager.isRequestPinAppWidgetSupported }
@@ -50,26 +62,70 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit) {
         }.getOrDefault(false)
         if (!requested) Toast.makeText(context, MANUAL_ADD, Toast.LENGTH_LONG).show()
     }
-    InkScaffold(title = "桌面小组件", onBack = onBack) { insets ->
-        PageContent(insets, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                if (canPin) "以下为示例。点击「添加」，在桌面确认放置。" else MANUAL_ADD,
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (kind in listOf(WidgetKind.Next, WidgetKind.Power)) {
-                    WidgetPreview(kind, sample, canPin, add, Modifier.weight(1f))
+    val store = remember(context) { SettingsStore.get(context) }
+    val settings by store.settings.collectAsState()
+    val style = settings.widgets
+    var configuring by rememberSaveable { mutableStateOf(false) }
+    AnimatedDetailPage(
+        target = configuring, isDetail = { it }, label = "widget settings",
+        previousPage = { false }, active = active, onBack = { configuring = false },
+    ) { detail ->
+        InkScaffold(
+            title = if (detail) "小组件设置" else "桌面小组件",
+            onBack = { if (detail) configuring = false else onBack() },
+            actions = {
+                if (!detail) TopBarAction("设置") { configuring = true }
+            },
+        ) { insets ->
+            PageContent(insets, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (detail) {
+                    WidgetOptions(style, store::setWidgetAppearance)
                 }
+                Text(
+                    when {
+                        detail -> "效果预览 · 更改会应用到所有桌面小组件"
+                        canPin -> "以下为示例。点击「添加」，在桌面确认放置。"
+                        else -> MANUAL_ADD
+                    },
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                val pin = if (detail || !canPin) null else add
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (kind in listOf(WidgetKind.Next, WidgetKind.Power)) {
+                        WidgetPreview(kind, sample, style, pin, Modifier.weight(1f))
+                    }
+                }
+                WidgetPreview(WidgetKind.Day, sample, style, pin)
+                WidgetPreview(WidgetKind.Week, sample, style, pin)
+                if (!detail) Text(
+                    "小组件显示本机缓存，点击可打开对应页面。开启应用锁后，桌面会隐藏具体内容。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
             }
-            WidgetPreview(WidgetKind.Day, sample, canPin, add)
-            WidgetPreview(WidgetKind.Week, sample, canPin, add)
-            Text(
-                "小组件显示本机缓存，点击可打开对应页面。开启应用锁后，桌面会隐藏具体内容。",
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
         }
+    }
+}
+
+@Composable
+private fun WidgetOptions(style: WidgetAppearance, update: (WidgetAppearance) -> Unit) {
+    SettingsSection("外观") {
+        SettingSwitchRow(
+            title = "Monet 配色",
+            subtitle = if (supportsWidgetMonet) {
+                "背景、文字和图标跟随系统桌面壁纸的动态配色，独立于应用主题。"
+            } else "需要 Android 12 或更高版本。",
+            enabled = supportsWidgetMonet,
+            checked = supportsWidgetMonet && style.monet,
+            onCheckedChange = { update(style.copy(monet = it)) },
+        )
+        SettingsRowDivider()
+        SettingSwitchRow(
+            title = "显示标题图标",
+            checked = style.showIcons,
+            onCheckedChange = { update(style.copy(showIcons = it)) },
+        )
     }
 }
 
@@ -77,28 +133,28 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit) {
 private fun WidgetPreview(
     kind: WidgetKind,
     sample: WidgetData,
-    canPin: Boolean,
-    add: (WidgetKind) -> Unit,
+    style: WidgetAppearance,
+    add: ((WidgetKind) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val height = if (kind == WidgetKind.Week) 296 else 144
     val label = stringResource(kind.title)
     Column(modifier) {
-        key(kind, LocalConfiguration.current.uiMode) {
+        key(kind, style, LocalConfiguration.current) {
             AndroidView(
                 modifier = Modifier.fillMaxWidth().height(height.dp).semantics { contentDescription = label },
                 factory = { context ->
-                    kind.build(context, sample, height, preview = true).apply(context, FrameLayout(context))
+                    kind.build(context, sample, height, style, preview = true).apply(context, FrameLayout(context))
                 },
             )
         }
-        Row(
+        if (add != null) Row(
             Modifier.fillMaxWidth().height(48.dp).semantics(mergeDescendants = true) { contentDescription = label },
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(kind.cells, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            if (canPin) TopBarAction("添加") { add(kind) }
+            TopBarAction("添加") { add(kind) }
         }
     }
 }
