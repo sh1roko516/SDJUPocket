@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -84,6 +85,8 @@ import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
+import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
@@ -106,7 +109,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -122,6 +125,8 @@ private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) 
 @Composable
 internal fun MainScreen(
     modifier: Modifier = Modifier,
+    widgetRequest: WidgetKind? = null,
+    onWidgetHandled: () -> Unit = {},
 ) {
     val auth = ServiceLocator.authRepository
     var loggedIn by remember { mutableStateOf(auth.isLoggedIn()) }
@@ -154,6 +159,18 @@ internal fun MainScreen(
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
+    LaunchedEffect(widgetRequest, backup.busy, loggingOut, sessionOwner) {
+        val request = widgetRequest ?: return@LaunchedEffect
+        if (loggingOut || backup.busy) return@LaunchedEffect
+        if (request == WidgetKind.Power) {
+            destination = Destination.Electricity
+        } else {
+            destination = null
+            ViewModelProvider(sessionOwner)[ScheduleViewModel::class.java].showToday()
+            selectedTab = MainTab.Schedule
+        }
+        onWidgetHandled()
+    }
     CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
         val studyViewModel: StudyViewModel = viewModel()
         AnimatedDetailPage(
@@ -216,9 +233,13 @@ internal fun MainScreen(
                 Destination.Card -> CardScreen(onBack = back)
                 Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
                 Destination.Station -> StationScreen(onBack = back, active = active)
+                Destination.Widgets -> WidgetGalleryScreen(onBack = back)
                 Destination.OverviewSettings -> OverviewSettingsScreen(onBack = back)
                 Destination.Appearance -> AppearanceScreen(onBack = back)
-                Destination.Backup -> BackupScreen(back, backup) { dataRevision++ }
+                Destination.Backup -> BackupScreen(back, backup) {
+                    dataRevision++
+                    CampusDataChanges.notifyChanged()
+                }
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)
                 Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)

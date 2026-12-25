@@ -29,10 +29,14 @@ class EpaySessionStore(context: Context) {
     /** 宿舍房间号（电费查询用），空串表示未填写 */
     var roomNo: String
         get() = prefs.getString(KEY_ROOM_NO, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_ROOM_NO, value.trim()).apply()
+        set(value) {
+            prefs.edit().putString(KEY_ROOM_NO, value.trim()).apply()
+            CampusDataChanges.notifyChanged()
+        }
 
     fun clear() {
         prefs.edit().clear().apply()
+        CampusDataChanges.notifyChanged()
     }
 
     private companion object {

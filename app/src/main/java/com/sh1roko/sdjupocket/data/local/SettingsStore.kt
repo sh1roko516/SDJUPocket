@@ -255,6 +255,7 @@ class SettingsStore private constructor(context: Context) {
             .putInt(KEY_PIN_ITERATIONS, ITERATIONS)
             .apply()
         _pinEnabled.value = true
+        CampusDataChanges.notifyChanged()
     }
 
     /** 校验 PIN；没有任何 PIN 时返回 false。常量时间比较。 */
@@ -276,6 +277,7 @@ class SettingsStore private constructor(context: Context) {
             .remove(KEY_PIN_ITERATIONS)
             .apply()
         _pinEnabled.value = false
+        CampusDataChanges.notifyChanged()
         if (_settings.value.biometricUnlock) setBiometricUnlock(false)
     }
 

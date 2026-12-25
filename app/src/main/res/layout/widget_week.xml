@@ -1,0 +1,88 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" style="@style/WidgetPanel" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/widget_title" style="@style/WidgetTitle"
+            android:text="@string/widget_week" />
+        <TextView android:id="@+id/widget_badge" style="@style/WidgetBadge"
+            android:text="@string/widget_preview_week" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_message" style="@style/WidgetText" android:visibility="gone" android:layout_height="match_parent" android:maxLines="2" />
+    <LinearLayout android:id="@+id/widget_days" android:layout_width="match_parent"
+        android:layout_height="24dp" android:layout_marginTop="4dp">
+        <TextView android:layout_width="36dp" android:layout_height="1dp" />
+        <TextView android:id="@+id/widget_day_0" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_1" android:background="@null" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_day_1" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_2" android:background="@null" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_day_2" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_3" android:background="@null" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_day_3" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_4" android:background="@null" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_day_4" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_5" android:background="@null" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_day_5" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_6" android:background="@null" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_day_6" style="@style/WidgetCell"
+            android:text="@string/widget_weekday_7" android:background="@null" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_grid" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="match_parent">
+        <!-- Static launcher preview. RemoteViews replaces these rows on update. -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:gravity="center_vertical">
+            <TextView style="@style/WidgetDetail" android:layout_width="36dp" android:textSize="11sp" android:text="@string/widget_preview_time1" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_english_short" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_programming" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_math_short" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:gravity="center_vertical">
+            <TextView style="@style/WidgetDetail" android:layout_width="36dp" android:textSize="11sp" android:text="@string/widget_preview_time2" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_physics" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_math_short" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_drawing_short" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:gravity="center_vertical">
+            <TextView style="@style/WidgetDetail" android:layout_width="36dp" android:textSize="11sp" android:text="@string/widget_preview_time3" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_sports" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_physics" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:gravity="center_vertical">
+            <TextView style="@style/WidgetDetail" android:layout_width="36dp" android:textSize="11sp" android:text="@string/widget_preview_time4" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_drawing_short" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_english_short" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:gravity="center_vertical">
+            <TextView style="@style/WidgetDetail" android:layout_width="36dp" android:textSize="11sp" android:text="@string/widget_preview_time5" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" android:text="@string/widget_preview_practice" android:background="@drawable/widget_tint" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+            <TextView style="@style/WidgetCell" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

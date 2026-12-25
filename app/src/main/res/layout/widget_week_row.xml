@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="0dp"
+    android:layout_weight="1" android:gravity="center_vertical">
+    <TextView android:id="@+id/widget_slot" style="@style/WidgetDetail"
+        android:layout_width="36dp" android:textSize="11sp" />
+    <TextView android:id="@+id/widget_cell_0" style="@style/WidgetCell" />
+    <TextView android:id="@+id/widget_cell_1" style="@style/WidgetCell" />
+    <TextView android:id="@+id/widget_cell_2" style="@style/WidgetCell" />
+    <TextView android:id="@+id/widget_cell_3" style="@style/WidgetCell" />
+    <TextView android:id="@+id/widget_cell_4" style="@style/WidgetCell" />
+    <TextView android:id="@+id/widget_cell_5" style="@style/WidgetCell" />
+    <TextView android:id="@+id/widget_cell_6" style="@style/WidgetCell" />
+</LinearLayout>

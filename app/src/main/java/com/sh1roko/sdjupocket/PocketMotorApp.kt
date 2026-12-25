@@ -16,6 +16,7 @@ class PocketMotorApp : Application() {
         }
         if (processName != "github.ryf5584.weappdev") {
             ServiceLocator.init(this)
+            com.sh1roko.sdjupocket.widget.WidgetUpdates.observe(this)
             // Keeps the imported runtime session warm while the app is not in use.
             ElectricityRenewalScheduler.install(this)
         }

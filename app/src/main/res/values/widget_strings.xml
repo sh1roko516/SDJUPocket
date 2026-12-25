@@ -1,0 +1,41 @@
+<resources>
+    <string name="widget_next">下一节课</string>
+    <string name="widget_next_description">上课时间、课程名称和教室</string>
+    <string name="widget_today">今日课表</string>
+    <string name="widget_today_description">按时间查看当天的课程，拉高可显示更多</string>
+    <string name="widget_week">本周课表</string>
+    <string name="widget_week_description">查看本周七天的课程与节次</string>
+    <string name="widget_power">宿舍电量</string>
+    <string name="widget_power_description">最近的剩余电量、抄表日期和昨日用量</string>
+    <string name="widget_preview_time1" translatable="false">08:10</string>
+    <string name="widget_preview_time2" translatable="false">10:00</string>
+    <string name="widget_preview_time3" translatable="false">12:30</string>
+    <string name="widget_preview_time4" translatable="false">14:20</string>
+    <string name="widget_preview_time5" translatable="false">17:30</string>
+    <string name="widget_preview_date" translatable="false">10/12 抄表</string>
+    <string name="widget_preview_balance" translatable="false">86.5 度</string>
+    <string name="widget_preview_usage" translatable="false">昨日 4.2 度</string>
+    <string name="widget_preview_week" translatable="false">第 5 周</string>
+    <string name="widget_preview_count" translatable="false">周一 · 3 节</string>
+    <string name="widget_preview_english" translatable="false">大学英语</string>
+    <string name="widget_preview_calculus" translatable="false">高等数学</string>
+    <string name="widget_preview_drawing" translatable="false">工程制图</string>
+    <string name="widget_preview_room1" translatable="false">A 302</string>
+    <string name="widget_preview_room2" translatable="false">B 106</string>
+    <string name="widget_preview_room3" translatable="false">C 203</string>
+    <string name="widget_preview_room" translatable="false">C 教学楼 203</string>
+    <string name="widget_preview_math_short" translatable="false">高数</string>
+    <string name="widget_preview_english_short" translatable="false">英语</string>
+    <string name="widget_preview_programming" translatable="false">程序</string>
+    <string name="widget_preview_practice" translatable="false">实践</string>
+    <string name="widget_preview_sports" translatable="false">体育</string>
+    <string name="widget_preview_physics" translatable="false">物理</string>
+    <string name="widget_preview_drawing_short" translatable="false">制图</string>
+    <string name="widget_weekday_1">一</string>
+    <string name="widget_weekday_2">二</string>
+    <string name="widget_weekday_3">三</string>
+    <string name="widget_weekday_4">四</string>
+    <string name="widget_weekday_5">五</string>
+    <string name="widget_weekday_6">六</string>
+    <string name="widget_weekday_7">日</string>
+</resources>

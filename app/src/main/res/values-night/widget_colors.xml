@@ -1,0 +1,11 @@
+<resources>
+    <color name="widget_paper">#1D2029</color>
+    <color name="widget_ink">#F4F6FF</color>
+    <color name="widget_muted">#B3BFD6</color>
+    <color name="widget_blue">#98BDFF</color>
+    <color name="widget_tint">#263D60</color>
+    <color name="widget_mint">#62E3BD</color>
+    <color name="widget_green">#183D36</color>
+    <color name="widget_line">#292F3B</color>
+    <color name="widget_active">#356AC1</color>
+</resources>

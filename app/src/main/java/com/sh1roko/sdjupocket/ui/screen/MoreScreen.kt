@@ -24,6 +24,7 @@ import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.GridView
 import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
@@ -120,6 +121,12 @@ internal fun MoreScreen(
                 value = "${settings.overview.visible.size} 张",
                 leading = { FeatureIcon(TabOverviewIcon) },
             ) { onOpen(Destination.OverviewSettings) }
+            SettingsRowDivider(startInset = 64.dp)
+            SettingNavRow(
+                title = "桌面小组件",
+                subtitle = "课表与宿舍电量",
+                leading = { FeatureIcon(MiuixIcons.GridView) },
+            ) { onOpen(Destination.Widgets) }
         }
         SettingsSection("账号与应用") {
             SettingNavRow(

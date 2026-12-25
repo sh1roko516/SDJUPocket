@@ -1,11 +1,13 @@
 package com.sh1roko.sdjupocket
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.sh1roko.sdjupocket.data.local.SettingsStore
@@ -13,6 +15,7 @@ import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
+import com.sh1roko.sdjupocket.widget.WidgetKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -23,8 +26,24 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 应用唯一 Activity。
  */
 class MainActivity : ComponentActivity() {
+    private val widgetRequest = mutableStateOf<WidgetKind?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveWidget(intent)
+    }
+
+    private fun receiveWidget(intent: Intent) {
+        if (intent.action != WidgetKind.ACTION_OPEN ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        ) return
+        val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)
+        widgetRequest.value = WidgetKind.entries.firstOrNull { it.name == name }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receiveWidget(intent)
         val wallpaper = lifecycleScope.async(Dispatchers.IO) {
             SettingsStore.get(applicationContext).wallpaper.load()
         }
@@ -70,7 +89,10 @@ class MainActivity : ComponentActivity() {
                 }
                 // 启动解锁：开启 PIN / 生物识别后先验证再进主界面
                 AppLockGate {
-                    MainScreen()
+                    MainScreen(
+                        widgetRequest = widgetRequest.value,
+                        onWidgetHandled = { widgetRequest.value = null },
+                    )
                 }
             }
         }

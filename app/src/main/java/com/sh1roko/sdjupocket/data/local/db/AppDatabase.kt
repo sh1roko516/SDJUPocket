@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.local.db
 
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
@@ -34,7 +35,10 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     private val ruleRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     internal val ruleChanges: kotlinx.coroutines.flow.StateFlow<Long> = ruleRevision
-    internal fun rulesChanged() { ruleRevision.value++ }
+    internal fun rulesChanged() {
+        ruleRevision.value++
+        CampusDataChanges.notifyChanged()
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         createScheduleRules(db)
@@ -170,10 +174,12 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             put("fetchedAt", legacyTimestamp ?: System.currentTimeMillis())
             put("payloadJson", payloadJson)
         }
-        return writableDatabase.insertWithOnConflict(
+        val saved = writableDatabase.insertWithOnConflict(
             "course_cache", null, values,
             if (legacyTimestamp == null) SQLiteDatabase.CONFLICT_REPLACE else SQLiteDatabase.CONFLICT_IGNORE,
         ) >= 0L
+        if (saved) CampusDataChanges.notifyChanged()
+        return saved
     }
 
     /** The semester picker needs only the indexed keys, not the schedule payloads. */
@@ -210,6 +216,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     fun clearCourseCache(accountId: Long) {
         if (accountId < 0L) return
         writableDatabase.delete("course_cache", "accountId = ?", arrayOf(accountId.toString()))
+        CampusDataChanges.notifyChanged()
     }
 
     // ---------------- account ----------------
@@ -286,6 +293,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
+        if (written > 0) CampusDataChanges.notifyChanged()
         return written
     }
 

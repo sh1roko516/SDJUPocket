@@ -100,6 +100,12 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - 开启卡片模糊时，`ScheduleBackdrop` 在整个视口复用一层模糊壁纸。高斯模糊和毛玻璃由 `CourseBlur` 按周裁剪到有课的区域。液态玻璃只为有课的单元格单独折射，沿用同一张模糊底图。修改行列尺寸、间距或圆角时同步检查遮罩。用高对比度壁纸核对空格、跨节次和左右滑动中的背景位置。
 - `DadaRepository` 优先使用电机一卡通已核对的授权，失败时使用门户会话读取付款码，`DadaViewModel` 管理轮询与失效，`DadaCodeScreen` 在可见且已恢复时启用屏幕常亮与亮度增强。修改任何轮询或页面生命周期时，验证离开、后台恢复和请求失败后旧码的状态。
 
+### 桌面小组件
+
+- 注册入口为清单中的四个 `CampusWidget` 子类，尺寸声明见 `res/xml/widget_*.xml`。`WidgetKind` 负责生成 `RemoteViews`，`WidgetGalleryScreen` 用固定示例数据复用同一渲染路径。修改布局后同时核对系统选择器的静态预览。
+- `CampusDataChanges` 只传递失效信号。接入新的缓存写入点时，在保存成功后触发更新。`WidgetUpdates` 合并短时间内的写入，为已放置的小组件共享一份快照，按当前账号、房间和应用锁状态检查可见性。禁止在桌面刷新时主动登录或请求网络。
+- `WidgetAgenda` 和 `WidgetPower` 只处理数据，边界测试见 `WidgetDataTest`。上下课及午夜使用非唤醒闹钟，系统延迟投递时按实际时间重算。点按只传递组件类型，统一由 `MainActivity` 在应用锁和登录门禁后导航。
+
 ### 教务考试、成绩与培养方案
 
 - 「更多 → 学校事务 → 座位预约」按 i 电机的空间预约入口接入学校 `zwyy.sdju.edu.cn`。`SeatClient` 使用统一认证，按校园账号及会话代次校验身份，只在页面生命周期内持有查询令牌。`space/pcTopFor`、`space/pick` 和 `Space/map` 提供开放日期、区域及固定时段，`Space/seat` 查询可选座位。研讨室由 `seminar/siftdate`、`index`、`list` 和 `seminar` 提供日期、场馆、分页列表和人数、开放时间等限制。按接口日期查询，不推断未来天数，时间轴按自午夜起的分钟数读取。

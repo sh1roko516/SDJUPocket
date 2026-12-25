@@ -62,6 +62,7 @@ class SessionStore(context: Context) {
             putString(KEY_USER_NAME, userName)
             putLong(KEY_SAVED_AT, System.currentTimeMillis())
         }
+        CampusDataChanges.notifyChanged()
         return staleStation
     }
 
@@ -69,6 +70,7 @@ class SessionStore(context: Context) {
     fun clear() {
         logoutGeneration.incrementAndGet()
         prefs.edit { clear() }
+        CampusDataChanges.notifyChanged()
     }
 
     internal val importedStudy: String?
