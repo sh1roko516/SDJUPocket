@@ -39,6 +39,14 @@ class WidgetDataTest {
         assertEquals(monday.atTime(10, 0), end.nextChange())
     }
 
+    @Test fun rowBudgetReservesTheCornersAndAdaptsToLargeText() {
+        assertEquals(2, dayRowCount(110, 1f))
+        assertEquals(3, dayRowCount(144, 1f))
+        assertEquals(2, dayRowCount(144, 1.4f))
+        assertEquals(1, dayRowCount(110, 2f))
+        assertEquals(5, dayRowCount(380, 1f))
+    }
+
     @Test fun smallDayWidgetKeepsCurrentOrNextClassInView() {
         assertEquals(listOf("课程2", "课程3"), agenda("12:45").visibleToday(2).map { it.name })
         val late = agenda("19:05")

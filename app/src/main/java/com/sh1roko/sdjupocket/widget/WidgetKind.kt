@@ -3,6 +3,9 @@ package com.sh1roko.sdjupocket.widget
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.widget.RemoteViews
 import com.sh1roko.sdjupocket.MainActivity
@@ -61,7 +64,7 @@ internal enum class WidgetKind(
                 views.setTextViewText(R.id.widget_message, empty.orEmpty())
                 views.visible(R.id.widget_message, empty != null)
                 views.visible(R.id.widget_badge, problem == null)
-                if (this == Day) views.daily(if (problem == null) agenda else null, height)
+                if (this == Day) views.daily(context, if (problem == null) agenda else null, height)
                 else views.weekly(context, if (empty == null) agenda else null, if (problem == null) agenda?.week else null)
             }
         }
@@ -82,9 +85,12 @@ internal enum class WidgetKind(
         private fun RemoteViews.visible(id: Int, value: Boolean) =
             setViewVisibility(id, if (value) View.VISIBLE else View.GONE)
 
-        private fun powerText(power: WidgetPower): List<String> {
+        private fun powerText(power: WidgetPower): List<CharSequence> {
             fun kwh(value: Double) = String.format(Locale.ROOT, "%.1f 度", value)
-            return listOf("宿舍电量", kwh(power.balance), power.yesterday?.let { "昨日 " + kwh(it) }
+            val value = SpannableString(kwh(power.balance)).apply {
+                setSpan(RelativeSizeSpan(0.5f), length - 2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            return listOf("宿舍电量", value, power.yesterday?.let { "昨日 " + kwh(it) }
                 ?: "昨日用量暂无", power.date.replace('-', '/') + " 抄表")
         }
 
@@ -94,7 +100,7 @@ internal enum class WidgetKind(
             return listOf(
                 when {
                     current -> "下课时间"
-                    course == agenda.tomorrow -> "明天第一节"
+                    course == agenda.tomorrow -> "明日首课"
                     else -> "下一节课"
                 },
                 (if (current) course.endTime else course.startTime).take(5),
@@ -102,10 +108,15 @@ internal enum class WidgetKind(
             )
         }
 
-        private fun RemoteViews.daily(agenda: WidgetAgenda?, height: Int) {
-            val lessons = agenda?.visibleToday(((height - 42) / 25).coerceIn(2, 5)).orEmpty()
+        private fun RemoteViews.daily(context: Context, agenda: WidgetAgenda?, height: Int) {
+            val count = dayRowCount(height, context.resources.configuration.fontScale)
+            val lessons = agenda?.visibleToday(count).orEmpty()
             val date = agenda?.now?.toLocalDate()
             val heading = if (date == null) "" else "${date.monthValue}/${date.dayOfMonth} 周${"一二三四五六日"[agenda.dayIndex]} · ${agenda.today.size} 节"
+            val ongoing = agenda != null && agenda.today.any(agenda::ongoing)
+            visible(R.id.widget_badge, agenda != null)
+            setInt(R.id.widget_badge, "setBackgroundResource", if (ongoing) R.drawable.widget_green else R.drawable.widget_tint)
+            setTextColor(R.id.widget_badge, context.getColor(if (ongoing) R.color.widget_mint else R.color.widget_blue))
             setTextViewText(R.id.widget_badge, heading)
             rows.indices.forEach { i ->
                 val entry = lessons.getOrNull(i)
@@ -113,8 +124,10 @@ internal enum class WidgetKind(
                 setTextViewText(times[i], entry?.startTime?.take(5).orEmpty())
                 setTextViewText(names[i], entry?.name.orEmpty())
                 setTextViewText(places[i], entry?.place.orEmpty())
-                setInt(times[i], "setBackgroundResource",
-                    if (entry != null && agenda?.ongoing(entry) == true) R.drawable.widget_green else R.drawable.widget_tint)
+                val live = entry != null && agenda?.ongoing(entry) == true
+                val color = context.getColor(if (live) R.color.widget_mint else R.color.widget_blue)
+                setTextColor(times[i], color)
+                setTextColor(names[i], if (live) color else context.getColor(R.color.widget_ink))
             }
         }
 

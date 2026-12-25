@@ -14,6 +14,13 @@ import java.util.Locale
 internal val campusZone: ZoneId = ZoneId.of("Asia/Shanghai")
 internal val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
+/** Leave both 18dp insets, the title row and its gap intact even when the host is short. */
+internal fun dayRowCount(heightDp: Int, fontScale: Float): Int {
+    val scale = fontScale.coerceAtLeast(1f)
+    val available = heightDp - 36 - (20 * scale + 4)
+    return (available / (24 * scale)).toInt().coerceIn(1, 5)
+}
+
 internal data class WidgetAgenda(
     val now: LocalDateTime,
     val week: Int?,
