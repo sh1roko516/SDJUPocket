@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -46,10 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -59,7 +57,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
@@ -127,6 +124,10 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     val modules = remember(training.data, query) {
         training.data?.modules?.planSections(query)
     }
+    val searching = query.isNotBlank()
+    val rows by remember(modules, searching, window) {
+        derivedStateOf { modules.orEmpty().visiblePlanRows(planRows, searching, transitions.keys, window) }
+    }
     InkScaffold(
         title = if (plan) "培养方案" else "考试与成绩",
         onBack = onBack,
@@ -149,10 +150,11 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                 val expanded = if (plan) planRows else if (page == 0) examRows else gradeRows
                 val pageState = if (plan) training else if (page == 0) exams else grades
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
+                    modifier = Modifier.fillMaxSize().pageInteraction(page == tab)
+                        .then(if (plan) Modifier.planGuides(examScroll, rows) else Modifier),
                     state = if (page == 0) examScroll else gradeScroll,
                     contentPadding = PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 8.dp,
+                        start = ListInset, end = ListInset, top = 8.dp,
                         bottom = insets.calculateBottomPadding() + 24.dp,
                     ),
                     verticalArrangement = if (plan) Arrangement.Top else Arrangement.spacedBy(12.dp),
@@ -187,11 +189,9 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                                     )
                                 }
                             } else {
-                                val searching = query.isNotBlank()
-                                val rows = modules.visiblePlanRows(expanded, searching, transitions.keys, window)
                                 items(rows, key = { it.key }, contentType = { it.course == null }) { row ->
                                     val motion = row.revealing?.let { transitions[it] }
-                                    val modifier = Modifier.branchGuide(row.levels, row.course != null)
+                                    val modifier = Modifier.padding(start = GuideWidth * row.lanes)
                                         .planReveal(motion, row.order)
                                     if (row.course != null) {
                                         CourseCard(row, expanded, modifier)
@@ -432,35 +432,6 @@ private fun Modifier.planReveal(motion: Animatable<Float, AnimationVector1D>?, o
             }
         }
     }
-}
-
-/** Each flag says whether this level has a following sibling. End the rail at its last node. */
-@Composable
-private fun Modifier.branchGuide(levels: List<Boolean>, course: Boolean = false): Modifier {
-    if (levels.isEmpty()) return this
-    val color = MiuixTheme.colorScheme.primary
-    val rail = color.copy(alpha = 0.28f)
-    val steps = levels.size.coerceAtMost(3)
-    return drawBehind {
-        val stroke = 1.5.dp.toPx()
-        val anchor = 40.dp.toPx()
-        val rtl = layoutDirection == LayoutDirection.Rtl
-        fun start(dp: Int) = if (rtl) size.width - dp.dp.toPx() else dp.dp.toPx()
-        for (i in 0 until steps) {
-            val here = i == steps - 1
-            val continues = if (here) (i..levels.lastIndex).any { levels[it] } else levels[i]
-            if (!continues && !here) continue
-            val x = start(i * 20 + 9)
-            val bottom = if (continues) size.height else minOf(size.height, anchor)
-            drawLine(rail, Offset(x, 0f), Offset(x, bottom), stroke)
-            if (here && size.height >= anchor) {
-                val point = Offset(x, anchor)
-                val appear = ((size.height - anchor) / 16.dp.toPx()).coerceIn(0f, 1f)
-                drawLine(rail, point, Offset(start(steps * 20), anchor), stroke, StrokeCap.Round, alpha = appear)
-                drawCircle(color, (if (course) 2.dp else 3.5.dp).toPx() * appear, point)
-            }
-        }
-    }.padding(start = (steps * 20).dp)
 }
 
 @Composable

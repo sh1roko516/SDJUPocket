@@ -86,4 +86,30 @@ class PlanSectionTest {
         assertTrue(frames.all { row -> row.zipWithNext().all { (a, b) -> a >= b } })
         assertTrue(frames.zipWithNext().all { (a, b) -> a.indices.all { a[it] <= b[it] } })
     }
+
+    @Test fun aRowsGuideLabelsExcludeItselfAndFollowItsAncestorPath() {
+        val rows = plan.planSections("ee02").visiblePlanRows(emptyMap(), true, emptySet(), 10)
+        fun labels(index: Int) = (0 until PLAN_LANES).mapNotNull { rows[index].parentAt(it)?.module?.title }
+        assertTrue(labels(0).isEmpty())
+        assertEquals(listOf("专业"), labels(1))
+        assertEquals(listOf("专业", "实践"), labels(2))
+        assertEquals(listOf("专业", "实践", "选修"), labels(3))
+    }
+
+    @Test fun deeperCoursesUseTheLastGuideForTheirClosestParent() {
+        val deep = listOf(module("大类", children = plan))
+        val rows = deep.planSections("ee01").visiblePlanRows(emptyMap(), true, emptySet(), 10)
+        val course = rows.last()
+        assertEquals(3, course.lanes)
+        assertEquals("大类", course.parentAt(0)?.module?.title)
+        assertEquals("专业", course.parentAt(1)?.module?.title)
+        assertEquals("选修", course.parentAt(2)?.module?.title)
+    }
+
+    @Test fun titleFitsTheScreenWithoutSplittingCharacters() {
+        assertEquals(listOf("课", "𠀀", "e\u0301"), verticalTitle("课 𠀀e\u0301", 3))
+        assertEquals(listOf("通", "识", "…"), verticalTitle("通识必修", 3))
+        assertTrue(verticalTitle("必修", 0).isEmpty())
+        assertTrue(verticalTitle("  ", 4).isEmpty())
+    }
 }
