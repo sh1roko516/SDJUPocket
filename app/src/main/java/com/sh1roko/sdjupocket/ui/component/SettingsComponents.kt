@@ -1,5 +1,11 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -199,15 +205,19 @@ fun SettingChoiceRow(
         subtitle = subtitle,
         modifier = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
         trailing = {
-            if (selected) {
-                Icon(
-                    imageVector = MiuixIcons.Basic.Check,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            } else {
-                Spacer(modifier = Modifier.size(18.dp))
+            Box(Modifier.size(18.dp)) {
+                AnimatedVisibility(
+                    visible = selected,
+                    enter = fadeIn(tween(140)) + scaleIn(tween(190), initialScale = 0.6f),
+                    exit = fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.7f),
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Basic.Check,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         },
     )

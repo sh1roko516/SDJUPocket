@@ -45,6 +45,15 @@ fun BarChart(
     val tooltipPaint = remember { ChartPaints.paintOf(onSurface, 10f) }
     val tooltipBg = MiuixTheme.colorScheme.surfaceContainerHigh
 
+    val reveal = rememberChartProgress(points)
+    val maximum = remember(points) { points.maxOfOrNull { it.value }?.coerceAtLeast(0.0001f) ?: 1f }
+    val maxLabel = remember(maximum, valueSuffix) { ChartPaints.format(maximum) + valueSuffix }
+    val normal = remember(barColor) {
+        Brush.verticalGradient(listOf(barColor.copy(alpha = 0.5f), barColor.copy(alpha = 0.28f)))
+    }
+    val highlighted = remember(barColor) {
+        Brush.verticalGradient(listOf(barColor, barColor.copy(alpha = 0.6f)))
+    }
     var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
 
     Canvas(
@@ -66,7 +75,7 @@ fun BarChart(
         val topH = 12.dp.toPx()
         val chartH = (size.height - labelH - topH).coerceAtLeast(1f)
         val chartW = size.width
-        val maxValue = (points.maxOf { it.value }).coerceAtLeast(0.0001f)
+        val progress = if (selectedIndex == null) reveal.value else 1f
         val slot = chartW / points.size
         val barW = slot * 0.55f
         val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
@@ -80,7 +89,7 @@ fun BarChart(
         paint.textAlign = android.graphics.Paint.Align.LEFT
         drawIntoCanvas { canvas ->
             canvas.nativeCanvas.drawText(
-                ChartPaints.format(maxValue) + valueSuffix,
+                maxLabel,
                 0f, topH - 2.dp.toPx(), paint,
             )
         }
@@ -91,8 +100,9 @@ fun BarChart(
             else -> 3
         }
         points.forEachIndexed { index, point ->
-            val ratio = (point.value / maxValue).coerceIn(0f, 1f)
-            val h = (chartH * ratio).coerceAtLeast(if (point.value > 0f) 2.dp.toPx() else 0f)
+            val ratio = (point.value / maximum).coerceIn(0f, 1f)
+            val h = (chartH * ratio).coerceAtLeast(if (point.value > 0f) 2.dp.toPx() else 0f) *
+                chartFraction(progress, index, points.size)
             val left = slot * index + (slot - barW) / 2f
             val top = topH + chartH - h
             val isLast = highlightLast && index == points.lastIndex
@@ -100,15 +110,8 @@ fun BarChart(
             // 数据不全的柱子（时段里缺几天）整体调淡，和完整的柱子区分开
             val alphaScale = if (point.partial) 0.45f else 1f
             drawRoundRect(
-                brush = if (isLast || isSelected) {
-                    Brush.verticalGradient(
-                        listOf(barColor.copy(alpha = alphaScale), barColor.copy(alpha = 0.6f * alphaScale)),
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        listOf(barColor.copy(alpha = 0.5f * alphaScale), barColor.copy(alpha = 0.28f * alphaScale)),
-                    )
-                },
+                brush = if (isLast || isSelected) highlighted else normal,
+                alpha = alphaScale,
                 topLeft = Offset(left, top),
                 size = Size(barW, h),
                 cornerRadius = radius,
@@ -137,7 +140,7 @@ fun BarChart(
             val boxH = 18.dp.toPx()
             val cx = slot * sel + slot / 2f
             val boxX = (cx - boxW / 2f).coerceIn(0f, (chartW - boxW).coerceAtLeast(0f))
-            val ratio = (point.value / maxValue).coerceIn(0f, 1f)
+            val ratio = (point.value / maximum).coerceIn(0f, 1f)
             val barTop = topH + chartH - (chartH * ratio)
             val boxY = (barTop - boxH - 4.dp.toPx()).coerceAtLeast(0f)
             drawRoundRect(

@@ -30,6 +30,9 @@ fun HBarChart(
     val labelPaint = remember { ChartPaints.paintOf(labelColor, 10f, android.graphics.Paint.Align.LEFT) }
     val valuePaint = remember { ChartPaints.paintOf(labelColor, 10f, android.graphics.Paint.Align.RIGHT) }
 
+    val reveal = rememberChartProgress(items)
+    val amounts = remember(items, valueFormatter) { items.map { "¥" + valueFormatter(it.value) } }
+    val maximum = remember(items) { items.maxOfOrNull { it.value }?.coerceAtLeast(0.0001f) ?: 1f }
     Canvas(modifier = modifier) {
         if (items.isEmpty()) return@Canvas
         labelPaint.textSize = 10.sp.toPx()
@@ -42,7 +45,7 @@ fun HBarChart(
         val labelW = size.width * 0.30f
         val valueW = size.width * 0.16f
         val barArea = size.width - labelW - valueW
-        val maxValue = (items.maxOf { it.value }).coerceAtLeast(0.0001f)
+        val progress = reveal.value
 
         items.forEachIndexed { index, item ->
             val centerY = rowH * index + rowH / 2f
@@ -50,14 +53,15 @@ fun HBarChart(
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawText(item.label, 0f, textY, labelPaint)
                 canvas.nativeCanvas.drawText(
-                    "¥" + valueFormatter(item.value),
+                    amounts[index],
                     size.width,
                     textY,
                     valuePaint,
                 )
             }
-            val ratio = (item.value / maxValue).coerceIn(0f, 1f)
-            val barW = (barArea * ratio).coerceAtLeast(2.dp.toPx())
+            val ratio = (item.value / maximum).coerceIn(0f, 1f)
+            val barW = (barArea * ratio).coerceAtLeast(if (ratio > 0f) 2.dp.toPx() else 0f) *
+                chartFraction(progress, index, items.size)
             val barLeft = labelW
             val barTop = centerY - barH / 2f
             drawRoundRect(

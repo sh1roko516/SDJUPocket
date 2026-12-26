@@ -1,5 +1,18 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -87,7 +100,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     InkScaffold(
         title = if (plan) "培养方案" else "考试与成绩",
         onBack = onBack,
-        actions = { RefreshAction(state.loading, refresh) },
+        actions = { RefreshAction(state.loading, onClick = refresh) },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).pageWidth().imePadding()) {
             if (!plan) {
@@ -201,6 +214,34 @@ private fun Details(fields: Fields) {
     }
 }
 
+@Composable
+private fun Disclosure(open: Boolean, fields: Fields, label: String) {
+    val angle = animateFloatAsState(if (open) -90f else 90f, tween(210), label = "detail arrow")
+    // Keep disclosures local to the card. Expanding a module must not compose its entire course list.
+    Column(Modifier.fillMaxWidth()) {
+        if (fields.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = open,
+                enter = expandVertically(tween(240), expandFrom = Alignment.Top) + fadeIn(tween(170)),
+                exit = shrinkVertically(tween(190), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
+            ) {
+                Column(Modifier.padding(bottom = 7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Details(fields)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Meta(label, Modifier.weight(1f, fill = false))
+            Icon(
+                MiuixIcons.Basic.ArrowRight,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp).graphicsLayer { rotationZ = angle.value },
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
 private fun LazyListScope.examList(groups: List<ExamGroup>, expanded: MutableMap<Any, Boolean>) {
     if (groups.isEmpty()) item { RecordCard { Meta("暂无考试安排") } }
     groups.forEach { group ->
@@ -281,8 +322,7 @@ private fun LazyListScope.gradeList(terms: List<GradeTerm>, expanded: MutableMap
                     ).joinToString("  ·  "),
                 )
                 if (grade.fields.isNotEmpty()) {
-                    if (open) Details(grade.fields)
-                    Meta(if (open) "收起明细  ∧" else "查看明细  ∨")
+                    Disclosure(open, grade.fields, if (open) "收起明细" else "查看明细")
                 }
             }
         }
@@ -303,8 +343,7 @@ private fun PlanSummary(plan: TrainingPlan, expanded: MutableMap<Any, Boolean>) 
         CreditBar(totals)
         Meta(totals.subtitle())
         if (totals.details.isNotEmpty()) {
-            if (open) Details(totals.details)
-            Meta(if (open) "收起学分明细  ∧" else "查看学分明细  ∨")
+            Disclosure(open, totals.details, if (open) "收起学分明细" else "查看学分明细")
         }
     }
 }
@@ -319,7 +358,11 @@ internal fun CreditBar(credits: Credits) {
     val fraction = credits.fraction ?: return
     val primary = MiuixTheme.colorScheme.primary
     Box(Modifier.fillMaxWidth().height(7.dp).background(primary.copy(alpha = 0.13f), CircleShape)) {
-        Box(Modifier.fillMaxWidth(fraction).height(7.dp).background(primary, CircleShape))
+        val progress = animateFloatAsState(fraction, tween(320), label = "earned credits")
+        Box(Modifier.fillMaxWidth().height(7.dp).graphicsLayer {
+            transformOrigin = TransformOrigin(0f, 0.5f)
+            scaleX = progress.value
+        }.background(primary, CircleShape))
     }
 }
 
@@ -355,12 +398,17 @@ private fun LazyListScope.module(
             Text("已完成 $amount", style = MiuixTheme.textStyles.body1)
             CreditBar(credits)
             Meta(credits.subtitle())
-            if (open) Details(credits.details)
-            Meta(listOfNotNull(
+            val summary = listOfNotNull(
                 node.children.size.takeIf { it > 0 }?.let { "$it 个子模块" },
                 node.courses.size.takeIf { it > 0 }?.let { "$it 门课程" },
-                if (searching) null else if (open) "收起  ∧" else "展开  ∨",
-            ).joinToString("  ·  "))
+                if (searching) null else if (open) "收起" else "展开",
+            ).joinToString("  ·  ")
+            if (searching) {
+                Details(credits.details)
+                Meta(summary)
+            } else {
+                Disclosure(open, credits.details, summary)
+            }
         }
     }
     if (open) {
@@ -386,8 +434,7 @@ private fun LazyListScope.module(
                     .filter(String::isNotBlank).joinToString("  ·  "))
                 if (course.terms.isNotBlank()) Meta("建议学期  " + course.terms)
                 if (course.details.isNotEmpty()) {
-                    if (show) Details(course.details)
-                    Meta(if (show) "收起课程明细  ∧" else "查看课程明细  ∨")
+                    Disclosure(show, course.details, if (show) "收起课程明细" else "查看课程明细")
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.busyShine
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -102,7 +103,7 @@ fun DadaCodeScreen(
         if (state.receiptUnavailable) DadaHint("消费提醒暂不可用，正在重试")
         Spacer(Modifier.height(14.dp))
         Button(onClick = viewModel::refresh, enabled = showing && !state.loading) {
-            Text(if (state.loading) "刷新中…" else "刷新")
+            Text("刷新", modifier = Modifier.busyShine(state.loading))
         }
         if (custom != null && custom.copy(receipts = true, image = "") != DadaStyle()) {
             Spacer(Modifier.height(8.dp))

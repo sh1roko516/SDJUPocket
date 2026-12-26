@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.MetricText
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -70,7 +71,10 @@ internal fun ClockSummary(clock: State<Instant>, semester: Semester?) {
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(timeFormat.format(now), fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.primary)
+                MetricText(
+                    timeFormat.format(now),
+                    MiuixTheme.textStyles.title1.copy(fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.primary),
+                )
                 OverviewDetail(dateFormat.format(now) + if (week != null) "  ·  第 $week 周" else "")
             }
             Canvas(Modifier.size(76.dp)) {

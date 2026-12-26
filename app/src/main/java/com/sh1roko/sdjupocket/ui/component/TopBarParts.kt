@@ -27,12 +27,17 @@ fun BackAction(onBack: () -> Unit) {
 
 /** 标题栏刷新按钮（TopAppBar 的 actions 槽位用） */
 @Composable
-fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
-    TopBarAction(if (refreshing) "刷新中" else "刷新", enabled = !refreshing, onClick = onClick)
+fun RefreshAction(refreshing: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    ActionLabel("刷新", enabled && !refreshing, refreshing, onClick)
 }
 
 @Composable
 fun TopBarAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    ActionLabel(label, enabled, false, onClick)
+}
+
+@Composable
+private fun ActionLabel(label: String, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -42,8 +47,9 @@ fun TopBarAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     ) {
         Text(
             text = label, maxLines = 1,
+            modifier = Modifier.busyShine(busy),
             style = MiuixTheme.textStyles.footnote1,
-            color = if (enabled) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            color = if (enabled || busy) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
     }
 }

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.study
 
+import androidx.compose.animation.core.tween
+import com.sh1roko.sdjupocket.ui.component.MetricText
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -152,7 +154,11 @@ internal fun StudyScreen(
                             item { StudyNotice(if (assignments == null) "正在读取作业…" else "暂无待交作业") }
                         }
                         if (!assignments.isNullOrEmpty()) {
-                            items(assignments) { AssignmentCard(it, now) }
+                            items(assignments, key = { it.index }) { row ->
+                                Box(Modifier.animateItem(fadeInSpec = null, placementSpec = tween(280), fadeOutSpec = null)) {
+                                    AssignmentCard(row.value, now)
+                                }
+                            }
                         }
                     } else {
                         state.examError?.let { message -> item { StudyNotice(message) } }
@@ -240,22 +246,24 @@ private fun StudyMetric(label: String, count: Int?, icon: ImageVector, modifier:
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         StudyMeta(label, icon)
-        Text(count?.toString() ?: "—", style = MiuixTheme.textStyles.title2)
+        MetricText(count?.toString() ?: "—")
     }
 }
 
 private fun sortAssignments(
     assignments: List<StudyAssignment>,
     order: AssignmentOrder,
-): List<StudyAssignment> {
-    if (assignments.size < 2) return assignments
+): List<IndexedValue<StudyAssignment>> {
+    // The service provides no unique task ID. Keep the original position across sort modes,
+    // including two identically named tasks with the same deadline.
+    val indexed = assignments.withIndex()
+    if (assignments.size < 2) return indexed.toList()
     val byUrgency = compareBy<StudyAssignment> { it.deadline }
     val collator by lazy(LazyThreadSafetyMode.NONE) { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
     val byCourse = Comparator<StudyAssignment> { first, second -> collator.compare(first.course, second.course) }
-    return assignments.sortedWith(
-        if (order == AssignmentOrder.Course) byCourse.then(byUrgency).thenBy { it.title }
-        else byUrgency.then(byCourse).thenBy { it.title },
-    )
+    val comparator = if (order == AssignmentOrder.Course) byCourse.then(byUrgency).thenBy { it.title }
+        else byUrgency.then(byCourse).thenBy { it.title }
+    return indexed.sortedWith { a, b -> comparator.compare(a.value, b.value) }
 }
 
 @Composable

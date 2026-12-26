@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.MetricText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -244,7 +245,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
                 OverviewDetail("配置后查看剩余电量与可用天数")
             }
             state.electricityAvailable -> {
-                Text("${format1(state.remainingKwh)} 度", style = MiuixTheme.textStyles.title2)
+                MetricText("${format1(state.remainingKwh)} 度")
                 OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
             }
             else -> {
@@ -260,7 +261,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
 private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, onOpen: () -> Unit) {
     OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
-            Text(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据", style = MiuixTheme.textStyles.title2)
+            MetricText(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据")
             OverviewDetail("今日消费 ¥${format2(state.todaySpend)}")
             OverviewDetail("基于本地流水，可能不完整")
         } else {

@@ -518,9 +518,9 @@ private fun RowScope.TopBarActions(
         }
         MainTab.Study -> {
             val studyState by studyViewModel.state.collectAsState()
-            TopBarAction(
-                label = if (studyState.refreshing) "刷新中" else "刷新",
-                enabled = studyState.connected && !studyState.accountBusy && !studyState.refreshing,
+            RefreshAction(
+                refreshing = studyState.refreshing,
+                enabled = studyState.connected && !studyState.accountBusy,
                 onClick = studyViewModel::refresh,
             )
             TopBarAction("账号") { onOpen(Destination.StudyAccount) }
