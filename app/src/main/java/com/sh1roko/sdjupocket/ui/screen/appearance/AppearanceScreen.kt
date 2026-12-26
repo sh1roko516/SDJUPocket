@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen.appearance
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -94,7 +97,7 @@ fun AppearanceScreen(
                 )
             }
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.animateContentSize(tween(215)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (wallpaper == null) {
@@ -321,12 +324,15 @@ private fun ThemeModePicker(selectedMode: ThemeMode, onSelect: (ThemeMode) -> Un
     ) {
         for (mode in ThemeMode.entries) {
             val selected = mode == selectedMode
+            val highlight by animateColorAsState(
+                colors.primary.copy(alpha = if (selected) 0.20f else 0f), tween(185), label = "theme selection",
+            )
             Box(
                 modifier = Modifier.weight(1f)
                     .fillMaxHeight()
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .then(if (selected) Modifier.background(colors.primary.copy(alpha = 0.20f)) else Modifier)
+                    .background(highlight)
                     .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(mode) })
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,

@@ -34,10 +34,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private fun Color.css() = "#%06x".format(toArgb() and 0xffffff)
 
 @Composable
-internal fun NoticeReader(article: Article, web: NoticeWeb, open: (String) -> Unit) {
+internal fun NoticeReader(article: Article, web: NoticeWeb, open: (String) -> Unit, padding: PaddingValues) {
     val dir = LocalContext.current.cacheDir
     val colors = MiuixTheme.colorScheme
-    val document by produceState<String?>(null, article, colors.onSurface, colors.primary) {
+    // Put bar clearance inside the scrollable HTML instead of clipping the AndroidView.
+    val top = padding.calculateTopPadding().value.toInt() + 20
+    val bottom = padding.calculateBottomPadding().value.toInt() + 32
+    val document by produceState<String?>(null, article, colors.onSurface, colors.primary, top, bottom) {
         val text = colors.onSurface.css()
         val secondary = colors.onSurfaceVariantSummary.css()
         val link = colors.primary.css()
@@ -52,7 +55,7 @@ internal fun NoticeReader(article: Article, web: NoticeWeb, open: (String) -> Un
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https:">
             <style>
-              body{margin:0;padding:20px 16px 32px;font:17px/1.8 sans-serif;color:$text;overflow-wrap:anywhere}
+              body{margin:0;padding:${top}px 16px ${bottom}px;font:17px/1.8 sans-serif;color:$text;overflow-wrap:anywhere}
               h1,h2,h3,h4{font-size:1.12em;line-height:1.55;margin:1em 0 .6em}
               header{font-size:1.28em;font-weight:600;line-height:1.5}
               aside{color:$secondary;font-size:.82em;margin:10px 0 18px}
@@ -65,7 +68,7 @@ internal fun NoticeReader(article: Article, web: NoticeWeb, open: (String) -> Un
     AppCard(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), insideMargin = PaddingValues(0.dp)) {
         val html = document
         if (html == null) {
-            Text("正在准备 PDF 预览…", modifier = Modifier.padding(18.dp))
+            Text("正在准备 PDF 预览…", modifier = Modifier.padding(padding).padding(18.dp))
             return@AppCard
         }
         key(html) {

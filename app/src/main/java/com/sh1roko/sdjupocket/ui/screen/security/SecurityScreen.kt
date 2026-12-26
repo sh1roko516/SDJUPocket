@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.security
 
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -113,7 +114,7 @@ fun SecurityScreen(
                     enabled = pinEnabled && security.biometricAvailable,
                     onCheckedChange = viewModel::onBiometricUnlockChanged,
                 )
-                if (pinEnabled) {
+                SettingsReveal(pinEnabled) {
                     SettingsRowDivider()
                     SettingNavRow(
                         title = "修改 PIN",
@@ -138,7 +139,7 @@ fun SecurityScreen(
                 }
             }
 
-            if (!security.biometricAvailable) {
+            SettingsReveal(!security.biometricAvailable) {
                 SettingsSection(title = "说明") {
                     SettingValueRow(
                         title = "系统未检测到已录入的生物识别",

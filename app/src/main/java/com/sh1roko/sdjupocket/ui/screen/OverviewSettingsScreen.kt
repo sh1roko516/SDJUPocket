@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -85,19 +87,6 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
     val target by remember(layout, dragged) {
         derivedStateOf { if (from < 0) -1 else destination() }
     }
-    LaunchedEffect(dragged) {
-        if (dragged == null) return@LaunchedEffect
-        while (true) {
-            withFrameNanos { }
-            val y = center - pressScroll + distance
-            val change = when {
-                y < edge -> y - edge
-                y > scroll.viewportSize - edge -> y - scroll.viewportSize + edge
-                else -> 0f
-            }
-            if (change != 0f) scroll.scrollBy(change.coerceIn(-edge, edge) * 0.12f)
-        }
-    }
     InkScaffold(
         title = "自定义概览页",
         onBack = onBack,
@@ -110,13 +99,30 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
             )
         },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).pageWidth().padding(horizontal = 16.dp)) {
+        InkScrollPane(insets, Modifier.pageWidth().padding(horizontal = 16.dp), header = {
             Text(
                 "已显示 ${layout.visible.size} / ${layout.order.size} 张卡片 · 拖动右侧手柄排序",
                 style = MiuixTheme.textStyles.footnote1, color = colors.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
             )
-            Column(Modifier.verticalScroll(scroll).padding(bottom = 24.dp)) {
+        }) { padding ->
+            val covered = with(LocalDensity.current) {
+                padding.calculateTopPadding().toPx() + padding.calculateBottomPadding().toPx()
+            }
+            LaunchedEffect(dragged, covered) {
+                if (dragged == null) return@LaunchedEffect
+                while (true) {
+                    withFrameNanos { }
+                    val y = center - pressScroll + distance
+                    val change = when {
+                        y < edge -> y - edge
+                        y > (scroll.viewportSize - covered) - edge -> y - (scroll.viewportSize - covered) + edge
+                        else -> 0f
+                    }
+                    if (change != 0f) scroll.scrollBy(change.coerceIn(-edge, edge) * 0.12f)
+                }
+            }
+            Column(Modifier.verticalScroll(scroll).padding(padding).padding(bottom = 24.dp)) {
                 layout.order.forEachIndexed { index, card ->
                     key(card) {
                         val checked = card !in layout.hidden
@@ -152,7 +158,11 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     FeatureIcon(card.icon)
-                                    Text(card.title, Modifier.weight(1f), color = if (checked) colors.onSurface else colors.onSurfaceVariantSummary)
+                                    val titleColor by animateColorAsState(
+                                        if (checked) colors.onSurface else colors.onSurfaceVariantSummary,
+                                        tween(170), label = "overview visibility",
+                                    )
+                                    Text(card.title, Modifier.weight(1f), color = titleColor)
                                     Switch(checked = checked, onCheckedChange = null)
                                 }
                                 Box(

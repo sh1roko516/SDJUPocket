@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen.appearance
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -83,18 +86,20 @@ internal fun ThemeColorSettings(
             trailing = { ColorSwatch(Color(manualColor), Modifier.size(24.dp)) },
         )
         SettingsRowDivider()
-        if (hasWallpaper) {
-            SettingChoiceRow(
-                title = "壁纸莫奈取色",
-                subtitle = "随应用壁纸变化",
-                selected = mode == ThemeColorMode.Wallpaper,
-                onClick = { onModeChange(ThemeColorMode.Wallpaper) },
-            )
-        } else {
-            SettingsRow(
-                title = "壁纸莫奈取色",
-                subtitle = "添加壁纸后可用",
-            )
+        Crossfade(hasWallpaper, animationSpec = tween(175), label = "wallpaper color source") { available ->
+            if (available) {
+                SettingChoiceRow(
+                    title = "壁纸莫奈取色",
+                    subtitle = "随应用壁纸变化",
+                    selected = mode == ThemeColorMode.Wallpaper,
+                    onClick = { onModeChange(ThemeColorMode.Wallpaper) },
+                )
+            } else {
+                SettingsRow(
+                    title = "壁纸莫奈取色",
+                    subtitle = "添加壁纸后可用",
+                )
+            }
         }
     }
 }
@@ -171,7 +176,7 @@ internal fun ThemeColorPicker(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (parsedColor == null) {
+                SettingsReveal(parsedColor == null) {
                     Text(
                         "请输入 6 位十六进制颜色，如 #3482FF。",
                         color = MiuixTheme.colorScheme.error,

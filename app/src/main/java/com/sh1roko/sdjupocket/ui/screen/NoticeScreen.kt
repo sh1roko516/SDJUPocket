@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import android.content.Intent
 import android.widget.Toast
@@ -56,7 +57,8 @@ internal fun NoticeScreen(active: Boolean, onBack: () -> Unit, model: NoticeView
             InkScaffold("资讯通知", onBack = onBack, actions = {
                 RefreshAction(state.loading) { model.load(category) }
             }) { insets ->
-                Column(Modifier.fillMaxSize().padding(insets).pageWidth()) {
+                val list = state.list
+                InkScrollPane(insets, Modifier.pageWidth(), header = {
                     AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         insideMargin = PaddingValues(0.dp)) {
                         WindowDropdownPreference(
@@ -69,26 +71,33 @@ internal fun NoticeScreen(active: Boolean, onBack: () -> Unit, model: NoticeView
                             },
                         )
                     }
-                    val list = state.list
-                    val hint = when {
-                        list == null -> if (state.loading) "正在读取" + category.label + "…" else "还没有缓存"
-                        list.items.isEmpty() -> "本栏目暂无通知"
-                        else -> "更新于 " + updatedFormat.format(Instant.ofEpochMilli(list.updated)) +
-                            if (state.loading && !state.loadingMore) " · 正在更新" else ""
-                    }
-                    Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 28.dp, top = 4.dp, bottom = 10.dp))
-                    state.warning?.let {
-                        AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
-                            insideMargin = PaddingValues(0.dp)) {
-                            SettingNavRow(it, "打开学校网页") { open(category.url) }
-                        }
-                    }
+                }) { padding ->
                     LazyColumn(
-                        state = scroll, modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        state = scroll, modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(),
+                            bottom = padding.calculateBottomPadding() + 24.dp,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        item(key = "status") {
+                            val hint = when {
+                                list == null -> if (state.loading) "正在读取" + category.label + "…" else "还没有缓存"
+                                list.items.isEmpty() -> "本栏目暂无通知"
+                                else -> "更新于 " + updatedFormat.format(Instant.ofEpochMilli(list.updated)) +
+                                    if (state.loading && !state.loadingMore) " · 正在更新" else ""
+                            }
+                            Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 12.dp, top = 4.dp))
+                            AnimatedContent(state.warning, label = "notice warning") { warning ->
+                                if (warning != null) {
+                                    AppCard(Modifier.fillMaxWidth().padding(top = 10.dp),
+                                        insideMargin = PaddingValues(0.dp)) {
+                                        SettingNavRow(warning, "打开学校网页") { open(category.url) }
+                                    }
+                                }
+                            }
+                        }
                         items(list?.items.orEmpty(), key = { it.url }) { item ->
                             AppCard(
                                 Modifier.fillMaxWidth().animateItem(
@@ -132,17 +141,17 @@ private fun NoticeDetail(item: Headline, web: NoticeWeb, back: () -> Unit, open:
         }
     }
     InkScaffold("通知详情", onBack = back, actions = { TopBarAction("原文") { open(item.url) } }) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
+        InkScrollPane(insets) { padding ->
             val article = content
             if (article == null) {
-                AppCard(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(16.dp), insideMargin = PaddingValues(18.dp)) {
+                AppCard(Modifier.verticalScroll(rememberScrollState()).padding(padding).fillMaxWidth().padding(16.dp), insideMargin = PaddingValues(18.dp)) {
                     Text(item.title, style = MiuixTheme.textStyles.title3)
                     Spacer(Modifier.height(12.dp))
                     Text(error ?: "正在加载正文…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     if (error != null) TopBarAction("重试") { attempt++ }
                 }
             } else {
-                NoticeReader(article, web, open)
+                NoticeReader(article, web, open, padding)
             }
         }
     }

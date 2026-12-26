@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.electricity
 
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -492,7 +493,7 @@ private fun ElectricitySettings(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { if (valid) save() else focus.clearFocus() }),
                     )
-                    if (room.text.isNotBlank() && !valid) {
+                    SettingsReveal(room.text.isNotBlank() && !valid) {
                         Text("房间号应为 6 位数字", color = MiuixTheme.colorScheme.error,
                             style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(top = 6.dp))
                     }

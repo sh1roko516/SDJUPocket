@@ -79,8 +79,17 @@ class PlanSectionTest {
         assertTrue(sections.visiblePlanRows(emptyMap(), true, setOf("1"), 10).all { it.revealing == null })
     }
 
+    @Test fun academicGroupsKeepRowsThroughExitAndBoundTheFirstFrame() {
+        for (open in listOf(true, false)) {
+            assertEquals(12, groupRowCount(200, open, moving = true, window = 12))
+            assertEquals(1, groupRowCount(1, open, moving = true, window = 12))
+        }
+        assertEquals(0, groupRowCount(200, open = false, moving = false, window = 12))
+        assertEquals(200, groupRowCount(200, open = true, moving = false, window = 12))
+    }
+
     @Test fun rowsStartClosedAndReverseOnTheSameCurve() {
-        val frames = (0..100).map { step -> (0..12).map { planRowFraction(step / 100f, it) } }
+        val frames = (0..100).map { step -> (0..12).map { groupRowFraction(step / 100f, it) } }
         assertTrue(frames.first().all { it == 0f })
         assertTrue(frames.last().all { it == 1f })
         assertTrue(frames.all { row -> row.zipWithNext().all { (a, b) -> a >= b } })

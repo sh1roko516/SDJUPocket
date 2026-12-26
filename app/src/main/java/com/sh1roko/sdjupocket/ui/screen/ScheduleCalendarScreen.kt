@@ -1,5 +1,13 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.foundation.layout.wrapContentWidth
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,8 +94,10 @@ internal fun ScheduleCalendarScreen(
             TermMenu(state.term, state.cachedTermKeys, onSelectTerm)
         },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 12.dp)) {
+        InkScrollPane(
+            insets,
+            Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 12.dp),
+            header = {
                 val status = when {
                     !state.loaded -> ""
                     state.refreshing -> " · 更新中"
@@ -109,14 +119,22 @@ internal fun ScheduleCalendarScreen(
                         TopBarAction("回到本周") { onSelectWeek(thisWeek) }
                     }
                 }
-                if (state.loaded) {
-                    key(semester) {
-                        CalendarMonths(semester, state.totalWeeks, selectedWeek, today, onSelectWeek)
-                    }
-                } else {
-                    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-                        Text(state.error ?: "正在读取${state.term.label}课表…")
-                        if (state.error != null) TopBarAction("重试", onClick = retry)
+            },
+        ) { padding ->
+            AnimatedContent(
+                targetState = state,
+                contentKey = { it.term to it.loaded },
+                transitionSpec = { fadeIn(tween(180, 55)) togetherWith fadeOut(tween(115)) },
+                label = "calendar term",
+            ) { shown ->
+                Box(Modifier.fillMaxSize().pageInteraction(shown.term == state.term && shown.loaded == state.loaded)) {
+                    if (shown.loaded) {
+                        CalendarMonths(shown.semester, shown.totalWeeks, selectedWeek, today, padding, onSelectWeek)
+                    } else {
+                        AppCard(Modifier.fillMaxWidth().padding(padding), insideMargin = PaddingValues(16.dp)) {
+                            Text(shown.error ?: "正在读取${shown.term.label}课表…")
+                            if (shown.error != null) TopBarAction("重试", onClick = retry)
+                        }
                     }
                 }
             }
@@ -191,6 +209,7 @@ private fun CalendarMonths(
     totalWeeks: Int,
     selectedWeek: Int,
     today: LocalDate,
+    padding: PaddingValues,
     onSelectWeek: (Int) -> Unit,
 ) {
     val months = remember(semester, totalWeeks) { teachingMonths(totalWeeks, semester) }
@@ -204,7 +223,9 @@ private fun CalendarMonths(
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(
+            top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(months, key = { it.toString() }) { month ->

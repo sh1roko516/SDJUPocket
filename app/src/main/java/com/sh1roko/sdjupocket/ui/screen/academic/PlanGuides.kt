@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import android.graphics.Paint
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -48,15 +50,16 @@ private class GuideLabel {
 
 /** Draw in viewport coordinates so a title can interrupt a line across multiple lazy items. */
 @Composable
-internal fun Modifier.planGuides(state: LazyListState, rows: List<PlanRow>): Modifier {
+internal fun Modifier.planGuides(state: LazyListState, rows: List<PlanRow>, topInset: Dp): Modifier {
+    val barHeight = with(LocalDensity.current) { topInset.roundToPx() }
     val byKey = remember(rows) { rows.associateBy { it.key } }
     val labels = remember { List(PLAN_LANES) { GuideLabel() } }
     labels.forEachIndexed { lane, label ->
-        LaunchedEffect(state, byKey, lane) {
+        LaunchedEffect(state, byKey, lane, barHeight) {
             // Only a change of ancestor starts an animation. Scrolling within it just redraws.
             snapshotFlow {
                 val layout = state.layoutInfo
-                val origin = layout.viewportStartOffset
+                val origin = layout.viewportStartOffset + barHeight
                 val first = layout.visibleItemsInfo.firstOrNull { it.offset <= origin && it.offset + it.size > origin }
                 byKey[first?.key]?.parentAt(lane)
             }.collectLatest { label.show(it) }
@@ -83,7 +86,7 @@ internal fun Modifier.planGuides(state: LazyListState, rows: List<PlanRow>): Mod
         }
         val baseline = -(text.ascent() + text.descent()) / 2f
         val pitch = text.textSize * 1.28f
-        val capacity = ((size.height - 36.dp.toPx()) / pitch).toInt()
+        val capacity = ((size.height - barHeight - 36.dp.toPx()) / pitch).toInt()
         val titles = mutableMapOf<String, List<String>>()
         val rtl = layoutDirection == LayoutDirection.Rtl
         fun start(distance: Float) = if (rtl) size.width - distance else distance
@@ -98,16 +101,16 @@ internal fun Modifier.planGuides(state: LazyListState, rows: List<PlanRow>): Mod
                     val edge = start(inset + (lane + 1) * width)
                     val label = labels[lane]
                     val parent = label.section
-                    var begin = 0f
+                    var begin = barHeight.toFloat()
                     var end = 0f
                     if (parent != null) {
                         for (item in items) {
-                            if (item.offset + item.size <= origin) continue
+                            if (item.offset + item.size <= origin + barHeight) continue
                             if (byKey[item.key]?.parentAt(lane) !== parent) {
                                 if (end > 0f) break
                                 continue
                             }
-                            if (end == 0f) begin = (item.offset - origin).coerceAtLeast(0).toFloat()
+                            if (end == 0f) begin = (item.offset - origin).coerceAtLeast(barHeight).toFloat()
                             end = (item.offset + item.size - origin).toFloat()
                         }
                     }

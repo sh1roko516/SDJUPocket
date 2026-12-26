@@ -211,12 +211,12 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                     password = it
                     state.report = null
                 }
-                if (password.text.isNotEmpty() && (password.text.length < 8 || password.text.isBlank())) {
+                SettingsReveal(password.text.isNotEmpty() && (password.text.length < 8 || password.text.isBlank())) {
                     Text("密码至少需要 8 位，且不能全是空格", color = MiuixTheme.colorScheme.error)
                 }
-                if (!importing) {
+                SettingsReveal(!importing) {
                     PasswordInput("再次输入密码", confirmation, !state.busy) { confirmation = it }
-                    if (confirmation.text.isNotEmpty() && confirmation.text != password.text) {
+                    SettingsReveal(confirmation.text.isNotEmpty() && confirmation.text != password.text) {
                         Text("两次输入的密码不一致", color = MiuixTheme.colorScheme.error)
                     }
                 }

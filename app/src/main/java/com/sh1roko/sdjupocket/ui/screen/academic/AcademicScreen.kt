@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
+import kotlinx.coroutines.CoroutineScope
+import androidx.compose.animation.Crossfade
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -28,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,20 +106,15 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     val examRows = remember { mutableStateMapOf<Any, Boolean>() }
     val gradeRows = remember { mutableStateMapOf<Any, Boolean>() }
     val planRows = remember { mutableStateMapOf<Any, Boolean>() }
-    val transitions = remember { mutableStateMapOf<String, Animatable<Float, AnimationVector1D>>() }
     val scope = rememberCoroutineScope()
     val window = LocalWindowInfo.current.containerSize.height / with(LocalDensity.current) { 64.dp.roundToPx() } + 2
+    val transitions = remember(scope, window) { GroupTransitions(scope, window) }
     fun toggle(section: PlanSection) {
         val path = section.number
         val opening = planRows[path] != true
         planRows[path] = opening
         if (section.children.isEmpty() && section.courses.isEmpty()) return
-        val motion = transitions.getOrPut(path) { Animatable(if (opening) 0f else 1f) }
-        scope.launch {
-            // Reversing a gesture cancels the previous animateTo and continues at its current height.
-            motion.animateTo(if (opening) 1f else 0f, tween(if (opening) 290 else 225))
-            transitions.remove(path)
-        }
+        transitions.start(path, opening)
     }
     var search by remember { mutableStateOf(TextFieldValue()) }
     val query = search.text.trim()
@@ -126,14 +123,14 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     }
     val searching = query.isNotBlank()
     val rows by remember(modules, searching, window) {
-        derivedStateOf { modules.orEmpty().visiblePlanRows(planRows, searching, transitions.keys, window) }
+        derivedStateOf { modules.orEmpty().visiblePlanRows(planRows, searching, transitions.active.keys, window) }
     }
     InkScaffold(
         title = if (plan) "培养方案" else "考试与成绩",
         onBack = onBack,
         actions = { RefreshAction(state.loading, onClick = refresh) },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).pageWidth().imePadding()) {
+        InkScrollPane(insets, Modifier.pageWidth().imePadding(), header = {
             if (!plan) {
                 SegmentedTextSwitch(
                     listOf("考试安排", "成绩"), tab, { tab = it },
@@ -141,6 +138,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                     equalWidth = true,
                 )
             }
+        }) { padding ->
             AnimatedContent(
                 targetState = tab,
                 modifier = Modifier.fillMaxSize().clipToBounds(),
@@ -151,17 +149,16 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                 val pageState = if (plan) training else if (page == 0) exams else grades
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().pageInteraction(page == tab)
-                        .then(if (plan) Modifier.planGuides(examScroll, rows) else Modifier),
+                        .then(if (plan) Modifier.planGuides(examScroll, rows, padding.calculateTopPadding()) else Modifier),
                     state = if (page == 0) examScroll else gradeScroll,
                     contentPadding = PaddingValues(
-                        start = ListInset, end = ListInset, top = 8.dp,
-                        bottom = insets.calculateBottomPadding() + 24.dp,
+                        start = ListInset, end = ListInset, top = padding.calculateTopPadding() + 8.dp,
+                        bottom = padding.calculateBottomPadding() + 24.dp,
                     ),
-                    verticalArrangement = if (plan) Arrangement.Top else Arrangement.spacedBy(12.dp),
                 ) {
                     if (pageState.error != null) {
                         item {
-                            RecordCard(modifier = if (plan) Modifier.padding(bottom = 12.dp) else Modifier) {
+                            RecordCard(modifier = Modifier.padding(bottom = 12.dp)) {
                                 Text(pageState.error)
                                 pageState.updated?.let { Meta("当前数据更新于 $it") }
                                 TopBarAction("重试", enabled = !pageState.loading, onClick = refresh)
@@ -190,9 +187,9 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                                 }
                             } else {
                                 items(rows, key = { it.key }, contentType = { it.course == null }) { row ->
-                                    val motion = row.revealing?.let { transitions[it] }
+                                    val motion = row.revealing?.let { transitions.active[it] }
                                     val modifier = Modifier.padding(start = GuideWidth * row.lanes)
-                                        .planReveal(motion, row.order)
+                                        .groupReveal(motion, row.order)
                                     if (row.course != null) {
                                         CourseCard(row, expanded, modifier)
                                     } else {
@@ -201,12 +198,12 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                                 }
                             }
                         }
-                        page == 0 -> exams.data?.let { examList(it, expanded) }
-                        else -> grades.data?.let { gradeList(it, expanded) }
+                        page == 0 -> exams.data?.let { examList(it, expanded, transitions) }
+                        else -> grades.data?.let { gradeList(it, expanded, transitions) }
                     }
                     pageState.updated?.let { updated ->
                         item(key = "updated") {
-                            Meta("教务系统  ·  更新于 $updated", if (plan) Modifier.padding(top = 12.dp) else Modifier)
+                            Meta("教务系统  ·  更新于 $updated", Modifier.padding(top = 12.dp))
                         }
                     }
                 }
@@ -291,69 +288,114 @@ private fun Disclosure(open: Boolean, fields: Fields, label: String) {
     }
 }
 
-private fun LazyListScope.examList(groups: List<ExamGroup>, expanded: MutableMap<Any, Boolean>) {
+private class GroupTransitions(private val scope: CoroutineScope, val window: Int) {
+    val active = mutableStateMapOf<String, Animatable<Float, AnimationVector1D>>()
+
+    fun start(key: String, opening: Boolean) {
+        val motion = active.getOrPut(key) { Animatable(if (opening) 0f else 1f) }
+        scope.launch {
+            // A second tap reverses the running animation at its current height.
+            motion.animateTo(if (opening) 1f else 0f, tween(if (opening) 290 else 225))
+            active.remove(key)
+        }
+    }
+}
+
+private fun LazyListScope.academicGroup(
+    id: String,
+    title: String,
+    open: Boolean,
+    count: Int,
+    transitions: GroupTransitions,
+    onChange: (Boolean) -> Unit,
+    content: @Composable (Int, Modifier) -> Unit,
+) {
+    item(key = id) {
+        val toggle = {
+            onChange(!open)
+            transitions.start(id, !open)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp).clickable(onClick = toggle).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Heading(title, Modifier.weight(1f))
+            Crossfade(open, animationSpec = tween(155), label = "group action") { shown ->
+                TopBarAction(if (shown) "收起" else "展开", onClick = toggle)
+            }
+        }
+    }
+    val motion = transitions.active[id]
+    // Zero-height children otherwise cause LazyColumn to measure an entire long semester.
+    val visibleCount = groupRowCount(count, open, motion != null, transitions.window)
+    items(visibleCount, key = { "$id/$it" }) { index ->
+        content(index, Modifier.groupReveal(motion, index))
+    }
+}
+
+private fun LazyListScope.examList(
+    groups: List<ExamGroup>, expanded: MutableMap<Any, Boolean>, transitions: GroupTransitions,
+) {
     if (groups.isEmpty()) item { RecordCard { Meta("暂无考试安排") } }
     groups.forEach { group ->
         val open = expanded[group.finished] ?: (!group.finished || groups.none { !it.finished && it.entries.isNotEmpty() })
         val name = if (group.finished) "已结束" else "待参加"
-        item {
-            Row(
-                Modifier.fillMaxWidth().clickable { expanded[group.finished] = !open }.padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Heading(name + "  ·  " + group.entries.size + " 场", Modifier.weight(1f))
-                TopBarAction(if (open) "收起" else "展开") { expanded[group.finished] = !open }
-            }
-        }
-        if (open) {
-            if (group.entries.isEmpty()) item { RecordCard { Meta("暂无" + name + "的考试") } }
-            items(group.entries) { exam ->
-                RecordCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Heading(exam.title, Modifier.weight(1f))
-                        Badge(exam.type)
-                    }
-                    Text(
-                        exam.time.ifBlank { "考试时间待公布" }, style = MiuixTheme.textStyles.body1,
-                        color = if (group.finished) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Meta(exam.place.ifBlank { "考试地点待公布" })
-                    Details(exam.fields)
-                }
-            }
-            if (group.notes.isNotEmpty()) item {
-                RecordCard {
+        val exams = group.entries.size.coerceAtLeast(1)
+        academicGroup(
+            id = "exam:${group.finished}", title = "$name  ·  ${group.entries.size} 场", open = open,
+            count = exams + if (group.notes.isNotEmpty()) 1 else 0,
+            transitions = transitions, onChange = { expanded[group.finished] = it },
+        ) { index, modifier ->
+            when {
+                index == exams -> RecordCard(modifier) {
                     Heading("考试须知")
                     group.notes.forEach { Meta(it) }
+                }
+                group.entries.isEmpty() -> RecordCard(modifier) { Meta("暂无" + name + "的考试") }
+                else -> {
+                    val exam = group.entries[index]
+                    RecordCard(modifier) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Heading(exam.title, Modifier.weight(1f))
+                            Badge(exam.type)
+                        }
+                        Text(
+                            exam.time.ifBlank { "考试时间待公布" }, style = MiuixTheme.textStyles.body1,
+                            color = if (group.finished) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Meta(exam.place.ifBlank { "考试地点待公布" })
+                        Details(exam.fields)
+                    }
                 }
             }
         }
     }
 }
 
-private fun LazyListScope.gradeList(terms: List<GradeTerm>, expanded: MutableMap<Any, Boolean>) {
+private fun LazyListScope.gradeList(
+    terms: List<GradeTerm>, expanded: MutableMap<Any, Boolean>, transitions: GroupTransitions,
+) {
     if (terms.isEmpty()) item { RecordCard { Meta("暂无已公布的成绩") } }
     terms.forEach { term ->
         val visible = expanded[term.semester] != false
-        item {
-            Row(
-                Modifier.fillMaxWidth().clickable { expanded[term.semester] = !visible }.padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val count = if (term.problem == null) "  ·  " + term.entries.size + " 门" else ""
-                Heading(term.name + count, Modifier.weight(1f))
-                TopBarAction(if (visible) "收起" else "展开") { expanded[term.semester] = !visible }
+        val hint = term.problem ?: if (term.entries.isEmpty()) "该学期暂无已公布的成绩" else null
+        val offset = if (hint != null) 1 else 0
+        val count = if (term.problem == null) "  ·  " + term.entries.size + " 门" else ""
+        academicGroup(
+            id = "term:${term.semester}", title = term.name + count, open = visible,
+            count = term.entries.size + offset, transitions = transitions,
+            onChange = { expanded[term.semester] = it },
+        ) { position, modifier ->
+            if (position == 0 && hint != null) {
+                RecordCard(modifier) { Meta(hint) }
+                return@academicGroup
             }
-        }
-        if (!visible) return@forEach
-        if (term.entries.isEmpty() || term.problem != null) {
-            item { RecordCard { Meta(term.problem ?: "该学期暂无已公布的成绩") } }
-        }
-        itemsIndexed(term.entries) { index, grade ->
+            val index = position - offset
+            val grade = term.entries[index]
             val gradeKey = listOf(term.semester, index, grade.title, grade.fields["教学班"])
             val open = expanded[gradeKey] == true
-            RecordCard(onClick = { expanded[gradeKey] = !open }) {
+            RecordCard(modifier, onClick = if (!visible || grade.fields.isEmpty()) null else ({ expanded[gradeKey] = !open })) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Heading(grade.title, Modifier.weight(1f))
                     Text(
@@ -417,11 +459,11 @@ internal fun CreditBar(credits: Credits) {
 
 // Animate measured space instead of moving cards independently. Clip even on translucent
 // themes so a child can never be drawn over its parent or over the following sibling.
-private fun Modifier.planReveal(motion: Animatable<Float, AnimationVector1D>?, order: Int): Modifier {
+private fun Modifier.groupReveal(motion: Animatable<Float, AnimationVector1D>?, order: Int): Modifier {
     if (motion == null) return padding(top = 12.dp)
     return clipToBounds().layout { measurable, constraints ->
         val card = measurable.measure(constraints)
-        val fraction = planRowFraction(motion.value, order)
+        val fraction = groupRowFraction(motion.value, order)
         val gap = 12.dp.roundToPx()
         val visible = ((card.height + gap) * fraction).roundToInt()
         layout(card.width, visible) {

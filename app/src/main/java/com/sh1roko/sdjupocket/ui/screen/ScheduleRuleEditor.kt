@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
@@ -120,9 +121,15 @@ internal fun ScheduleRuleEditor(
                             selected = (if (it in weeks) weeks - it else weeks + it).toIntArray()
                         }
                         RuleCaption("${ruleDays[day - 1]} · ${slotText(start, end - start + 1)} · ${weekText(weeks)}")
-                        if (conflicts.isNotEmpty()) {
-                            Text("${weekText(conflicts)}已有课程，保存后可点开同一格查看所有课程。",
-                                style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.error)
+                        AnimatedContent(
+                            targetState = conflicts.takeIf { it.isNotEmpty() }?.let { weekText(it) },
+                            contentKey = { it != null },
+                            label = "schedule conflict",
+                        ) { weeksText ->
+                            if (weeksText != null) Text(
+                                "${weeksText}已有课程，保存后可点开同一格查看所有课程。",
+                                style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.error,
+                            )
                         }
                     }
                 }

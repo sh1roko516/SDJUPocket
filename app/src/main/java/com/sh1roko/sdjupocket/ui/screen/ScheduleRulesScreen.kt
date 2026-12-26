@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -183,7 +184,7 @@ private fun RuleList(
             SettingsRowDivider()
             SettingNavRow("按课程设置", if (picking) "收起课程列表" else "隐藏或修改本学期的同名课程") { picking = !picking }
         }
-        if (picking) {
+        SettingsReveal(picking) {
             val names = remember(state.schedule) { state.schedule.courseNames() }
             SettingsSection("选择教务课程") {
                 if (names.isEmpty()) SettingsRow("暂无教务课程", subtitle = "请先刷新课表")

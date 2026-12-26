@@ -87,8 +87,14 @@ internal fun List<PlanSection>.visiblePlanRows(
     for (root in this@visiblePlanRows) appendSection(root, emptyList(), emptyList(), null, 0, Int.MAX_VALUE)
 }
 
+internal fun groupRowCount(count: Int, open: Boolean, moving: Boolean, window: Int): Int = when {
+    moving -> minOf(count, window)
+    open -> count
+    else -> 0
+}
+
 /** The same fraction controls both the height of a row and its leading gap, in either direction. */
-internal fun planRowFraction(progress: Float, order: Int): Float {
+internal fun groupRowFraction(progress: Float, order: Int): Float {
     val delay = order.coerceAtMost(4) * 0.075f
     return ((progress - delay) / (1f - delay)).coerceIn(0f, 1f)
 }
