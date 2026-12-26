@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -181,7 +182,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                     else -> "加密保存当前裁剪后的壁纸，换机后可直接显示。"
                 },
             )
-            if (!importing && wallpaper != null && includeWallpaper && hasSource) {
+            SettingsReveal(!importing && wallpaper != null && includeWallpaper && hasSource) {
                 SettingsRowDivider()
                 SettingSwitchRow(
                     title = "同时包含壁纸原图",

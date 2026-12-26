@@ -24,7 +24,7 @@ internal fun QueryStatusCard(
     AppCard(Modifier.fillMaxWidth().then(trigger), insideMargin = PaddingValues(16.dp)) {
         Text(
             if (loading) "正在查询" + subject + "…" else "暂无" + subject + "数据",
-            modifier = Modifier.busyShine(loading, "正在查询"),
+            modifier = Modifier.busyShine(loading),
             style = MiuixTheme.textStyles.title3,
         )
         if (!loading) {

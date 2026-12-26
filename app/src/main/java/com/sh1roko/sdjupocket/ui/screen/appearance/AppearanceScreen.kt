@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.appearance
 
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -194,14 +195,14 @@ fun AppearanceScreen(
 
         // 顶栏和底栏的选项一一对应：各自是「模糊」或「悬浮」二选一，液态玻璃同时作用于两个悬浮栏。
         SettingsSection("顶栏与底栏") {
-            if (!settings.floatingTopBar) {
+            SettingsReveal(!settings.floatingTopBar) {
                 SettingSwitchRow(
                     title = "模糊顶栏",
                     subtitle = "模糊主页面顶栏下方的内容",
                     checked = settings.blurTopBar,
                     onCheckedChange = viewModel::setBlurTopBar,
                 )
-                if (settings.blurTopBar) {
+                SettingsReveal(settings.blurTopBar) {
                     BarBlurSliders(
                         label = "顶栏",
                         range = settings.topBarBlurRange,
@@ -218,14 +219,14 @@ fun AppearanceScreen(
                 onCheckedChange = viewModel::setFloatingTopBar,
             )
             SettingsRowDivider()
-            if (!settings.floatingBottomBar) {
+            SettingsReveal(!settings.floatingBottomBar) {
                 SettingSwitchRow(
                     title = "模糊底栏",
                     subtitle = "模糊底部导航栏下方的内容",
                     checked = settings.blurBottomBar,
                     onCheckedChange = viewModel::setBlurBottomBar,
                 )
-                if (settings.blurBottomBar) {
+                SettingsReveal(settings.blurBottomBar) {
                     BarBlurSliders(
                         label = "底栏",
                         range = settings.bottomBarBlurRange,
@@ -241,7 +242,7 @@ fun AppearanceScreen(
                 checked = settings.floatingBottomBar,
                 onCheckedChange = viewModel::setFloatingBottomBar,
             )
-            if (settings.floatingTopBar || settings.floatingBottomBar) {
+            SettingsReveal(settings.floatingTopBar || settings.floatingBottomBar) {
                 SettingsRowDivider()
                 SettingSwitchRow(
                     title = "液态玻璃效果",

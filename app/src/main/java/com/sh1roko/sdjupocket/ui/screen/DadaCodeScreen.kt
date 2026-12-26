@@ -103,7 +103,7 @@ fun DadaCodeScreen(
         if (state.receiptUnavailable) DadaHint("消费提醒暂不可用，正在重试")
         Spacer(Modifier.height(14.dp))
         Button(onClick = viewModel::refresh, enabled = showing && !state.loading) {
-            Text("刷新", modifier = Modifier.busyShine(state.loading))
+            Text(if (state.loading) "刷新中" else "刷新", modifier = Modifier.busyShine(state.loading))
         }
         if (custom != null && custom.copy(receipts = true, image = "") != DadaStyle()) {
             Spacer(Modifier.height(8.dp))

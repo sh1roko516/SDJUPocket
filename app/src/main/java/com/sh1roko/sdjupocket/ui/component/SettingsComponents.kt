@@ -1,5 +1,14 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -62,6 +71,18 @@ fun SettingsSection(
         ) {
             content()
         }
+    }
+}
+
+/** Sub-options move with their parent setting. Retiring controls must not intercept taps. */
+@Composable
+internal fun SettingsReveal(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(235), expandFrom = Alignment.Top) + fadeIn(tween(155, 45)),
+        exit = shrinkVertically(tween(185), shrinkTowards = Alignment.Top) + fadeOut(tween(110)),
+    ) {
+        Column(Modifier.fillMaxWidth().pageInteraction(visible), content = content)
     }
 }
 
@@ -166,10 +187,14 @@ fun SettingNavRow(
     leading: @Composable (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val presses = remember { MutableInteractionSource() }
     SettingsRow(
         title = title,
         subtitle = subtitle,
-        onClick = onClick,
+        modifier = Modifier.clickable(
+            interactionSource = presses, indication = LocalIndication.current,
+            role = Role.Button, onClick = onClick,
+        ),
         leading = leading,
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -181,11 +206,18 @@ fun SettingNavRow(
                     )
                 }
                 Spacer(modifier = Modifier.size(6.dp))
+                val pressed by presses.collectIsPressedAsState()
+                val push = animateFloatAsState(
+                    if (pressed) 1f else 0f, tween(if (pressed) 90 else 175), label = "row arrow",
+                )
                 Icon(
                     imageVector = MiuixIcons.Basic.ArrowRight,
                     contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
-                    modifier = Modifier.size(16.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(16.dp).graphicsLayer {
+                        translationX = 3.dp.toPx() * push.value
+                        alpha = 0.5f + 0.4f * push.value
+                    },
                 )
             }
         },

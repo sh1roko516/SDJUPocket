@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -28,7 +31,10 @@ fun BackAction(onBack: () -> Unit) {
 /** 标题栏刷新按钮（TopAppBar 的 actions 槽位用） */
 @Composable
 fun RefreshAction(refreshing: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    ActionLabel("刷新", enabled && !refreshing, refreshing, onClick)
+    val style = MiuixTheme.textStyles.footnote1
+    val reserve = with(LocalDensity.current) { (style.fontSize * 3f).toDp() }
+    ActionLabel(if (refreshing) "刷新中" else "刷新", enabled && !refreshing, refreshing, onClick,
+        reserve)
 }
 
 @Composable
@@ -37,12 +43,19 @@ fun TopBarAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ActionLabel(label: String, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+private fun ActionLabel(
+    label: String,
+    enabled: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    reserve: Dp = 0.dp,
+) {
     Box(
         modifier = Modifier
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .widthIn(min = reserve),
         contentAlignment = Alignment.Center,
     ) {
         Text(

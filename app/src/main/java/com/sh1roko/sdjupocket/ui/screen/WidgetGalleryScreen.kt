@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.widget.FrameLayout
@@ -140,13 +144,20 @@ private fun WidgetPreview(
     val height = if (kind == WidgetKind.Week) 296 else 144
     val label = stringResource(kind.title)
     Column(modifier) {
-        key(kind, style, LocalConfiguration.current) {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().height(height.dp).semantics { contentDescription = label },
-                factory = { context ->
-                    kind.build(context, sample, height, style, preview = true).apply(context, FrameLayout(context))
-                },
-            )
+        key(kind, LocalConfiguration.current) {
+            Crossfade(
+                targetState = style,
+                modifier = Modifier.fillMaxWidth().height(height.dp).clearAndSetSemantics { contentDescription = label },
+                animationSpec = tween(215),
+                label = "widget appearance",
+            ) { shown ->
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        kind.build(context, sample, height, shown, preview = true).apply(context, FrameLayout(context))
+                    },
+                )
+            }
         }
         if (add != null) Row(
             Modifier.fillMaxWidth().height(48.dp).semantics(mergeDescendants = true) { contentDescription = label },

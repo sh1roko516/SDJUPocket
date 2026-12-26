@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -168,9 +170,14 @@ private fun RuleChoices(
                         continue
                     }
                     val on = checked(index)
+                    val selection = animateFloatAsState(
+                        if (on) 1f else 0f, tween(165), label = "rule selection",
+                    )
                     Box(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
-                            .background(if (on) colors.primary else colors.primary.copy(alpha = 0.08f))
+                            .drawBehind {
+                                drawRect(colors.primary.copy(alpha = 0.08f + 0.92f * selection.value))
+                            }
                             .then(
                                 if (multiple) Modifier.toggleable(on, role = Role.Checkbox) { select(index) }
                                 else Modifier.selectable(on, enabled = index >= minimum, role = Role.RadioButton) { select(index) },

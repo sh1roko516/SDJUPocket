@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -19,17 +18,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** Keep the hit target and label fixed. Only the small text layer redraws during a request. */
+/**
+ * The gradient normal is (1, slope). Extend the draw area to enclose both transparent
+ * edges at every height, so no leading or trailing rectangle cuts through the letters.
+ */
+internal class ShineGeometry(val height: Float, val radius: Float) {
+    val slope = 0.34f
+    val extent = radius * (1f + slope * slope) + height * slope / 2f + 1f
+    fun center(width: Float, phase: Float): Float =
+        (width + 2f * extent) * (phase / 0.82f).coerceIn(0f, 1f) - extent
+}
+
 @Composable
-internal fun Modifier.busyShine(busy: Boolean, description: String = "正在刷新"): Modifier {
+internal fun Modifier.busyShine(busy: Boolean): Modifier {
     val label = padding(vertical = 3.dp)
     if (!busy) return label
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -37,33 +43,31 @@ internal fun Modifier.busyShine(busy: Boolean, description: String = "正在刷�
     val sweep = rememberInfiniteTransition(label = "busy text").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(1050, easing = LinearEasing)),
         label = "light position",
     )
-    val accent = MiuixTheme.colorScheme.primary
-    return semantics { stateDescription = description }
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache {
-            val beam = size.width * 0.78f
+            // The highlight follows the glyph height, never the length of the message.
+            val beam = ShineGeometry(size.height, (size.height * 0.40f).coerceIn(7.dp.toPx(), 13.dp.toPx()))
+            val delta = Offset(beam.radius, beam.radius * beam.slope)
+            val middle = Offset(0f, size.height / 2f)
+            val clear = Color.White.copy(alpha = 0f)
+            val halo = Color.White.copy(alpha = 0.10f)
+            val shoulder = Color.White.copy(alpha = 0.38f)
             val glow = Brush.linearGradient(
-                listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.86f), Color.White.copy(alpha = 0f)),
-                start = Offset(0f, size.height), end = Offset(beam, 0f),
+                0f to clear, 0.22f to halo, 0.40f to shoulder,
+                0.50f to Color.White.copy(alpha = 0.74f),
+                0.60f to shoulder, 0.78f to halo, 1f to clear,
+                start = middle - delta, end = middle + delta,
             )
-            val thickness = 1.5.dp.toPx()
-            val radius = CornerRadius(thickness)
-            val track = Size(size.width, thickness)
-            val y = size.height - thickness
+            val bounds = Size(2f * beam.extent, size.height)
             onDrawWithContent {
                 drawContent()
-                val t = (sweep.value / 0.84f).coerceAtMost(1f)
-                translate(left = (size.width + beam) * t - beam) {
-                    drawRect(glow, size = Size(beam, size.height), blendMode = BlendMode.SrcAtop)
+                val x = beam.center(size.width, sweep.value)
+                translate(left = x) {
+                    drawRect(glow, Offset(-beam.extent, 0f), bounds, blendMode = BlendMode.SrcAtop)
                 }
-                // The track also distinguishes busy from idle when animations are disabled.
-                drawRoundRect(accent.copy(alpha = 0.25f), Offset(0f, y), track, radius)
-                val head = (t * 1.5f).coerceAtMost(1f)
-                val tail = (t * 1.5f - 0.5f).coerceAtLeast(0f)
-                drawRoundRect(accent, Offset(tail * size.width, y), Size((head - tail) * size.width, thickness), radius)
             }
         }
         .padding(vertical = 3.dp)

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.core.tween
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -89,7 +90,12 @@ internal fun NoticeScreen(active: Boolean, onBack: () -> Unit, model: NoticeView
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(list?.items.orEmpty(), key = { it.url }) { item ->
-                            AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                            AppCard(
+                                Modifier.fillMaxWidth().animateItem(
+                                    fadeInSpec = tween(180), placementSpec = tween(245), fadeOutSpec = null,
+                                ),
+                                insideMargin = PaddingValues(0.dp),
+                            ) {
                                 SettingNavRow(item.title, listOf(item.date, item.source)
                                     .filter(String::isNotBlank).joinToString("  ·  ").ifBlank { null }) {
                                     selected = listOf(item.title, item.date, item.url, item.source)

@@ -1,5 +1,13 @@
 package com.sh1roko.sdjupocket.ui.screen.electricity
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clipToBounds
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -271,24 +279,40 @@ fun ElectricityScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = state.heatmap.year.toString() + " 年 " + state.heatmap.month + " 月",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CalendarHeatmap(
-                        year = state.heatmap.year,
-                        month = state.heatmap.month,
-                        values = state.heatmap.values,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (state.heatmap.values.isEmpty()) "这个月暂无用电记录" else "颜色越深表示当天用电越多",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
+                    AnimatedContent(
+                        targetState = state.heatmap,
+                        modifier = Modifier.clipToBounds(),
+                        contentKey = { it.year * 12 + it.month },
+                        transitionSpec = {
+                            val forward = targetState.year * 12 + targetState.month >
+                                initialState.year * 12 + initialState.month
+                            val direction = if (forward) 1 else -1
+                            (slideInHorizontally(tween(250)) { direction * it / 5 } + fadeIn(tween(190, 45)))
+                                .togetherWith(slideOutHorizontally(tween(195)) { -direction * it / 5 } + fadeOut(tween(135)))
+                        },
+                        label = "usage month",
+                    ) { month ->
+                        Column {
+                            Text(
+                                text = month.year.toString() + " 年 " + month.month + " 月",
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CalendarHeatmap(
+                                year = month.year,
+                                month = month.month,
+                                values = month.values,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (month.values.isEmpty()) "这个月暂无用电记录" else "颜色越深表示当天用电越多",
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))

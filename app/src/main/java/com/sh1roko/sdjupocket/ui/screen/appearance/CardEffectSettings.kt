@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.appearance
 
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,37 +54,38 @@ internal fun CardEffectSettings(
             title = "背景效果",
             onSelectedIndexChange = { onSelect(CardEffect.entries[it]) },
         )
-        if (effect == CardEffect.None) return@SettingsSection
-        SettingsRowDivider()
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            val note = when {
-                effect.usesBlur && !supportsCardBlur -> "此效果需要 Android 13 或更高版本，当前不启用模糊。"
-                effect.usesBlur && (!hasWallpaper || wallpaperOpacity == 0) ->
-                    "设置可见的全局壁纸后可使用背景效果。"
-                effect.usesBlur && opacity == 100 -> "降低不透明度后可看到背景效果。"
-                else -> null
-            }
-            if (note != null) {
-                Text(
-                    note,
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            EffectSlider(
-                label = "不透明度",
-                value = opacity,
-                action = {
-                    TopBarAction("恢复默认", enabled = tuning != effect.defaults) { onTune(effect.defaults) }
-                },
-            ) { onTune(tuning.copy(opacity = it)) }
-            if (effect.usesBlur && supportsCardBlur) {
-                EffectSlider("模糊半径", tuning.radiusDp, CardTuning.RADIUS_RANGE, " dp") {
-                    onTune(tuning.copy(radiusDp = it))
+        SettingsReveal(effect != CardEffect.None) {
+            SettingsRowDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                val note = when {
+                    effect.usesBlur && !supportsCardBlur -> "此效果需要 Android 13 或更高版本，当前不启用模糊。"
+                    effect.usesBlur && (!hasWallpaper || wallpaperOpacity == 0) ->
+                        "设置可见的全局壁纸后可使用背景效果。"
+                    effect.usesBlur && opacity == 100 -> "降低不透明度后可看到背景效果。"
+                    else -> null
                 }
-                if (effect.usesStrength) {
-                    val label = if (effect == CardEffect.Frosted) "颗粒感" else "折射强度"
-                    EffectSlider(label, tuning.strength) { onTune(tuning.copy(strength = it)) }
+                if (note != null) {
+                    Text(
+                        note,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                EffectSlider(
+                    label = "不透明度",
+                    value = opacity,
+                    action = {
+                        TopBarAction("恢复默认", enabled = tuning != effect.defaults) { onTune(effect.defaults) }
+                    },
+                ) { onTune(tuning.copy(opacity = it)) }
+                SettingsReveal(effect.usesBlur && supportsCardBlur) {
+                    EffectSlider("模糊半径", tuning.radiusDp, CardTuning.RADIUS_RANGE, " dp") {
+                        onTune(tuning.copy(radiusDp = it))
+                    }
+                    SettingsReveal(effect.usesStrength) {
+                        val label = if (effect == CardEffect.Frosted) "颗粒感" else "折射强度"
+                        EffectSlider(label, tuning.strength) { onTune(tuning.copy(strength = it)) }
+                    }
                 }
             }
         }

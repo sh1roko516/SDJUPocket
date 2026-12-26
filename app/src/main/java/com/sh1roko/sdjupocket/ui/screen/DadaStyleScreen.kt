@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -94,7 +98,11 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         val end = if (preset.gradient) preset.end else preset.ink
-                        Box(Modifier.size(40.dp).border(2.dp,
+                        val selection = animateFloatAsState(if (on) 1f else 0f, tween(190), label = "code swatch")
+                        Box(Modifier.size(40.dp).graphicsLayer {
+                            scaleX = 0.9f + selection.value * 0.1f
+                            scaleY = scaleX
+                        }.border(2.dp,
                             if (on) MiuixTheme.colorScheme.primary else Color.Transparent, CircleShape)
                             .padding(4.dp).background(Brush.linearGradient(listOf(Color(preset.ink), Color(end))), CircleShape))
                         Text(title, color = if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
@@ -109,7 +117,7 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
             SettingNavRow(if (style.gradient) "起始色" else "二维码颜色", value = hex(style.ink)) { picking = 1 }
             SettingsRowDivider()
             SettingSwitchRow("渐变色", style.gradient, { store.setDada(style.copy(gradient = it)) })
-            if (style.gradient) {
+            SettingsReveal(style.gradient) {
                 SettingsRowDivider()
                 SettingNavRow("结束色", value = hex(style.end)) { picking = 2 }
             }
@@ -125,7 +133,7 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
                     else -> DadaLogo.Campus
                 }))
             })
-            if (style.logo != DadaLogo.None) {
+            SettingsReveal(style.logo != DadaLogo.None) {
                 SettingsRowDivider()
                 SettingsRow("电光书页", subtitle = "内置图标", onClick = { store.setDada(style.copy(logo = DadaLogo.Campus)) },
                     trailing = { if (style.logo == DadaLogo.Campus) Text("已选", color = MiuixTheme.colorScheme.primary) })
