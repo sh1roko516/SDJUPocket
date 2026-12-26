@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -7,13 +8,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.TransformOrigin
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,17 +16,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,16 +44,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.Fields
 import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -66,8 +71,11 @@ import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.pageWidth
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -95,7 +103,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     var search by remember { mutableStateOf(TextFieldValue()) }
     val query = search.text.trim()
     val modules = remember(training.data, query) {
-        training.data?.modules?.let { if (query.isBlank()) it else it.mapNotNull { module -> module.filter(query) } }
+        training.data?.modules?.planSections(query)
     }
     InkScaffold(
         title = if (plan) "培养方案" else "考试与成绩",
@@ -152,14 +160,18 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                             if (modules.isNullOrEmpty()) {
                                 item { Meta(if (query.isBlank()) "暂无课程模块" else "未找到对应课程或模块") }
                             }
-                            modules?.forEachIndexed { index, node ->
-                                module(node, expanded, query.isNotBlank(), depth = 0, path = "$index")
+                            modules?.forEach { section ->
+                                module(section, expanded, query.isNotBlank())
                             }
                         }
                         page == 0 -> exams.data?.let { examList(it, expanded) }
                         else -> grades.data?.let { gradeList(it, expanded) }
                     }
-                    pageState.updated?.let { item { Meta("教务系统  ·  更新于 $it") } }
+                    pageState.updated?.let { updated ->
+                        item(key = "updated") {
+                            Meta("教务系统  ·  更新于 $updated", if (plan) Modifier.planMotion(this) else Modifier)
+                        }
+                    }
                 }
             }
         }
@@ -366,58 +378,124 @@ internal fun CreditBar(credits: Credits) {
     }
 }
 
-private fun PlanModule.filter(query: String): PlanModule? {
-    if (title.contains(query, true)) return this
-    val matches = courses.filter { it.title.contains(query, true) || it.code.contains(query, true) }
-    val nested = children.mapNotNull { it.filter(query) }
-    if (matches.isEmpty() && nested.isEmpty()) return null
-    return PlanModule(title, status, credits, matches, nested)
+// Let LazyColumn animate only visible rows, even when a section contains hundreds of courses.
+private fun Modifier.planMotion(scope: LazyItemScope, order: Int = 0) = with(scope) {
+    this@planMotion.animateItem(
+        fadeInSpec = tween(195, delayMillis = 45 + order.coerceAtMost(3) * 30),
+        placementSpec = tween(265),
+        fadeOutSpec = tween(105),
+    )
+}
+
+/** Each flag says whether this level has a following sibling. End the rail at its last node. */
+@Composable
+private fun Modifier.branchGuide(levels: List<Boolean>, course: Boolean = false): Modifier {
+    if (levels.isEmpty()) return this
+    val color = MiuixTheme.colorScheme.primary
+    val rail = color.copy(alpha = 0.28f)
+    val steps = levels.size.coerceAtMost(3)
+    return drawBehind {
+        val stroke = 1.5.dp.toPx()
+        val anchor = 28.dp.toPx()
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        fun start(dp: Int) = if (rtl) size.width - dp.dp.toPx() else dp.dp.toPx()
+        for (i in 0 until steps) {
+            val here = i == steps - 1
+            val continues = if (here) levels.last() else levels[i]
+            if (!continues && !here) continue
+            val x = start(i * 20 + 9)
+            val bottom = if (continues) size.height else anchor
+            // Include the 12 dp LazyColumn spacing above this row.
+            drawLine(rail, Offset(x, -12.dp.toPx()), Offset(x, bottom), stroke)
+            if (here) {
+                val point = Offset(x, anchor)
+                drawLine(rail, point, Offset(start(steps * 20), anchor), stroke, StrokeCap.Round)
+                drawCircle(color, (if (course) 2.dp else 3.5.dp).toPx(), point)
+            }
+        }
+    }.padding(start = (steps * 20).dp)
+}
+
+@Composable
+private fun ModuleTitle(section: PlanSection, root: Boolean) {
+    val primary = MiuixTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (root) {
+            Box(
+                modifier = Modifier.background(primary.copy(alpha = 0.12f), RoundedCornerShape(9.dp))
+                    .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp).padding(horizontal = 6.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    section.number, style = MiuixTheme.textStyles.footnote1,
+                    fontWeight = FontWeight.SemiBold, color = primary,
+                )
+            }
+            Heading(section.module.title, Modifier.weight(1f))
+        } else {
+            Text(
+                section.number, style = MiuixTheme.textStyles.footnote1,
+                fontWeight = FontWeight.SemiBold, color = primary,
+            )
+            Text(
+                section.module.title, Modifier.weight(1f),
+                style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Badge(section.module.status)
+    }
 }
 
 private fun LazyListScope.module(
-    node: PlanModule,
+    section: PlanSection,
     expanded: MutableMap<Any, Boolean>,
     searching: Boolean,
-    depth: Int,
-    path: String,
+    levels: List<Boolean> = emptyList(),
+    order: Int = 0,
 ) {
-    val indent = (depth.coerceAtMost(3) * 10).dp
+    val path = section.number
     val open = searching || expanded[path] == true
-    item {
-        val credits = node.credits
+    item(key = "module:$path", contentType = "module") {
+        val credits = section.module.credits
         RecordCard(
-            modifier = Modifier.padding(start = indent),
-            onClick = if (searching) null else ({ expanded[path] = !open }),
+            modifier = Modifier.planMotion(this, order).branchGuide(levels),
+            onClick = if (searching || !section.canExpand) null else ({ expanded[path] = !open }),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Heading(node.title, Modifier.weight(1f))
-                Badge(node.status)
-            }
+            ModuleTitle(section, root = levels.isEmpty())
             val amount = credits.passed.ifBlank { "—" } +
                 if (credits.required.isBlank()) " 学分" else " / " + credits.required + " 学分"
             Text("已完成 $amount", style = MiuixTheme.textStyles.body1)
             CreditBar(credits)
             Meta(credits.subtitle())
             val summary = listOfNotNull(
-                node.children.size.takeIf { it > 0 }?.let { "$it 个子模块" },
-                node.courses.size.takeIf { it > 0 }?.let { "$it 门课程" },
-                if (searching) null else if (open) "收起" else "展开",
+                section.children.size.takeIf { it > 0 }?.let { "$it 个子模块" },
+                section.courses.size.takeIf { it > 0 }?.let { "$it 门课程" },
+                if (searching || !section.canExpand) null else if (open) "收起" else "展开",
             ).joinToString("  ·  ")
             if (searching) {
                 Details(credits.details)
                 Meta(summary)
-            } else {
+            } else if (section.canExpand) {
                 Disclosure(open, credits.details, summary)
             }
         }
     }
     if (open) {
-        itemsIndexed(node.courses) { index, course ->
+        itemsIndexed(
+            section.courses,
+            key = { _, entry -> "course:$path:${entry.index}" },
+            contentType = { _, _ -> "course" },
+        ) { position, (index, course) ->
             val courseKey = listOf(path, index, course.title, course.code)
+            val follows = position < section.courses.lastIndex || section.children.isNotEmpty()
             val show = expanded[courseKey] == true
             RecordCard(
-                modifier = Modifier.padding(start = indent + 8.dp),
-                onClick = { expanded[courseKey] = !show },
+                modifier = Modifier.planMotion(this, position).branchGuide(levels + follows, course = true),
+                onClick = if (course.details.isEmpty()) null else ({ expanded[courseKey] = !show }),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(course.title, Modifier.weight(1f), style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
@@ -438,6 +516,12 @@ private fun LazyListScope.module(
                 }
             }
         }
-        node.children.forEachIndexed { index, child -> module(child, expanded, searching, depth + 1, "$path/$index") }
+        section.children.forEachIndexed { index, child ->
+            module(
+                child, expanded, searching,
+                levels + (index < section.children.lastIndex),
+                order = section.courses.size + index,
+            )
+        }
     }
 }
