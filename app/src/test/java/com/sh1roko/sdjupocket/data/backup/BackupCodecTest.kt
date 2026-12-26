@@ -28,6 +28,7 @@ import java.security.GeneralSecurityException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -357,6 +358,8 @@ class BackupCodecTest {
         assertEquals("2", terms.first().semester)
         assertEquals(0, terms.first().entries.size)
         assertEquals("优", terms.last().entries.single().score)
+        assertNull(terms.first().gpa.average)
+        assertEquals("4.00", terms.last().gpa.average?.toPlainString())
         assertFalse(terms.last().problem.isNullOrBlank())
         assertEquals(0, cache.restore(old + cache.encode(emptyList(), 30))!!.data.size)
     }

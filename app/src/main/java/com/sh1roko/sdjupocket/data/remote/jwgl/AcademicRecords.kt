@@ -15,6 +15,8 @@ internal class GradeTerm(
     val semester: String,
     val problem: String? = null,
 ) {
+    val gpa = TermGpa(entries)
+
     fun keepingPrevious(previous: GradeTerm?): GradeTerm {
         if (problem == null || previous == null || previous.semester != semester || previous.entries.isEmpty()) return this
         return GradeTerm(previous.name, previous.entries, semester, "本学期刷新失败，保留上次读取的成绩")

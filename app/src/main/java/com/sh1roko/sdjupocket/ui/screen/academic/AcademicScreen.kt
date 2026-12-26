@@ -311,6 +311,7 @@ private fun LazyListScope.academicGroup(
     count: Int,
     transitions: GroupTransitions,
     onChange: (Boolean) -> Unit,
+    summary: (@Composable () -> Unit)? = null,
     content: @Composable (Int, Modifier) -> Unit,
 ) {
     item(key = id) {
@@ -318,14 +319,17 @@ private fun LazyListScope.academicGroup(
             onChange(!open)
             transitions.start(id, !open)
         }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp).clickable(onClick = toggle).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Heading(title, Modifier.weight(1f))
-            Crossfade(open, animationSpec = tween(155), label = "group action") { shown ->
-                TopBarAction(if (shown) "收起" else "展开", onClick = toggle)
+        val action = if (count > 0) Modifier.clickable(onClick = toggle) else Modifier.padding(vertical = 10.dp)
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp).then(action).padding(horizontal = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Heading(title, Modifier.weight(1f))
+                if (count > 0) {
+                    Crossfade(open, animationSpec = tween(155), label = "group action") { shown ->
+                        TopBarAction(if (shown) "收起" else "展开", onClick = toggle)
+                    }
+                }
             }
+            summary?.invoke()
         }
     }
     val motion = transitions.active[id]
@@ -376,19 +380,39 @@ private fun LazyListScope.examList(
     }
 }
 
+@Composable
+private fun TermSummary(term: GradeTerm) {
+    val gpa = term.gpa
+    val coverage = when {
+        term.entries.isEmpty() -> term.problem ?: "暂无已公布成绩"
+        gpa.average == null -> "暂无可计入的课程"
+        else -> "计入 ${gpa.count} 门 · ${gpa.credits.stripTrailingZeros().toPlainString()} 学分"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Badge("GPA " + (gpa.average?.toPlainString() ?: "—"))
+        val cached = term.problem != null && term.entries.isNotEmpty()
+        Meta(if (cached) "$coverage · 上次记录" else coverage, Modifier.weight(1f))
+    }
+}
+
 private fun LazyListScope.gradeList(
     terms: List<GradeTerm>, expanded: MutableMap<Any, Boolean>, transitions: GroupTransitions,
 ) {
     if (terms.isEmpty()) item { RecordCard { Meta("暂无已公布的成绩") } }
     terms.forEach { term ->
         val visible = expanded[term.semester] != false
-        val hint = term.problem ?: if (term.entries.isEmpty()) "该学期暂无已公布的成绩" else null
+        val hint = term.problem?.takeIf { term.entries.isNotEmpty() }
         val offset = if (hint != null) 1 else 0
         val count = if (term.problem == null) "  ·  " + term.entries.size + " 门" else ""
         academicGroup(
             id = "term:${term.semester}", title = term.name + count, open = visible,
             count = term.entries.size + offset, transitions = transitions,
             onChange = { expanded[term.semester] = it },
+            summary = { TermSummary(term) },
         ) { position, modifier ->
             if (position == 0 && hint != null) {
                 RecordCard(modifier) { Meta(hint) }
@@ -410,7 +434,9 @@ private fun LazyListScope.gradeList(
                 Meta(
                     listOfNotNull(
                         grade.credits.takeIf { it.isNotBlank() }?.let { "$it 学分" },
-                        grade.points.takeIf { it.isNotBlank() }?.let { "绩点 $it" },
+                        term.gpa.convertedPoints(index)?.let { "折算绩点 $it" }
+                            ?: grade.points.takeIf { it.isNotBlank() }?.let { "绩点 $it" },
+                        if (term.gpa.includes(index)) null else "未计入 GPA",
                         grade.fields["修读要求"], grade.fields["修读方式"],
                         grade.passed?.let { if (it) "通过" else "未通过" },
                     ).joinToString("  ·  "),
