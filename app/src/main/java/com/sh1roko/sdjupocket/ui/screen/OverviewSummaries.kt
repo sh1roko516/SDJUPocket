@@ -57,14 +57,24 @@ internal val OverviewItem.icon: ImageVector
     }
 
 private val time24 = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
-private val time12 = DateTimeFormatter.ofPattern("a h:mm", Locale.CHINA)
+private val time12 = DateTimeFormatter.ofPattern("h:mm", Locale.CHINA)
 private val secondFormat = DateTimeFormatter.ofPattern(":ss", Locale.CHINA)
 private val dateFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 
 private const val digits = "零一二三四五六七八九"
 
+private fun dayPeriod(time: LocalTime): String = when (time.hour) {
+    in 0..4 -> "凌晨"
+    in 5..7 -> "早上"
+    in 8..11 -> "上午"
+    12 -> "中午"
+    in 13..16 -> "下午"
+    in 17..18 -> "傍晚"
+    else -> "晚上"
+}
+
 private fun chineseClockTime(time: LocalTime): String = buildString {
-    append(if (time.hour < 12) "上午 " else "下午 ")
+    append(dayPeriod(time)).append(' ')
     when (val hour = time.hour % 12) {
         0 -> append("十二")
         2 -> append("两")
@@ -87,8 +97,8 @@ private fun chineseClockTime(time: LocalTime): String = buildString {
 
 internal fun clockTime(time: LocalTime, options: OverviewOptions): String {
     if (options[OverviewOption.ChineseClock]) return chineseClockTime(time)
-    val format = if (options[OverviewOption.Hour24]) time24 else time12
-    return format.format(time) + if (options[OverviewOption.Seconds]) secondFormat.format(time) else ""
+    val label = if (options[OverviewOption.Hour24]) time24.format(time) else dayPeriod(time) + " " + time12.format(time)
+    return label + if (options[OverviewOption.Seconds]) secondFormat.format(time) else ""
 }
 
 @Composable

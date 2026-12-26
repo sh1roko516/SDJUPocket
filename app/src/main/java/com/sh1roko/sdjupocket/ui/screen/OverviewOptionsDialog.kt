@@ -80,7 +80,7 @@ internal fun OverviewOptionsDialog(
                                 enabled = available,
                                 onCheckedChange = { encoded = draft.set(option, it).encode() },
                                 subtitle = when (option) {
-                                    OverviewOption.ChineseClock -> "用汉字显示上下午和时分，自动停用秒钟和 24 小时制"
+                                    OverviewOption.ChineseClock -> "用汉字显示时段和时分，自动停用秒钟和 24 小时制"
                                     OverviewOption.Week -> "仅在教学周内显示"
                                     OverviewOption.Courses -> "关闭后只显示今日课程摘要"
                                     OverviewOption.Deadline -> "关闭后仍显示剩余时间"

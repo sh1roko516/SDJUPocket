@@ -50,11 +50,27 @@ class OverviewLayoutTest {
 
     @Test fun clockHandlesMidnightNoonAndSeconds() {
         val twelve = OverviewOptions().set(OverviewOption.Hour24, false)
-        assertEquals("上午 12:00", clockTime(LocalTime.MIDNIGHT, twelve))
-        assertEquals("下午 12:00", clockTime(LocalTime.NOON, twelve))
+        assertEquals("凌晨 12:00", clockTime(LocalTime.MIDNIGHT, twelve))
+        assertEquals("中午 12:00", clockTime(LocalTime.NOON, twelve))
         val seconds = twelve.set(OverviewOption.Seconds, true)
         assertEquals("下午 1:05:07", clockTime(LocalTime.of(13, 5, 7), seconds))
         assertEquals("23:59:59", clockTime(LocalTime.MAX, seconds.set(OverviewOption.Hour24, true)))
+    }
+
+    @Test fun bothTwelveHourFormatsUseTheSameDayPeriods() {
+        val digital = OverviewOptions().set(OverviewOption.Hour24, false)
+        val chinese = digital.set(OverviewOption.ChineseClock, true)
+        val periods = listOf(0 to "凌晨", 5 to "早上", 8 to "上午", 12 to "中午", 13 to "下午", 17 to "傍晚", 19 to "晚上")
+        periods.forEachIndexed { index, (hour, period) ->
+            val start = LocalTime.of(hour, 0)
+            val end = LocalTime.of(periods.getOrNull(index + 1)?.first ?: 0, 0).minusSeconds(1)
+            for (time in listOf(start, end)) {
+                for (options in listOf(digital, chinese)) {
+                    assertEquals(period, clockTime(time, options).substringBefore(' '))
+                }
+                assertEquals(time.toString().take(5), clockTime(time, digital.set(OverviewOption.Hour24, true)))
+            }
+        }
     }
 
     @Test fun chineseClockUsesSpokenHoursAndZeroPaddedMinutes() {
@@ -64,13 +80,13 @@ class OverviewLayoutTest {
         }
         check(16, 4, "下午 四点零四")
         check(11, 28, "上午 十一点二十八")
-        check(0, 0, "上午 十二点整")
-        check(12, 0, "下午 十二点整")
-        check(2, 2, "上午 两点零二")
+        check(0, 0, "凌晨 十二点整")
+        check(12, 0, "中午 十二点整")
+        check(2, 2, "凌晨 两点零二")
         check(10, 10, "上午 十点十")
         check(13, 11, "下午 一点十一")
         check(14, 20, "下午 两点二十")
-        check(23, 59, "下午 十一点五十九")
+        check(23, 59, "晚上 十一点五十九")
     }
 
     @Test fun chineseClockMasksDigitalOptionsAndPreservesThemAcrossRestore() {
