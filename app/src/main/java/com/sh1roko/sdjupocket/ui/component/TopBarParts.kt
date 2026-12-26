@@ -58,11 +58,21 @@ private fun ActionLabel(
             .widthIn(min = reserve),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label, maxLines = 1,
-            modifier = Modifier.busyShine(busy),
-            style = MiuixTheme.textStyles.footnote1,
-            color = if (enabled || busy) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
+        if (reserve > 0.dp) {
+            // A stable width keeps the title and adjacent buttons still while the label changes.
+            AnimatedReading(label) { ActionText(it, enabled, busy && it == label) }
+        } else {
+            ActionText(label, enabled, busy)
+        }
     }
+}
+
+@Composable
+private fun ActionText(label: String, enabled: Boolean, busy: Boolean) {
+    Text(
+        text = label, maxLines = 1,
+        modifier = Modifier.busyShine(busy),
+        style = MiuixTheme.textStyles.footnote1,
+        color = if (enabled || busy) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+    )
 }

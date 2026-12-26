@@ -25,6 +25,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingValueRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.viewmodel.PinMode
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.basic.Text
@@ -154,8 +155,7 @@ fun SecurityScreen(
                     text = biometricMessage.orEmpty(),
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().resultEntrance(biometricMessage)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }

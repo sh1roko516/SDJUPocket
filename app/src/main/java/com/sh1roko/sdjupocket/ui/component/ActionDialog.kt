@@ -40,7 +40,7 @@ internal fun ActionDialog(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         // Dialogs have their own window and cannot sample the page's wallpaper.
-        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+        Card(modifier = Modifier.fillMaxWidth().resultEntrance(), insideMargin = PaddingValues(20.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text(title, style = MiuixTheme.textStyles.title3)
                 Spacer(Modifier.height(12.dp))

@@ -113,7 +113,7 @@ internal fun NoticeScreen(active: Boolean, onBack: () -> Unit, model: NoticeView
                         }
                         if (list?.next != null) item {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                TopBarAction(if (state.loadingMore) "正在加载…" else "加载更多", enabled = !state.loading) {
+                                TopBarAction(if (state.loadingMore) "正在加载…" else "加载更多", enabled = !state.loading, busy = state.loadingMore) {
                                     model.load(category, more = true)
                                 }
                             }

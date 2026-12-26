@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
@@ -82,7 +83,11 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
     SubPageScaffold("自定义达达码", onBack) {
         Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(192.dp), contentAlignment = Alignment.Center) {
-                preview?.let { Image(it.bitmap.asImageBitmap(), "样式预览", Modifier.fillMaxSize()) }
+                // These are local demo images. Live payment codes never crossfade.
+                Crossfade(preview, animationSpec = tween(180), label = "style preview") { sample ->
+                    if (sample != null) Image(sample.bitmap.asImageBitmap(), "样式预览", Modifier.fillMaxSize())
+                    else LoadingHint("正在生成预览")
+                }
             }
             Text(if (preview?.fallback == true) "该样式识别失败，已回退为黑白码" else "样式预览 · 示例码不可付款",
                 style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -139,13 +144,14 @@ internal fun DadaStyleScreen(onBack: () -> Unit) {
                     trailing = { if (style.logo == DadaLogo.Campus) Text("已选", color = MiuixTheme.colorScheme.primary) })
             }
             SettingsRowDivider()
-            SettingNavRow(if (importing) "正在读取图片…" else if (style.image.isBlank()) "选择图片" else "更换图片",
+            if (importing) LoadingHint("正在读取图片", Modifier.padding(16.dp))
+            else SettingNavRow(if (style.image.isBlank()) "选择图片" else "更换图片",
                 subtitle = if (importError) "图片无法读取，请选择其他图片" else "居中裁剪成正方形，只保存缩略图") {
                 if (!importing) picker.launch("image/*")
             }
-            if (style.image.isNotBlank()) {
+            SettingsReveal(style.image.isNotBlank()) {
                 SettingsRowDivider()
-                if (style.logo != DadaLogo.Image) {
+                SettingsReveal(style.logo != DadaLogo.Image) {
                     SettingsRow("使用已选图片", onClick = { store.setDada(style.copy(logo = DadaLogo.Image)) })
                     SettingsRowDivider()
                 }

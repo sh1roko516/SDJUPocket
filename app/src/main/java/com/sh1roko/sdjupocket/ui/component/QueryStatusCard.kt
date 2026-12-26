@@ -27,7 +27,7 @@ internal fun QueryStatusCard(
             modifier = Modifier.busyShine(loading),
             style = MiuixTheme.textStyles.title3,
         )
-        if (!loading) {
+        SettingsReveal(!loading) {
             Spacer(Modifier.height(6.dp))
             Text(message?.takeIf(String::isNotBlank) ?: "请检查网络后重试",
                 style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)

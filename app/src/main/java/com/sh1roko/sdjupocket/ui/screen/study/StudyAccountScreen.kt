@@ -7,6 +7,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,13 +36,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
+import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.confirmAction
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import org.json.JSONObject
@@ -83,7 +87,7 @@ internal fun StudyAccountScreen(
         var password by remember { mutableStateOf(TextFieldValue()) }
         SubPageScaffold(title = "学习通账号", onBack = onBack, modifier = Modifier.imePadding()) {
             SettingsSection("账号密码登录") {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.animateContentSize().padding(16.dp)) {
                     Text(
                         state.accountMessage ?: when {
                             state.accountBusy -> "正在处理账号…"
@@ -91,7 +95,7 @@ internal fun StudyAccountScreen(
                             state.connected -> "已通过网页登录。使用账号密码登录后可自动续期。"
                             else -> "登录后可同步作业和考试。"
                         },
-                        modifier = Modifier.padding(bottom = 12.dp),
+                        modifier = Modifier.padding(bottom = 12.dp).busyShine(state.accountBusy),
                     )
                     TextField(
                         value = account,
@@ -128,35 +132,37 @@ internal fun StudyAccountScreen(
                             viewModel.signIn(account.text, password.text)
                             password = TextFieldValue()
                         },
-                    ) { Text(if (state.accountBusy) "处理中…" else "登录并保存") }
+                    ) { BusyButtonText(state.accountBusy, "登录并保存", "处理中…") }
                 }
             }
-            if (!state.accountBusy) SettingsSection("其他操作") {
-                SettingActionRow(
-                    title = "使用网页登录",
-                    trailingText = "扫码或验证码",
-                    onClick = if (state.connected || state.savedPassword) confirmAction(
-                        "切换为网页登录？",
-                        if (state.savedPassword) "网页登录成功后将移除已保存的学习通密码，并停止自动登录。"
-                        else "将先退出当前学习通网页会话，取消后也需要重新登录。",
-                        "继续", viewModel::startSignIn,
-                    ) else viewModel::startSignIn,
-                )
-                if (state.connected || state.savedPassword) {
-                    SettingsRowDivider()
+            SettingsReveal(!state.accountBusy) {
+                SettingsSection("其他操作") {
                     SettingActionRow(
-                        title = "退出学习通账号", danger = true, trailingText = "退出",
-                        onClick = confirmAction(
-                            "退出学习通账号？",
-                            if (state.savedPassword) "将清除本机保存的学习通密码和登录状态，并停止自动登录。"
-                            else "将清除本机的学习通登录状态，查看作业和考试需要重新登录。",
-                            "退出",
-                        ) {
-                            account = TextFieldValue()
-                            password = TextFieldValue()
-                            viewModel.signOut()
-                        },
+                        title = "使用网页登录",
+                        trailingText = "扫码或验证码",
+                        onClick = if (state.connected || state.savedPassword) confirmAction(
+                            "切换为网页登录？",
+                            if (state.savedPassword) "网页登录成功后将移除已保存的学习通密码，并停止自动登录。"
+                            else "将先退出当前学习通网页会话，取消后也需要重新登录。",
+                            "继续", viewModel::startSignIn,
+                        ) else viewModel::startSignIn,
                     )
+                    SettingsReveal(state.connected || state.savedPassword) {
+                        SettingsRowDivider()
+                        SettingActionRow(
+                            title = "退出学习通账号", danger = true, trailingText = "退出",
+                            onClick = confirmAction(
+                                "退出学习通账号？",
+                                if (state.savedPassword) "将清除本机保存的学习通密码和登录状态，并停止自动登录。"
+                                else "将清除本机的学习通登录状态，查看作业和考试需要重新登录。",
+                                "退出",
+                            ) {
+                                account = TextFieldValue()
+                                password = TextFieldValue()
+                                viewModel.signOut()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -195,7 +201,7 @@ private fun StudySignIn(
         onBack = onCancel,
         modifier = modifier,
         actions = {
-            TopBarAction(if (busy) "验证中" else "验证登录", enabled = !busy, onClick = onVerify)
+            TopBarAction(if (busy) "验证中" else "验证登录", busy = busy, onClick = onVerify)
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {

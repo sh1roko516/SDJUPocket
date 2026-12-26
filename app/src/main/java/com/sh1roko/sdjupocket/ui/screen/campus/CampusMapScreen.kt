@@ -60,9 +60,12 @@ import com.sh1roko.sdjupocket.data.map.CampusMapResult
 import com.sh1roko.sdjupocket.data.map.CampusMapStore
 import com.sh1roko.sdjupocket.data.map.CampusPlaceLayer
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.TopBarMenu
+import com.sh1roko.sdjupocket.ui.component.busyShine
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -228,15 +231,17 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                 contentAlignment = Alignment.Center,
             ) {
                 if (ready != null) {
-                    CampusMapCanvas(
-                        campusTitle = campus.title,
-                        map = ready.result.map,
-                        places = ready.places?.places.orEmpty(),
-                        position = marker,
-                        accuracy = currentFix?.accuracy ?: 0f,
-                        heading = heading,
-                        onSwitchToLocatedCampus = locatedCampus?.let { destination -> { campus = destination } },
-                    )
+                    Box(Modifier.fillMaxSize().resultEntrance(campus, rise = 0.dp)) {
+                        CampusMapCanvas(
+                            campusTitle = campus.title,
+                            map = ready.result.map,
+                            places = ready.places?.places.orEmpty(),
+                            position = marker,
+                            accuracy = currentFix?.accuracy ?: 0f,
+                            heading = heading,
+                            onSwitchToLocatedCampus = locatedCampus?.let { destination -> { campus = destination } },
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -247,13 +252,17 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                             Text("暂时无法加载${campus.title}地图，请联网后重试", textAlign = TextAlign.Center)
                             Button(onClick = { viewModel.load(campus) }) { Text("重试") }
                         } else {
-                            Text("正在加载${campus.title}地图…")
+                            LoadingHint("正在加载${campus.title}地图")
                         }
                     }
                 }
             }
             if (stateDescription.isNotEmpty()) {
-                Text(stateDescription, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurface)
+                Text(
+                    stateDescription,
+                    modifier = Modifier.busyShine(access != LocationAccess.None && enabled && currentFix == null),
+                    style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurface,
+                )
             }
             if (access == LocationAccess.None && askedPermission) {
                 if (openAppSettings) {

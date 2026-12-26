@@ -65,7 +65,8 @@ internal fun ScheduleRulesScreen(
     val state by model.uiState.collectAsState()
     if (!state.loaded) {
         SubPageScaffold("课表规则", onBack) {
-            Text(if (state.refreshing) "正在读取课表…" else "请先在教学日历中选择可用学期")
+            if (state.refreshing) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
+            else Text("请先在教学日历中选择可用学期")
         }
         return
     }
@@ -238,7 +239,10 @@ private fun CourseDetails(
             .firstOrNull { slot in it.slot until it.slot + it.span }?.entries.orEmpty()
     }
     SubPageScaffold("课程详情", onBack) {
-        if (entries.isEmpty()) RuleHint(if (state.refreshing) "正在读取课表…" else "这节课已不在当前课表中")
+        if (entries.isEmpty()) {
+            if (state.refreshing) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
+            else RuleHint("这节课已不在当前课表中")
+        }
         if (entries.size > 1) RuleHint("这个时段有 ${entries.size} 门课程重叠，已全部列出。")
         for (entry in entries) {
             val custom = entry.customId?.let { id -> state.rules.items.find { it.customId == id } }

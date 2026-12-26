@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.security
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,10 +26,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.ui.component.busyShine
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -85,17 +90,19 @@ fun PinPad(
             // 4 个圆点显示输入进度
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 repeat(4) { index ->
+                    val fill = animateFloatAsState(
+                        if (index < input.length) 1f else 0f, tween(145), label = "PIN dot",
+                    )
+                    val palette = MiuixTheme.colorScheme
                     Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (index < input.length) {
-                                    MiuixTheme.colorScheme.primary
-                                } else {
-                                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.25f)
-                                }
-                            ),
+                        modifier = Modifier.size(14.dp)
+                            .drawBehind {
+                                val f = fill.value
+                                drawCircle(
+                                    lerp(palette.onSurfaceVariantSummary.copy(alpha = 0.25f), palette.primary, f),
+                                    radius = size.minDimension * (0.4f + 0.1f * f),
+                                )
+                            },
                     )
                 }
             }
@@ -103,6 +110,7 @@ fun PinPad(
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = error.orEmpty(),
+                modifier = Modifier.resultEntrance(error),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
@@ -147,6 +155,7 @@ fun PinPad(
             Spacer(modifier = Modifier.height(24.dp))
             Text(
                 text = if (busy) "处理中…" else "PIN 仅保存在本机，不会上传",
+                modifier = Modifier.busyShine(busy),
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

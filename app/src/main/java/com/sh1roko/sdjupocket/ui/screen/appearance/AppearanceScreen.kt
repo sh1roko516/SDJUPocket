@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.screen.appearance
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateContentSize
+import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +49,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.confirmAction
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
@@ -132,11 +134,7 @@ fun AppearanceScreen(
                     enabled = !wallpaperStatus.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(when {
-                        wallpaperStatus.busy -> "正在处理…"
-                        wallpaper == null -> "选择图片"
-                        else -> "更换壁纸"
-                    })
+                    BusyButtonText(wallpaperStatus.busy, if (wallpaper == null) "选择图片" else "更换壁纸", "正在处理…")
                 }
                 if (wallpaper != null) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -166,7 +164,7 @@ fun AppearanceScreen(
                 }
                 wallpaperStatus.error?.let { message ->
                     Text(
-                        message,
+                        message, modifier = Modifier.resultEntrance(message),
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.error,
                     )

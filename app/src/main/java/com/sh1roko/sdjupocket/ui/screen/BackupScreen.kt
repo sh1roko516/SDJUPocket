@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.net.Uri
 import android.widget.Toast
@@ -35,6 +36,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import java.io.IOException
 import java.time.LocalDate
 import javax.crypto.BadPaddingException
@@ -237,17 +239,11 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             enabled = valid && !state.busy,
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         ) {
-            Text(
-                when {
-                    state.busy -> "正在处理，请稍候…"
-                    importing -> "选择文件并合并"
-                    else -> "选择保存位置"
-                },
-            )
+            BusyButtonText(state.busy, if (importing) "选择文件并合并" else "选择保存位置", "正在处理，请稍候…")
         }
         state.report?.let {
             Text(
-                it, modifier = Modifier.padding(horizontal = 28.dp),
+                it, modifier = Modifier.padding(horizontal = 28.dp).resultEntrance(it),
                 color = if (state.failed) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.primary,
             )
         }

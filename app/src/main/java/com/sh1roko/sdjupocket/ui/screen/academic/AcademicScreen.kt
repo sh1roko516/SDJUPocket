@@ -64,6 +64,7 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.Fields
 import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
+import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.InkScrollPane
@@ -73,6 +74,7 @@ import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.pageWidth
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
@@ -150,8 +152,11 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
             ) { page ->
                 val expanded = if (plan) planRows else if (page == 0) examRows else gradeRows
                 val pageState = if (plan) training else if (page == 0) exams else grades
+                // Cached tabs already have a page transition. Only reveal the first asynchronous result.
+                val waitingAtEntry = remember { pageState.data == null }
+                val arrival = if (waitingAtEntry && pageState.data != null) Modifier.resultEntrance() else Modifier
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().imePadding().pageInteraction(page == tab)
+                    modifier = Modifier.fillMaxSize().imePadding().pageInteraction(page == tab).then(arrival)
                         .then(if (plan) Modifier.planGuides(examScroll, rows, padding.calculateTopPadding()) else Modifier),
                     state = if (page == 0) examScroll else gradeScroll,
                     contentPadding = PaddingValues(
@@ -160,8 +165,8 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                     ),
                 ) {
                     if (pageState.error != null) {
-                        item {
-                            RecordCard(modifier = Modifier.padding(bottom = 12.dp)) {
+                        item(key = "error") {
+                            RecordCard(modifier = Modifier.animateItem().padding(bottom = 12.dp)) {
                                 Text(pageState.error)
                                 pageState.updated?.let { Meta("当前数据更新于 $it") }
                                 TopBarAction("重试", enabled = !pageState.loading, onClick = refresh)
@@ -393,7 +398,7 @@ private fun TermSummary(term: GradeTerm) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Badge("GPA " + (gpa.average?.toPlainString() ?: "—"))
+        AnimatedReading("GPA " + (gpa.average?.toPlainString() ?: "—")) { Badge(it) }
         val cached = term.problem != null && term.entries.isNotEmpty()
         Meta(if (cached) "$coverage · 上次记录" else coverage, Modifier.weight(1f))
     }

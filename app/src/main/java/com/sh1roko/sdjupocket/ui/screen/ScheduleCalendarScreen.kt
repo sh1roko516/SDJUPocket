@@ -61,6 +61,7 @@ import com.sh1roko.sdjupocket.ui.component.InkScrollPane
 import com.sh1roko.sdjupocket.ui.component.QueryPlaceholder
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.TopBarMenu
+import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import java.time.LocalDate
@@ -115,7 +116,7 @@ internal fun ScheduleCalendarScreen(
                             if (state.loaded) " · 共 ${state.totalWeeks} 周$status" else "",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        modifier = Modifier.weight(1f).padding(start = 8.dp).busyShine(state.loaded && state.refreshing),
                     )
                     if (state.loaded && thisWeek in 1..state.totalWeeks) {
                         TopBarAction("回到本周") { onSelectWeek(thisWeek) }

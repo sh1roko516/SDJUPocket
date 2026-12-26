@@ -21,9 +21,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
-import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -102,7 +102,7 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
                             enabled = request == null && StationPage.validWaybill(number) && outcome !is PickupResult.Search,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) { Text(if (request != null) "查询中…" else "搜索并添加", Modifier.busyShine(request != null)) }
+                        ) { BusyButtonText(request != null, "搜索并添加", "查询中…") }
                     }
                 }
                 when (val result = outcome) {

@@ -52,7 +52,7 @@ internal class StationCountModel : ViewModel() {
 internal fun BoxScope.StationCount(
     active: Boolean,
     model: StationCountModel = viewModel(),
-    content: @Composable (String, String) -> Unit,
+    content: @Composable (String?, String) -> Unit,
 ) {
     var resumed by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -80,6 +80,6 @@ internal fun BoxScope.StationCount(
                 }
             }
         }
-        content(summary ?: "正在查询待取包裹…", "查看身份码与包裹详情")
+        content(summary, "查看身份码与包裹详情")
     }
 }

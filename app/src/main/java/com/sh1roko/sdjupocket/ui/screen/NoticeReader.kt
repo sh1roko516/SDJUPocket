@@ -20,6 +20,8 @@ import androidx.core.graphics.createBitmap
 import com.sh1roko.sdjupocket.data.remote.notices.Article
 import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
 import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -65,10 +67,10 @@ internal fun NoticeReader(article: Article, web: NoticeWeb, open: (String) -> Un
             </style></head><body><header>${Entities.escape(article.heading)}</header>
             <aside>${Entities.escape(article.meta)}</aside>$preview${article.body}</body></html>"""
     }
-    AppCard(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), insideMargin = PaddingValues(0.dp)) {
+    AppCard(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp).resultEntrance(rise = 0.dp), insideMargin = PaddingValues(0.dp)) {
         val html = document
         if (html == null) {
-            Text("正在准备 PDF 预览…", modifier = Modifier.padding(padding).padding(18.dp))
+            LoadingHint("正在准备 PDF 预览", Modifier.padding(padding).padding(18.dp))
             return@AppCard
         }
         key(html) {

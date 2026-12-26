@@ -53,6 +53,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingChoiceRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -121,7 +122,7 @@ internal fun ThemeColorPicker(
     val parsedColor = parseHex(hex.text)
 
     Dialog(onDismissRequest = onDismiss) {
-        Card {
+        Card(modifier = Modifier.resultEntrance()) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

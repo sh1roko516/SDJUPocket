@@ -22,6 +22,8 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
+import com.sh1roko.sdjupocket.ui.component.MetricText
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.screen.academic.CreditBar
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
@@ -153,7 +155,8 @@ internal fun upcomingExams(groups: List<ExamGroup>, now: LocalDateTime): List<Ex
 @Composable
 private fun AcademicStatus(state: AcademicState<*>) {
     when {
-        state.data == null -> OverviewDetail(state.error ?: "正在读取教务数据…")
+        state.data == null && state.error == null -> LoadingHint("正在读取教务数据")
+        state.data == null -> OverviewDetail(state.error.orEmpty())
         state.error != null -> OverviewDetail(state.error + " · " + state.updated.orEmpty())
     }
 }
@@ -167,7 +170,7 @@ internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Ins
             val next = pending.firstOrNull()
             if (next == null) OverviewDetail("暂无待参加的考试")
             else {
-                Text(next.title, style = MiuixTheme.textStyles.title3)
+                MetricText(next.title, style = MiuixTheme.textStyles.title3)
                 Text(next.time.ifBlank { "时间待公布" }, color = MiuixTheme.colorScheme.primary)
                 if (options[OverviewOption.ExamPlace]) OverviewDetail(next.place.ifBlank { "地点待公布" })
                 OverviewDetail(listOf(next.type.takeIf { options[OverviewOption.ExamType] }.orEmpty(), "共 ${pending.size} 场待参加").filter { it.isNotBlank() }.joinToString(" · "))
@@ -182,7 +185,7 @@ internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, options: Overvi
     OverviewCard(OverviewItem.Plan.title, OverviewItem.Plan.icon, onOpen) {
         state.data?.let { plan ->
             val totals = plan.totals
-            Text(totals.passed.ifBlank { "—" } + " / " + totals.required.ifBlank { "—" } + " 学分",
+            MetricText(totals.passed.ifBlank { "—" } + " / " + totals.required.ifBlank { "—" } + " 学分",
                 style = MiuixTheme.textStyles.title2)
             if (options[OverviewOption.Progress]) CreditBar(totals)
             if (options[OverviewOption.PlanName]) OverviewDetail(plan.title)

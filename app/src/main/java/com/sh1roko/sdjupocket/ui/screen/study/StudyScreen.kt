@@ -150,31 +150,35 @@ internal fun StudyScreen(
                                 onSelect = { order = AssignmentOrder.entries[it] },
                             )
                         }
-                        state.assignmentError?.let { message -> item { StudyNotice(message) } }
+                        state.assignmentError?.let { message -> item(key = "error") { Box(Modifier.animateItem()) { StudyNotice(message) } } }
                         if (assignments.isNullOrEmpty() && state.assignmentError == null) {
-                            item(key = "status") {
+                            item(key = if (assignments == null) "loading" else "empty") {
                                 if (assignments == null) QueryPlaceholder("正在读取作业…", Modifier.animateItem())
-                                else StudyNotice("暂无待交作业")
+                                else Box(Modifier.animateItem()) { StudyNotice("暂无待交作业") }
                             }
                         }
                         if (!assignments.isNullOrEmpty()) {
                             items(assignments, key = { it.index }) { row ->
-                                Box(Modifier.animateItem(fadeInSpec = null, placementSpec = tween(280), fadeOutSpec = null)) {
+                                Box(Modifier.animateItem(fadeInSpec = tween(210), placementSpec = tween(280), fadeOutSpec = null)) {
                                     AssignmentCard(row.value, now)
                                 }
                             }
                         }
                     } else {
-                        state.examError?.let { message -> item { StudyNotice(message) } }
+                        state.examError?.let { message -> item(key = "error") { Box(Modifier.animateItem()) { StudyNotice(message) } } }
                         val exams = state.exams
                         if (exams.isNullOrEmpty() && state.examError == null) {
-                            item(key = "status") {
+                            item(key = if (exams == null) "loading" else "empty") {
                                 if (exams == null) QueryPlaceholder("正在读取考试…", Modifier.animateItem())
-                                else StudyNotice("暂无考试")
+                                else Box(Modifier.animateItem()) { StudyNotice("暂无考试") }
                             }
                         }
                         if (!exams.isNullOrEmpty()) {
-                            items(exams) { ExamCard(it) }
+                            items(exams.size, key = { "exam-$it" }) { index ->
+                                Box(Modifier.animateItem(fadeInSpec = tween(205), fadeOutSpec = null)) {
+                                    ExamCard(exams[index])
+                                }
+                            }
                         }
                     }
                 }

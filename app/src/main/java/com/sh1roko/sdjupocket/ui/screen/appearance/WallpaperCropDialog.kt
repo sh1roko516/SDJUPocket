@@ -138,7 +138,7 @@ internal fun WallpaperCropDialog(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
-                    TopBarAction(if (busy) "处理中…" else "使用", enabled = !busy) {
+                    TopBarAction(if (busy) "处理中…" else "使用", busy = busy) {
                         animation?.cancel()
                         onConfirm(geometry.cropRect(state))
                     }

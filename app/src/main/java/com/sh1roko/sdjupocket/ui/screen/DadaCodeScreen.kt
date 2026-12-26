@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.ui.component.busyShine
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -12,6 +11,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.DadaStyle
+import com.sh1roko.sdjupocket.ui.component.BusyButtonText
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
+import com.sh1roko.sdjupocket.ui.component.MetricText
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.viewmodel.DadaUiState
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.PageContent
@@ -76,11 +79,11 @@ fun DadaCodeScreen(
                 if (current != null) {
                     Image(current.bitmap.asImageBitmap(), "达达码二维码", Modifier.size(280.dp))
                 } else if (error != null) {
-                    Text(error, color = MiuixTheme.colorScheme.error)
+                    Text(error, Modifier.resultEntrance(error), color = MiuixTheme.colorScheme.error)
                 } else if (state.processing) {
-                    DadaHint("付款处理中，请勿重复扫码")
+                    LoadingHint("付款处理中，请勿重复扫码")
                 } else if (showing) {
-                    DadaHint("加载中…")
+                    LoadingHint("正在准备付款码")
                 }
             }
             if (style.transparent && current != null && !current.fallback) content()
@@ -88,7 +91,7 @@ fun DadaCodeScreen(
         }
         Spacer(Modifier.height(16.dp))
         val amount = state.balance?.let(::yuan) ?: "—"
-        Text("校园卡余额  $amount", style = MiuixTheme.textStyles.title3)
+        MetricText("校园卡余额  $amount", style = MiuixTheme.textStyles.title3)
         if (state.staleBalance) DadaHint(when {
             state.balance == null -> "余额暂不可用"
             state.cachedDate != null -> "上次记录 · " + state.cachedDate
@@ -100,10 +103,10 @@ fun DadaCodeScreen(
             state.error != null -> DadaHint("稍后自动重试")
         }
         if (current?.fallback == true) DadaHint("样式未通过识别检查，已切回黑白码")
-        if (state.receiptUnavailable) DadaHint("消费提醒暂不可用，正在重试")
+        if (state.receiptUnavailable) LoadingHint("消费提醒暂不可用，正在重试")
         Spacer(Modifier.height(14.dp))
         Button(onClick = viewModel::refresh, enabled = showing && !state.loading) {
-            Text(if (state.loading) "刷新中" else "刷新", modifier = Modifier.busyShine(state.loading))
+            BusyButtonText(state.loading, "刷新", "刷新中")
         }
         if (custom != null && custom.copy(receipts = true, image = "") != DadaStyle()) {
             Spacer(Modifier.height(8.dp))
@@ -127,7 +130,7 @@ private fun ReceiptDialog(state: DadaUiState, dismiss: () -> Unit) {
     val row = state.receipts.firstOrNull()
     val payment = state.payment
     Dialog(onDismissRequest = dismiss) {
-        Card(insideMargin = PaddingValues(24.dp)) {
+        Card(modifier = Modifier.resultEntrance(), insideMargin = PaddingValues(24.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val title = when {

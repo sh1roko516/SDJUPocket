@@ -74,3 +74,9 @@ internal fun LoadingHint(message: String, modifier: Modifier = Modifier) {
         Text(message, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
     }
 }
+
+@Composable
+internal fun BusyButtonText(busy: Boolean, idle: String, working: String) {
+    val label = if (busy) working else idle
+    AnimatedReading(label) { Text(it, Modifier.busyShine(busy && it == label)) }
+}

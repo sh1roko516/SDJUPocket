@@ -4,6 +4,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -53,7 +57,9 @@ import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -74,6 +80,8 @@ fun AboutScreen(
     val version = "v${BuildConfig.VERSION_NAME}" + if (BuildConfig.DEBUG) " · Debug" else ""
     val isDark = LocalIsDarkTheme.current
     val colors = MiuixTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val logoTilt = remember { Animatable(0f) }
     var tapCount by remember { mutableIntStateOf(0) }
     var lastVersionTap by remember { mutableLongStateOf(0L) }
     var showEasterEgg by rememberSaveable { mutableStateOf(false) }
@@ -108,7 +116,13 @@ fun AboutScreen(
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,
-                    modifier = Modifier.size(104.dp).clip(RoundedCornerShape(29.dp))
+                    modifier = Modifier.size(104.dp).resultEntrance(rise = 10.dp)
+                        .graphicsLayer {
+                            rotationZ = 7f * logoTilt.value
+                            scaleX = 1f + 0.06f * kotlin.math.abs(logoTilt.value)
+                            scaleY = scaleX
+                        }
+                        .clip(RoundedCornerShape(29.dp))
                         .background(colorResource(R.color.ic_launcher_background)),
                 )
                 Text(
@@ -124,6 +138,11 @@ fun AboutScreen(
                             val now = SystemClock.elapsedRealtime()
                             tapCount = if (now - lastVersionTap <= MAX_TAP_GAP_MILLIS) tapCount + 1 else 1
                             lastVersionTap = now
+                            val direction = if (tapCount % 2 == 0) -1f else 1f
+                            scope.launch {
+                                logoTilt.animateTo(direction, tween(95))
+                                logoTilt.animateTo(0f, tween(200))
+                            }
                             if (tapCount == EASTER_EGG_TAPS) {
                                 showEasterEgg = true
                                 tapCount = 0
@@ -191,7 +210,7 @@ private fun ProjectLicenseDialog(onDismiss: () -> Unit) {
         project + "\n\nMiuix navigation — Copyright 2026 compose-miuix-ui contributors\n" + miuix
     }
     Dialog(onDismissRequest = onDismiss) {
-        Card(insideMargin = PaddingValues(20.dp)) {
+        Card(modifier = Modifier.resultEntrance(), insideMargin = PaddingValues(20.dp)) {
             Text("开源许可", style = MiuixTheme.textStyles.title3)
             Text(
                 license,

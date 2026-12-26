@@ -25,6 +25,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -42,7 +43,7 @@ internal fun OverviewOptionsDialog(
     val defaults = draft.reset(card)
     val colors = MiuixTheme.colorScheme
     Dialog(onDismissRequest = dismiss) {
-        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(vertical = 8.dp, horizontal = 4.dp)) {
+        Card(Modifier.fillMaxWidth().resultEntrance(), insideMargin = PaddingValues(vertical = 8.dp, horizontal = 4.dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

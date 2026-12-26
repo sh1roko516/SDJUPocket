@@ -72,7 +72,7 @@ internal fun ScheduleRuleEditor(
     InkScaffold(
         title = title, onBack = onBack, modifier = Modifier.imePadding(),
         actions = {
-            TopBarAction("保存", enabled = !busy && problem == null && state.rulesReady) {
+            TopBarAction(if (busy) "保存中" else "保存", enabled = problem == null && state.rulesReady, busy = busy) {
                 onSave(rule.copy(
                     name = name.text.trim(), place = place.text.trim().ifEmpty { null },
                     teacher = teacher.text.trim(), note = note.text.trim(), enabled = enabled,

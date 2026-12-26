@@ -64,10 +64,13 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
@@ -111,6 +114,7 @@ fun ScheduleScreen(
     }
     val totalWeeks = state.totalWeeks
     val showGrid = state.rulesReady && state.loaded
+    val waitingAtEntry = remember(state.term) { !showGrid }
     val density = LocalDensity.current
     var headerHeight by remember { mutableIntStateOf(0) }
     val bars = LocalInkBars.current
@@ -169,6 +173,7 @@ fun ScheduleScreen(
                     modifier = Modifier.align(Alignment.TopCenter)
                         .widthIn(max = MAX_SCHEDULE_WIDTH)
                         .fillMaxSize()
+                        .then(if (waitingAtEntry) Modifier.resultEntrance(rise = 0.dp) else Modifier)
                         .padding(top = if (bars.top) 0.dp else topInset + fixedHeaderHeight),
                 ) { page ->
                     // Pager may also prefetch outside its explicit offscreen pages.
@@ -189,7 +194,7 @@ fun ScheduleScreen(
                 }
             }
             !state.rulesReady || state.refreshing -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("课表加载中…", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                LoadingHint("正在读取课表")
             }
             else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无课表数据", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -225,7 +230,7 @@ fun ScheduleScreen(
                     text = hint,
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).busyShine(state.refreshing),
                 )
             }
 

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.screen.station.StationCount
@@ -153,7 +156,8 @@ internal fun OverviewScreen(
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
                         StationCount(active && stationVisible) { count, hint ->
                             OverviewCard(card.title, card.icon, { onOpen(Destination.Station) }) {
-                                Text(count, style = MiuixTheme.textStyles.title3)
+                                if (count == null) LoadingHint("正在查询待取包裹")
+                                else MetricText(count, style = MiuixTheme.textStyles.title3)
                                 OverviewDetail(hint)
                             }
                         }
@@ -186,7 +190,7 @@ private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options:
         when {
             !state.connected -> OverviewDetail(state.accountMessage ?: "登录学习通后查看待交作业")
             next != null -> {
-                Text(next.title, style = MiuixTheme.textStyles.title3)
+                MetricText(next.title, style = MiuixTheme.textStyles.title3)
                 if (options[OverviewOption.Course] && next.course.isNotBlank()) OverviewDetail(next.course)
                 AssignmentCountdown(next, now)
                 if (options[OverviewOption.Deadline]) OverviewDetail(next.deadlineLabel())
@@ -195,7 +199,7 @@ private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options:
             }
             state.assignmentError != null -> OverviewDetail(state.assignmentError)
             pending != null -> OverviewDetail("暂无待交作业")
-            else -> OverviewDetail("正在读取作业…")
+            else -> LoadingHint("正在读取作业")
         }
     }
 }
@@ -203,7 +207,8 @@ private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options:
 @Composable
 private fun TodayScheduleCard(state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
     OverviewCard("今日课表", TabScheduleIcon, onOpen) {
-        if (state.todayTitle != "今日课表") Text(state.todayTitle, style = MiuixTheme.textStyles.title3)
+        if (state.todayTitle.isBlank()) LoadingHint("正在读取课表")
+        else if (state.todayTitle != "今日课表") MetricText(state.todayTitle, style = MiuixTheme.textStyles.title3)
         if (state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
         if (state.scheduleFromCache && state.scheduleUpdatedAt > 0L) {
             OverviewDetail("离线数据 · 更新于 ${ScheduleViewModel.formatUpdatedAt(state.scheduleUpdatedAt)}")
@@ -261,7 +266,7 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, optio
                 if (options[OverviewOption.Estimate]) OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
             }
             else -> {
-                Text(if (state.loading) "正在读取…" else "暂无用电数据", style = MiuixTheme.textStyles.title3)
+                if (state.loading) LoadingHint("正在读取用电数据") else Text("暂无用电数据", style = MiuixTheme.textStyles.title3)
                 if (!state.loading) OverviewDetail(state.electricityError ?: "点开详情或刷新重试")
             }
         }
@@ -283,7 +288,8 @@ private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, option
                 OverviewDetail("金额已隐藏 · 点按查看详情")
             }
         } else {
-            OverviewDetail(state.cardError ?: "暂无校园卡数据")
+            if (state.loading && state.cardError == null) LoadingHint("正在读取校园卡")
+            else OverviewDetail(state.cardError ?: "暂无校园卡数据")
         }
     }
 }
@@ -300,7 +306,7 @@ internal fun OverviewCard(
         modifier = modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen),
         insideMargin = PaddingValues(16.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FeatureCardHeader(title, icon, navigates = true)
             Spacer(Modifier.height(2.dp))
             content()

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.card
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,17 +30,21 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.repository.CardRange
 import com.sh1roko.sdjupocket.data.repository.groupByDay
 import com.sh1roko.sdjupocket.data.repository.isSpend
+import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.QueryStatusCard
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.cardControlSurface
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.HBarChart
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.viewmodel.CardUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.CardViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.SamplePreview
@@ -129,14 +135,12 @@ fun CardScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
-            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
+            AppCard(modifier = Modifier.fillMaxWidth().resultEntrance(), insideMargin = PaddingValues(18.dp)) {
                 FeatureCardHeader("校园卡余额", MiuixIcons.BankCards)
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = data.balance?.let { "¥" + formatMoney(it) } ?: "暂无余额数据",
-                    style = MiuixTheme.textStyles.title1,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
+                AnimatedReading(data.balance?.let { "¥" + formatMoney(it) } ?: "暂无余额数据") {
+                    Text(it, style = MiuixTheme.textStyles.title1, color = MiuixTheme.colorScheme.onSurface)
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (data.updatedAt.isBlank()) "尚未更新" else "更新于 " + data.updatedAt,
@@ -204,7 +208,10 @@ fun CardScreen(
 
             // 交易流水：按时间范围查看
             val transactions = state.transactions
-            AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+            AppCard(
+                modifier = Modifier.fillMaxWidth().animateContentSize(tween(220)),
+                insideMargin = PaddingValues(16.dp),
+            ) {
                 FeatureCardHeader("交易流水", MiuixIcons.Recent)
                 Spacer(modifier = Modifier.height(8.dp))
                 // 五个选项在窄屏上放不下，这一行可以横向滑动
@@ -222,7 +229,7 @@ fun CardScreen(
                     TopBarAction("重试", onClick = viewModel::retryTransactions)
                 }
                 if (transactions.rows.isEmpty() && (state.readingTransactions || state.transactionError)) {
-                    if (state.readingTransactions) Text("正在读取流水…", style = MiuixTheme.textStyles.footnote1)
+                    if (state.readingTransactions) LoadingHint("正在读取流水", Modifier.padding(vertical = 12.dp))
                     return@AppCard
                 }
                 Text(
@@ -232,15 +239,15 @@ fun CardScreen(
                         ("充值 ¥" + formatMoney(transactions.totals.recharge)).takeIf { transactions.totals.recharge > 0 },
                         transactions.total.toString() + " 笔",
                     ).joinToString(" · "),
+                    modifier = Modifier.resultEntrance(state.range),
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 if (transactions.rows.isEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (state.loading) {
-                            "正在读取…"
-                        } else if (state.range == CardRange.All) {
+                    if (state.loading) LoadingHint("正在读取流水")
+                    else Text(
+                        text = if (state.range == CardRange.All) {
                             "还没有流水"
                         } else {
                             "这段时间没有流水"
@@ -278,19 +285,15 @@ fun CardScreen(
                         val left = transactions.total - transactions.rows.size
                         TopBarAction(
                             if (state.readingTransactions) "正在读取流水…" else "加载更多（还有 $left 笔）",
-                            enabled = state.canLoadMore, onClick = viewModel::loadMore,
+                            enabled = state.canLoadMore, busy = state.readingTransactions, onClick = viewModel::loadMore,
                         )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            if (state.backfilling) {
-                Text(
-                    text = "正在补全更早的流水…",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
+            SettingsReveal(state.backfilling) {
+                LoadingHint("正在补全更早的流水")
                 Spacer(modifier = Modifier.height(6.dp))
             }
             Text(

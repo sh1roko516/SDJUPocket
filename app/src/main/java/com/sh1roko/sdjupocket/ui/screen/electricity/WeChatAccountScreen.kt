@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen.electricity
 
 import android.content.ActivityNotFoundException
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.rememberScrollState
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -126,7 +127,7 @@ internal fun WeChatAccountScreen(
                     Text("暂时无法读取登录状态")
                     TopBarAction("重试") { revision++ }
                 }
-                account == null -> AccountNote("正在读取登录状态…")
+                account == null -> QueryPlaceholder("正在读取登录状态…")
                 else -> {
                     val status = account.status(System.currentTimeMillis())
                     val connected = status == WeChatStatus.Connected
@@ -138,7 +139,7 @@ internal fun WeChatAccountScreen(
                     val rescan = confirmAction(
                         "重新扫码登录？", "重新扫码会更新本机的微信会话。生成二维码后取消，可能需要再次扫码才能自动续期。", "继续", scan,
                     )
-                    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+                    AppCard(Modifier.fillMaxWidth().resultEntrance(), insideMargin = PaddingValues(20.dp)) {
                         AccountHeading(
                             title = when (status) {
                                 WeChatStatus.Connected -> "已登录"
@@ -270,7 +271,7 @@ private fun AccountNote(message: String, error: Boolean = false) {
 @Composable
 private fun LoginProgress(login: ElectricityLoginState, onCancel: () -> Unit) {
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().animateContentSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             val qr = login.qr
             if (qr != null) {
                 SecureWindow()
@@ -278,7 +279,7 @@ private fun LoginProgress(login: ElectricityLoginState, onCancel: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Image(
                     qr.asImageBitmap(), contentDescription = "微信登录二维码",
-                    modifier = Modifier.widthIn(max = 244.dp).fillMaxWidth().aspectRatio(1f)
+                    modifier = Modifier.widthIn(max = 244.dp).fillMaxWidth().aspectRatio(1f).resultEntrance(rise = 0.dp)
                         .background(Color.White, RoundedCornerShape(16.dp)).padding(12.dp),
                 )
                 Spacer(Modifier.height(10.dp))

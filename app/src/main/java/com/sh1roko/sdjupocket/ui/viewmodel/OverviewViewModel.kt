@@ -30,7 +30,7 @@ data class OverviewUiState(
     val loading: Boolean = false,
     val error: String? = null,
     // ---- 今日课表 ----
-    val todayTitle: String = "课表加载中…",
+    val todayTitle: String = "",
     val todayDetail: String = "",
     val semester: Semester? = null,
     val todayCourses: List<ScheduleEntry> = emptyList(),

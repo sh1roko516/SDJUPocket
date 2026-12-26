@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -37,6 +36,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -147,6 +147,7 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                     key(card) {
                         val checked = card !in layout.hidden
                         val moving = card == dragged
+                        val lift = animateFloatAsState(if (moving) 1f else 0f, tween(155), label = "card lift")
                         val step = (heights[dragged] ?: 0).toFloat()
                         val shift = when {
                             index > from && index <= target -> -step
@@ -159,13 +160,15 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                                 .zIndex(if (moving) 1f else 0f)
                                 .graphicsLayer {
                                     translationY = if (moving) distance + scroll.value - pressScroll else offset
+                                    scaleX = 1f + lift.value * 0.018f
+                                    scaleY = scaleX
                                 }
                                 .padding(vertical = 4.dp),
                             insideMargin = PaddingValues(0.dp),
                         ) {
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .background(colors.primary.copy(alpha = if (moving) 0.12f else 0f))
+                                    .drawBehind { drawRect(colors.primary.copy(alpha = lift.value * 0.12f)) }
                                     .padding(start = 14.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {

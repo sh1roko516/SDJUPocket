@@ -24,7 +24,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.viewmodel.LoginViewModel
 import top.yukonga.miuix.kmp.basic.Button
@@ -119,10 +121,10 @@ fun LoginScreen(
                 }),
             )
 
-            state.error?.let { error ->
+            SettingsReveal(state.error != null) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = error,
+                    text = state.error.orEmpty(),
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.error,
                 )
@@ -137,7 +139,7 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = canLogin,
             ) {
-                Text(if (state.loading) "登录中…" else "登录")
+                BusyButtonText(state.loading, "登录", "登录中…")
             }
             Spacer(modifier = Modifier.height(18.dp))
             Text(

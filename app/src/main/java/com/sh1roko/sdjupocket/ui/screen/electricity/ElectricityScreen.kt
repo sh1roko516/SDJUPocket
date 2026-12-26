@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.electricity
 
+import com.sh1roko.sdjupocket.ui.component.AnimatedReading
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -58,10 +60,12 @@ import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.charts.BarChart
 import com.sh1roko.sdjupocket.ui.component.charts.CalendarHeatmap
 import com.sh1roko.sdjupocket.ui.component.charts.ChartPoint
 import com.sh1roko.sdjupocket.ui.component.charts.LineChart
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
@@ -178,7 +182,7 @@ fun ElectricityScreen(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().resultEntrance(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     InfoCard(
@@ -363,12 +367,8 @@ fun ElectricityScreen(
                         Spacer(Modifier.height(6.dp))
                     }
                 }
-                if (state.backfilling) {
-                    Text(
-                        text = "正在补全更早的用电记录…",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
+                SettingsReveal(state.backfilling) {
+                    LoadingHint("正在补全更早的用电记录")
                     Spacer(modifier = Modifier.height(6.dp))
                 }
                 Text(
@@ -411,11 +411,9 @@ private fun InfoCard(
     AppCard(modifier = modifier, insideMargin = PaddingValues(14.dp)) {
         FeatureCardHeader(label, icon)
         Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = value,
-            style = MiuixTheme.textStyles.title2,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
+        AnimatedReading(value) {
+            Text(it, style = MiuixTheme.textStyles.title2, color = MiuixTheme.colorScheme.onSurface)
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = hint,
@@ -581,6 +579,7 @@ private fun ModuleStatusCard(
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = desc,
+            modifier = Modifier.busyShine(state.loading && !data.available && state.roomNo.isNotBlank()),
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
