@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -65,18 +67,23 @@ internal fun OverviewOptionsDialog(
                 OverviewOption.entries.filter { it.card == card }.forEach { option ->
                     val needsList = option == OverviewOption.EndTime || option == OverviewOption.Teacher
                     SettingsReveal(!needsList || draft[OverviewOption.Courses]) {
-                        SettingSwitchRow(
-                            title = option.title,
-                            checked = draft[option],
-                            onCheckedChange = { encoded = draft.set(option, it).encode() },
-                            subtitle = when (option) {
-                                OverviewOption.Hour24 -> "关闭后使用上午、下午区分时段"
-                                OverviewOption.Week -> "仅在教学周内显示"
-                                OverviewOption.Courses -> "关闭后只显示今日课程摘要"
-                                OverviewOption.Deadline -> "关闭后仍显示剩余时间"
-                                else -> null
-                            },
-                        )
+                        val available = draft.isAvailable(option)
+                        val alpha by animateFloatAsState(if (available) 1f else 0.48f, tween(165), label = "option availability")
+                        Box(Modifier.alpha(alpha)) {
+                            SettingSwitchRow(
+                                title = option.title,
+                                checked = draft[option],
+                                enabled = available,
+                                onCheckedChange = { encoded = draft.set(option, it).encode() },
+                                subtitle = when (option) {
+                                    OverviewOption.ChineseClock -> "用汉字显示上下午和时分，自动停用秒钟和 24 小时制"
+                                    OverviewOption.Week -> "仅在教学周内显示"
+                                    OverviewOption.Courses -> "关闭后只显示今日课程摘要"
+                                    OverviewOption.Deadline -> "关闭后仍显示剩余时间"
+                                    else -> null
+                                },
+                            )
+                        }
                     }
                 }
             }

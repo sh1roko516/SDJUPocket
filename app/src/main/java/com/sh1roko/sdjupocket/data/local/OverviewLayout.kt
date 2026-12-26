@@ -19,8 +19,10 @@ enum class OverviewOption(
     val title: String,
     val default: Boolean = true,
 ) {
+    ChineseClock(OverviewItem.Clock, "chineseClock", "启用汉字时钟", false),
     Hour24(OverviewItem.Clock, "clock12", "24 小时制"),
     Seconds(OverviewItem.Clock, "seconds", "显示秒钟", false),
+    ClockMotion(OverviewItem.Clock, "noClockMotion", "时间切换动画"),
     Dial(OverviewItem.Clock, "noDial", "显示指针表盘"),
     Date(OverviewItem.Clock, "noDate", "显示日期和星期"),
     Week(OverviewItem.Clock, "noWeek", "显示教学周"),
@@ -47,7 +49,16 @@ enum class OverviewOption(
 }
 
 data class OverviewOptions(private val changes: Set<OverviewOption> = emptySet()) {
-    operator fun get(option: OverviewOption): Boolean = option.default xor (option in changes)
+    private fun configured(option: OverviewOption) = option.default xor (option in changes)
+
+    // Mask incompatible options at read time, keeping the user's digital clock settings intact.
+    fun isAvailable(option: OverviewOption): Boolean = when (option) {
+        OverviewOption.Hour24, OverviewOption.Seconds -> !configured(OverviewOption.ChineseClock)
+        else -> true
+    }
+
+    operator fun get(option: OverviewOption): Boolean =
+        isAvailable(option) && configured(option)
 
     fun set(option: OverviewOption, enabled: Boolean) =
         copy(changes = if (enabled == option.default) changes - option else changes + option)

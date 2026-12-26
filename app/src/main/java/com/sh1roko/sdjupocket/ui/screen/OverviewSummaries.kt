@@ -30,6 +30,7 @@ import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
+import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.screen.academic.CreditBar
@@ -70,7 +71,32 @@ private val time12 = DateTimeFormatter.ofPattern("a h:mm", Locale.CHINA)
 private val secondFormat = DateTimeFormatter.ofPattern(":ss", Locale.CHINA)
 private val dateFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 
+private const val digits = "零一二三四五六七八九"
+
+private fun chineseClockTime(time: LocalTime): String = buildString {
+    append(if (time.hour < 12) "上午 " else "下午 ")
+    when (val hour = time.hour % 12) {
+        0 -> append("十二")
+        2 -> append("两")
+        10 -> append("十")
+        11 -> append("十一")
+        else -> append(digits[hour])
+    }
+    append('点')
+    val minute = time.minute
+    when {
+        minute == 0 -> append('整')
+        minute < 10 -> append('零').append(digits[minute])
+        else -> {
+            if (minute >= 20) append(digits[minute / 10])
+            append('十')
+            if (minute % 10 != 0) append(digits[minute % 10])
+        }
+    }
+}
+
 internal fun clockTime(time: LocalTime, options: OverviewOptions): String {
+    if (options[OverviewOption.ChineseClock]) return chineseClockTime(time)
     val format = if (options[OverviewOption.Hour24]) time24 else time12
     return format.format(time) + if (options[OverviewOption.Seconds]) secondFormat.format(time) else ""
 }
@@ -95,14 +121,18 @@ internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Seme
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                BasicText(
-                    clockTime(now.toLocalTime(), options),
-                    style = MiuixTheme.textStyles.title1.copy(
-                        fontWeight = FontWeight.Medium, color = colors.primary, fontFeatureSettings = "tnum",
-                    ),
-                    maxLines = 1, softWrap = false,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 40.sp, stepSize = 1.sp),
-                )
+                val time = clockTime(now.toLocalTime(), options)
+                val reading: @Composable (String) -> Unit = { value ->
+                    BasicText(
+                        value,
+                        style = MiuixTheme.textStyles.title1.copy(
+                            fontWeight = FontWeight.Medium, color = colors.primary, fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1, softWrap = false,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 40.sp, stepSize = 1.sp),
+                    )
+                }
+                if (options[OverviewOption.ClockMotion]) AnimatedReading(time, reading) else reading(time)
                 val details = listOfNotNull(
                     if (options[OverviewOption.Date]) dateFormat.format(now) else null,
                     if (options[OverviewOption.Week] && week != null) "第 $week 周" else null,

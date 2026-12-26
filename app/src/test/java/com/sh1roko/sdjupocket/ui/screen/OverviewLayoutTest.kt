@@ -57,6 +57,40 @@ class OverviewLayoutTest {
         assertEquals("23:59:59", clockTime(LocalTime.MAX, seconds.set(OverviewOption.Hour24, true)))
     }
 
+    @Test fun chineseClockUsesSpokenHoursAndZeroPaddedMinutes() {
+        val options = OverviewOptions().set(OverviewOption.ChineseClock, true)
+        fun check(hour: Int, minute: Int, expected: String) {
+            assertEquals(expected, clockTime(LocalTime.of(hour, minute, 58), options))
+        }
+        check(16, 4, "下午 四点零四")
+        check(11, 28, "上午 十一点二十八")
+        check(0, 0, "上午 十二点整")
+        check(12, 0, "下午 十二点整")
+        check(2, 2, "上午 两点零二")
+        check(10, 10, "上午 十点十")
+        check(13, 11, "下午 一点十一")
+        check(14, 20, "下午 两点二十")
+        check(23, 59, "下午 十一点五十九")
+    }
+
+    @Test fun chineseClockMasksDigitalOptionsAndPreservesThemAcrossRestore() {
+        for (hour24 in listOf(true, false)) for (seconds in listOf(true, false)) {
+            val digital = OverviewOptions().set(OverviewOption.Hour24, hour24)
+                .set(OverviewOption.Seconds, seconds).set(OverviewOption.ClockMotion, false)
+            val layout = OverviewLayout(options = digital.set(OverviewOption.ChineseClock, true))
+            val restored = OverviewLayout.decode(layout.encode()).options
+            for (field in listOf(OverviewOption.Hour24, OverviewOption.Seconds)) {
+                assertEquals(false, restored.isAvailable(field))
+                assertEquals(false, restored[field])
+            }
+            assertEquals(false, restored[OverviewOption.ClockMotion])
+            assertEquals(true, restored.isAvailable(OverviewOption.ClockMotion))
+            assertEquals(digital, restored.set(OverviewOption.ChineseClock, false))
+            assertEquals(OverviewOptions(), restored.reset(OverviewItem.Clock))
+        }
+        assertEquals(true, OverviewLayout.decode("clock").options[OverviewOption.ClockMotion])
+    }
+
     @Test fun wideLayoutKeepsOrderIncludingReversedPair() {
         val items = listOf(OverviewItem.Station, OverviewItem.Card, OverviewItem.Electricity, OverviewItem.Schedule)
         assertEquals(items, overviewRows(items, true).flatten())
