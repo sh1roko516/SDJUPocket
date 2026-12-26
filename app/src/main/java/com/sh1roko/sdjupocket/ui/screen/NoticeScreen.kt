@@ -88,7 +88,7 @@ internal fun NoticeScreen(active: Boolean, onBack: () -> Unit, model: NoticeView
                                     if (state.loading && !state.loadingMore) " · 正在更新" else ""
                             }
                             Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 12.dp, top = 4.dp))
+                                modifier = Modifier.padding(start = 12.dp, top = 4.dp).busyShine(state.loading && !state.loadingMore))
                             AnimatedContent(state.warning, label = "notice warning") { warning ->
                                 if (warning != null) {
                                     AppCard(Modifier.fillMaxWidth().padding(top = 10.dp),
@@ -147,7 +147,7 @@ private fun NoticeDetail(item: Headline, web: NoticeWeb, back: () -> Unit, open:
                 AppCard(Modifier.verticalScroll(rememberScrollState()).padding(padding).fillMaxWidth().padding(16.dp), insideMargin = PaddingValues(18.dp)) {
                     Text(item.title, style = MiuixTheme.textStyles.title3)
                     Spacer(Modifier.height(12.dp))
-                    Text(error ?: "正在加载正文…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Text(error ?: "正在加载正文…", Modifier.busyShine(error == null), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     if (error != null) TopBarAction("重试") { attempt++ }
                 }
             } else {

@@ -1,11 +1,10 @@
 package com.sh1roko.sdjupocket.ui.screen.study
 
-import androidx.compose.animation.core.tween
-import com.sh1roko.sdjupocket.ui.component.MetricText
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,18 +36,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
+import com.sh1roko.sdjupocket.ui.component.MetricText
+import com.sh1roko.sdjupocket.ui.component.QueryPlaceholder
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
@@ -61,7 +63,6 @@ import java.text.Collator
 import java.time.Instant
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
-import com.sh1roko.sdjupocket.ui.component.AppCard
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -151,7 +152,10 @@ internal fun StudyScreen(
                         }
                         state.assignmentError?.let { message -> item { StudyNotice(message) } }
                         if (assignments.isNullOrEmpty() && state.assignmentError == null) {
-                            item { StudyNotice(if (assignments == null) "正在读取作业…" else "暂无待交作业") }
+                            item(key = "status") {
+                                if (assignments == null) QueryPlaceholder("正在读取作业…", Modifier.animateItem())
+                                else StudyNotice("暂无待交作业")
+                            }
                         }
                         if (!assignments.isNullOrEmpty()) {
                             items(assignments, key = { it.index }) { row ->
@@ -164,7 +168,10 @@ internal fun StudyScreen(
                         state.examError?.let { message -> item { StudyNotice(message) } }
                         val exams = state.exams
                         if (exams.isNullOrEmpty() && state.examError == null) {
-                            item { StudyNotice(if (exams == null) "正在读取考试…" else "暂无考试") }
+                            item(key = "status") {
+                                if (exams == null) QueryPlaceholder("正在读取考试…", Modifier.animateItem())
+                                else StudyNotice("暂无考试")
+                            }
                         }
                         if (!exams.isNullOrEmpty()) {
                             items(exams) { ExamCard(it) }

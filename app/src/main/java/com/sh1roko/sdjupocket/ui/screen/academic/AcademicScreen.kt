@@ -1,10 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
-import kotlinx.coroutines.CoroutineScope
-import androidx.compose.animation.Crossfade
-import com.sh1roko.sdjupocket.ui.component.InkScrollPane
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
@@ -68,14 +66,19 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
+import com.sh1roko.sdjupocket.ui.component.QueryPlaceholder
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.pageWidth
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
+import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
+import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -130,12 +133,12 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
         onBack = onBack,
         actions = { RefreshAction(state.loading, onClick = refresh) },
     ) { insets ->
-        InkScrollPane(insets, Modifier.pageWidth().imePadding(), header = {
+        InkScrollPane(insets, Modifier.pageWidth(), header = {
             if (!plan) {
                 SegmentedTextSwitch(
                     listOf("考试安排", "成绩"), tab, { tab = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    equalWidth = true,
+                    equalWidth = true, icons = listOf(TabScheduleIcon, TabStudyIcon),
                 )
             }
         }) { padding ->
@@ -148,7 +151,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                 val expanded = if (plan) planRows else if (page == 0) examRows else gradeRows
                 val pageState = if (plan) training else if (page == 0) exams else grades
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().pageInteraction(page == tab)
+                    modifier = Modifier.fillMaxSize().imePadding().pageInteraction(page == tab)
                         .then(if (plan) Modifier.planGuides(examScroll, rows, padding.calculateTopPadding()) else Modifier),
                     state = if (page == 0) examScroll else gradeScroll,
                     contentPadding = PaddingValues(
@@ -166,7 +169,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                         }
                     }
                     if (pageState.data == null && pageState.error == null) {
-                        item { RecordCard { Meta("正在读取教务数据…") } }
+                        item(key = "loading") { QueryPlaceholder("正在读取教务数据…", Modifier.animateItem()) }
                     }
                     when {
                         plan -> training.data?.let { data ->

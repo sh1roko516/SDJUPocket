@@ -1,26 +1,30 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.ui.platform.LocalLayoutDirection
-import com.sh1roko.sdjupocket.ui.component.InkScrollPane
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.animateContentSize
 import android.content.Intent
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -36,6 +41,7 @@ import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.seat.*
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.*
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -121,11 +127,36 @@ private fun Choice(label: String, selected: Boolean?, action: () -> Unit) {
 }
 
 @Composable
+private fun LazyItemScope.ResultRow(index: Int, content: @Composable () -> Unit) {
+    Box(
+        Modifier.animateItem(
+            fadeInSpec = tween(180, delayMillis = 30 + index.coerceAtMost(5) * 18),
+            placementSpec = null, fadeOutSpec = tween(110),
+        ),
+    ) { content() }
+}
+
+@Composable
 private fun Link(title: String, subtitle: String? = null, value: String? = null, onClick: () -> Unit) {
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
         SettingNavRow(title, subtitle, value, onClick = onClick)
     }
 }
+
+// Retain only the controls, never a selectable result from another query.
+internal data class BookingChoices(
+    val days: List<LocalDate>,
+    val day: LocalDate,
+    val buildings: List<Pair<String, String>>,
+    val building: String,
+) {
+    fun pending(query: SeatQuery) = copy(
+        day = query.day?.takeIf { it in days } ?: day,
+        building = query.building.takeIf { id -> buildings.any { it.first == id } } ?: building,
+    )
+}
+
+internal fun SeatPage.choices() = day?.let { BookingChoices(days, it, buildings, building) }
 
 @Composable
 private fun BookingHome(
@@ -143,6 +174,9 @@ private fun BookingHome(
     val result = request(query, revision + refresh) { client.load(query) }
     val lists = remember { SeatTab.entries.associateWith { LazyListState() } }
     val dates = rememberLazyListState()
+    val options = remember { mutableStateMapOf<Boolean, BookingChoices>() }
+    val currentChoices = remember(result) { result.value?.choices() }
+    if (currentChoices != null) SideEffect { options[query.room] = currentChoices }
     fun change(next: SeatQuery) {
         if (query == next) return
         lists.getValue(next.tab).requestScrollToItem(0)
@@ -172,6 +206,10 @@ private fun BookingHome(
                 label = "booking tab",
             ) { (shownQuery, shownResult) ->
                 val shownTab = shownQuery.tab
+                val page = shownResult.value
+                val choices = if (shownTab == SeatTab.Book) {
+                    page?.choices() ?: options[shownQuery.room]?.pending(shownQuery)
+                } else null
                 LazyColumn(
                     state = lists.getValue(shownTab),
                     modifier = Modifier.fillMaxSize().pageInteraction(shownTab == tab),
@@ -186,7 +224,9 @@ private fun BookingHome(
                                 title = "预约类型", items = listOf("图书馆座位", "研讨室"),
                                 selectedIndex = if (shownQuery.room) 1 else 0,
                                 onSelectedIndexChange = {
-                                    if (shownQuery.room != (it == 1)) change(SeatQuery(shownTab, room = it == 1))
+                                    if (shownQuery.room != (it == 1)) {
+                                        change(SeatQuery(shownTab, room = it == 1, day = choices?.day ?: shownQuery.day))
+                                    }
                                 },
                             )
                             if (shownTab == SeatTab.History || shownTab == SeatTab.Breaches) {
@@ -197,60 +237,104 @@ private fun BookingHome(
                                     onSelectedIndexChange = { change(shownQuery.copy(recordKind = it, page = 1)) },
                                 )
                             }
-                            val page = shownResult.value
-                            if (page != null && page.buildings.isNotEmpty()) {
+                            if (choices != null && choices.buildings.isNotEmpty()) {
                                 SettingsRowDivider()
                                 WindowDropdownPreference(
-                                    title = "场馆", items = page.buildings.map { it.second },
-                                    selectedIndex = page.buildings.indexOfFirst { it.first == page.building }.coerceAtLeast(0),
+                                    title = "场馆", items = choices.buildings.map { it.second },
+                                    selectedIndex = choices.buildings.indexOfFirst { it.first == choices.building }.coerceAtLeast(0),
                                     onSelectedIndexChange = {
-                                        change(shownQuery.copy(building = page.buildings[it].first, day = page.day, page = 1))
+                                        val id = choices.buildings[it].first
+                                        if (id != choices.building) change(shownQuery.copy(building = id, day = choices.day, page = 1))
                                     },
                                 )
                             }
                         }
                     }
-                    val page = shownResult.value
-                    if (page == null) {
-                        item {
-                            if (shownResult.loading) Hint("正在查询学校预约系统…")
-                            else Link(shownResult.error.orEmpty(), "点击重试，或从右上角进入学校页") { refresh++ }
-                        }
-                        return@LazyColumn
-                    }
-                    if (shownTab == SeatTab.Book && page.day != null) {
-                        item {
-                            LaunchedEffect(page.day, page.days) {
-                                val index = page.days.indexOf(page.day)
-                                if (index >= 0 && dates.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-                                    dates.scrollToItem(index)
-                                }
-                            }
-                            LazyRow(state = dates, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(page.days) { date ->
-                                    Choice(dayLabel.format(date), date == page.day) {
-                                        if (date != page.day) change(shownQuery.copy(day = date, page = 1, building = page.building))
+                    if (shownTab == SeatTab.Book && (choices != null || shownResult.loading)) {
+                        item(key = "dates") {
+                            // Keep the horizontal scroll position and the selected chip during a requery.
+                            AnimatedContent(
+                                targetState = choices, contentKey = { it == null },
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
+                                label = "booking days",
+                            ) { days ->
+                                if (days == null) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        repeat(4) {
+                                            Box(Modifier.weight(1f).height(48.dp).background(
+                                                MiuixTheme.colorScheme.onSurface.copy(alpha = 0.07f), RoundedCornerShape(14.dp),
+                                            ))
+                                        }
+                                    }
+                                } else {
+                                    LaunchedEffect(days.day, days.days) {
+                                        val index = days.days.indexOf(days.day)
+                                        if (index < 0) return@LaunchedEffect
+                                        val viewport = dates.layoutInfo
+                                        val chip = viewport.visibleItemsInfo.firstOrNull { it.index == index }
+                                        when {
+                                            chip == null -> dates.scrollToItem(index)
+                                            chip.offset < viewport.viewportStartOffset ->
+                                                dates.animateScrollBy((chip.offset - viewport.viewportStartOffset).toFloat())
+                                            chip.offset + chip.size > viewport.viewportEndOffset ->
+                                                dates.animateScrollBy((chip.offset + chip.size - viewport.viewportEndOffset).toFloat())
+                                        }
+                                    }
+                                    LazyRow(
+                                        state = dates, modifier = Modifier.pageInteraction(choices != null),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        items(days.days, key = { it.toEpochDay() }) { date ->
+                                            Choice(dayLabel.format(date), date == days.day) {
+                                                if (date != days.day) change(shownQuery.copy(day = date, page = 1, building = days.building))
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                        if (page.places.isEmpty()) item { Hint("所选日期暂无可选场地") }
-                        items(page.places) { place ->
-                            Link(place.name, place.building.ifBlank { null }, place.detail.ifBlank { null }) {
-                                select(Selection(place, page.day, shownQuery.room))
+                    }
+                    if (page == null) {
+                        if (shownResult.loading) item(key = "loading") {
+                            val label = when (shownTab) {
+                                SeatTab.Book -> if (shownQuery.room) "正在查询研讨室…" else "正在查询图书馆座位…"
+                                else -> "正在查询" + shownTab.label + "…"
+                            }
+                            QueryPlaceholder(label, Modifier.animateItem(fadeInSpec = tween(160),
+                                placementSpec = null, fadeOutSpec = tween(120)), rows = 3)
+                        } else item(key = "retry") {
+                            Box(Modifier.animateItem()) {
+                                Link(shownResult.error.orEmpty(), "点击重试，或从右上角进入学校页") { refresh++ }
+                            }
+                        }
+                        return@LazyColumn
+                    }
+                    if (shownTab == SeatTab.Book && page.day != null) {
+                        if (page.places.isEmpty()) item(key = "empty") {
+                            Box(Modifier.animateItem()) { Hint("所选日期暂无可选场地") }
+                        }
+                        itemsIndexed(page.places, key = { i, place -> "place:$i:" + place.id }) { index, place ->
+                            ResultRow(index) {
+                                Link(place.name, place.building.ifBlank { null }, place.detail.ifBlank { null }) {
+                                    select(Selection(place, page.day, shownQuery.room))
+                                }
                             }
                         }
                     } else {
-                        if (page.records.isEmpty()) item {
-                            Hint(when (shownTab) {
-                                SeatTab.Current -> "当前没有进行中的座位或研讨室预约"
-                                SeatTab.Breaches -> "暂无违约记录"
-                                else -> "暂无预约记录"
-                            })
+                        if (page.records.isEmpty()) item(key = "empty") {
+                            Box(Modifier.animateItem()) {
+                                Hint(when (shownTab) {
+                                    SeatTab.Current -> "当前没有进行中的座位或研讨室预约"
+                                    SeatTab.Breaches -> "暂无违约记录"
+                                    else -> "暂无预约记录"
+                                })
+                            }
                         }
-                        items(page.records) { record ->
-                            Link(record.title, listOf(record.time, record.status).filter(String::isNotEmpty).joinToString("\n")) {
-                                open(shownQuery.schoolRoute)
+                        itemsIndexed(page.records, key = { index, _ -> "record:$index" }) { index, record ->
+                            ResultRow(index) {
+                                Link(record.title, listOf(record.time, record.status).filter(String::isNotEmpty).joinToString("\n")) {
+                                    open(shownQuery.schoolRoute)
+                                }
                             }
                         }
                         if (shownTab == SeatTab.Current && page.records.isNotEmpty()) item {
@@ -278,6 +362,9 @@ private fun PlaceDetail(
     var refresh by remember { mutableIntStateOf(0) }
     val result = request(selection to period, revision + refresh) { client.availability(selection, period) }
     val available = remember(result) { result.value?.spots.orEmpty().filter(Spot::available) }
+    var previousPeriods by remember(selection) { mutableStateOf(emptyList<Period>()) }
+    val periods = result.value?.periods ?: previousPeriods
+    if (result.value != null) SideEffect { previousPeriods = periods }
     val place = selection.place
     InkScaffold(if (selection.room) "研讨室" else "选择座位", onBack = back, actions = {
         RefreshAction(result.loading) { refresh++ }
@@ -296,13 +383,12 @@ private fun PlaceDetail(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                    AppCard(Modifier.fillMaxWidth().animateContentSize(tween(205)), insideMargin = PaddingValues(16.dp)) {
                         Text(place.name, style = MiuixTheme.textStyles.title3)
                         Text(listOf(place.building, dayLabel.format(selection.day)).filter(String::isNotBlank).joinToString(" · "),
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         result.value?.notes?.forEach { Text(it, modifier = Modifier.padding(top = 6.dp)) }
                     }
-                    val periods = result.value?.periods.orEmpty()
                     if (periods.size == 1) {
                         Hint("预约时段  " + periods.single().label)
                     } else if (periods.size > 1) {
@@ -314,25 +400,32 @@ private fun PlaceDetail(
                             )
                         }
                     }
-                    if (result.loading) Hint("正在查询开放时段…")
-                    result.error?.let { Link(it, "点击重试") { refresh++ } }
                     if (selection.room) {
                         Link("选择时段并预约", "在学校页面选择起止时间、添加同行人并确认") { open(selection.route()) }
                     } else {
                         Link("查看座位图", "在学校页面按位置选座") { open(selection.route()) }
-                        if (result.value != null) {
+                    }
+                    AnimatedContent(result, contentKey = { it.loading to (it.error != null) }, label = "time slots") { shown ->
+                        val slots = shown.value
+                        if (shown.loading) QueryPlaceholder("正在查询开放时段…")
+                        else if (shown.error != null) Box(Modifier.pageInteraction(shown === result)) {
+                            Link(shown.error, "点击重试") { refresh++ }
+                        } else if (!selection.room && slots != null) {
+                            val count = remember(slots) { slots.spots.count(Spot::available) }
                             Hint(when {
-                                periods.isEmpty() -> "暂无固定时段，请在座位图查看当天开放情况"
-                                available.isEmpty() -> "该时段暂无空闲座位"
-                                periods.size > 1 -> "空闲座位 " + available.size + " 个 · 选座后请在学校页面重新选择预约时段"
-                                else -> "空闲座位 " + available.size + " 个 · 点选后请在学校页面核对日期、时段和座位，再确认预约"
+                                slots.periods.isEmpty() -> "暂无固定时段，请在座位图查看当天开放情况"
+                                count == 0 -> "该时段暂无空闲座位"
+                                slots.periods.size > 1 -> "空闲座位 $count 个 · 选座后请在学校页面重新选择预约时段"
+                                else -> "空闲座位 $count 个 · 点选后请在学校页面核对日期、时段和座位，再确认预约"
                             })
                         }
                     }
                 }
             }
             items(available, key = { it.id }) { seat ->
-                Choice(seat.name, null) { open(selection.route(seat)) }
+                Box(Modifier.animateItem(fadeInSpec = tween(175), placementSpec = null, fadeOutSpec = tween(100))) {
+                    Choice(seat.name, null) { open(selection.route(seat)) }
+                }
             }
         }
     }
@@ -370,7 +463,7 @@ private fun BookingForm(client: SeatClient, target: String, close: () -> Unit) {
                             }
                         }
                     }
-                    login.value == null -> Hint("正在连接学校预约系统…")
+                    login.value == null -> QueryPlaceholder("正在连接学校预约系统…", Modifier.padding(16.dp))
                     else -> AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { WebView(it).also { view -> form.open(view, login.value) } },

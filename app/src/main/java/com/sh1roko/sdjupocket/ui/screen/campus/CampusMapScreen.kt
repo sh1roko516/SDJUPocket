@@ -48,10 +48,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.AndroidViewModel
@@ -65,6 +62,7 @@ import com.sh1roko.sdjupocket.data.map.CampusPlaceLayer
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.TopBarMenu
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -292,29 +290,22 @@ private fun CampusMenu(selectedCampus: Campus, onSelect: (Campus) -> Unit) {
     var height by remember { mutableIntStateOf(0) }
     Box(Modifier.onSizeChanged { height = it.height }) {
         TopBarAction("${selectedCampus.title} ▾") { expanded = true }
-        if (expanded) {
-            Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, height),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Card(modifier = Modifier.width(164.dp), insideMargin = PaddingValues(vertical = 4.dp)) {
-                    Campus.entries.forEach { item ->
-                        SettingsRow(
-                            title = item.title,
-                            modifier = Modifier.semantics { selected = item == selectedCampus },
-                            onClick = {
-                                onSelect(item)
-                                expanded = false
-                            },
-                            trailing = {
-                                if (item == selectedCampus) {
-                                    Text("✓", color = MiuixTheme.colorScheme.primary)
-                                }
-                            },
-                        )
-                    }
+        TopBarMenu(expanded, height, onDismiss = { expanded = false }) {
+            Card(modifier = Modifier.width(164.dp), insideMargin = PaddingValues(vertical = 4.dp)) {
+                Campus.entries.forEach { item ->
+                    SettingsRow(
+                        title = item.title,
+                        modifier = Modifier.semantics { selected = item == selectedCampus },
+                        onClick = {
+                            onSelect(item)
+                            expanded = false
+                        },
+                        trailing = {
+                            if (item == selectedCampus) {
+                                Text("✓", color = MiuixTheme.colorScheme.primary)
+                            }
+                        },
+                    )
                 }
             }
         }

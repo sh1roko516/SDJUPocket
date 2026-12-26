@@ -23,6 +23,8 @@ internal fun Modifier.wallpaperEdgeFade(
     depth: Dp,
     solidDepth: Dp = 0.dp,
     water: (DrawScope.() -> Unit)? = null,
+    // For a pinned row below the title, leave the upper part of the ink sample visible.
+    bandTop: Dp? = null,
 ): Modifier {
     if (depth <= 0.dp) return this
 
@@ -34,9 +36,19 @@ internal fun Modifier.wallpaperEdgeFade(
         if (size.width <= 0f || stripDepth < 1f) return@drawWithCache onDrawWithContent { drawContent() }
 
         val opaqueDepth = solidDepth.toPx().coerceIn(0f, stripDepth - 1f)
-        val stripTop = if (fromTop) 0f else size.height - stripDepth
+        val band = if (fromTop) bandTop?.toPx()?.coerceIn(0f, opaqueDepth) else null
+        val stripTop = if (fromTop) ((band ?: 0f) - 32.dp.toPx()).coerceAtLeast(0f) else size.height - stripDepth
         val stripBottom = if (fromTop) stripDepth else size.height
-        val fade = Brush.verticalGradient(
+        val clear = wallpaper.backgroundColor.copy(alpha = 0f)
+        val fade = if (band != null && band > stripTop) {
+            Brush.verticalGradient(
+                0f to clear,
+                (band - stripTop) / (stripBottom - stripTop) to wallpaper.backgroundColor,
+                (opaqueDepth - stripTop) / (stripBottom - stripTop) to wallpaper.backgroundColor,
+                1f to clear,
+                startY = stripTop, endY = stripBottom,
+            )
+        } else Brush.verticalGradient(
             0f to wallpaper.backgroundColor,
             0.28f to wallpaper.backgroundColor.copy(alpha = 0.82f),
             0.65f to wallpaper.backgroundColor.copy(alpha = 0.18f),
@@ -45,7 +57,7 @@ internal fun Modifier.wallpaperEdgeFade(
             endY = if (fromTop) stripBottom else stripTop,
         )
         val topLeft = Offset(0f, stripTop)
-        val stripSize = Size(size.width, stripDepth)
+        val stripSize = Size(size.width, stripBottom - stripTop)
         val bounds = Rect(topLeft, stripSize)
         val layerPaint = Paint()
         onDrawWithContent {

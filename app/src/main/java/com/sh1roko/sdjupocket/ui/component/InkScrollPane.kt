@@ -8,17 +8,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.ui.util.BarEdge
+import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
-/**
- * Measure pinned controls first, then give the scrollable its full height on the first frame.
- * Only the controls occlude the list. The bar above them still samples the scrolling content.
- */
+/** Measure the controls before laying out the list. Keep the wallpaper mask in window coordinates. */
 @Composable
 internal fun InkScrollPane(
     insets: PaddingValues,
@@ -27,29 +24,31 @@ internal fun InkScrollPane(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val direction = LocalLayoutDirection.current
-    SubcomposeLayout(
-        Modifier.fillMaxSize().padding(
-            start = insets.calculateStartPadding(direction),
-            end = insets.calculateEndPadding(direction),
-        ).then(modifier),
-    ) { bounds ->
+    val panel = Modifier.padding(
+        start = insets.calculateStartPadding(direction),
+        end = insets.calculateEndPadding(direction),
+    ).then(modifier)
+    SubcomposeLayout(Modifier.fillMaxSize()) { bounds ->
         val top = insets.calculateTopPadding().roundToPx()
         val bottom = insets.calculateBottomPadding()
         val controls = subcompose("controls") {
             // A tap on empty space between the controls must not reach a covered list item.
-            Box(Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+            Box(panel.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                 header()
             }
         }.single().measure(bounds.copy(minHeight = 0, maxHeight = (bounds.maxHeight - top).coerceAtLeast(0)))
         val start = top + controls.height
         val padding = PaddingValues(top = start.toDp(), bottom = bottom)
         val viewport = subcompose("viewport") {
-            val mask = if (controls.height == 0) Modifier else Modifier.drawWithContent {
-                clipRect(top = top.toFloat(), bottom = start.toFloat(), clipOp = ClipOp.Difference) {
-                    this@drawWithContent.drawContent()
-                }
-            }
-            Box(Modifier.fillMaxSize().then(mask)) { content(padding) }
+            // Feather the list on both sides of the controls. The ink bar can still sample
+            // the list above them, without exposing a second hard slice of the same card.
+            val mask = if (controls.height == 0) Modifier else Modifier.wallpaperEdgeFade(
+                edge = BarEdge.Top,
+                depth = start.toDp() + 12.dp,
+                solidDepth = start.toDp(),
+                bandTop = top.toDp(),
+            )
+            Box(Modifier.fillMaxSize().then(mask).then(panel)) { content(padding) }
         }.single().measure(bounds)
         layout(bounds.maxWidth, bounds.maxHeight) {
             viewport.placeRelative(0, 0)

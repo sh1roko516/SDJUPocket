@@ -1,14 +1,11 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.compose.foundation.layout.wrapContentWidth
-import com.sh1roko.sdjupocket.ui.component.InkScrollPane
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import com.sh1roko.sdjupocket.ui.component.pageInteraction
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,15 +49,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
+import com.sh1roko.sdjupocket.ui.component.QueryPlaceholder
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.TopBarMenu
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import java.time.LocalDate
 import java.time.YearMonth
@@ -130,10 +129,12 @@ internal fun ScheduleCalendarScreen(
                 Box(Modifier.fillMaxSize().pageInteraction(shown.term == state.term && shown.loaded == state.loaded)) {
                     if (shown.loaded) {
                         CalendarMonths(shown.semester, shown.totalWeeks, selectedWeek, today, padding, onSelectWeek)
+                    } else if (shown.error == null) {
+                        QueryPlaceholder("正在读取${shown.term.label}课表…", Modifier.padding(padding))
                     } else {
                         AppCard(Modifier.fillMaxWidth().padding(padding), insideMargin = PaddingValues(16.dp)) {
-                            Text(shown.error ?: "正在读取${shown.term.label}课表…")
-                            if (shown.error != null) TopBarAction("重试", onClick = retry)
+                            Text(shown.error)
+                            TopBarAction("重试", onClick = retry)
                         }
                     }
                 }
@@ -161,40 +162,33 @@ private fun TermMenu(selected: AcademicTerm, cachedKeys: List<String>, onSelect:
             Text(selected.label, color = colors.primary, style = MiuixTheme.textStyles.footnote1, maxLines = 1)
             Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp).rotate(angle), tint = colors.primary)
         }
-        if (expanded) {
+        TopBarMenu(expanded, height, onDismiss = { expanded = false }) {
             val terms = remember(selected, cachedKeys) {
                 AcademicTerm.choices(AcademicTerm.current(), cachedKeys + selected.key)
             }
-            Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, height),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 280.dp),
-                        state = rememberLazyListState(terms.indexOf(selected).coerceAtLeast(0)),
-                    ) {
-                        items(terms, key = { it.key }) { term ->
-                            val checked = term == selected
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(if (checked) colors.primary.copy(alpha = 0.1f) else Color.Transparent)
-                                    .selectable(checked, role = Role.RadioButton) {
-                                        expanded = false
-                                        if (!checked) onSelect(term)
-                                    }
-                                    .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    term.fullLabel, modifier = Modifier.weight(1f),
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = if (checked) colors.primary else colors.onSurface,
-                                )
-                                if (checked) Text("✓", color = colors.primary, modifier = Modifier.padding(start = 6.dp))
-                            }
+            Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 280.dp),
+                    state = rememberLazyListState(terms.indexOf(selected).coerceAtLeast(0)),
+                ) {
+                    items(terms, key = { it.key }) { term ->
+                        val checked = term == selected
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (checked) colors.primary.copy(alpha = 0.1f) else Color.Transparent)
+                                .selectable(checked, role = Role.RadioButton) {
+                                    expanded = false
+                                    if (!checked) onSelect(term)
+                                }
+                                .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                term.fullLabel, modifier = Modifier.weight(1f),
+                                style = MiuixTheme.textStyles.body2,
+                                color = if (checked) colors.primary else colors.onSurface,
+                            )
+                            if (checked) Text("✓", color = colors.primary, modifier = Modifier.padding(start = 6.dp))
                         }
                     }
                 }
