@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.ui.screen.academic
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -24,7 +26,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +52,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +76,8 @@ import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.component.pageWidth
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -100,6 +107,21 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     val examRows = remember { mutableStateMapOf<Any, Boolean>() }
     val gradeRows = remember { mutableStateMapOf<Any, Boolean>() }
     val planRows = remember { mutableStateMapOf<Any, Boolean>() }
+    val transitions = remember { mutableStateMapOf<String, Animatable<Float, AnimationVector1D>>() }
+    val scope = rememberCoroutineScope()
+    val window = LocalWindowInfo.current.containerSize.height / with(LocalDensity.current) { 64.dp.roundToPx() } + 2
+    fun toggle(section: PlanSection) {
+        val path = section.number
+        val opening = planRows[path] != true
+        planRows[path] = opening
+        if (section.children.isEmpty() && section.courses.isEmpty()) return
+        val motion = transitions.getOrPut(path) { Animatable(if (opening) 0f else 1f) }
+        scope.launch {
+            // Reversing a gesture cancels the previous animateTo and continues at its current height.
+            motion.animateTo(if (opening) 1f else 0f, tween(if (opening) 290 else 225))
+            transitions.remove(path)
+        }
+    }
     var search by remember { mutableStateOf(TextFieldValue()) }
     val query = search.text.trim()
     val modules = remember(training.data, query) {
@@ -133,11 +155,11 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                         start = 16.dp, end = 16.dp, top = 8.dp,
                         bottom = insets.calculateBottomPadding() + 24.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = if (plan) Arrangement.Top else Arrangement.spacedBy(12.dp),
                 ) {
                     if (pageState.error != null) {
                         item {
-                            RecordCard {
+                            RecordCard(modifier = if (plan) Modifier.padding(bottom = 12.dp) else Modifier) {
                                 Text(pageState.error)
                                 pageState.updated?.let { Meta("当前数据更新于 $it") }
                                 TopBarAction("重试", enabled = !pageState.loading, onClick = refresh)
@@ -154,14 +176,29 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                                 TextField(
                                     value = search, onValueChange = { search = it },
                                     label = "搜索模块、课程或课程代码", useLabelAsPlaceholder = true,
-                                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                                 )
                             }
                             if (modules.isNullOrEmpty()) {
-                                item { Meta(if (query.isBlank()) "暂无课程模块" else "未找到对应课程或模块") }
-                            }
-                            modules?.forEach { section ->
-                                module(section, expanded, query.isNotBlank())
+                                item {
+                                    Meta(
+                                        if (query.isBlank()) "暂无课程模块" else "未找到对应课程或模块",
+                                        Modifier.padding(top = 12.dp),
+                                    )
+                                }
+                            } else {
+                                val searching = query.isNotBlank()
+                                val rows = modules.visiblePlanRows(expanded, searching, transitions.keys, window)
+                                items(rows, key = { it.key }, contentType = { it.course == null }) { row ->
+                                    val motion = row.revealing?.let { transitions[it] }
+                                    val modifier = Modifier.branchGuide(row.levels, row.course != null)
+                                        .planReveal(motion, row.order)
+                                    if (row.course != null) {
+                                        CourseCard(row, expanded, modifier)
+                                    } else {
+                                        ModuleCard(row, expanded, searching, modifier) { toggle(row.section) }
+                                    }
+                                }
                             }
                         }
                         page == 0 -> exams.data?.let { examList(it, expanded) }
@@ -169,7 +206,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                     }
                     pageState.updated?.let { updated ->
                         item(key = "updated") {
-                            Meta("教务系统  ·  更新于 $updated", if (plan) Modifier.planMotion(this) else Modifier)
+                            Meta("教务系统  ·  更新于 $updated", if (plan) Modifier.padding(top = 12.dp) else Modifier)
                         }
                     }
                 }
@@ -378,13 +415,23 @@ internal fun CreditBar(credits: Credits) {
     }
 }
 
-// Let LazyColumn animate only visible rows, even when a section contains hundreds of courses.
-private fun Modifier.planMotion(scope: LazyItemScope, order: Int = 0) = with(scope) {
-    this@planMotion.animateItem(
-        fadeInSpec = tween(195, delayMillis = 45 + order.coerceAtMost(3) * 30),
-        placementSpec = tween(265),
-        fadeOutSpec = tween(105),
-    )
+// Animate measured space instead of moving cards independently. Clip even on translucent
+// themes so a child can never be drawn over its parent or over the following sibling.
+private fun Modifier.planReveal(motion: Animatable<Float, AnimationVector1D>?, order: Int): Modifier {
+    if (motion == null) return padding(top = 12.dp)
+    return clipToBounds().layout { measurable, constraints ->
+        val card = measurable.measure(constraints)
+        val fraction = planRowFraction(motion.value, order)
+        val gap = 12.dp.roundToPx()
+        val visible = ((card.height + gap) * fraction).roundToInt()
+        layout(card.width, visible) {
+            if (visible > 0) {
+                card.placeRelativeWithLayer(0, gap) {
+                    alpha = fraction
+                }
+            }
+        }
+    }
 }
 
 /** Each flag says whether this level has a following sibling. End the rail at its last node. */
@@ -396,21 +443,21 @@ private fun Modifier.branchGuide(levels: List<Boolean>, course: Boolean = false)
     val steps = levels.size.coerceAtMost(3)
     return drawBehind {
         val stroke = 1.5.dp.toPx()
-        val anchor = 28.dp.toPx()
+        val anchor = 40.dp.toPx()
         val rtl = layoutDirection == LayoutDirection.Rtl
         fun start(dp: Int) = if (rtl) size.width - dp.dp.toPx() else dp.dp.toPx()
         for (i in 0 until steps) {
             val here = i == steps - 1
-            val continues = if (here) levels.last() else levels[i]
+            val continues = if (here) (i..levels.lastIndex).any { levels[it] } else levels[i]
             if (!continues && !here) continue
             val x = start(i * 20 + 9)
-            val bottom = if (continues) size.height else anchor
-            // Include the 12 dp LazyColumn spacing above this row.
-            drawLine(rail, Offset(x, -12.dp.toPx()), Offset(x, bottom), stroke)
-            if (here) {
+            val bottom = if (continues) size.height else minOf(size.height, anchor)
+            drawLine(rail, Offset(x, 0f), Offset(x, bottom), stroke)
+            if (here && size.height >= anchor) {
                 val point = Offset(x, anchor)
-                drawLine(rail, point, Offset(start(steps * 20), anchor), stroke, StrokeCap.Round)
-                drawCircle(color, (if (course) 2.dp else 3.5.dp).toPx(), point)
+                val appear = ((size.height - anchor) / 16.dp.toPx()).coerceIn(0f, 1f)
+                drawLine(rail, point, Offset(start(steps * 20), anchor), stroke, StrokeCap.Round, alpha = appear)
+                drawCircle(color, (if (course) 2.dp else 3.5.dp).toPx() * appear, point)
             }
         }
     }.padding(start = (steps * 20).dp)
@@ -450,78 +497,66 @@ private fun ModuleTitle(section: PlanSection, root: Boolean) {
     }
 }
 
-private fun LazyListScope.module(
-    section: PlanSection,
-    expanded: MutableMap<Any, Boolean>,
+@Composable
+private fun ModuleCard(
+    row: PlanRow,
+    expanded: Map<Any, Boolean>,
     searching: Boolean,
-    levels: List<Boolean> = emptyList(),
-    order: Int = 0,
+    modifier: Modifier,
+    onToggle: () -> Unit,
 ) {
-    val path = section.number
-    val open = searching || expanded[path] == true
-    item(key = "module:$path", contentType = "module") {
-        val credits = section.module.credits
-        RecordCard(
-            modifier = Modifier.planMotion(this, order).branchGuide(levels),
-            onClick = if (searching || !section.canExpand) null else ({ expanded[path] = !open }),
-        ) {
-            ModuleTitle(section, root = levels.isEmpty())
-            val amount = credits.passed.ifBlank { "—" } +
-                if (credits.required.isBlank()) " 学分" else " / " + credits.required + " 学分"
-            Text("已完成 $amount", style = MiuixTheme.textStyles.body1)
-            CreditBar(credits)
-            Meta(credits.subtitle())
-            val summary = listOfNotNull(
-                section.children.size.takeIf { it > 0 }?.let { "$it 个子模块" },
-                section.courses.size.takeIf { it > 0 }?.let { "$it 门课程" },
-                if (searching || !section.canExpand) null else if (open) "收起" else "展开",
-            ).joinToString("  ·  ")
-            if (searching) {
-                Details(credits.details)
-                Meta(summary)
-            } else if (section.canExpand) {
-                Disclosure(open, credits.details, summary)
-            }
+    val section = row.section
+    val open = searching || expanded[section.number] == true
+    val credits = section.module.credits
+    RecordCard(
+        modifier = modifier,
+        onClick = if (searching || row.revealing != null || !section.canExpand) null else onToggle,
+    ) {
+        ModuleTitle(section, root = row.levels.isEmpty())
+        val amount = credits.passed.ifBlank { "—" } +
+            if (credits.required.isBlank()) " 学分" else " / " + credits.required + " 学分"
+        Text("已完成 $amount", style = MiuixTheme.textStyles.body1)
+        CreditBar(credits)
+        Meta(credits.subtitle())
+        val summary = listOfNotNull(
+            section.children.size.takeIf { it > 0 }?.let { "$it 个子模块" },
+            section.courses.size.takeIf { it > 0 }?.let { "$it 门课程" },
+            if (searching || !section.canExpand) null else if (open) "收起" else "展开",
+        ).joinToString("  ·  ")
+        if (searching) {
+            Details(credits.details)
+            Meta(summary)
+        } else if (section.canExpand) {
+            Disclosure(open, credits.details, summary)
         }
     }
-    if (open) {
-        itemsIndexed(
-            section.courses,
-            key = { _, entry -> "course:$path:${entry.index}" },
-            contentType = { _, _ -> "course" },
-        ) { position, (index, course) ->
-            val courseKey = listOf(path, index, course.title, course.code)
-            val follows = position < section.courses.lastIndex || section.children.isNotEmpty()
-            val show = expanded[courseKey] == true
-            RecordCard(
-                modifier = Modifier.planMotion(this, position).branchGuide(levels + follows, course = true),
-                onClick = if (course.details.isEmpty()) null else ({ expanded[courseKey] = !show }),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(course.title, Modifier.weight(1f), style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
-                    Badge(
-                        course.status,
-                        when (course.status) {
-                            "未通过" -> MiuixTheme.colorScheme.error
-                            "未修", "跳过" -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            else -> MiuixTheme.colorScheme.primary
-                        },
-                    )
-                }
-                Meta(listOf(course.code, course.kind, course.credits.let { if (it.isBlank()) "" else "$it 学分" })
-                    .filter(String::isNotBlank).joinToString("  ·  "))
-                if (course.terms.isNotBlank()) Meta("建议学期  " + course.terms)
-                if (course.details.isNotEmpty()) {
-                    Disclosure(show, course.details, if (show) "收起课程明细" else "查看课程明细")
-                }
-            }
-        }
-        section.children.forEachIndexed { index, child ->
-            module(
-                child, expanded, searching,
-                levels + (index < section.children.lastIndex),
-                order = section.courses.size + index,
+}
+
+@Composable
+private fun CourseCard(row: PlanRow, expanded: MutableMap<Any, Boolean>, modifier: Modifier) {
+    val (index, course) = requireNotNull(row.course)
+    val courseKey = listOf(row.section.number, index, course.title, course.code)
+    val show = expanded[courseKey] == true
+    RecordCard(
+        modifier = modifier,
+        onClick = if (row.revealing != null || course.details.isEmpty()) null else ({ expanded[courseKey] = !show }),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(course.title, Modifier.weight(1f), style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
+            Badge(
+                course.status,
+                when (course.status) {
+                    "未通过" -> MiuixTheme.colorScheme.error
+                    "未修", "跳过" -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    else -> MiuixTheme.colorScheme.primary
+                },
             )
+        }
+        Meta(listOf(course.code, course.kind, course.credits.let { if (it.isBlank()) "" else "$it 学分" })
+            .filter(String::isNotBlank).joinToString("  ·  "))
+        if (course.terms.isNotBlank()) Meta("建议学期  " + course.terms)
+        if (course.details.isNotEmpty()) {
+            Disclosure(show, course.details, if (show) "收起课程明细" else "查看课程明细")
         }
     }
 }

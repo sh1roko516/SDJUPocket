@@ -51,4 +51,39 @@ class PlanSectionTest {
         assertTrue(listOf(electives).planSections("").single().canExpand)
         assertTrue(listOf(module("其它", details = mapOf("已修学分" to "2"))).planSections("").single().canExpand)
     }
+
+    @Test fun collapseKeepsTheSameKeysAndRailsUntilTheLastFrame() {
+        val sections = plan.planSections("")
+        val opened = mapOf<Any, Boolean>("2" to true, "2.2" to true, "2.2.1" to true)
+        val closed = opened + ("2" to false)
+        val before = sections.visiblePlanRows(opened, false, emptySet(), 12)
+        val during = sections.visiblePlanRows(closed, false, setOf("2"), 12)
+        assertEquals(before.map { it.key }, during.map { it.key })
+        assertEquals(before.map { it.levels }, during.map { it.levels })
+        assertEquals(listOf(true), during[2].levels)
+        assertEquals(listOf(false, false, true), during[5].levels)
+        assertEquals(listOf(false, false, false), during[6].levels)
+        assertTrue(during.take(2).all { it.revealing == null })
+        assertTrue(during.drop(2).all { it.revealing == "2" })
+        assertEquals((0..4).toList(), during.drop(2).map { it.order })
+        assertEquals(2, sections.visiblePlanRows(closed, false, emptySet(), 12).size)
+    }
+
+    @Test fun longBranchesAreBoundedDuringMotionWithoutDroppingFollowingSiblings() {
+        val sections = listOf(module("实验", List(200) { course("EE$it") }), module("通识")).planSections("")
+        val opened = mapOf<Any, Boolean>("1" to true)
+        val during = sections.visiblePlanRows(opened, false, setOf("1"), 10)
+        assertEquals(12, during.size)
+        assertEquals("module:2", during.last().key)
+        assertEquals(202, sections.visiblePlanRows(opened, false, emptySet(), 10).size)
+        assertTrue(sections.visiblePlanRows(emptyMap(), true, setOf("1"), 10).all { it.revealing == null })
+    }
+
+    @Test fun rowsStartClosedAndReverseOnTheSameCurve() {
+        val frames = (0..100).map { step -> (0..12).map { planRowFraction(step / 100f, it) } }
+        assertTrue(frames.first().all { it == 0f })
+        assertTrue(frames.last().all { it == 1f })
+        assertTrue(frames.all { row -> row.zipWithNext().all { (a, b) -> a >= b } })
+        assertTrue(frames.zipWithNext().all { (a, b) -> a.indices.all { a[it] <= b[it] } })
+    }
 }

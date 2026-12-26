@@ -26,3 +26,56 @@ internal fun List<PlanModule>.planSections(query: String, prefix: String = ""): 
             PlanSection(number, module, courses, children)
         } else null
     }
+
+internal class PlanRow(
+    val section: PlanSection,
+    val levels: List<Boolean>,
+    val course: IndexedValue<PlanCourse>? = null,
+    val revealing: String? = null,
+    val order: Int = 0,
+) {
+    val key = if (course == null) "module:${section.number}" else "course:${section.number}:${course.index}"
+}
+
+/**
+ * Keep collapsing descendants in the list until the last frame. Bound the transient subtree:
+ * on the first frame rows have zero height, so LazyColumn would measure even offscreen courses.
+ */
+internal fun List<PlanSection>.visiblePlanRows(
+    expanded: Map<Any, Boolean>,
+    searching: Boolean,
+    animating: Set<String>,
+    window: Int,
+): List<PlanRow> = buildList {
+    fun appendSection(
+        section: PlanSection,
+        levels: List<Boolean>,
+        revealing: String?,
+        start: Int,
+        limit: Int,
+    ) {
+        add(PlanRow(section, levels, revealing = revealing, order = size - start))
+        val path = section.number
+        val moving = !searching && path in animating
+        if (!searching && expanded[path] != true && !moving) return
+        val owner = revealing ?: path.takeIf { moving }
+        val first = if (revealing == null) size else start
+        val end = if (owner == null) limit else minOf(limit, first + window)
+        for ((position, course) in section.courses.withIndex()) {
+            if (size >= end) return
+            val follows = position < section.courses.lastIndex || section.children.isNotEmpty()
+            add(PlanRow(section, levels + follows, course, owner, size - first))
+        }
+        section.children.forEachIndexed { index, child ->
+            if (size >= end) return
+            appendSection(child, levels + (index < section.children.lastIndex), owner, first, end)
+        }
+    }
+    for (root in this@visiblePlanRows) appendSection(root, emptyList(), null, 0, Int.MAX_VALUE)
+}
+
+/** The same fraction controls both the height of a row and its leading gap, in either direction. */
+internal fun planRowFraction(progress: Float, order: Int): Float {
+    val delay = order.coerceAtMost(4) * 0.075f
+    return ((progress - delay) / (1f - delay)).coerceIn(0f, 1f)
+}
