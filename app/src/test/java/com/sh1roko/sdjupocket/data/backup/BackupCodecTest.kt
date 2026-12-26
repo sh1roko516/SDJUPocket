@@ -282,7 +282,7 @@ class BackupCodecTest {
             overview = OverviewLayout(
                 options = OverviewOptions().set(OverviewOption.Seconds, true).set(OverviewOption.Room, false)
                     .set(OverviewOption.Balance, false).set(OverviewOption.ChineseClock, true)
-                    .set(OverviewOption.ClockMotion, false),
+                    .set(OverviewOption.ClockMotion, false).set(OverviewOption.HandMotion, false),
             ).move(OverviewItem.Station, 0).show(OverviewItem.Clock, false),
             themeColorMode = ThemeColorMode.Manual, manualThemeColor = 0xFF77ABCD.toInt(),
             cards = cards, wallpaperOpacity = 51, blurTopBar = true, topBarBlurRange = 123,

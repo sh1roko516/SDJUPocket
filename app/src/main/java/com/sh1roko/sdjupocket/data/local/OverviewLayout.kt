@@ -24,6 +24,7 @@ enum class OverviewOption(
     Seconds(OverviewItem.Clock, "seconds", "显示秒钟", false),
     ClockMotion(OverviewItem.Clock, "noClockMotion", "时间切换动画"),
     Dial(OverviewItem.Clock, "noDial", "显示指针表盘"),
+    HandMotion(OverviewItem.Clock, "noHandMotion", "指针动画"),
     Date(OverviewItem.Clock, "noDate", "显示日期和星期"),
     Week(OverviewItem.Clock, "noWeek", "显示教学周"),
 

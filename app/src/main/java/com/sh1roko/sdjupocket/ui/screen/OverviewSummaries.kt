@@ -1,28 +1,19 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
@@ -30,7 +21,6 @@ import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
-import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.screen.academic.CreditBar
@@ -115,50 +105,20 @@ internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Seme
     val instant by rememberCampusClock(active, if (seconds) 1_000L else 60_000L)
     val now = instant.atZone(ZoneId.systemDefault())
     val week = semester?.let { it.weekOf(now.toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
-    val colors = MiuixTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val dialSize = if (maxWidth < 260.dp) 56.dp else 76.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val time = clockTime(now.toLocalTime(), options)
-                val reading: @Composable (String) -> Unit = { value ->
-                    BasicText(
-                        value,
-                        style = MiuixTheme.textStyles.title1.copy(
-                            fontWeight = FontWeight.Medium, color = colors.primary, fontFeatureSettings = "tnum",
-                        ),
-                        maxLines = 1, softWrap = false,
-                        autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 40.sp, stepSize = 1.sp),
-                    )
-                }
-                if (options[OverviewOption.ClockMotion]) AnimatedReading(time, reading) else reading(time)
+                ClockReading(clockTime(now.toLocalTime(), options), active && options[OverviewOption.ClockMotion])
                 val details = listOfNotNull(
                     if (options[OverviewOption.Date]) dateFormat.format(now) else null,
                     if (options[OverviewOption.Week] && week != null) "第 $week 周" else null,
                 )
                 if (details.isNotEmpty()) OverviewDetail(details.joinToString("  ·  "))
             }
-            if (options[OverviewOption.Dial]) Canvas(Modifier.size(dialSize)) {
-                val radius = size.minDimension / 2
-                drawCircle(colors.primary.copy(alpha = 0.09f))
-                repeat(12) { index ->
-                    rotate(index * 30f) {
-                        drawCircle(colors.primary.copy(alpha = if (index % 3 == 0) 1f else 0.4f),
-                            if (index % 3 == 0) 2.dp.toPx() else 1.dp.toPx(), Offset(center.x, radius * 0.17f))
-                    }
-                }
-                rotate((now.hour % 12) * 30f + now.minute * 0.5f) {
-                    drawLine(colors.onSurface, center, Offset(center.x, radius * 0.57f), 4.dp.toPx(), StrokeCap.Round)
-                }
-                rotate(now.minute * 6f) {
-                    drawLine(colors.primary, center, Offset(center.x, radius * 0.32f), 3.dp.toPx(), StrokeCap.Round)
-                }
-                if (seconds) rotate(now.second * 6f) {
-                    drawLine(colors.primary, Offset(center.x, radius * 1.16f), Offset(center.x, radius * 0.24f),
-                        1.dp.toPx(), StrokeCap.Round)
-                }
-                drawCircle(colors.primary, 3.dp.toPx())
+            if (options[OverviewOption.Dial]) {
+                ClockDial(now.toLocalTime(), seconds, active && options[OverviewOption.HandMotion], dialSize)
             }
         }
     }

@@ -65,8 +65,12 @@ internal fun OverviewOptionsDialog(
                     }
                 }
                 OverviewOption.entries.filter { it.card == card }.forEach { option ->
-                    val needsList = option == OverviewOption.EndTime || option == OverviewOption.Teacher
-                    SettingsReveal(!needsList || draft[OverviewOption.Courses]) {
+                    val visible = when (option) {
+                        OverviewOption.EndTime, OverviewOption.Teacher -> draft[OverviewOption.Courses]
+                        OverviewOption.HandMotion -> draft[OverviewOption.Dial]
+                        else -> true
+                    }
+                    SettingsReveal(visible) {
                         val available = draft.isAvailable(option)
                         val alpha by animateFloatAsState(if (available) 1f else 0.48f, tween(165), label = "option availability")
                         Box(Modifier.alpha(alpha)) {
