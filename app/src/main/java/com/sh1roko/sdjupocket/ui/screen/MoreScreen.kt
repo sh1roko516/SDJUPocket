@@ -117,7 +117,7 @@ internal fun MoreScreen(
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
                 title = "自定义概览页",
-                subtitle = "卡片显示与排序",
+                subtitle = "卡片内容、显隐与排序",
                 value = "${settings.overview.visible.size} 张",
                 leading = { FeatureIcon(TabOverviewIcon) },
             ) { onOpen(Destination.OverviewSettings) }

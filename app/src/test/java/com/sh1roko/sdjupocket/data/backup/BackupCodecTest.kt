@@ -1,35 +1,37 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.data.local.CardEffects
+import com.sh1roko.sdjupocket.data.local.CardTuning
 import com.sh1roko.sdjupocket.data.local.DadaLogo
 import com.sh1roko.sdjupocket.data.local.DadaShape
 import com.sh1roko.sdjupocket.data.local.DadaStyle
-import com.sh1roko.sdjupocket.data.local.CardEffects
-import com.sh1roko.sdjupocket.data.local.CardTuning
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
-import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AcademicSection
-import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
-import org.junit.Rule
-import org.junit.rules.TemporaryFolder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class BackupCodecTest {
     private val password = "测试密码-2026".toCharArray()
@@ -277,7 +279,10 @@ class BackupCodecTest {
         val cards = CardEffects(CardEffect.Frosted).tune(CardTuning(68, 26, 40))
             .copy(selected = CardEffect.Liquid).tune(CardTuning(52, 15, 80))
         val settings = UserSettings(
-            overview = OverviewLayout().move(OverviewItem.Station, 0).show(OverviewItem.Clock, false),
+            overview = OverviewLayout(
+                options = OverviewOptions().set(OverviewOption.Seconds, true).set(OverviewOption.Room, false)
+                    .set(OverviewOption.Balance, false),
+            ).move(OverviewItem.Station, 0).show(OverviewItem.Clock, false),
             themeColorMode = ThemeColorMode.Manual, manualThemeColor = 0xFF77ABCD.toInt(),
             cards = cards, wallpaperOpacity = 51, blurTopBar = true, topBarBlurRange = 123,
             floatingBottomBar = true, liquidGlass = true, swipeBack = true, biometricUnlock = true,

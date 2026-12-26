@@ -12,9 +12,66 @@ enum class OverviewItem(val id: String, val title: String) {
     Plan("plan", "培养方案"),
 }
 
+/** IDs describe the deviation from the original card, so old layouts need no migration. */
+enum class OverviewOption(
+    val card: OverviewItem,
+    val id: String,
+    val title: String,
+    val default: Boolean = true,
+) {
+    Hour24(OverviewItem.Clock, "clock12", "24 小时制"),
+    Seconds(OverviewItem.Clock, "seconds", "显示秒钟", false),
+    Dial(OverviewItem.Clock, "noDial", "显示指针表盘"),
+    Date(OverviewItem.Clock, "noDate", "显示日期和星期"),
+    Week(OverviewItem.Clock, "noWeek", "显示教学周"),
+
+    Courses(OverviewItem.Schedule, "summaryOnly", "显示今日课程列表"),
+    EndTime(OverviewItem.Schedule, "endTime", "显示下课时间", false),
+    Teacher(OverviewItem.Schedule, "teacher", "显示任课教师", false),
+
+    Course(OverviewItem.Homework, "noCourse", "显示所属课程"),
+    Deadline(OverviewItem.Homework, "noDeadline", "显示完整截止时间"),
+
+    ExamPlace(OverviewItem.Exams, "noExamPlace", "显示考试地点"),
+    ExamType(OverviewItem.Exams, "noExamType", "显示考试类型"),
+
+    Room(OverviewItem.Electricity, "noRoom", "显示房间号"),
+    Estimate(OverviewItem.Electricity, "noEstimate", "显示预计可用天数"),
+
+    Balance(OverviewItem.Card, "noBalance", "显示余额"),
+    Spending(OverviewItem.Card, "noSpending", "显示今日消费"),
+
+    Progress(OverviewItem.Plan, "noProgress", "显示学分进度条"),
+    PlanName(OverviewItem.Plan, "noPlanName", "显示培养方案名称"),
+    CreditDetails(OverviewItem.Plan, "noCredits", "显示在读和未完成学分"),
+}
+
+data class OverviewOptions(private val changes: Set<OverviewOption> = emptySet()) {
+    operator fun get(option: OverviewOption): Boolean = option.default xor (option in changes)
+
+    fun set(option: OverviewOption, enabled: Boolean) =
+        copy(changes = if (enabled == option.default) changes - option else changes + option)
+
+    fun customized(card: OverviewItem) = changes.any { it.card == card }
+
+    fun reset(card: OverviewItem) = copy(changes = changes.filterNot { it.card == card }.toSet())
+
+    fun encode() = OverviewOption.entries.filter { it in changes }.joinToString(",") { it.id }
+
+    companion object {
+        fun decode(text: String): OverviewOptions {
+            if (text.isEmpty()) return OverviewOptions()
+            val flags = text.split(',').map { id -> OverviewOption.entries.single { it.id == id } }
+            require(flags.distinct().size == flags.size)
+            return OverviewOptions(flags.toSet())
+        }
+    }
+}
+
 data class OverviewLayout(
     val order: List<OverviewItem> = OverviewItem.entries,
     val hidden: Set<OverviewItem> = emptySet(),
+    val options: OverviewOptions = OverviewOptions(),
 ) {
     init {
         require(order.size == OverviewItem.entries.size && order.toSet().size == order.size)
@@ -32,19 +89,25 @@ data class OverviewLayout(
         return copy(order = list)
     }
 
-    fun encode() = order.joinToString(",") { if (it in hidden) "-" + it.id else it.id }
+    // The same field is used by SettingsStore and the encrypted appearance backup.
+    fun encode(): String {
+        val cards = order.joinToString(",") { if (it in hidden) "-" + it.id else it.id }
+        val flags = options.encode()
+        return if (flags.isEmpty()) cards else "$cards|$flags"
+    }
 
     companion object {
         fun decode(text: String): OverviewLayout {
             val hidden = mutableSetOf<OverviewItem>()
-            val items = text.split(',').map { token ->
+            val options = OverviewOptions.decode(text.substringAfter('|', ""))
+            val items = text.substringBefore('|').split(',').map { token ->
                 val item = OverviewItem.entries.single { it.id == token.removePrefix("-") }
                 if (token.startsWith("-")) hidden.add(item)
                 item
             }
             // Don't silently enable new network cards when restoring a custom layout.
             val missing = OverviewItem.entries - items.toSet()
-            return OverviewLayout(items + missing, hidden + missing)
+            return OverviewLayout(items + missing, hidden + missing, options)
         }
     }
 }

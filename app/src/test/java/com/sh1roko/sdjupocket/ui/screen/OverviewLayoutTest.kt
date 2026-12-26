@@ -2,9 +2,12 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import java.time.LocalDateTime
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -18,6 +21,40 @@ class OverviewLayoutTest {
         val empty = moved.copy(hidden = OverviewItem.entries.toSet())
         assertEquals(empty, OverviewLayout.decode(empty.encode()))
         assertEquals(0, empty.visible.size)
+    }
+
+    @Test fun legacyLayoutsHaveTheSameDefaultsAndEncoding() {
+        val original = "clock,schedule,homework,exams,electricity,card,station,plan"
+        val layout = OverviewLayout.decode(original)
+        assertEquals(OverviewLayout(), layout)
+        assertEquals(original, layout.encode())
+        assertEquals("08:09", clockTime(LocalTime.of(8, 9, 7), layout.options))
+        assertThrows(IllegalArgumentException::class.java) { OverviewLayout.decode("clock|seconds,seconds") }
+        assertThrows(NoSuchElementException::class.java) { OverviewLayout.decode("clock|unknown") }
+    }
+
+    @Test fun allCardOptionsSurviveHidingReorderingAndResetIndependently() {
+        val changed = OverviewOption.entries.fold(OverviewOptions()) { options, field ->
+            options.set(field, !field.default)
+        }
+        val layout = OverviewLayout(options = changed).show(OverviewItem.Clock, false).move(OverviewItem.Card, 0)
+        val restored = OverviewLayout.decode(layout.encode()).show(OverviewItem.Clock, true)
+        assertEquals(changed, restored.options)
+        assertEquals(OverviewItem.Card, restored.visible.first())
+        val reset = restored.options.reset(OverviewItem.Clock)
+        OverviewOption.entries.forEach { field ->
+            assertEquals(if (field.card == OverviewItem.Clock) field.default else !field.default, reset[field])
+        }
+        assertEquals(OverviewOptions(), OverviewItem.entries.fold(changed) { opt, item -> opt.reset(item) })
+    }
+
+    @Test fun clockHandlesMidnightNoonAndSeconds() {
+        val twelve = OverviewOptions().set(OverviewOption.Hour24, false)
+        assertEquals("上午 12:00", clockTime(LocalTime.MIDNIGHT, twelve))
+        assertEquals("下午 12:00", clockTime(LocalTime.NOON, twelve))
+        val seconds = twelve.set(OverviewOption.Seconds, true)
+        assertEquals("下午 1:05:07", clockTime(LocalTime.of(13, 5, 7), seconds))
+        assertEquals("23:59:59", clockTime(LocalTime.MAX, seconds.set(OverviewOption.Hour24, true)))
     }
 
     @Test fun wideLayoutKeepsOrderIncludingReversedPair() {

@@ -1,13 +1,15 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.ui.component.MetricText
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -22,24 +24,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.ui.component.AppCard
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.screen.academic.CreditBar
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.BankCards
-import top.yukonga.miuix.kmp.icon.extended.Recent
-import top.yukonga.miuix.kmp.icon.extended.Notes
-import top.yukonga.miuix.kmp.icon.extended.Store
-import top.yukonga.miuix.kmp.icon.extended.Tasks
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -47,6 +44,14 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.BankCards
+import top.yukonga.miuix.kmp.icon.extended.Notes
+import top.yukonga.miuix.kmp.icon.extended.Recent
+import top.yukonga.miuix.kmp.icon.extended.Store
+import top.yukonga.miuix.kmp.icon.extended.Tasks
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val OverviewItem.icon: ImageVector
     get() = when (this) {
@@ -60,24 +65,51 @@ internal val OverviewItem.icon: ImageVector
         OverviewItem.Plan -> TabStudyIcon
     }
 
-private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
+private val time24 = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
+private val time12 = DateTimeFormatter.ofPattern("a h:mm", Locale.CHINA)
+private val secondFormat = DateTimeFormatter.ofPattern(":ss", Locale.CHINA)
 private val dateFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 
+internal fun clockTime(time: LocalTime, options: OverviewOptions): String {
+    val format = if (options[OverviewOption.Hour24]) time24 else time12
+    return format.format(time) + if (options[OverviewOption.Seconds]) secondFormat.format(time) else ""
+}
+
 @Composable
-internal fun ClockSummary(clock: State<Instant>, semester: Semester?) {
-    val now = clock.value.atZone(ZoneId.systemDefault())
+internal fun ClockSummary(active: Boolean, semester: Semester?, options: OverviewOptions) {
+    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
+        ClockFace(active, options, semester)
+    }
+}
+
+@Composable
+internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Semester?) {
+    // Keep second ticks local. Course and assignment summaries run on the slower page clock.
+    val seconds = options[OverviewOption.Seconds]
+    val instant by rememberCampusClock(active, if (seconds) 1_000L else 60_000L)
+    val now = instant.atZone(ZoneId.systemDefault())
     val week = semester?.let { it.weekOf(now.toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
     val colors = MiuixTheme.colorScheme
-    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val dialSize = if (maxWidth < 260.dp) 56.dp else 76.dp
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                MetricText(
-                    timeFormat.format(now),
-                    MiuixTheme.textStyles.title1.copy(fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.primary),
+                BasicText(
+                    clockTime(now.toLocalTime(), options),
+                    style = MiuixTheme.textStyles.title1.copy(
+                        fontWeight = FontWeight.Medium, color = colors.primary, fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1, softWrap = false,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 40.sp, stepSize = 1.sp),
                 )
-                OverviewDetail(dateFormat.format(now) + if (week != null) "  ·  第 $week 周" else "")
+                val details = listOfNotNull(
+                    if (options[OverviewOption.Date]) dateFormat.format(now) else null,
+                    if (options[OverviewOption.Week] && week != null) "第 $week 周" else null,
+                )
+                if (details.isNotEmpty()) OverviewDetail(details.joinToString("  ·  "))
             }
-            Canvas(Modifier.size(76.dp)) {
+            if (options[OverviewOption.Dial]) Canvas(Modifier.size(dialSize)) {
                 val radius = size.minDimension / 2
                 drawCircle(colors.primary.copy(alpha = 0.09f))
                 repeat(12) { index ->
@@ -91,6 +123,10 @@ internal fun ClockSummary(clock: State<Instant>, semester: Semester?) {
                 }
                 rotate(now.minute * 6f) {
                     drawLine(colors.primary, center, Offset(center.x, radius * 0.32f), 3.dp.toPx(), StrokeCap.Round)
+                }
+                if (seconds) rotate(now.second * 6f) {
+                    drawLine(colors.primary, Offset(center.x, radius * 1.16f), Offset(center.x, radius * 0.24f),
+                        1.dp.toPx(), StrokeCap.Round)
                 }
                 drawCircle(colors.primary, 3.dp.toPx())
             }
@@ -123,7 +159,7 @@ private fun AcademicStatus(state: AcademicState<*>) {
 }
 
 @Composable
-internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Instant>, onOpen: () -> Unit) {
+internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Instant>, options: OverviewOptions, onOpen: () -> Unit) {
     OverviewCard(OverviewItem.Exams.title, OverviewItem.Exams.icon, onOpen) {
         state.data?.let { groups ->
             val now by clock
@@ -133,8 +169,8 @@ internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Ins
             else {
                 Text(next.title, style = MiuixTheme.textStyles.title3)
                 Text(next.time.ifBlank { "时间待公布" }, color = MiuixTheme.colorScheme.primary)
-                OverviewDetail(next.place.ifBlank { "地点待公布" })
-                OverviewDetail(listOf(next.type, "共 ${pending.size} 场待参加").filter { it.isNotBlank() }.joinToString(" · "))
+                if (options[OverviewOption.ExamPlace]) OverviewDetail(next.place.ifBlank { "地点待公布" })
+                OverviewDetail(listOf(next.type.takeIf { options[OverviewOption.ExamType] }.orEmpty(), "共 ${pending.size} 场待参加").filter { it.isNotBlank() }.joinToString(" · "))
             }
         }
         AcademicStatus(state)
@@ -142,19 +178,19 @@ internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Ins
 }
 
 @Composable
-internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, onOpen: () -> Unit) {
+internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, options: OverviewOptions, onOpen: () -> Unit) {
     OverviewCard(OverviewItem.Plan.title, OverviewItem.Plan.icon, onOpen) {
         state.data?.let { plan ->
             val totals = plan.totals
             Text(totals.passed.ifBlank { "—" } + " / " + totals.required.ifBlank { "—" } + " 学分",
                 style = MiuixTheme.textStyles.title2)
-            CreditBar(totals)
-            OverviewDetail(plan.title)
+            if (options[OverviewOption.Progress]) CreditBar(totals)
+            if (options[OverviewOption.PlanName]) OverviewDetail(plan.title)
             val details = listOfNotNull(
                 totals.taking.takeIf { it.isNotBlank() }?.let { "在读 $it 学分" },
                 totals.failed.takeIf { it.isNotBlank() }?.let { "未完成 $it 学分" },
             )
-            if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
+            if (options[OverviewOption.CreditDetails] && details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
         }
         AcademicStatus(state)
     }

@@ -1,18 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.ui.component.MetricText
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.derivedStateOf
-import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.local.OverviewLayout
-import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
-import com.sh1roko.sdjupocket.ui.screen.station.StationCount
-import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,11 +14,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,28 +33,34 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
-import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
-import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
-import androidx.compose.runtime.State
-import androidx.compose.runtime.snapshotFlow
-import java.time.Instant
+import com.sh1roko.sdjupocket.ui.component.MetricText
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
+import com.sh1roko.sdjupocket.ui.screen.station.StationCount
+import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
+import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
+import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
-import com.sh1roko.sdjupocket.ui.component.AppCard
+import java.time.Instant
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.util.Locale
 
 /**
  * Render only configured cards. Keep page loads independent of lazy item composition.
@@ -81,8 +83,9 @@ internal fun OverviewScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val visible = layout.visible
+    val options = layout.options
     val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
-        it == OverviewItem.Clock || it == OverviewItem.Schedule || it == OverviewItem.Exams })
+        it == OverviewItem.Schedule || it == OverviewItem.Exams })
     LaunchedEffect(active, visible, viewModel, studyViewModel, academic) {
         if (!active) return@LaunchedEffect
         viewModel.onScreenShown(visible)
@@ -92,6 +95,9 @@ internal fun OverviewScreen(
         if (OverviewItem.Schedule in visible) snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
     }
     val scroll = rememberLazyListState()
+    val clockVisible by remember {
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == OverviewItem.Clock.id } }
+    }
     val stationVisible by remember {
         derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == OverviewItem.Station.id } }
     }
@@ -129,21 +135,21 @@ internal fun OverviewScreen(
                 when {
                     row.size == 2 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach {
-                            if (it == OverviewItem.Electricity) ElectricitySummary(Modifier.weight(1f), state, onOpenElectricity)
-                            else CampusCardSummary(Modifier.weight(1f), state, onOpenCard)
+                            if (it == OverviewItem.Electricity) ElectricitySummary(Modifier.weight(1f), state, options, onOpenElectricity)
+                            else CampusCardSummary(Modifier.weight(1f), state, options, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Clock -> ClockSummary(clock, state.semester)
-                    card == OverviewItem.Schedule -> TodayScheduleCard(state, onOpenSchedule)
-                    card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, onOpenHomework)
-                    card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock) {
+                    card == OverviewItem.Clock -> ClockSummary(active && clockVisible, state.semester, options)
+                    card == OverviewItem.Schedule -> TodayScheduleCard(state, options, onOpenSchedule)
+                    card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
+                    card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock, options) {
                         onOpen(Destination.ExamsAndGrades)
                     }
-                    card == OverviewItem.Plan -> PlanSummaryCard(academic.plan.collectAsState().value) {
+                    card == OverviewItem.Plan -> PlanSummaryCard(academic.plan.collectAsState().value, options) {
                         onOpen(Destination.TrainingPlan)
                     }
-                    card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, onOpenElectricity)
-                    card == OverviewItem.Card -> CampusCardSummary(Modifier, state, onOpenCard)
+                    card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
+                    card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
                         StationCount(active && stationVisible) { count, hint ->
                             OverviewCard(card.title, card.icon, { onOpen(Destination.Station) }) {
@@ -172,7 +178,7 @@ internal fun overviewRows(visible: List<OverviewItem>, wide: Boolean): List<List
 }
 
 @Composable
-private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, onOpen: () -> Unit) {
+private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options: OverviewOptions, onOpen: () -> Unit) {
     val now by clock
     val pending = state.pendingAssignments(now)
     val next = pending?.minByOrNull { it.deadline }
@@ -181,9 +187,9 @@ private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, onOpen: 
             !state.connected -> OverviewDetail(state.accountMessage ?: "登录学习通后查看待交作业")
             next != null -> {
                 Text(next.title, style = MiuixTheme.textStyles.title3)
-                if (next.course.isNotBlank()) OverviewDetail(next.course)
+                if (options[OverviewOption.Course] && next.course.isNotBlank()) OverviewDetail(next.course)
                 AssignmentCountdown(next, now)
-                OverviewDetail(next.deadlineLabel())
+                if (options[OverviewOption.Deadline]) OverviewDetail(next.deadlineLabel())
                 OverviewDetail("${pending.size} 项待交")
                 state.assignmentError?.let { OverviewDetail(it) }
             }
@@ -195,7 +201,7 @@ private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, onOpen: 
 }
 
 @Composable
-private fun TodayScheduleCard(state: OverviewUiState, onOpen: () -> Unit) {
+private fun TodayScheduleCard(state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
     OverviewCard("今日课表", TabScheduleIcon, onOpen) {
         if (state.todayTitle != "今日课表") Text(state.todayTitle, style = MiuixTheme.textStyles.title3)
         if (state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
@@ -205,16 +211,16 @@ private fun TodayScheduleCard(state: OverviewUiState, onOpen: () -> Unit) {
         state.scheduleError?.let {
             Text(it, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.error)
         }
-        if (state.todayCourses.isNotEmpty()) {
+        if (options[OverviewOption.Courses] && state.todayCourses.isNotEmpty()) {
             Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.todayCourses.forEach { CourseTimelineRow(it) }
+                state.todayCourses.forEach { CourseTimelineRow(it, options) }
             }
         }
     }
 }
 
 @Composable
-private fun CourseTimelineRow(course: ScheduleEntry) {
+private fun CourseTimelineRow(course: ScheduleEntry, options: OverviewOptions) {
     val colors = MiuixTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -223,7 +229,9 @@ private fun CourseTimelineRow(course: ScheduleEntry) {
     ) {
         Box(Modifier.background(colors.primary.copy(alpha = 0.10f), RoundedCornerShape(8.dp))) {
             Text(
-                course.startTime,
+                if (options[OverviewOption.EndTime] && course.endTime.isNotBlank()) {
+                    course.startTime + "\n" + course.endTime
+                } else course.startTime,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.primary,
@@ -231,13 +239,17 @@ private fun CourseTimelineRow(course: ScheduleEntry) {
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(course.name, style = MiuixTheme.textStyles.footnote1)
-            if (course.place.isNotBlank()) OverviewDetail(course.place.trim().substringAfterLast(' '))
+            val details = listOfNotNull(
+                course.place.trim().substringAfterLast(' ').takeIf { it.isNotBlank() },
+                course.teacher.takeIf { options[OverviewOption.Teacher] && it.isNotBlank() },
+            )
+            if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
         }
     }
 }
 
 @Composable
-private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpen: () -> Unit) {
+private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
     OverviewCard("宿舍电量", ElectricityIcon, onOpen, modifier) {
         when {
             state.roomNo.isBlank() -> {
@@ -246,24 +258,30 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, onOpe
             }
             state.electricityAvailable -> {
                 MetricText("${format1(state.remainingKwh)} 度")
-                OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
+                if (options[OverviewOption.Estimate]) OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
             }
             else -> {
                 Text(if (state.loading) "正在读取…" else "暂无用电数据", style = MiuixTheme.textStyles.title3)
                 if (!state.loading) OverviewDetail(state.electricityError ?: "点开详情或刷新重试")
             }
         }
-        if (state.roomNo.isNotBlank()) OverviewDetail("房间号 ${state.roomNo}")
+        if (options[OverviewOption.Room] && state.roomNo.isNotBlank()) OverviewDetail("房间号 ${state.roomNo}")
     }
 }
 
 @Composable
-private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, onOpen: () -> Unit) {
+private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
     OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
-            MetricText(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据")
-            OverviewDetail("今日消费 ¥${format2(state.todaySpend)}")
-            OverviewDetail("基于本地流水，可能不完整")
+            if (options[OverviewOption.Balance]) {
+                MetricText(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据")
+            }
+            if (options[OverviewOption.Spending]) {
+                OverviewDetail("今日消费 ¥${format2(state.todaySpend)}")
+                OverviewDetail("基于本地流水，可能不完整")
+            } else if (!options[OverviewOption.Balance]) {
+                OverviewDetail("金额已隐藏 · 点按查看详情")
+            }
         } else {
             OverviewDetail(state.cardError ?: "暂无校园卡数据")
         }

@@ -1,11 +1,11 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.ui.component.InkScrollPane
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,10 +31,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,21 +53,37 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureIcon
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.confirmAction
 import com.sh1roko.sdjupocket.ui.component.pageWidth
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel = viewModel()) {
     val settings by model.settings.collectAsState()
     val layout = settings.overview
+    var editing by rememberSaveable { mutableStateOf<OverviewItem?>(null) }
+    editing?.let { card ->
+        OverviewOptionsDialog(
+            card, layout.options,
+            dismiss = { editing = null },
+            save = {
+                model.setOverview(layout.copy(options = it))
+                editing = null
+            },
+        )
+    }
     val scroll = rememberScrollState()
     val colors = MiuixTheme.colorScheme
     val heights = remember { mutableStateMapOf<OverviewItem, Int>() }
@@ -87,14 +106,15 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
     val target by remember(layout, dragged) {
         derivedStateOf { if (from < 0) -1 else destination() }
     }
+    val defaultLayout = OverviewLayout(options = layout.options)
     InkScaffold(
         title = "自定义概览页",
         onBack = onBack,
         actions = {
             TopBarAction(
-                "恢复默认", enabled = dragged == null && layout != OverviewLayout(),
-                onClick = confirmAction("恢复默认布局？", "将重置概览卡片的显示和顺序，保留各项业务数据。", "恢复") {
-                    model.setOverview(OverviewLayout())
+                "恢复默认", enabled = dragged == null && layout != defaultLayout,
+                onClick = confirmAction("恢复默认布局？", "将恢复卡片的默认顺序和显隐，保留每张卡片的显示设置。", "恢复") {
+                    model.setOverview(defaultLayout)
                 },
             )
         },
@@ -164,6 +184,22 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                                     )
                                     Text(card.title, Modifier.weight(1f), color = titleColor)
                                     Switch(checked = checked, onCheckedChange = null)
+                                }
+                                if (OverviewOption.entries.any { it.card == card }) {
+                                    val customized = layout.options.customized(card)
+                                    val tint by animateColorAsState(
+                                        if (customized) colors.primary else colors.onSurfaceVariantSummary,
+                                        tween(180), label = "card options",
+                                    )
+                                    Box(
+                                        Modifier.size(48.dp).clip(CircleShape)
+                                            .clickable(enabled = dragged == null, role = Role.Button) { editing = card },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(MiuixIcons.Settings, "设置" + card.title + "卡片", Modifier.size(21.dp), tint = tint)
+                                    }
+                                } else {
+                                    Box(Modifier.size(48.dp))
                                 }
                                 Box(
                                     Modifier.size(48.dp)

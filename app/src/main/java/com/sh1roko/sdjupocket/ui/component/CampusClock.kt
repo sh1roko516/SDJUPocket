@@ -9,16 +9,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.time.Instant
 import kotlinx.coroutines.delay
 
-/** One clock per visible page. Refresh immediately after resuming, even across midnight. */
+/** Align updates with wall time and refresh immediately on resume, even across midnight. */
 @Composable
-internal fun rememberCampusClock(active: Boolean): State<Instant> {
+internal fun rememberCampusClock(active: Boolean, tickMillis: Long = 30_000L): State<Instant> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState(Instant.now(), lifecycle, active) {
+    return produceState(Instant.now(), lifecycle, active, tickMillis) {
         if (!active) return@produceState
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                value = Instant.now()
-                delay(30_000L - System.currentTimeMillis() % 30_000L)
+                val now = Instant.now()
+                value = now
+                delay(tickMillis - now.toEpochMilli() % tickMillis)
             }
         }
     }
