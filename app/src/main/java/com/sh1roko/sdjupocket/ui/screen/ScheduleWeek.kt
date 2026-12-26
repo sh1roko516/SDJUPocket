@@ -59,7 +59,7 @@ internal fun ScheduleIndex.weekDays(week: Int, rules: ScheduleRules = ScheduleRu
         ScheduleDay(date, cells)
     }
 
-/** The calendar only needs dates. Keep course expansion inside the timetable's three-page window. */
+/** Month boundaries come from teaching weeks, even when a whole week has no lessons. */
 internal fun teachingMonths(totalWeeks: Int, semester: Semester): List<YearMonth> {
     val last = YearMonth.from(semester.mondayOf(totalWeeks).plusDays(6))
     return generateSequence(YearMonth.from(semester.firstMonday)) { it.plusMonths(1) }
@@ -69,3 +69,33 @@ internal fun teachingMonths(totalWeeks: Int, semester: Semester): List<YearMonth
 
 internal fun YearMonth.teachingWeeks(totalWeeks: Int, semester: Semester): IntRange =
     maxOf(1, semester.weekOf(atDay(1)))..minOf(totalWeeks, semester.weekOf(atEndOfMonth()))
+
+internal class CalendarDay(val date: LocalDate, val lessons: Int)
+internal class CalendarWeek(val number: Int, val days: List<CalendarDay>)
+
+/** Build counts for one lazy month, without building the timetable grid or retaining course details. */
+internal class TeachingMonth(val month: YearMonth, schedule: ScheduleIndex, rules: ScheduleRules) {
+    val weeks: List<CalendarWeek>
+    val teachingDays: Int
+    val lessonCount: Int
+
+    init {
+        val semester = schedule.semester
+        val totalWeeks = maxOf(schedule.totalWeeks, rules.lastWeek)
+        var days = 0
+        var lessons = 0
+        weeks = month.teachingWeeks(totalWeeks, semester).map { week ->
+            CalendarWeek(week, semester.datesOf(week).map { date ->
+                val count = rules.entriesOn(schedule, date).count { it.weekIndex == week }
+                // Adjacent months share a complete week, but never share its totals.
+                if (count > 0 && YearMonth.from(date) == month) {
+                    days++
+                    lessons += count
+                }
+                CalendarDay(date, count)
+            })
+        }
+        teachingDays = days
+        lessonCount = lessons
+    }
+}

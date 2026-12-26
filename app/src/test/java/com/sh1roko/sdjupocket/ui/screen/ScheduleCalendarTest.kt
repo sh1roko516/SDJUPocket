@@ -1,12 +1,71 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.data.model.RuleKind
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleCalendarTest {
+    @Test fun monthCountsMatchTimetableEntriesWithOverlapsAndDisplayRules() {
+        val first = Semester.Legacy.firstMonday.toString()
+        val schedule = ScheduleIndex.Builder().apply {
+            add(first, 1, "连堂", "", "08:10", "11:30")
+            add(first, 1, "重叠", "", "10:00", "11:30")
+            add(first, 1, "隐藏", "", "14:20", "15:50")
+            add(first, 2, "周次错误", "", "12:30", "14:00")
+        }.build()
+        val rules = ScheduleRules(listOf(
+            ScheduleRule(RuleKind.Hide, target = "隐藏"),
+            ScheduleRule(RuleKind.Edit, target = "连堂", name = "改名"),
+            ScheduleRule(RuleKind.Add, weekday = 7, slot = 1, span = 2, weeks = setOf(1, 2), name = "周末"),
+            ScheduleRule(RuleKind.Add, weekday = 2, slot = 2, weeks = setOf(1), name = "停用", enabled = false),
+        ))
+        val month = YearMonth.of(2026, 9)
+        val calendar = TeachingMonth(month, schedule, rules)
+        assertEquals(listOf(2, 0, 0, 0, 0, 0, 1), calendar.weeks.first().days.map { it.lessons })
+        assertEquals(3, calendar.teachingDays)
+        assertEquals(4, calendar.lessonCount)
+        for (week in calendar.weeks) {
+            val grid = schedule.weekDays(week.number, rules)
+            assertEquals(grid.map { day -> day.cells.sumOf { it.entries.size } }, week.days.map { it.lessons })
+        }
+        assertEquals(3, TeachingMonth(month, schedule, ScheduleRules.Empty).lessonCount)
+    }
+
+    @Test fun sharedWeekRepeatsDailyMarkersButNeverDoubleCountsMonthlyTotals() {
+        val schedule = ScheduleIndex.Builder().apply {
+            add("2026-12-31", 16, "年末", "", "08:10", "09:40")
+            repeat(6) { add("2027-01-01", 16, "课程$it", "", "10:00", "11:30") }
+        }.build()
+        val december = TeachingMonth(YearMonth.of(2026, 12), schedule, ScheduleRules.Empty)
+        val january = TeachingMonth(YearMonth.of(2027, 1), schedule, ScheduleRules.Empty)
+        val shared = listOf(0, 0, 0, 1, 6, 0, 0)
+        assertEquals(shared, december.weeks.last().days.map { it.lessons })
+        assertEquals(shared, january.weeks.first().days.map { it.lessons })
+        assertEquals(1, december.teachingDays)
+        assertEquals(1, december.lessonCount)
+        assertEquals(1, january.teachingDays)
+        assertEquals(6, january.lessonCount)
+    }
+
+    @Test fun extendedSecondTermIncludesOnlyItsOwnCustomCourses() {
+        val term = Semester(LocalDate.of(2027, 2, 22), 18)
+        val index = ScheduleIndex.Builder(term).build()
+        val lesson = ScheduleRule(RuleKind.Add, weekday = 7, slot = 1, weeks = setOf(21), name = "实践")
+        val rules = ScheduleRules(listOf(lesson, lesson.copy(term = term.firstMonday.toString())), term)
+        val july = TeachingMonth(YearMonth.of(2027, 7), index, rules)
+        assertEquals(21, july.weeks.last().number)
+        assertEquals(1, july.weeks.last().days.last().lessons)
+        assertEquals(1, july.lessonCount)
+        assertEquals(0, TeachingMonth(YearMonth.of(2027, 3), index, rules).teachingDays)
+    }
+
     @Test fun calendarStartsAndEndsOnTeachingWeeks() {
         val months = teachingMonths(18, Semester.Legacy)
         assertEquals((9..12).map { YearMonth.of(2026, it) } + YearMonth.of(2027, 1), months)

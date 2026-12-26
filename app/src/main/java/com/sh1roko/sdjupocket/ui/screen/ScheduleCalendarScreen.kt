@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
@@ -49,9 +52,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.InkScrollPane
@@ -122,13 +125,13 @@ internal fun ScheduleCalendarScreen(
         ) { padding ->
             AnimatedContent(
                 targetState = state,
-                contentKey = { it.term to it.loaded },
+                contentKey = { it.term to (it.loaded && it.rulesReady) },
                 transitionSpec = { fadeIn(tween(180, 55)) togetherWith fadeOut(tween(115)) },
                 label = "calendar term",
             ) { shown ->
                 Box(Modifier.fillMaxSize().pageInteraction(shown.term == state.term && shown.loaded == state.loaded)) {
-                    if (shown.loaded) {
-                        CalendarMonths(shown.semester, shown.totalWeeks, selectedWeek, today, padding, onSelectWeek)
+                    if (shown.loaded && shown.rulesReady) {
+                        CalendarMonths(shown, selectedWeek, today, padding, onSelectWeek)
                     } else if (shown.error == null) {
                         QueryPlaceholder("正在读取${shown.term.label}课表…", Modifier.padding(padding))
                     } else {
@@ -199,13 +202,14 @@ private fun TermMenu(selected: AcademicTerm, cachedKeys: List<String>, onSelect:
 
 @Composable
 private fun CalendarMonths(
-    semester: Semester,
-    totalWeeks: Int,
+    state: ScheduleUiState,
     selectedWeek: Int,
     today: LocalDate,
     padding: PaddingValues,
     onSelectWeek: (Int) -> Unit,
 ) {
+    val semester = state.semester
+    val totalWeeks = state.totalWeeks
     val months = remember(semester, totalWeeks) { teachingMonths(totalWeeks, semester) }
     val weekToShow = selectedWeek.coerceIn(1, totalWeeks)
     val initialMonth = YearMonth.from(semester.mondayOf(weekToShow))
@@ -223,14 +227,16 @@ private fun CalendarMonths(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(months, key = { it.toString() }) { month ->
-            val weeks = remember(month, totalWeeks, semester) { month.teachingWeeks(totalWeeks, semester) }
+            val calendar = remember(month, state.schedule, state.rules) {
+                TeachingMonth(month, state.schedule, state.rules)
+            }
             AppCard(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
             ) {
-                MonthHeader(month)
-                for (week in weeks) {
-                    CalendarWeekRow(semester, month, week, weekToShow == week, today) { onSelectWeek(week) }
+                MonthHeader(calendar)
+                for (week in calendar.weeks) {
+                    CalendarWeekRow(month, week, weekToShow == week.number, today) { onSelectWeek(week.number) }
                 }
             }
         }
@@ -238,14 +244,28 @@ private fun CalendarMonths(
 }
 
 @Composable
-private fun MonthHeader(month: YearMonth) {
+private fun MonthHeader(calendar: TeachingMonth) {
     val colors = MiuixTheme.colorScheme
-    Text(
-        text = "${month.year} 年 ${month.monthValue} 月",
-        style = MiuixTheme.textStyles.title4,
-        color = colors.onSurface,
-        modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 12.dp),
-    )
+    val month = calendar.month
+    Row(
+        Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "${month.year} 年 ${month.monthValue} 月",
+            style = MiuixTheme.textStyles.title4,
+            color = colors.onSurface,
+        )
+        Text(
+            text = if (calendar.teachingDays == 0) "本月无课" else
+                "${calendar.teachingDays} 天有课 · ${calendar.lessonCount} 次课",
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary,
+        )
+    }
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         for (label in columnLabels) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -257,16 +277,14 @@ private fun MonthHeader(month: YearMonth) {
 
 @Composable
 private fun CalendarWeekRow(
-    semester: Semester,
     month: YearMonth,
-    week: Int,
+    week: CalendarWeek,
     isSelected: Boolean,
     today: LocalDate,
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val dates = remember(semester, week) { semester.datesOf(week) }
-    val isThisWeek = today in dates
+    val days = week.days
     Row(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -274,23 +292,32 @@ private fun CalendarWeekRow(
             .clickable(role = Role.Button, onClickLabel = "查看课表", onClick = onClick)
             .clearAndSetSemantics {
                 selected = isSelected
-                contentDescription = "第 $week 周，${dates.first().format(spokenDate)}至${dates.last().format(spokenDate)}" +
-                    if (isThisWeek) "，本周" else ""
+                contentDescription = buildString {
+                    append("第 ${week.number} 周，")
+                    append(days.first().date.format(spokenDate)).append("至").append(days.last().date.format(spokenDate))
+                    if (days.any { it.date == today }) append("，本周")
+                    if (days.none { it.lessons > 0 }) append("，无课")
+                    days.forEachIndexed { index, day ->
+                        if (day.lessons > 0) append("，周${columnLabels[index + 1]} ${day.lessons} 次课")
+                    }
+                }
             }
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 48.dp).padding(vertical = 4.dp),
     ) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).heightIn(min = 32.dp), contentAlignment = Alignment.Center) {
             Text(
-                text = week.toString(),
+                text = week.number.toString(),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.primary,
                 fontWeight = FontWeight.Bold,
             )
         }
-        for (date in dates) {
+        for (day in days) {
+            val date = day.date
+            val count = day.lessons
             val isToday = date == today
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            val outside = date.month != month.month && !isToday
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier.sizeIn(minWidth = 32.dp, minHeight = 32.dp)
                         .background(if (isToday) colors.primary else Color.Transparent, CircleShape),
@@ -301,13 +328,29 @@ private fun CalendarWeekRow(
                         style = MiuixTheme.textStyles.body1,
                         color = when {
                             isToday -> colors.onPrimary
-                            date.month != month.month -> colors.onSurfaceVariantSummary.copy(alpha = 0.55f)
+                            outside -> colors.onSurfaceVariantSummary.copy(alpha = 0.55f)
                             else -> colors.onSurface
                         },
                         fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
+                if (count > 0) LessonDots(count, colors.primary.copy(alpha = if (outside) 0.4f else 1f))
             }
         }
+    }
+}
+
+@Composable
+private fun LessonDots(count: Int, color: Color) {
+    // More than five lessons can share the five timetable slots when courses overlap.
+    if (count > 5) {
+        Text("${count}次", style = MiuixTheme.textStyles.footnote2, color = color)
+        return
+    }
+    Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+        val step = minOf(6.5.dp.toPx(), size.width / 5)
+        val radius = step * 0.31f
+        val start = center.x - (count - 1) * step / 2
+        repeat(count) { drawCircle(color, radius, Offset(start + it * step, center.y)) }
     }
 }
