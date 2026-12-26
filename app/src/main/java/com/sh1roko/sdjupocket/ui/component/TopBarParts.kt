@@ -38,8 +38,8 @@ fun RefreshAction(refreshing: Boolean, enabled: Boolean = true, onClick: () -> U
 }
 
 @Composable
-fun TopBarAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    ActionLabel(label, enabled, false, onClick)
+fun TopBarAction(label: String, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    ActionLabel(label, enabled && !busy, busy, onClick)
 }
 
 @Composable

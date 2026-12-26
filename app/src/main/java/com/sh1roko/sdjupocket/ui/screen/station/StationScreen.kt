@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.station
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,13 +16,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,12 +38,16 @@ import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
+import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.QueryPlaceholder
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -90,20 +94,22 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
     val counts: StationCountModel = viewModel()
     var resumed by remember { mutableStateOf(false) }
     var expired by remember(active) { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumed = true
         onPauseOrDispose { resumed = false }
     }
     val profile = if (expired) null else session.stationProfile?.takeIf { session.stationLinked }
     // A backgrounded or hidden page must discard its expired identity barcode.
-    var identity by remember(profile, refresh, active, resumed) { mutableStateOf<PickupResult?>(null) }
-    var packages by remember(profile, refresh, active, resumed) { mutableStateOf<PickupResult?>(null) }
+    var identity by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
+    var packages by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
     InkScaffold(
         title = "菜鸟驿站",
         onBack = onBack,
         actions = {
-            if (profile != null) RefreshAction(identity == null || packages == null) { refresh++ }
+            if (profile != null) RefreshAction(identity == null || packages == null) {
+                identity = null
+                packages = null
+            }
             TopBarAction("账号", onClick = openAccount)
         },
     ) { insets ->
@@ -122,7 +128,7 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
             }
             return@InkScaffold
         }
-        key(profile, refresh) {
+        key(profile) {
             fun expire() {
                 expired = true
                 expireStation(profile)
@@ -155,49 +161,44 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item {
-                        PickupCard {
-                            Text("身份码", style = MiuixTheme.textStyles.title4)
-                            Spacer(Modifier.height(10.dp))
-                            when (val code = identity) {
-                                is PickupResult.Identity -> {
-                                    Image(
-                                        bitmap = code.bitmap.asImageBitmap(),
-                                        contentDescription = "淘宝取件身份码",
-                                        contentScale = ContentScale.FillBounds,
-                                        filterQuality = FilterQuality.None,
-                                        modifier = Modifier.fillMaxWidth().height(128.dp)
-                                            .background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp),
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    PickupNote("请向驿站工作人员出示，停留期间自动刷新")
-                                }
-                                is PickupResult.Error -> Retry(code.message) { identity = null }
-                                else -> PickupNote("正在获取身份码…")
-                            }
-                        }
+                    item("identity") {
+                        IdentityCard(identity) { identity = null }
                     }
-                    item {
+                    item("header") {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                when {
-                                    list !is PickupResult.Packages -> "待取包裹"
-                                    list.limited -> "待取包裹 · 前 ${list.rows.size} 件"
-                                    else -> "待取包裹 · ${list.rows.size}"
-                                },
-                                style = MiuixTheme.textStyles.title4,
-                                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                            )
+                            val heading = when {
+                                list !is PickupResult.Packages -> "待取包裹"
+                                list.limited -> "待取包裹 · 前 ${list.rows.size} 件"
+                                else -> "待取包裹 · ${list.rows.size}"
+                            }
+                            Box(Modifier.weight(1f).padding(start = 8.dp)) {
+                                AnimatedReading(heading) { Text(it, style = MiuixTheme.textStyles.title4) }
+                            }
                             TopBarAction("添加包裹", onClick = addParcel)
                         }
                     }
                     when (list) {
                         is PickupResult.Packages -> {
-                            if (list.rows.isEmpty()) item { PickupCard { PickupNote("暂无待取包裹") } }
-                            items(list.rows) { ParcelCard(it) }
+                            if (list.rows.isEmpty()) item("empty") {
+                                PickupCard(Modifier.animateItem(fadeInSpec = tween(190, 45), fadeOutSpec = tween(90))) { PickupNote("暂无待取包裹") }
+                            }
+                            // Use local positions, never pickup codes or names as saveable keys.
+                            items(list.rows.size, key = { "parcel-$it" }) { index ->
+                                ParcelCard(
+                                    list.rows[index],
+                                    Modifier.animateItem(
+                                        fadeInSpec = tween(210, 45 + index.coerceAtMost(4) * 32),
+                                        placementSpec = tween(230), fadeOutSpec = null,
+                                    ),
+                                )
+                            }
                         }
-                        is PickupResult.Error -> item { PickupCard { Retry(list.message) { packages = null } } }
-                        else -> item { PickupCard { PickupNote("正在查询待取包裹…") } }
+                        is PickupResult.Error -> item("error") {
+                            PickupCard(Modifier.animateItem(fadeInSpec = tween(190, 45), fadeOutSpec = tween(90))) { Retry(list.message) { packages = null } }
+                        }
+                        else -> item("loading") {
+                            QueryPlaceholder("正在查询待取包裹…", Modifier.animateItem(fadeOutSpec = tween(90)), rows = 2)
+                        }
                     }
                 }
             }
@@ -206,8 +207,42 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
 }
 
 @Composable
-internal fun PickupCard(content: @Composable () -> Unit) {
-    AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) { content() }
+private fun IdentityCard(code: PickupResult?, retry: () -> Unit) {
+    PickupCard {
+        Text("身份码", style = MiuixTheme.textStyles.title4)
+        Spacer(Modifier.height(10.dp))
+        val frame = Modifier.fillMaxWidth().height(128.dp)
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(210))) {
+            when (code) {
+                is PickupResult.Identity -> {
+                    Image(
+                        bitmap = code.bitmap.asImageBitmap(),
+                        contentDescription = "淘宝取件身份码",
+                        contentScale = ContentScale.FillBounds,
+                        filterQuality = FilterQuality.None,
+                        modifier = frame.resultEntrance(rise = 0.dp)
+                            .background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp),
+                    )
+                }
+                is PickupResult.Error -> Column(Modifier.resultEntrance()) { Retry(code.message, retry) }
+                else -> {
+                    Box(
+                        frame.background(MiuixTheme.colorScheme.primary.copy(alpha = 0.06f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) { LoadingHint("正在获取身份码") }
+                }
+            }
+            if (code !is PickupResult.Error) {
+                Spacer(Modifier.height(10.dp))
+                PickupNote("请向驿站工作人员出示，停留期间自动刷新")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PickupCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    AppCard(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) { content() }
 }
 
 @Composable
@@ -217,8 +252,8 @@ private fun Retry(message: String, retry: () -> Unit) {
 }
 
 @Composable
-internal fun ParcelCard(parcel: Parcel) {
-    PickupCard {
+internal fun ParcelCard(parcel: Parcel, modifier: Modifier = Modifier) {
+    PickupCard(modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (parcel.station.isNotBlank()) PickupNote(parcel.station)
             if (parcel.title.isNotBlank()) Text(parcel.title, style = MiuixTheme.textStyles.title2)

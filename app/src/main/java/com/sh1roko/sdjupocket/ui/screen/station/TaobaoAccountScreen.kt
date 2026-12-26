@@ -16,6 +16,7 @@ import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.QueryPlaceholder
 import com.sh1roko.sdjupocket.ui.component.SecureWindow
 import com.sh1roko.sdjupocket.ui.component.SettingActionRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
@@ -90,11 +91,11 @@ internal fun TaobaoAccountScreen(onBack: () -> Unit, active: Boolean) {
             InkScaffold(
                 title = "淘宝登录",
                 onBack = { cancel() },
-                actions = { TopBarAction(if (checking) "验证中" else "验证登录", enabled = !checking) { checking = true } },
+                actions = { TopBarAction(if (checking) "验证中" else "验证登录", busy = checking) { checking = true } },
             ) { padding ->
                 val size = Modifier.fillMaxSize().padding(padding).imePadding()
                 if (checking) {
-                    Column(size) { Text("正在核验驿站身份码…", modifier = Modifier.padding(20.dp)) }
+                    Column(size) { QueryPlaceholder("正在核验驿站身份码…", Modifier.padding(20.dp)) }
                     StationDocument(StationPage.Identity, profile, size) { result ->
                         if (result is PickupResult.Identity && session.confirmStationLogin(profile)) {
                             linked = true

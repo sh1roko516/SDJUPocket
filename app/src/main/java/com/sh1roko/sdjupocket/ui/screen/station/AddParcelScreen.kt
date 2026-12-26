@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.station
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,9 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.activity.compose.BackHandler
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +23,8 @@ import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.busyShine
+import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -100,17 +102,17 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
                             enabled = request == null && StationPage.validWaybill(number) && outcome !is PickupResult.Search,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) { Text(if (request != null) "查询中…" else "搜索并添加") }
+                        ) { Text(if (request != null) "查询中…" else "搜索并添加", Modifier.busyShine(request != null)) }
                     }
                 }
                 when (val result = outcome) {
                     is PickupResult.Search -> {
-                        ParcelCard(result.parcel)
+                        ParcelCard(result.parcel, Modifier.resultEntrance())
                         Button(onClick = { input = TextFieldValue(); outcome = null }, modifier = Modifier.fillMaxWidth()) {
                             Text("继续添加")
                         }
                     }
-                    is PickupResult.Error -> PickupNote(result.message)
+                    is PickupResult.Error -> Box(Modifier.resultEntrance()) { PickupNote(result.message) }
                     else -> Unit
                 }
                 if (outcome != null || profile == null) {
