@@ -28,6 +28,8 @@ import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Alarm
+import top.yukonga.miuix.kmp.icon.extended.Link
 import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
@@ -106,6 +108,8 @@ private val Destination.moreIcon: ImageVector
         Destination.Appearance -> MiuixIcons.Theme
         Destination.OverviewSettings -> TabOverviewIcon
         Destination.Modules -> MiuixIcons.Settings
+        Destination.Plugins -> MiuixIcons.Link
+        Destination.Reminders -> MiuixIcons.Alarm
         Destination.Widgets -> MiuixIcons.GridView
         Destination.Account -> MiuixIcons.ContactsCircle
         Destination.Backup -> MiuixIcons.Backup

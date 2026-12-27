@@ -17,6 +17,8 @@ import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
 import com.sh1roko.sdjupocket.widget.WidgetKind
+import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
+import com.sh1roko.sdjupocket.automation.ReminderKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -27,24 +29,49 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 应用唯一 Activity。
  */
 class MainActivity : ComponentActivity() {
-    private val widgetRequest = mutableStateOf<WidgetKind?>(null)
+    private val entryRequest = mutableStateOf<EntryTarget?>(null)
+
+    private var notificationsAllowed: Boolean? = null
+
+    override fun onResume() {
+        super.onResume()
+        val allowed = com.sh1roko.sdjupocket.automation.ReminderCoordinator.notificationsAllowed(this)
+        if (notificationsAllowed != allowed) {
+            notificationsAllowed = allowed
+            com.sh1roko.sdjupocket.data.local.CampusDataChanges.notifyChanged()
+        }
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        receiveWidget(intent)
+        receiveEntry(intent)
     }
 
-    private fun receiveWidget(intent: Intent) {
-        if (intent.action != WidgetKind.ACTION_OPEN ||
-            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        ) return
-        val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)
-        widgetRequest.value = WidgetKind.entries.firstOrNull { it.name == name }
+    private fun receiveEntry(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        entryRequest.value = when (intent.action) {
+            WidgetKind.ACTION_OPEN -> when (val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)) {
+                WidgetKind.Power.name -> EntryTarget.Power
+                else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == name } }
+            }
+            OPEN_REMINDER -> when (intent.getStringExtra("kind")) {
+                ReminderKind.COURSE.name -> {
+                    val zone = com.sh1roko.sdjupocket.automation.ReminderEngine.DEFAULT_ZONE
+                    val at = java.time.Instant.ofEpochMilli(intent.getLongExtra("at", 0))
+                    val date = at.atZone(zone).toLocalDate()
+                    if (date == java.time.LocalDate.now(zone).plusDays(1)) EntryTarget.Tomorrow else EntryTarget.Schedule
+                }
+                ReminderKind.HOMEWORK.name -> EntryTarget.Homework
+                ReminderKind.ELECTRICITY.name -> EntryTarget.Power
+                else -> null
+            }
+            else -> null
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) receiveWidget(intent)
+        if (savedInstanceState == null) receiveEntry(intent)
         val wallpaper = lifecycleScope.async(Dispatchers.IO) {
             SettingsStore.get(applicationContext).wallpaper.load()
         }
@@ -93,8 +120,8 @@ class MainActivity : ComponentActivity() {
                     ScreenshotHost(this@MainActivity) {
                         MainScreen(
                             recovery = intent.action == "com.sh1roko.sdjupocket.action.RECOVERY",
-                            widgetRequest = widgetRequest.value,
-                            onWidgetHandled = { widgetRequest.value = null },
+                            entryRequest = entryRequest.value,
+                            onEntryHandled = { entryRequest.value = null },
                         )
                     }
                 }
@@ -102,3 +129,5 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+internal enum class EntryTarget { Schedule, Tomorrow, Homework, Power }

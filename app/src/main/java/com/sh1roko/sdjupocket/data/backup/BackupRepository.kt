@@ -1,7 +1,8 @@
 package com.sh1roko.sdjupocket.data.backup
 
-import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
+import com.sh1roko.sdjupocket.automation.ReminderCoordinator
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
@@ -18,7 +19,7 @@ import kotlinx.coroutines.withContext
 
 /** One instance per account screen session, including the time spent inside the document picker. */
 internal class BackupRepository(
-    private val resolver: ContentResolver,
+    appContext: Context,
     private val session: SessionStore,
     private val settings: SettingsStore,
     private val db: AppDatabase,
@@ -30,6 +31,9 @@ internal class BackupRepository(
     private val generation: Long,
     private val workspace: WorkspaceStore,
 ) {
+    private val resolver = appContext.contentResolver
+    private val reminders = ReminderCoordinator(appContext, owner, generation)
+
     fun isCurrent() = generation == session.generation && session.isLoggedIn && session.loginName == owner
 
     private fun checkSession() {
@@ -58,7 +62,10 @@ internal class BackupRepository(
         } else null
         val appearance = if (includeAppearance) settings.current else null
         val state = if (includeAppearance) session.accounts.commit(generation) { workspace.snapshot(owner) } else null
-        val data = db.snapshot(owner, electricity.roomNo, study, appearance, schedule, workspace = state)
+        val reminderSettings = if (includeAppearance) reminders.exportSettings() else null
+        val data = db.snapshot(
+            owner, electricity.roomNo, study, appearance, schedule, workspace = state, reminders = reminderSettings,
+        )
         val context = currentCoroutineContext()
         fun write(files: WallpaperFiles?): String {
             if (data.size == 0 && study == null && appearance == null && files == null) {
@@ -81,6 +88,7 @@ internal class BackupRepository(
             return listOfNotNull(
                 if (data.size > 0) "离线记录 " + data.size + " 条" else null,
                 if (appearance != null) "个性化设置与工作区" else null,
+                if (reminderSettings != null) "本地提醒规则" else null,
                 if (files?.original != null) "壁纸及原图" else if (files != null) "壁纸图片" else null,
                 if (study != null) "学习通账号密码" else null,
             ).joinToString("、", prefix = "已导出 ")
@@ -131,60 +139,69 @@ internal class BackupRepository(
         } else {
             null
         }
-        val result = session.accounts.commit(generation) {
-            db.merge(owner, session.userName, data, schedule, invalidateSchedule) {
-                context.ensureActive()
-                checkSession()
-            }
-        }
-        try {
-            val report = RestoreReport(result)
-            if (directory != null) report.step("壁纸") {
-                if (files == null || prepared == null) "文件中没有壁纸图片，已保留本机壁纸"
-                else {
-                    session.accounts.commit(generation) { prepared() }
-                    if (files.original == null) "已恢复壁纸图片" else "已恢复壁纸和可重新裁剪的原图"
+        return reminders.duringRestore { restoreRules ->
+            val result = session.accounts.commit(generation) {
+                db.merge(owner, session.userName, data, schedule, invalidateSchedule) {
+                    context.ensureActive()
+                    checkSession()
                 }
             }
-            if (data.room.isNotBlank()) report.step("房间号") {
-                session.accounts.commit(generation) {
-                    if (electricity.roomNo.isBlank()) electricity.saveRoomNo(data.room)
-                }
-                ""
-            }
-            if (includeStudy) report.step("学习通账号") {
-                session.accounts.commit(generation) {
-                    when {
-                        data.legacyStudy -> "旧版备份仅含网页登录状态，请使用账号密码重新登录学习通"
-                        data.study == null -> "文件中没有学习通账号密码"
-                        encrypted != null && session.restoreStudy(owner, generation, encrypted) ->
-                            "已恢复学习通账号密码，下次同步时将自动登录"
-                        else -> "已保留本机的学习通账号"
+            try {
+                val report = RestoreReport(result)
+                if (directory != null) report.step("壁纸") {
+                    if (files == null || prepared == null) "文件中没有壁纸图片，已保留本机壁纸"
+                    else {
+                        session.accounts.commit(generation) { prepared() }
+                        if (files.original == null) "已恢复壁纸图片" else "已恢复壁纸和可重新裁剪的原图"
                     }
                 }
-            }
-            if (includeAppearance) {
-                data.workspaceForRestore()?.let { incoming ->
-                    report.step("工作区") {
-                        session.accounts.commit(generation) { workspace.merge(owner, incoming) }
-                        "已按修订号合并当前账号的工作区"
+                if (data.room.isNotBlank()) report.step("房间号") {
+                    session.accounts.commit(generation) {
+                        if (electricity.roomNo.isBlank()) electricity.saveRoomNo(data.room)
                     }
+                    ""
                 }
-                report.step("个性化设置") {
-                    if (data.appearance == null) "文件中没有个性化设置，已保留本机配置"
-                    else withContext(Dispatchers.Main.immediate) {
-                        session.accounts.commit(generation) {
-                            // The device's legacy layout is also the migration source for other accounts.
-                            settings.restoreAppearance(data.appearance.copy(overview = settings.current.overview))
+                if (includeStudy) report.step("学习通账号") {
+                    session.accounts.commit(generation) {
+                        when {
+                            data.legacyStudy -> "旧版备份仅含网页登录状态，请使用账号密码重新登录学习通"
+                            data.study == null -> "文件中没有学习通账号密码"
+                            encrypted != null && session.restoreStudy(owner, generation, encrypted) ->
+                                "已恢复学习通账号密码，下次同步时将自动登录"
+                            else -> "已保留本机的学习通账号"
                         }
-                        "已恢复外观设置"
                     }
                 }
+                if (includeAppearance) {
+                    data.workspaceForRestore()?.let { incoming ->
+                        report.step("工作区") {
+                            session.accounts.commit(generation) { workspace.merge(owner, incoming) }
+                            "已按修订号合并当前账号的工作区"
+                        }
+                    }
+                    data.reminders?.let { incoming ->
+                        report.step("本地提醒") {
+                            checkSession()
+                            restoreRules(incoming)
+                            "已恢复本地提醒设置，所有规则均已关闭。请在「本地提醒」中确认数据来源和通知权限后逐项开启。"
+                        }
+                    }
+                    report.step("个性化设置") {
+                        if (data.appearance == null) "文件中没有个性化设置，已保留本机配置"
+                        else withContext(Dispatchers.Main.immediate) {
+                            session.accounts.commit(generation) {
+                                // The device's legacy layout is also the migration source for other accounts.
+                                settings.restoreAppearance(data.appearance.copy(overview = settings.current.overview))
+                            }
+                            "已恢复外观设置"
+                        }
+                    }
+                }
+                report
+            } finally {
+                // The records are durable even if the screen went away or an attachment failed.
+                CampusDataChanges.notifyChanged()
             }
-            return report
-        } finally {
-            // The records are durable even if the screen went away or an attachment failed.
-            CampusDataChanges.notifyChanged()
         }
     }
 }

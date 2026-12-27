@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 定时自动续期：JobScheduler 持久化任务在重启后仍生效 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 生物识别解锁（安全页开关），framework BiometricPrompt 必需 -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Android 14+ 仅接收系统截屏事件，不读取图片。 -->
@@ -86,6 +87,14 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_power" />
         </receiver>
 
+        <receiver android:name=".automation.ReminderWake" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".widget.WidgetClock" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.TIME_SET" />

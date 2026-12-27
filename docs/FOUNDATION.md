@@ -65,6 +65,7 @@ try {
 | 驿站会话 | `ui/screen/station/` 下的 `StationScreen`、`StationCount`、`StationDocument`、`AddParcelScreen`、`TaobaoAccountScreen` | 统一注入当前账号的驿站会话，旧页面无法更新或解绑新会话 |
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
+| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 由账号和模块快照保护，后续由服务注册表注入只读快照 |
 | 桌面小组件 | `widget/CampusWidget` | 系统独立唤起时可按当前账号读取本地快照 |
 
 复查时在仓库根目录执行 `rg -l '\bServiceLocator\b' app/src/main core contracts features platform`，排除对象声明，再检查新增调用是否能通过构造参数或宿主回调传入。

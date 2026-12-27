@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.sh1roko.sdjupocket.data.session.AccountLifetime
 
@@ -32,15 +33,44 @@ class SessionStore(context: Context) {
     val studyLinked: Boolean
         get() = loginName.isNotBlank() && prefs.getString(KEY_STUDY_OWNER, null) == loginName
 
+    // One ticket per fetch, shared across windows. Relinking the same campus account
+    // must also invalidate responses from the previous learning account.
+    private var studyRequest: Any? = null
+
+    @Synchronized
+    internal fun beginStudyRefresh(owner: String, expectedGeneration: Long): Any? {
+        if (generation != expectedGeneration || loginName != owner || !isLoggedIn || !studyLinked) return null
+        return Any().also { studyRequest = it }
+    }
+
+    @Synchronized
+    internal fun saveStudyReminders(owner: String, expectedGeneration: Long, ticket: Any, snapshot: String?) {
+        if (ticket !== studyRequest || generation != expectedGeneration || loginName != owner ||
+            !isLoggedIn || !studyLinked) return
+        studyRequest = null
+        prefs.edit { putString(KEY_STUDY_REMINDERS, snapshot) }
+        CampusDataChanges.notifyChanged()
+    }
+
+    internal val studyReminders: String?
+        @Synchronized get() = if (studyLinked && isLoggedIn) prefs.getString(KEY_STUDY_REMINDERS, null) else null
+
+    private fun SharedPreferences.Editor.clearStudyReminders() {
+        studyRequest = null
+        remove(KEY_STUDY_REMINDERS)
+    }
+
     @Synchronized
     fun setStudyLinked(linked: Boolean, owner: String, expectedGeneration: Long): Boolean {
         if (expectedGeneration != generation || owner.isBlank() || owner != loginName) return false
         prefs.edit {
+            clearStudyReminders()
             remove(KEY_STUDY_PASSWORD)
             remove(KEY_STUDY_PAUSED)
             remove(KEY_IMPORTED_STUDY)
             if (linked) putString(KEY_STUDY_OWNER, owner) else remove(KEY_STUDY_OWNER)
         }
+        CampusDataChanges.notifyChanged()
         return true
     }
 
@@ -57,6 +87,7 @@ class SessionStore(context: Context) {
     internal fun saveSession(username: String, loginName: String, userName: String) {
         prefs.edit {
             if (loginName != this@SessionStore.loginName) {
+                clearStudyReminders()
                 remove(KEY_STUDY_OWNER)
                 remove(KEY_IMPORTED_STUDY)
                 remove(KEY_STUDY_PASSWORD)
@@ -74,6 +105,7 @@ class SessionStore(context: Context) {
 
     @Synchronized
     internal fun clearIdentity() {
+        studyRequest = null
         prefs.edit { clear() }
         invalidators.forEach { it() }
         CampusDataChanges.notifyChanged()
@@ -95,11 +127,13 @@ class SessionStore(context: Context) {
     internal fun saveStudyLogin(owner: String, expectedGeneration: Long, password: String, cookies: String): Boolean {
         if (!isLoggedIn || owner != loginName || expectedGeneration != generation) return false
         prefs.edit {
+            clearStudyReminders()
             putString(KEY_STUDY_OWNER, owner)
             putString(KEY_IMPORTED_STUDY, cookies)
             putString(KEY_STUDY_PASSWORD, password)
             remove(KEY_STUDY_PAUSED)
         }
+        CampusDataChanges.notifyChanged()
         return true
     }
 
@@ -114,10 +148,12 @@ class SessionStore(context: Context) {
     internal fun expireStudy(owner: String, expectedGeneration: Long, pause: Boolean) {
         if (owner != loginName || expectedGeneration != generation) return
         prefs.edit {
+            clearStudyReminders()
             remove(KEY_STUDY_OWNER)
             remove(KEY_IMPORTED_STUDY)
             if (pause && hasStudyPassword) putBoolean(KEY_STUDY_PAUSED, true)
         }
+        CampusDataChanges.notifyChanged()
     }
 
     @Synchronized
@@ -157,6 +193,7 @@ class SessionStore(context: Context) {
     }
 
     private companion object {
+        const val KEY_STUDY_REMINDERS = "study_reminders_v1"
         const val KEY_STATION_PROFILE = "station_profile"
         const val KEY_STATION_LINKED = "station_linked"
         const val KEY_STUDY_PASSWORD = "study_password"

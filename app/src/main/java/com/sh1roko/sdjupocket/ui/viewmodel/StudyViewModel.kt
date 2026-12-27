@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.automation.encodeStudyReminders
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyBrowserUnsupported
@@ -11,6 +12,7 @@ import com.sh1roko.sdjupocket.data.remote.study.StudyInteractionRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyPageChangedException
 import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -108,7 +110,21 @@ class StudyViewModel : ViewModel() {
     }
 
     private suspend fun fetch(): StudyBatch = coroutineScope {
-        val homeworkRequest = async { attempt { client.assignments() } }
+        val operation = AccountOperation(session.accounts, modules, Builtin.Study)
+        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) throw CancellationException()
+        val ticket = session.beginStudyRefresh(owner, generation)
+        val homeworkRequest = async(Dispatchers.IO) {
+            val result = attempt { client.assignments() }
+            // Publish independently of courses and exams. Failed requests invalidate the old
+            // reminder snapshot even if the foreground page keeps displaying its last list.
+            if (ticket != null) {
+                val snapshot = result.getOrNull()?.let { encodeStudyReminders(owner, it, System.currentTimeMillis()) }
+                operation.commit(coroutineContext) {
+                    session.saveStudyReminders(owner, generation, ticket, snapshot)
+                }
+            }
+            result
+        }
         val courseResult = attempt { client.courses() }
         val courses = courseResult.getOrDefault(emptyMap())
         val examRequest = async { attempt { client.exams(courses) } }
