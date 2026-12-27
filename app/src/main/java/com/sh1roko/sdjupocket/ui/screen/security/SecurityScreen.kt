@@ -1,9 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.security
 
-import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,13 +17,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
+import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import com.sh1roko.sdjupocket.ui.component.lock.BiometricHelper
+import com.sh1roko.sdjupocket.ui.component.lock.PinPad
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.viewmodel.PinMode
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
@@ -67,6 +69,7 @@ fun SecurityScreen(
     ) { pageMode ->
         if (pageMode != null) {
             PinPad(
+                pinLength = SettingsStore.PIN_LENGTH,
                 title = when (pageMode) {
                     PinMode.Create -> if (pinEnabled) "设置新 PIN" else "设置 PIN"
                     PinMode.ConfirmCreate -> "再次输入以确认"
@@ -75,8 +78,8 @@ fun SecurityScreen(
                     PinMode.VerifyToUse -> "输入 PIN"
                 },
                 subtitle = when (pageMode) {
-                    PinMode.Create -> "请设置 4 位数字 PIN"
-                    PinMode.ConfirmCreate -> "请再次输入刚才的 4 位 PIN"
+                    PinMode.Create -> "请设置 ${SettingsStore.PIN_LENGTH} 位数字 PIN"
+                    PinMode.ConfirmCreate -> "请再次输入刚才的 ${SettingsStore.PIN_LENGTH} 位 PIN"
                     PinMode.VerifyToDisable -> "验证通过后将关闭 PIN 与生物识别"
                     PinMode.VerifyToChange -> "验证通过后可设置新 PIN"
                     PinMode.VerifyToUse -> null
@@ -109,9 +112,9 @@ fun SecurityScreen(
                 SettingSwitchRow(
                     title = "PIN 锁屏",
                     subtitle = if (pinEnabled) {
-                        "已开启：启动应用时需验证 4 位 PIN"
+                        "启动应用时需验证 ${SettingsStore.PIN_LENGTH} 位 PIN"
                     } else {
-                        "设置 4 位数字 PIN，启动应用时先验证"
+                        "设置 ${SettingsStore.PIN_LENGTH} 位数字 PIN，启动应用时先验证"
                     },
                     checked = pinEnabled,
                     onCheckedChange = { enabled ->

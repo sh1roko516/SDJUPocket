@@ -1,4 +1,4 @@
-package com.sh1roko.sdjupocket.ui.screen.security
+package com.sh1roko.sdjupocket.ui.component.lock
 
 import android.app.Activity
 import android.content.Context
@@ -17,7 +17,7 @@ import android.os.CancellationSignal
  * 避免为了一个开关把整个 Activity 体系换成 AppCompat。
  * 若后续 MainActivity 改为 FragmentActivity，可仅替换本文件实现。
  */
-object BiometricHelper {
+internal object BiometricHelper {
 
     /**
      * 设备是否具备可用的生物识别（有硬件且已录入）。

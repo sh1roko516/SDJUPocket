@@ -107,7 +107,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - `LoginViewModel` 通过 `AuthRepository.login` 发起登录。`SessionManager.authenticate` 用独立的 Cookie 容器完成 CAS 换票与用户查询，登录尝试限时 60 秒。只有仍属于本次尝试的成功结果才能替换正式会话。`SessionStore` 保存门户会话和身份，`CredentialStore` 使用 Android Keystore 保护供续期使用的凭据。
 - 登录提交后，`SessionManager` 在账号任务作用域内预热教务及 epay。`Renewals` 按登录代次和 `MPORTAL`、`JWGL`、`EPAY` 三个域分别共享进行中的续期。请求遇到认证失效时根据发起时的续期序号决定是否再次续期，业务请求最多重试一次。`JwglSession` 管理课表的 idToken，考试与成绩、培养方案仍使用 `JwglWeb` 独立的网页会话。未标记账号的旧教务和 epay 票据需重新获取。
 - `AuthRepository.logout` 先标记小程序会话待清理，撤销账号代次、取消旧任务，再逐项清除各域凭据、默认 WebView Cookie、菜鸟隔离资料及导入运行时会话。退出期间移除登录页面树并释放对应 ViewModel。单项清理失败时保留其余步骤，账号绑定的业务缓存留在本机。
-- `AppLockGate`、`SettingsStore`、`ui/screen/security/` 负责 PIN 和生物识别。应用锁保护本机界面，校园和学习通的会话有各自独立的生命周期。
+- `AppLockGate`、`SettingsStore`、`ui/component/lock/` 和 `ui/screen/security/` 负责 PIN 和生物识别。应用锁保护本机界面，校园和学习通的会话有各自独立的生命周期。
 
 #### 账号写入与进程归属
 
