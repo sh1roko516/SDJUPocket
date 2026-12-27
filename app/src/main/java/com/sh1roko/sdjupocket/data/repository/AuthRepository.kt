@@ -65,8 +65,8 @@ class AuthRepository(
         generation
     }
 
-    suspend fun refreshUser(): MportalUser = withContext(Dispatchers.IO) {
-        val generation = sessionStore.generation
+    suspend fun refreshUser(generation: Long = sessionStore.generation): MportalUser = withContext(Dispatchers.IO) {
+        sessionStore.accounts.check(generation)
         val owner = loginName
         sessionManager.run(SessionManager.Scope.MPORTAL, generation) {
             val user = mportalClient.getUser()

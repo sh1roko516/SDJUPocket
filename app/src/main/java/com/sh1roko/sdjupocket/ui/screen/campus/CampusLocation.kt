@@ -20,6 +20,15 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
+// Permissions and providers may change after enumeration, even before the first cached fix.
+internal inline fun <T> withLocationProviderOrNull(block: () -> T): T? = try {
+    block()
+} catch (_: SecurityException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 @RequiresPermission(anyOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
 internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Location?> = callbackFlow {
     val manager = context.getSystemService(LocationManager::class.java)
@@ -27,8 +36,9 @@ internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Loc
         close()
         return@callbackFlow
     }
+    val available = manager.allProviders
     val providers = listOf("fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        .filter { (precise || it != LocationManager.GPS_PROVIDER) && it in manager.allProviders }
+        .filter { (precise || it != LocationManager.GPS_PROVIDER) && it in available }
 
     var best: Location? = null
     val listener = object : LocationListener {
@@ -58,27 +68,22 @@ internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Loc
     }
 
     val cached = providers.mapNotNull { provider ->
-        try {
-            manager.getLastKnownLocation(provider)
-        } catch (_: SecurityException) {
-            null
-        }
+        withLocationProviderOrNull { manager.getLastKnownLocation(provider) }
     }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..40_000_000_000L }
         .minByOrNull { it.accuracy }
     cached?.let(listener::onLocationChanged)
 
     var registered = false
     for (provider in providers) {
-        try {
+        withLocationProviderOrNull {
             manager.requestLocationUpdates(provider, 1_500L, 1f, listener, Looper.getMainLooper())
             registered = true
-        } catch (_: SecurityException) {
-            // Permission can change between the screen check and registration.
-        } catch (_: IllegalArgumentException) {
-            // A provider can disappear when the device changes its location settings.
         }
     }
-    if (!registered) close()
+    if (!registered) {
+        close()
+        return@callbackFlow
+    }
     awaitClose { manager.removeUpdates(listener) }
 }
 

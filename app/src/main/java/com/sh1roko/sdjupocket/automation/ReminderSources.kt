@@ -56,7 +56,7 @@ internal suspend fun reminderInputs(
         courseReminders(now, id, db.scheduleRules(id)) { term -> db.loadCourseCache(id, term.key) }
     } else null
     val room = if (settings.shouldRead(ReminderKind.ELECTRICITY, modules) && current()) {
-        readLocal { ServiceLocator.electricityRoom.takeIf(String::isNotBlank) }
+        readLocal { ServiceLocator.readElectricityRoom().takeIf(String::isNotBlank) }
     } else null
     val power = if (room != null) readLocal {
         val id = accountId ?: return@readLocal null

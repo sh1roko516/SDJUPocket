@@ -83,7 +83,7 @@ class EpayClient(
             throw EpayException(step + " 命中 aTrust 挑战页（sdp_app_session 未建立）")
         }
         if (response.request.url.host != CARD_HOST) {
-            throw EpayException(step + " 未落到 card 域，最终 URL=" + response.request.url)
+            throw EpayException("未能进入校园卡服务，请稍后重试")
         }
     }
 
@@ -153,7 +153,7 @@ class EpayClient(
                     " len=" + (response.body?.contentLength() ?: -1),
             )
             if (!response.isSuccessful) {
-                throw EpayException("epay 请求失败（HTTP " + response.code + "）：" + path)
+                throw EpayException("epay 请求失败（HTTP " + response.code + "）")
             }
             val bytes = response.body?.bytes() ?: ByteArray(0)
             if (String(bytes, Charsets.UTF_8).contains(ATRUST_PORTAL_MARKER)) {

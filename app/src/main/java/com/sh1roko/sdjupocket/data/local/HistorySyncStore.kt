@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
 
+private fun electricityHistoryKey(account: String, room: String) = "elec:$account:$room"
+
 /**
  * 历史数据补全的进度：按校园账号隔离，用电再按房间隔离。
  *
@@ -24,8 +26,16 @@ class HistorySyncStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    internal fun electricityOwners(room: String): Set<String> = prefs.all.keys.mapNotNullTo(mutableSetOf()) { key ->
+        if (key.startsWith("elec:") && key.endsWith(":$room")) {
+            key.removePrefix("elec:").removeSuffix(":$room").takeIf {
+                it.isNotBlank() && electricityHistoryKey(it, room) == key
+            }
+        } else null
+    }
+
     fun elecCursor(account: String, room: String): ElecCursor? {
-        val raw = prefs.getString(elecKey(account, room), null) ?: return null
+        val raw = prefs.getString(electricityHistoryKey(account, room), null) ?: return null
         val parts = raw.split(SEPARATOR)
         if (parts.size != 4 || parts[0].length != 7) return null
         return ElecCursor(
@@ -38,7 +48,7 @@ class HistorySyncStore(context: Context) {
 
     fun saveElecCursor(account: String, room: String, cursor: ElecCursor) {
         prefs.edit().putString(
-            elecKey(account, room),
+            electricityHistoryKey(account, room),
             listOf(cursor.nextMonth, cursor.emptyStreak, cursor.errors, if (cursor.done) 1 else 0).joinToString(SEPARATOR),
         ).apply()
     }
@@ -59,7 +69,15 @@ class HistorySyncStore(context: Context) {
         ).apply()
     }
 
-    private fun elecKey(account: String, room: String) = "elec:$account:$room"
+    // Completing older pages says nothing about the most recent online statement.
+    internal fun recentCardPending(account: String) = prefs.getBoolean("card-recent:$account", false)
+
+    internal fun setRecentCardPending(account: String, pending: Boolean) {
+        val key = "card-recent:$account"
+        val edit = prefs.edit()
+        if (pending) edit.putBoolean(key, true) else edit.remove(key)
+        edit.apply()
+    }
 
     private fun cardKey(account: String) = "card:$account"
 

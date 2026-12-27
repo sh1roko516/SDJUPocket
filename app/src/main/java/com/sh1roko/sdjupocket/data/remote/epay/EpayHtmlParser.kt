@@ -3,6 +3,9 @@ package com.sh1roko.sdjupocket.data.remote.epay
 import com.sh1roko.sdjupocket.data.model.EpayBalance
 import com.sh1roko.sdjupocket.data.model.EpayException
 import com.sh1roko.sdjupocket.data.model.EpayTransaction
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.LocalTime
 import org.json.JSONObject
 
 /**
@@ -16,11 +19,16 @@ object EpayHtmlParser {
     private val DATE_REGEX = Regex("""<div>\s*(\d{4}\.\d{2}\.\d{2})\s*</div>""")
     private val TIME_REGEX = Regex("""<div class="span_2">\s*(\d{4,6})\s*</div>""")
     private val LINK_REGEX = Regex("""<a href="/epay/consume/tradedetail\?billno=(\d+)"[^>]*class="span_1">([^<]*)</a>""")
-    private val PEER_REGEX = Regex("""<td>&nbsp;([^<]*)</td>""")
-    private val AMOUNT_REGEX = Regex("""<td>&nbsp;\s*(\d+\.\d+)""")
+    private val VALUE_CELL = Regex("""<td>\s*&nbsp;([^<]*)</td>""")
+    private val AMOUNT_REGEX = Regex("""\d+\.\d+""")
     private val PAY_REGEX = Regex("""<td width="8%">&nbsp;\s*([^<]*)</td>""")
     private val STATUS_REGEX = Regex("""<span class="label [^"]*">\s*([^<]*?)\s*</span>""")
     private val LOGIN_PAGE_MARKERS = listOf("统一身份认证", "lyuapServer", "请输入用户名", "name=\"username\"")
+    private val HIDDEN_STYLE = Regex("""(?i)(display\s*:\s*none|visibility\s*:\s*hidden)""")
+    private val MAINTENANCE = Regex("维护中|暂停服务|服务暂不可用|系统异常|查询失败")
+    private val EMPTY_STATE = Regex(
+        """(?:(?:暂无|没有|无|未查询到|没有查询到)(?:任何|相关)?(?:交易记录|消费记录|交易流水|消费流水|流水|记录|交易|数据)|共\s*0\s*条(?:记录)?)[！!。]?""",
+    )
 
     /** 解析 persontop.jsp 的余额（元） */
     fun parseBalance(html: String): EpayBalance {
@@ -50,16 +58,35 @@ object EpayHtmlParser {
             throw EpayException("校园卡会话已过期")
         }
         val result = ArrayList<EpayTransaction>()
-        val blocks = html.split("<tr")
+        val blocks = html.split("<tr", ignoreCase = true)
+        // A short page ends backfill permanently. An unparseable transaction must keep this page retryable.
+        fun invalidPage(): Nothing = throw EpayException("无法识别校园卡流水，请稍后刷新")
         for (index in 1 until blocks.size) {
-            val block = blocks[index]
-            val link = LINK_REGEX.find(block) ?: continue
+            val block = blocks[index].substringBefore("</tr>").substringBefore("</TR>")
+            if (!block.contains("/epay/consume/tradedetail")) {
+                if (DATE_REGEX.containsMatchIn(block) || TIME_REGEX.containsMatchIn(block) ||
+                    VALUE_CELL.findAll(block).take(2).count() == 2) invalidPage()
+                continue
+            }
+            val link = LINK_REGEX.find(block) ?: invalidPage()
             val billNo = link.groupValues[1]
             val typeName = link.groupValues[2].trim()
-            val date = DATE_REGEX.find(block)?.groupValues?.get(1) ?: continue
-            val amount = AMOUNT_REGEX.find(block)?.groupValues?.get(1)?.toDoubleOrNull() ?: continue
-            val time = TIME_REGEX.find(block)?.groupValues?.get(1).orEmpty()
-            val peer = PEER_REGEX.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+            val date = DATE_REGEX.find(block)?.groupValues?.get(1) ?: invalidPage()
+            // The merchant and amount occupy separate cells. Merchant names can themselves start with a price.
+            val cells = VALUE_CELL.findAll(block, link.range.last + 1).iterator()
+            fun nextValue(): String = if (cells.hasNext()) cells.next().groupValues[1].trim() else invalidPage()
+            val peer = nextValue()
+            val value = nextValue().removeSuffix("&nbsp;").trimEnd().removeSuffix("元").trimEnd()
+            if (!AMOUNT_REGEX.matches(value)) invalidPage()
+            val amount = value.toDoubleOrNull()?.takeIf { it.isFinite() } ?: invalidPage()
+            val digits = TIME_REGEX.find(block)?.groupValues?.get(1) ?: invalidPage()
+            val time = if (digits.length == 5) digits.padStart(6, '0') else digits
+            try {
+                LocalDate.parse(date.replace('.', '-'))
+                LocalTime.of(time.take(2).toInt(), time.substring(2, 4).toInt(), time.drop(4).toIntOrNull() ?: 0)
+            } catch (_: DateTimeException) {
+                invalidPage()
+            }
             val payWay = PAY_REGEX.find(block)?.groupValues?.get(1)?.trim().orEmpty()
             val status = STATUS_REGEX.find(block)?.groupValues?.get(1)?.trim().orEmpty()
             result.add(
@@ -76,18 +103,33 @@ object EpayHtmlParser {
             )
             if (result.size >= 100) break
         }
+        // An interrupted response may contain both real rows and a maintenance notice.
+        // Keep the normal path cheap and ignore notices in hidden templates.
+        if (result.isEmpty() || MAINTENANCE.containsMatchIn(html)) {
+            val body = org.jsoup.Jsoup.parse(html).body()
+            body.select("script, style, template, noscript, [hidden], [aria-hidden=true]").remove()
+            body.select("[style]").filter { HIDDEN_STYLE.containsMatchIn(it.attr("style")) }.forEach { it.remove() }
+            if (MAINTENANCE.containsMatchIn(body.text())) invalidPage()
+            if (result.isEmpty()) {
+                val empty = body.getAllElements().any { EMPTY_STATE.matches(it.ownText().trim()) }
+                if (!empty || html.contains("/epay/consume/tradedetail?billno=")) invalidPage()
+            }
+        }
         return result
     }
 
     /** 解析 queryelectricbill 的 JSON（retcode=0 成功） */
     fun parseElectric(json: String): com.sh1roko.sdjupocket.data.model.ElectricBill {
         val root = runCatching { JSONObject(json) }.getOrElse {
-            throw EpayException("电费接口返回非 JSON：" + json.take(160))
+            throw EpayException("无法识别电费查询结果，请稍后重试")
         }
         val retCode = root.optInt("retcode", -1)
         if (retCode != 0) {
-            val message = root.optString("retmsg").ifEmpty { "retcode=" + retCode }
-            throw EpayException("电费查询失败：" + message)
+            val message = root.optString("retmsg")
+            if ("会话" in message || "过期" in message || "重新登录" in message) {
+                throw EpayException("电费会话已过期")
+            }
+            throw EpayException("电费查询失败（错误码 $retCode），请核对房间号后重试")
         }
         // retcode=0：房间号格式通过。但接口可能不返回 elecRoomData/restElecDegree
         // （实测 122214 / 236428 就是 retcode=0 + retmsg=成功，但没有电量字段），
@@ -95,7 +137,7 @@ object EpayHtmlParser {
         val room = root.optJSONArray("elecRoomData")
         val first = if (room != null && room.length() > 0) room.optJSONObject(0) else null
         val degreeText = first?.optString("restElecDegree").orEmpty()
-        val degree = degreeText.takeIf { it.isNotBlank() }?.toDoubleOrNull()
+        val degree = degreeText.toDoubleOrNull()?.takeIf { it.isFinite() }
         return com.sh1roko.sdjupocket.data.model.ElectricBill(
             roomName = first?.optString("name").orEmpty(),
             meterCode = first?.optString("elecode").orEmpty(),

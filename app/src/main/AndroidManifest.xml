@@ -3,8 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      miuix-blur 声明 minSdk 33（RenderEffect 背景模糊）；本项目保持 minSdk 26，
-      只在 isRenderEffectSupported()（API 31+）时才调用模糊路径，低版本退回不透明栏体。
+      miuix-blur 声明 minSdk 33，本项目保持 minSdk 26。
+      依赖 RuntimeShader 的玻璃和墨水效果仅在 Android 13（API 33）及以上启用。
     -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 

@@ -14,20 +14,20 @@ import kotlinx.coroutines.withContext
 
 // A session may regain a cookie without rotating. Each explicit retry must be distinct.
 private class AdmissionRequest(val generation: Long)
-private data class Admission(val generation: Long, val owner: String?)
+private class Admission<T : Any>(val generation: Long, val owner: T?)
 
 /** Each window admits one signed-in generation. A different window can invalidate it at any time. */
 @Composable
-internal fun AccountContent(
+internal fun <T : Any> AccountContent(
     accounts: AccountLifetime,
-    admittedOwner: (Long) -> String?,
+    admittedOwner: (Long) -> T?,
     login: @Composable (onLoggedIn: (Long) -> Unit) -> Unit,
     exiting: Boolean = false,
-    content: @Composable (Long, String) -> Unit,
+    content: @Composable (Long, T) -> Unit,
 ) {
     val observed by accounts.generations.collectAsState()
     var requested by remember(accounts) { mutableStateOf(AdmissionRequest(accounts.generation)) }
-    var admitted by remember(accounts) { mutableStateOf<Admission?>(null) }
+    var admitted by remember(accounts) { mutableStateOf<Admission<T>?>(null) }
     // A restore can hold the account lock across a database transaction. Never block the UI.
     LaunchedEffect(accounts, requested) {
         val expected = requested.generation

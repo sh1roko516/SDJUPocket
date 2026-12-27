@@ -70,6 +70,7 @@ data class ElectricityUiState(
  */
 class ElectricityViewModel : ViewModel() {
 
+    private val accountGeneration = ServiceLocator.sessionStore.generation
     private val repository = ServiceLocator.electricityRepository
     private val tokenStore = ServiceLocator.elecTokenStore
 
@@ -89,6 +90,8 @@ class ElectricityViewModel : ViewModel() {
 
     /** 从存储同步模块/令牌状态（页面 onResume 时也调用） */
     fun syncModuleState() {
+        if (accountGeneration != ServiceLocator.sessionStore.generation) return
+        if (syncRoom(repository.roomNo)) load()
         _uiState.update {
             it.copy(
                 moduleActive = tokenStore.isModuleActive(),
@@ -145,14 +148,19 @@ class ElectricityViewModel : ViewModel() {
 
     /** Validate the very same text the user confirmed, never an old ViewModel draft. */
     fun saveRoomNo(input: String): Boolean {
+        if (ServiceLocator.sessionStore.generation != accountGeneration) return false
         val value = validatedRoomNumber(input) ?: return false
-        if (value == _uiState.value.roomNo) {
-            load(force = true)
-            return true
-        }
+        // A second window may have saved another room since this form was opened.
+        if (!repository.saveRoomNo(value, accountGeneration)) return false
+        syncRoom(value)
+        load(force = true)
+        return true
+    }
+
+    private fun syncRoom(value: String): Boolean {
+        if (value == _uiState.value.roomNo) return false
         loadJob?.cancel()
         loadGeneration++
-        repository.saveRoomNo(value)
         _uiState.update {
             it.copy(
                 roomNo = value,
@@ -164,22 +172,29 @@ class ElectricityViewModel : ViewModel() {
                 heatmapOffset = 0,
             ).withCharts()
         }
-        load(force = true)
         return true
     }
 
     fun load(force: Boolean = false) {
+        if (accountGeneration != ServiceLocator.sessionStore.generation) return
+        syncRoom(repository.roomNo)
         if (_uiState.value.loading) return
         val generation = ++loadGeneration
         _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
         loadJob = viewModelScope.launch {
+            fun stillCurrent(): Boolean {
+                if (generation != loadGeneration || accountGeneration != ServiceLocator.sessionStore.generation) return false
+                if (!syncRoom(repository.roomNo)) return true
+                load()
+                return false
+            }
             // 先展示当前房间的本地数据，再更新在线读数。
             if (!_uiState.value.data.available) {
                 runCatching { repository.load(forceRefresh = false, localOnly = true) }
                     .getOrNull()
                     ?.takeIf { it.available }
                     ?.let { cached ->
-                        if (generation != loadGeneration) return@let
+                        if (!stillCurrent() || cached.roomId != _uiState.value.roomNo) return@let
                         _uiState.update {
                             it.copy(
                                 data = cached,
@@ -194,7 +209,11 @@ class ElectricityViewModel : ViewModel() {
             }
             runCatching { repository.load(force) }
                 .onSuccess { data ->
-                    if (generation != loadGeneration) return@onSuccess
+                    if (!stillCurrent()) return@onSuccess
+                    if (data.available && data.roomId != _uiState.value.roomNo) {
+                        _uiState.update { it.copy(loading = false, refreshing = false, error = "房间已更改，请刷新") }
+                        return@onSuccess
+                    }
                     _uiState.update {
                         it.copy(
                             loading = false,
@@ -209,7 +228,11 @@ class ElectricityViewModel : ViewModel() {
                     }
                 }
                 .onFailure { error ->
-                    if (generation != loadGeneration || error is kotlinx.coroutines.CancellationException) return@onFailure
+                    if (!stillCurrent()) return@onFailure
+                    if (error is kotlinx.coroutines.CancellationException) {
+                        _uiState.update { it.copy(loading = false, refreshing = false) }
+                        return@onFailure
+                    }
                     _uiState.update {
                         it.copy(
                             loading = false,

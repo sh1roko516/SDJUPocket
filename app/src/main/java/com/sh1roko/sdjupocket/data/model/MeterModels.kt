@@ -43,6 +43,7 @@ data class CardPayload(
     val balance: Double,
     val updatedAt: String,
     val transactions: List<CardTx>,
+    val transactionsUpdated: Boolean = true,
 )
 
 /** 数据源不可用（未接入/TODO） */

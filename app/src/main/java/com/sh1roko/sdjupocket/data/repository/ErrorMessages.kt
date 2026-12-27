@@ -1,50 +1,49 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.AtrustException
+import com.sh1roko.sdjupocket.data.model.AuthExpiredException
+import com.sh1roko.sdjupocket.data.model.CasException
+import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
+import com.sh1roko.sdjupocket.data.model.EpayException
+import com.sh1roko.sdjupocket.data.model.JwglException
+import com.sh1roko.sdjupocket.data.model.MportalException
+import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import org.json.JSONException
 
-/**
- * 把网络异常翻译成用户能看懂的一句话。
- *
- * 页面约定：有本地缓存时不要展示 "Failed to connect to /127.0.0.1:1" 这类原始异常文本，
- * 统一显示「网络不可用，显示的是本地缓存」；其它异常保留原信息便于排查。
- */
+/** Show only host-authored failures. HTTP and parser diagnostics can contain private fields. */
 internal object ErrorMessages {
-
-    /**
-     * 只有异常 message（没有 Throwable 对象）时的兜底映射，例如
-     * AuthExpiredException("自动续期失败：Failed to connect to ...") 或接口返回的原始错误串。
-     */
-    fun text(message: String?): String? {
-        if (message.isNullOrBlank()) return null
-        val lower = message.lowercase()
-        return when {
-            lower.contains("failed to connect") ||
+    private fun networkFailure(message: String?): Boolean {
+        val lower = message?.lowercase() ?: return false
+        return lower.contains("failed to connect") ||
                 lower.contains("timeout") ||
                 lower.contains("unable to resolve host") ||
                 lower.contains("unknownhost") ||
                 lower.contains("connection refused") ||
                 lower.contains("network is unreachable") ||
                 lower.contains("broken pipe") ||
-                lower.contains("sslhandshake") -> "网络不可用，请检查网络"
-
-            lower.contains("authexpired") -> "需要重新登录"
-            else -> message
-        }
+                lower.contains("sslhandshake")
     }
 
-    fun friendly(error: Throwable?): String? {
+    fun friendly(error: Throwable?, cached: Boolean = false): String? {
         if (error == null) return null
         return when (error) {
             is ConnectException,
             is SocketTimeoutException,
             is UnknownHostException,
             is NoRouteToHostException,
-            -> "网络不可用，显示的是本地缓存"
+            -> if (cached) "网络不可用，显示的是本地缓存" else "网络不可用，请检查网络后重试"
 
-            else -> error.message ?: error.javaClass.simpleName
+            is JSONException -> "无法识别服务返回的数据，请稍后重试"
+            is ScheduleAuthExpiredException, is AuthExpiredException -> "需要重新登录"
+            is AtrustException, is CasException, is EpayException, is MportalException,
+            is JwglException, is DataSourceUnavailableException -> error.message ?: "加载失败，请稍后重试"
+            else -> if (networkFailure(error.message)) {
+                if (cached) "网络不可用，显示的是本地缓存" else "网络不可用，请检查网络后重试"
+            } else "加载失败，请稍后重试"
         }
     }
 }

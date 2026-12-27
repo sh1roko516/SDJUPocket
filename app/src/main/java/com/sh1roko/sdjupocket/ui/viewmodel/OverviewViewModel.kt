@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.data.session.launchFor
@@ -18,13 +19,15 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class OverviewUiState(
     val userName: String = "",
@@ -68,17 +71,15 @@ data class OverviewUiState(
  */
 class OverviewViewModel : ViewModel() {
 
-    private val authRepository = ServiceLocator.authRepository
+    private val session = ServiceLocator.sessionStore
+    private val accountGeneration = session.generation
     private val modules = ServiceLocator.modules
     private val snapshot = modules.current
-    private fun current() = modules.current.let { next ->
+    private fun current() = session.generation == accountGeneration && modules.current.let { next ->
         snapshot.activation(Builtin.ScheduleData) === next.activation(Builtin.ScheduleData) &&
             snapshot.activation(Builtin.Electricity) === next.activation(Builtin.Electricity) &&
             snapshot.activation(Builtin.Card) === next.activation(Builtin.Card)
     }
-    private val scheduleRepository get() = ServiceLocator.scheduleRepository
-    private val cardRepository get() = ServiceLocator.cardRepository
-    private val electricityRepository get() = ServiceLocator.electricityRepository
 
     private var schedule = ScheduleIndex.Empty
     private var allRules = emptyList<ScheduleRule>()
@@ -89,17 +90,31 @@ class OverviewViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         OverviewUiState(
-            userName = authRepository.userName,
-            loginName = authRepository.loginName,
-            roomNo = if (snapshot.enabled(Builtin.Electricity)) electricityRepository.roomNo else "",
+            userName = session.userName,
+            loginName = session.loginName,
         ),
     )
     val uiState: StateFlow<OverviewUiState> = _uiState.asStateFlow()
 
-    init {
+    // Resolve lazy repositories on IO too. A session switch while the work is queued must
+    // never let an old overview start work in the new account.
+    private suspend fun <R, T> readOnIo(repository: () -> R, block: suspend R.() -> T): T =
+        withContext(Dispatchers.IO) {
+            session.accounts.check(accountGeneration)
+            val source = repository()
+            session.accounts.check(accountGeneration)
+            source.block().also { session.accounts.check(accountGeneration) }
+        }
+
+    private var scheduleObserver: Job? = null
+    private var electricityObserver: Job? = null
+    private var credentialRevision = ElecCredentialBus.revision.value
+    private var historyRevision = 0L
+
+    private fun observeRules() =
         viewModelScope.launchFor(modules, Builtin.ScheduleData) {
             try {
-                scheduleRepository.RuleSession().rules.collect {
+                readOnIo(ServiceLocator::scheduleRepository) { RuleSession().rules }.collect {
                     allRules = it
                     rules = ScheduleRules(it, schedule.semester)
                     cachedDay = null
@@ -111,28 +126,25 @@ class OverviewViewModel : ViewModel() {
                 }
             }
         }
-        observeElecCredentials()
-        observeElectricityHistory()
-    }
 
-    /** LSPosed 模块推送电费 token 后，概览的「宿舍电量」卡自动刷新 */
-    private fun observeElecCredentials() {
+    private fun observeElectricity() =
         viewModelScope.launchFor(modules, Builtin.Electricity) {
-            com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus.events.collect {
-                if (OverviewItem.Electricity in visible) loadElectricity(force = false)
+            launch {
+                ElecCredentialBus.revision.collect { version ->
+                    if (version != credentialRevision) {
+                        loadElectricity(force = false)
+                        credentialRevision = version
+                    }
+                }
             }
-        }
-    }
-
-    private fun observeElectricityHistory() {
-        viewModelScope.launchFor(modules, Builtin.Electricity) {
-            electricityRepository.historyUpdates.drop(1).collect {
-                if (OverviewItem.Electricity !in visible) return@collect
+            readOnIo(ServiceLocator::electricityRepository) { historyUpdates }.collect { version ->
+                if (version == historyRevision) return@collect
                 val generation = electricityGeneration
-                val fresh = runCatching { electricityRepository.load(localOnly = true) }
+                val fresh = runCatching { readOnIo(ServiceLocator::electricityRepository) { load(localOnly = true) } }
                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     .getOrNull()
                 if (fresh == null || !fresh.available || generation != electricityGeneration) return@collect
+                historyRevision = version
                 _uiState.update { state ->
                     if (!state.electricityAvailable || state.roomNo != fresh.roomId) return@update state
                     state.copy(
@@ -146,7 +158,6 @@ class OverviewViewModel : ViewModel() {
                 }
             }
         }
-    }
 
     private var visible = emptyList<OverviewItem>()
     private var batches = 0
@@ -157,25 +168,31 @@ class OverviewViewModel : ViewModel() {
         val previous = visible
         visible = items.filter(modules.current::allows)
         val added = visible - previous.toSet()
+        if (OverviewItem.Schedule in visible) scheduleObserver = observeRules()
         if (OverviewItem.Electricity in visible) {
-            val room = electricityRepository.roomNo
-            if (room != _uiState.value.roomNo) {
+            // Admission has already migrated and warmed this preference on IO.
+            val room = ServiceLocator.electricityRoom
+            val changed = room != _uiState.value.roomNo
+            if (changed || OverviewItem.Electricity in added) credentialRevision = ElecCredentialBus.revision.value
+            electricityObserver = observeElectricity()
+            if (changed) {
                 electricityGeneration++
-                _uiState.update {
-                    it.copy(
-                        roomNo = room,
-                        electricityAvailable = false,
-                        remainingKwh = 0.0,
-                        estimatedDays = null,
-                        electricityError = null,
-                    )
-                }
+                clearPreviousRoom(room)
                 if (OverviewItem.Electricity !in added) {
                     viewModelScope.launchFor(modules, Builtin.Electricity) { loadElectricity(force = false) }
                 }
             }
         }
         if (added.isNotEmpty()) loadAll(added, force = false)
+    }
+
+    // Keep the loaded set across tab switches. StateFlow replays just the latest revision
+    // on resume, so background updates do not force a full network refresh on each visit.
+    fun onScreenHidden() {
+        scheduleObserver?.cancel()
+        scheduleObserver = null
+        electricityObserver?.cancel()
+        electricityObserver = null
     }
 
     /** 右上角刷新：课表 + 电费 + 校园卡 + 用户信息 并行刷新 */
@@ -192,7 +209,7 @@ class OverviewViewModel : ViewModel() {
                     if (OverviewItem.Schedule in items) launchFor(modules, Builtin.ScheduleData) { loadSchedule(force) }
                     else if (OverviewItem.Clock in items) launchFor(modules, Builtin.ScheduleData) {
                         // The clock can reuse an offline calendar without triggering a course refresh.
-                        val calendar = runCatching { scheduleRepository.loadCached()?.schedule?.semester }
+                        val calendar = runCatching { readOnIo(ServiceLocator::scheduleRepository) { loadCached()?.schedule?.semester } }
                             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                             .getOrNull()
                         if (calendar != null && current()) _uiState.update { it.copy(semester = calendar) }
@@ -210,12 +227,12 @@ class OverviewViewModel : ViewModel() {
     private suspend fun loadSchedule(force: Boolean) {
         // 先渲染本地缓存（SQLite，秒开/离线可用），再后台刷新
         if (!force) {
-            runCatching { scheduleRepository.loadCached() }
+            runCatching { readOnIo(ServiceLocator::scheduleRepository) { loadCached() } }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .getOrNull()
                 ?.let { applySchedule(it) }
         }
-        runCatching { scheduleRepository.refresh() }
+        runCatching { readOnIo(ServiceLocator::scheduleRepository) { refresh() } }
             .onSuccess { result -> applySchedule(result) }
             .onFailure { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -250,16 +267,28 @@ class OverviewViewModel : ViewModel() {
         updateToday()
     }
 
+    private fun clearPreviousRoom(room: String) {
+        _uiState.update {
+            it.copy(
+                roomNo = room, electricityAvailable = false, remainingKwh = 0.0, yesterdayUsage = null,
+                powerDate = "", estimatedDays = null, electricityError = null,
+            )
+        }
+    }
+
     private suspend fun loadElectricity(force: Boolean) {
-        val room = electricityRepository.roomNo
         val generation = ++electricityGeneration
-        fun isCurrent() = generation == electricityGeneration && room == electricityRepository.roomNo
+        // The module may have been disabled during admission. Bind only after migration.
+        val room = readOnIo(ServiceLocator::electricityRepository) { readRoomNo() }
+        fun isCurrent() = generation == electricityGeneration && room == ServiceLocator.electricityRoom
+        if (!isCurrent()) return
+        if (_uiState.value.roomNo != room) clearPreviousRoom(room)
         // 秒开：先渲染本地缓存，避免概览卡先显示「暂无用电数据」
         if (!_uiState.value.electricityAvailable) {
-            runCatching { electricityRepository.load(forceRefresh = false, localOnly = true) }
+            runCatching { readOnIo(ServiceLocator::electricityRepository) { load(forceRefresh = false, localOnly = true) } }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .onSuccess { data ->
-                    if (data.available && isCurrent()) {
+                    if (data.available && data.roomId == room && isCurrent()) {
                         _uiState.update {
                             it.copy(
                                 roomNo = room,
@@ -274,9 +303,9 @@ class OverviewViewModel : ViewModel() {
                     }
                 }
         }
-        runCatching { electricityRepository.load(force) }
+        runCatching { readOnIo(ServiceLocator::electricityRepository) { load(force) } }
             .onSuccess { data ->
-                if (!isCurrent()) return@onSuccess
+                if (!isCurrent() || (data.available && data.roomId != room)) return@onSuccess
                 _uiState.update {
                     it.copy(
                         roomNo = room,
@@ -303,7 +332,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     private suspend fun loadCard(force: Boolean) {
-        runCatching { cardRepository.load(force, overview = true) }
+        runCatching { readOnIo(ServiceLocator::cardRepository) { load(force, overview = true) } }
             .onSuccess { data ->
                 _uiState.update {
                     it.copy(
@@ -329,7 +358,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     private suspend fun refreshUser() {
-        runCatching { authRepository.refreshUser() }
+        runCatching { readOnIo(ServiceLocator::authRepository) { refreshUser(accountGeneration) } }
             .onSuccess { user ->
                 _uiState.update { it.copy(userName = user.userName, loginName = user.loginName) }
             }

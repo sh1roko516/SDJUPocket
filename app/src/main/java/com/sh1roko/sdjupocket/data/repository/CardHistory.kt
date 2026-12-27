@@ -6,6 +6,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** 流水的时间范围 */
 enum class CardRange(val label: String) {
@@ -106,6 +108,8 @@ class CardHistoryBackfill<T>(
      * 返回 [Outcome.LIMIT] 表示这一轮取满了 [maxPages] 页还没完，进度已保存。
      */
     suspend fun run(maxPages: Int = Int.MAX_VALUE): Outcome {
+        val context = currentCoroutineContext()
+        context.ensureActive()
         var cursor = loadCursor() ?: CardHistoryCursor().also { saveCursor(it) }
         // Older versions marked three consecutive failures as complete. Resume those
         // cursors while preserving genuinely completed histories.
@@ -117,16 +121,20 @@ class CardHistoryBackfill<T>(
         var previous: List<T>? = null
         var samePageCount = 0
         repeat(maxPages.coerceAtLeast(1)) {
+            context.ensureActive()
             val items = try {
                 fetchPage(cursor.nextPage)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                context.ensureActive()
                 val errors = (cursor.errors.coerceIn(0, ERROR_LIMIT - 1) + 1)
                 saveCursor(cursor.copy(errors = errors))
                 return Outcome.FAILED
             }
+            context.ensureActive()
             val inserted = if (items.isEmpty()) 0 else store(items)
+            context.ensureActive()
             if (items.size < pageSize) {
                 saveCursor(CardHistoryCursor(done = true))
                 return Outcome.COMPLETE

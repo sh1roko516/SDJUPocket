@@ -144,7 +144,8 @@ object ServiceLocator {
 
     // ---------------- aTrust + epay（校园卡 / 宿舍电费真实数据） ----------------
 
-    private val epaySessionStore by lazy { EpaySessionStore(appContext) }
+    private val epaySessionStore by lazy { EpaySessionStore(appContext, sessionStore) { appDatabase } }
+    internal fun readElectricityRoom() = epaySessionStore.readRoomNo()
     internal val electricityRoom: String get() = epaySessionStore.roomNo
 
     /**

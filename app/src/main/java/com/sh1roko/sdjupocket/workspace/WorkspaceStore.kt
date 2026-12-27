@@ -79,9 +79,7 @@ internal class WorkspaceStore(
 
         internal fun storageKey(owner: String): String {
             require(owner.isNotBlank())
-            return MessageDigest.getInstance("SHA-256").digest(owner.toByteArray()).joinToString("") {
-                (it.toInt() and 255).toString(16).padStart(2, '0')
-            }
+            return MessageDigest.getInstance("SHA-256").digest(owner.toByteArray()).toHexString()
         }
 
         fun create(context: Context): WorkspaceStore {

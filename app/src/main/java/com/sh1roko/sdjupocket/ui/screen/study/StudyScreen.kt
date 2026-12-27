@@ -24,13 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
@@ -74,7 +77,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal enum class StudyTab(val label: String, val icon: ImageVector) {
     Homework("作业", MiuixIcons.Tasks), Exams("考试", TabScheduleIcon),
 }
-private enum class AssignmentOrder(val label: String) { Urgency("按紧急度"), Course("按课程") }
+internal enum class AssignmentOrder(val label: String) { Urgency("按紧急度"), Course("按课程") }
 private const val STUDY_APP_PACKAGE = "com.chaoxing.mobile"
 
 @Composable
@@ -87,7 +90,7 @@ internal fun StudyScreen(
     onOpenAccount: () -> Unit,
 ) {
     val context = LocalContext.current
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var order by rememberSaveable { mutableStateOf(AssignmentOrder.Urgency) }
     val clock = rememberCampusClock(active && tab == StudyTab.Homework && !state.assignments.isNullOrEmpty())
     val density = LocalDensity.current
@@ -130,11 +133,10 @@ internal fun StudyScreen(
                 transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
                 label = "study tab",
             ) { page ->
-                val now = clock.value
-                val pending = remember(page, state.assignments, now) {
-                    if (page == StudyTab.Homework) state.pendingAssignments(now) else null
-                }
-                val assignments = remember(pending, order) { pending?.let { sortAssignments(it, order) } }
+                val source = if (page == StudyTab.Homework) state.assignments else null
+                val assignments = remember(source, order, clock) {
+                    source?.let { assignmentRows(it, order, clock) }
+                }?.value
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().pageInteraction(page == tab),
                     state = if (page == StudyTab.Homework) homeworkScroll else examScroll,
@@ -158,9 +160,9 @@ internal fun StudyScreen(
                             }
                         }
                         if (!assignments.isNullOrEmpty()) {
-                            items(assignments, key = { it.index }) { row ->
+                            items(assignments, key = { it.key }) { row ->
                                 Box(Modifier.animateItem(fadeInSpec = tween(210), placementSpec = tween(280), fadeOutSpec = null)) {
-                                    AssignmentCard(row.value, now)
+                                    AssignmentCard(row.value, clock)
                                 }
                             }
                         }
@@ -261,24 +263,37 @@ private fun StudyMetric(label: String, count: Int?, icon: ImageVector, modifier:
     }
 }
 
-private fun sortAssignments(
+internal class AssignmentRow(val key: Long, val value: StudyAssignment)
+
+internal fun assignmentRows(
     assignments: List<StudyAssignment>,
     order: AssignmentOrder,
-): List<IndexedValue<StudyAssignment>> {
-    // The service provides no unique task ID. Keep the original position across sort modes,
-    // including two identically named tasks with the same deadline.
-    val indexed = assignments.withIndex()
-    if (assignments.size < 2) return indexed.toList()
+    clock: State<Instant>,
+): State<List<AssignmentRow>> {
+    // Number duplicates before sorting or removing expired rows. Do not save raw course or
+    // assignment identifiers in list keys. Collisions within the source also get distinct keys.
+    val occurrences = mutableMapOf<Int, Int>()
+    val rows = assignments.map { item ->
+        val hash = item.hashCode()
+        val occurrence = occurrences[hash] ?: 0
+        occurrences[hash] = occurrence + 1
+        AssignmentRow((hash.toLong() shl 32) or occurrence.toLong(), item)
+    }
     val byUrgency = compareBy<StudyAssignment> { it.deadline }
     val collator by lazy(LazyThreadSafetyMode.NONE) { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
     val byCourse = Comparator<StudyAssignment> { first, second -> collator.compare(first.course, second.course) }
     val comparator = if (order == AssignmentOrder.Course) byCourse.then(byUrgency).thenBy { it.title }
         else byUrgency.then(byCourse).thenBy { it.title }
-    return indexed.sortedWith { a, b -> comparator.compare(a.value, b.value) }
+    val sorted = rows.sortedWith { a, b -> comparator.compare(a.value, b.value) }
+    // A tick updates the visible countdowns. Only a deadline crossing changes list membership.
+    return derivedStateOf(structuralEqualityPolicy()) {
+        val now = clock.value
+        sorted.filter { it.value.isDue(now) }
+    }
 }
 
 @Composable
-private fun AssignmentCard(item: StudyAssignment, now: Instant) {
+private fun AssignmentCard(item: StudyAssignment, clock: State<Instant>) {
     StudyCard {
         Text(item.title, style = MiuixTheme.textStyles.title4)
         Row(
@@ -288,11 +303,16 @@ private fun AssignmentCard(item: StudyAssignment, now: Instant) {
         ) {
             StudyDetail(item.course.ifBlank { "课程未标注" }, modifier = Modifier.weight(1.3f))
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-                AssignmentCountdown(item, now, align = TextAlign.End)
+                LiveCountdown(item, clock)
                 StudyDetail(item.deadlineLabel(), align = TextAlign.End)
             }
         }
     }
+}
+
+@Composable
+private fun LiveCountdown(item: StudyAssignment, clock: State<Instant>) {
+    AssignmentCountdown(item, clock.value, align = TextAlign.End)
 }
 
 @Composable

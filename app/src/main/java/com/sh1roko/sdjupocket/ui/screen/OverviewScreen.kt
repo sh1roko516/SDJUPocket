@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -98,9 +99,12 @@ internal fun OverviewScreen(
     }
     val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
         it == OverviewItem.Schedule || it == OverviewItem.Exams })
+    if (active) LifecycleResumeEffect(viewModel, visible) {
+        viewModel.onScreenShown(visible)
+        onPauseOrDispose { viewModel.onScreenHidden() }
+    }
     LaunchedEffect(active, visible, viewModel, studyViewModel, academic) {
         if (!active) return@LaunchedEffect
-        viewModel.onScreenShown(visible)
         if (OverviewItem.Homework in visible) studyViewModel.loadIfNeeded()
         if (OverviewItem.Exams in visible && academic.exams.value.needsRefresh()) academic.loadExams()
         if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
@@ -368,10 +372,11 @@ internal fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, optio
             }
             if (periods.isNotEmpty()) {
                 periods.forEach { (label, amount) -> OverviewDetail("${label}消费 ¥${format2(amount)}") }
-                OverviewDetail("基于本地流水，可能不完整")
+                if (state.cardError == null) OverviewDetail("基于本地流水，可能不完整")
             } else if (!options[OverviewOption.Balance]) {
                 OverviewDetail("金额已隐藏 · 点按查看详情")
             }
+            state.cardError?.let { OverviewDetail(it) }
         } else {
             if (state.loading && state.cardError == null) LoadingHint("正在读取校园卡")
             else OverviewDetail(state.cardError ?: "暂无校园卡数据")

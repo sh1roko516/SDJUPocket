@@ -256,6 +256,18 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     // ---------------- elec_reading ----------------
 
+    /** Only a single matching owner can inherit the old device-wide room preference. */
+    @Synchronized
+    internal fun electricityOwners(room: String): Set<String> = readableDatabase.rawQuery(
+        """
+        SELECT a.studentNo FROM account a
+        WHERE EXISTS (SELECT 1 FROM elec_reading e WHERE e.accountId = a.id AND e.roomId = ?)
+        LIMIT 2
+        """.trimIndent(), arrayOf(room),
+    ).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+
     /** 去重写入：唯一键冲突时 REPLACE（同一天修正值会覆盖） */
     @Synchronized
     fun upsertElecReadings(accountId: Long, readings: List<ElecReading>): Int {

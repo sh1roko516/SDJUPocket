@@ -54,6 +54,6 @@ class MiniCardParserTest {
         assertThrows(EpayException::class.java) { EpayHtmlParser.parseBalance(challenge) }
         val normal = challenge.replace("<body>", "<body><div>余额：42.50元</div>")
         assertEquals(42.50, EpayHtmlParser.parseBalance(normal).balance, 0.001)
-        assertEquals(emptyList<Any>(), EpayHtmlParser.parseTransactions(normal))
+        assertThrows(EpayException::class.java) { EpayHtmlParser.parseTransactions(normal) }
     }
 }

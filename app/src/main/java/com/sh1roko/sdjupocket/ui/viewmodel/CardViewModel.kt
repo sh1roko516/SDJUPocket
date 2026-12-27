@@ -5,10 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.repository.CardRange
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -37,6 +41,33 @@ data class CardUiState(
     }
 }
 
+// The module outlives the card page. Retain the last completed read across visits, including
+// cancellation midway through a read. StateFlow replays only the newest revision on return.
+internal suspend fun observeCardHistory(
+    updates: StateFlow<Long>,
+    subscribers: StateFlow<Int>,
+    onReturn: () -> Unit = {},
+    reload: suspend () -> Unit,
+) {
+    var applied = updates.value
+    var visited = false
+    subscribers.map { it > 0 }.distinctUntilChanged().collectLatest { visible ->
+        if (!visible) return@collectLatest
+        var returning = visited
+        visited = true
+        updates.collect { revision ->
+            if (revision != applied) {
+                reload()
+                applied = revision
+            }
+            if (returning) {
+                returning = false
+                onReturn()
+            }
+        }
+    }
+}
+
 /** 校园卡 MVVM：余额 + 周/月/年/累计消费 + 常消费商户 + 按时间范围查看流水。 */
 class CardViewModel : ViewModel() {
 
@@ -46,15 +77,16 @@ class CardViewModel : ViewModel() {
     val uiState: StateFlow<CardUiState> = _uiState.asStateFlow()
 
     private var transactionRequest = 0L
+    private var refreshJob: Job? = null
 
     init {
-        load()
         observeHistoryBackfill()
+        load()
     }
 
     fun load(force: Boolean = false) {
         if (_uiState.value.loading) return
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
             runCatching { repository.load(force) }
                 .onSuccess { data ->
@@ -62,6 +94,7 @@ class CardViewModel : ViewModel() {
                     reloadTransactions()
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     _uiState.update {
                         it.copy(
                             loading = false,
@@ -103,10 +136,22 @@ class CardViewModel : ViewModel() {
             }
         }
         viewModelScope.launch {
-            repository.historyUpdates.drop(1).collect {
-                val data = runCatching { repository.localData() }.getOrNull()
+            observeCardHistory(repository.historyUpdates, _uiState.subscriptionCount, onReturn = {
+                // An empty but successful statement must not trigger a new network request.
+                if (_uiState.value.data.recentPending) load()
+            }) {
+                val refresh = refreshJob
+                refresh?.join()
+                val data = try {
+                    repository.localData()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (refresh !== refreshJob) return@observeCardHistory
                 if (data != null && data.available) _uiState.update { it.copy(data = data) }
-                reloadTransactions()
+                if (!_uiState.value.transactionError) reloadTransactions()
             }
         }
     }
@@ -121,8 +166,10 @@ class CardViewModel : ViewModel() {
         val current = _uiState.value
         val page = runCatching { repository.transactions(current.range, current.visibleRows) }
             .onFailure { error ->
-                if (error is kotlinx.coroutines.CancellationException) throw error
-                if (request == transactionRequest) _uiState.update { it.copy(readingTransactions = false, transactionError = true) }
+                if (request == transactionRequest) _uiState.update {
+                    it.copy(readingTransactions = false, transactionError = error !is CancellationException)
+                }
+                if (error is CancellationException) throw error
             }.getOrNull() ?: return
         if (request == transactionRequest) _uiState.update { it.copy(transactions = page, readingTransactions = false) }
     }

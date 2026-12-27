@@ -213,7 +213,7 @@ private val catalog: Catalog = Catalog().apply {
     with(Builtin.Card) {
         tab("$id/pay", "达达码", "Payment", 30)
         page("history", Destination.Card, "校园卡", Section.Life, 20, "余额与交易明细", "open") {
-            _, back -> CardScreen(onBack = back)
+            active, back -> CardScreen(onBack = back, active = active)
         }
         page("style", Destination.DadaStyle, "自定义达达码")
         card("balance", OverviewItem.Card)

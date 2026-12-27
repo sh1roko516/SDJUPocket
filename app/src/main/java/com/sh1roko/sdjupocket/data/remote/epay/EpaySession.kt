@@ -37,10 +37,9 @@ class EpaySession(
     }
 
     val roomNo: String get() = store.roomNo
+    internal fun readRoomNo() = store.readRoomNo()
 
-    fun saveRoomNo(value: String) {
-        store.roomNo = value
-    }
+    internal fun saveRoomNo(value: String, expectedGeneration: Long) = store.saveRoomNo(value, expectedGeneration)
 
     internal fun requestContext() = cookieStore.requestContext(cookieStore.currentGeneration())
 
