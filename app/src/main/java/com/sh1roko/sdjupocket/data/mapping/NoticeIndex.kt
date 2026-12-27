@@ -1,11 +1,11 @@
 package com.sh1roko.sdjupocket.data.mapping
 
 import com.sh1roko.sdjupocket.data.local.NoticeCache
-import com.sh1roko.sdjupocket.data.remote.notices.Headline
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeCategory
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.Headline
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.data.remote.notices.PUBLIC
-import com.sh1roko.sdjupocket.data.remote.notices.isNoticeUrl
+import com.sh1roko.sdjupocket.data.remote.notices.isNoticeIndexUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,8 +16,9 @@ internal fun NoticeCache.read(category: NoticeCategory): NoticeList? = runCatchi
     decodeIndex(category, readPayload(category.name) ?: return null)
 }.getOrNull()
 
-internal fun NoticeCache.write(category: NoticeCategory, list: NoticeList) {
-    if (list.items.size <= MAX_HEADLINES) writePayload(category.name, encodeIndex(list))
+internal fun NoticeCache.prepareWrite(category: NoticeCategory, list: NoticeList): () -> Unit {
+    require(list.items.size <= MAX_HEADLINES)
+    return prepareWrite(category.name, encodeIndex(list))
 }
 
 internal fun encodeIndex(list: NoticeList): String {
@@ -33,12 +34,12 @@ internal fun decodeIndex(category: NoticeCategory, payload: String): NoticeList 
     val items = List(rows.length()) {
         val row = rows.getJSONArray(it)
         val url = row.getString(2)
-        require(url.toHttpUrlOrNull()?.isNoticeUrl() == true)
+        require(url.toHttpUrlOrNull()?.isNoticeIndexUrl() == true)
         Headline(row.getString(0), row.getString(1), url, row.getString(3))
     }
     val next = obj.optString("next").takeIf { cursor ->
         if (category == NoticeCategory.Campus) (cursor.toIntOrNull() ?: 0) > 0
-        else cursor.toHttpUrlOrNull()?.let { it.isNoticeUrl() && it.host == PUBLIC } == true
+        else cursor.toHttpUrlOrNull()?.let { it.isNoticeIndexUrl() && it.host == PUBLIC } == true
     }
-    return NoticeList(items, next, obj.getLong("updated"))
+    return NoticeList(items.distinctBy { it.url }, next, obj.getLong("updated"))
 }

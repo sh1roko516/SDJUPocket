@@ -13,6 +13,7 @@ import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
 import com.sh1roko.sdjupocket.contracts.notice.NoticeSource
 import com.sh1roko.sdjupocket.contracts.notice.PublicNoticeSource
 import com.sh1roko.sdjupocket.contracts.notice.append
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -30,7 +31,19 @@ internal class NoticeService(
     private val index: NoticeIndexStore,
 ) : NoticeReaderService {
     private val lifetime = Job()
-    private val refreshLocks = NoticeCategory.entries.associateWith { Mutex() }
+    private class Feed {
+        val lock = Mutex()
+        var latest: NoticeList? = null
+
+        fun publish(list: NoticeList): NoticeList {
+            // Never retain a provider-owned mutable list or accept caller-supplied pages.
+            val snapshot = list.copy(items = Collections.unmodifiableList(list.items.distinctBy { it.url }))
+            latest = snapshot
+            return snapshot
+        }
+    }
+
+    private val feeds = NoticeCategory.entries.associateWith { Feed() }
 
     fun close() = lifetime.cancel()
 
@@ -56,28 +69,37 @@ internal class NoticeService(
     }
 
     override suspend fun snapshot(category: NoticeCategory): NoticeList? = request {
-        try {
-            index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }?.distinct()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // A corrupt or unavailable cache must not block the subsequent refresh.
-            null
+        val feed = feeds.getValue(category)
+        feed.lock.withLock {
+            try {
+                val cached = index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }
+                currentCoroutineContext().ensureActive()
+                cached?.let(feed::publish)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A corrupt or unavailable cache must not block the subsequent refresh.
+                null
+            }
         }
     }
 
     override suspend fun refresh(category: NoticeCategory, previous: NoticeList?): NoticeRefresh = request {
-        refreshLocks.getValue(category).withLock {
+        val feed = feeds.getValue(category)
+        feed.lock.withLock {
             val provider = source(category)
-            if (previous != null && previous.next == null) return@withLock NoticeRefresh(previous)
+            if (previous != null) {
+                if (previous !== feed.latest) throw NoticeError("列表已更新，请重新刷新")
+                if (previous.next == null) return@withLock NoticeRefresh(previous)
+            }
             val page = provider.list(category, previous?.next)
             currentCoroutineContext().ensureActive()
-            val fresh = previous?.append(page) ?: page.distinct()
-            NoticeRefresh(fresh, saved = save(category, fresh, previous))
+            val fresh = previous?.append(page) ?: page.copy(items = page.items.distinctBy { it.url })
+            val saved = save(category, fresh, previous)
+            currentCoroutineContext().ensureActive()
+            NoticeRefresh(feed.publish(fresh), saved = saved)
         }
     }
-
-    private fun NoticeList.distinct(): NoticeList = copy(items = items.distinctBy { it.url })
 
     private suspend fun save(category: NoticeCategory, fresh: NoticeList, previous: NoticeList?): Boolean {
         val snapshot = when {

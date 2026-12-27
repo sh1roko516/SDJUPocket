@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.core.network.interceptor
 import com.sh1roko.sdjupocket.data.local.CredentialStore
@@ -30,8 +33,12 @@ internal fun authenticatedNotices(public: OkHttpClient) = public.newBuilder()
     .build()
 
 /** A separate in-memory session per logged-in user. Never pass a portal cookie to the public site. */
-internal class NoticeWeb(private val session: SessionStore, private val credentials: CredentialStore) {
-    private val generation = session.generation
+internal class NoticeWeb(
+    private val session: SessionStore,
+    private val credentials: CredentialStore,
+    private val generation: Long,
+    allowCampus: Boolean,
+) {
     val owner = session.loginName
     private val public = publicNotices()
     private val privateHttp = authenticatedNotices(public)
@@ -39,6 +46,7 @@ internal class NoticeWeb(private val session: SessionStore, private val credenti
     private val gateway = ATrustClient(privateHttp.newBuilder().followRedirects(true).build(), privateHttp, cas)
     private val requests = NoticeRequests(
         guest = BoundedTransport(public),
+        allowCampus = allowCampus,
         campus = BoundedTransport(privateHttp),
         checkOwner = ::checkOwner,
         renew = {

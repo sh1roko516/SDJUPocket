@@ -230,7 +230,7 @@ internal fun MainScreen(
                 }
                 Destination.ExamsAndGrades -> AcademicScreen(plan = false, onBack = back)
                 Destination.DadaStyle -> DadaStyleScreen(back)
-                Destination.Notices -> NoticeScreen(active, back)
+                Destination.Notices -> NoticeRoute(active, back)
                 Destination.Seats -> SeatScreen(active, back)
                 Destination.TrainingPlan -> AcademicScreen(plan = true, onBack = back)
                 Destination.Electricity -> ElectricityScreen(onBack = back, active = active)

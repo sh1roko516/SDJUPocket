@@ -124,7 +124,7 @@ class NoticeServiceTest {
         val whole = NoticeList((1..499).map(::headline), "second", 100)
         cache[Week] = whole
         public.load = { NoticeList(listOf(headline(500), headline(501)), "third", 200) }
-        val result = service.refresh(Week, whole)
+        val result = service.refresh(Week, service.snapshot(Week)!!)
         assertFalse(result.saved)
         assertEquals(501, result.list.items.size)
         assertEquals("third", result.list.next)
@@ -182,5 +182,18 @@ class NoticeServiceTest {
         assertTrue(runCatching { article.pdf!!.read() }.exceptionOrNull() is CancellationException)
         assertTrue(runCatching { service.snapshot(Week) }.exceptionOrNull() is CancellationException)
         assertEquals(1, campus.fileReads)
+    }
+
+    @Test fun onlyTheLatestPageFromThisAccountAndCategoryCanBeAppended() = runBlocking {
+        val old = service.refresh(Week).list
+        val sameDataDifferentSession = NoticeService(public, campus, store).refresh(Week).list
+        val wrongCategory = service.refresh(School).list
+        val fresh = service.refresh(Week).list
+        val requests = public.requests.size
+        for (foreign in listOf(old, sameDataDifferentSession, wrongCategory, fresh.copy())) {
+            assertTrue(runCatching { service.refresh(Week, foreign) }.exceptionOrNull() is NoticeError)
+        }
+        assertEquals(requests, public.requests.size)
+        assertEquals(first, cache[Week])
     }
 }

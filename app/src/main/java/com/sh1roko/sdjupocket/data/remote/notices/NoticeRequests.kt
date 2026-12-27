@@ -1,9 +1,9 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.Transport
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
-import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -11,7 +11,6 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 
-internal class NoticeError(val reason: String) : IOException()
 internal class Page(val url: HttpUrl, val bytes: ByteArray, val type: String) {
     fun html() = bytes.toString(Charsets.UTF_8)
 }
@@ -33,6 +32,7 @@ internal class NoticeRequests(
     private val checkOwner: () -> Unit,
     private val renew: suspend () -> Unit,
     private val ticket: suspend (HttpUrl) -> String,
+    private val allowCampus: Boolean = true,
 ) {
     private val lock = Mutex()
 
@@ -47,6 +47,7 @@ internal class NoticeRequests(
                 currentCoroutineContext().ensureActive()
                 checkOwner()
                 if (!url.isNoticeUrl() && !url.isAuthenticatedNoticeOrigin()) throw NoticeError("请在原网页查看此通知")
+                if (!allowCampus && url.host != PUBLIC) throw NoticeError("校内通知暂不可用，请查看原文")
                 // Public images can run concurrently. A redirect may enter the shared login flow at any hop.
                 // Keep the lock through retries without resetting the original URL or the redirect budget.
                 if (!exclusive && (url.host != PUBLIC || url.encodedPath == "/_redirect")) {
