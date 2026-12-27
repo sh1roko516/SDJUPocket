@@ -166,8 +166,8 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                 checked = includeAppearance,
                 enabled = !state.busy,
                 onCheckedChange = { includeAppearance = it },
-                subtitle = if (importing) "恢复概览布局和卡片设置、达达码样式与图标、外观设置，保留设备安全设置。"
-                else "包括达达码样式和自定义图标、概览卡片设置和顺序、配色、壁纸不透明度、卡片效果、导航栏和手势。",
+                subtitle = if (importing) "合并当前账号的工作区，同一方案保留较新修订。恢复外观和达达码设置，保留设备安全设置。"
+                else "包括达达码样式和自定义图标、当前账号的工作区及卡片设置、配色、壁纸不透明度、卡片效果、导航栏和手势。",
             )
             SettingsRowDivider()
             SettingSwitchRow(

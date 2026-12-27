@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="shortcut_recovery">安全启动</string>
     <string name="app_name">口袋电机</string>
     <string name="tab_overview">概览</string>
     <string name="tab_study">学习</string>

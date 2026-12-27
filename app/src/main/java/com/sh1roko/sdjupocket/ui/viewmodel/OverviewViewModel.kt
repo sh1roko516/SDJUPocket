@@ -35,6 +35,7 @@ data class OverviewUiState(
     val todayTitle: String = "",
     val todayDetail: String = "",
     val semester: Semester? = null,
+    val tomorrowCourses: List<ScheduleEntry> = emptyList(),
     val todayCourses: List<ScheduleEntry> = emptyList(),
     val scheduleError: String? = null,
     /** 今日课表是否来自本地缓存（离线数据） */
@@ -106,7 +107,7 @@ class OverviewViewModel : ViewModel() {
                 }
             } finally {
                 if (!modules.current.enabled(Builtin.ScheduleData)) {
-                    _uiState.update { it.copy(semester = null, todayCourses = emptyList()) }
+                    _uiState.update { it.copy(semester = null, todayCourses = emptyList(), tomorrowCourses = emptyList()) }
                 }
             }
         }
@@ -349,6 +350,8 @@ class OverviewViewModel : ViewModel() {
         val todayKey = now.toLocalDate().toString()
         if (cachedDay != todayKey) {
             dayEntries = rules.entriesOn(schedule, now.toLocalDate())
+            val tomorrow = rules.entriesOn(schedule, now.toLocalDate().plusDays(1))
+            _uiState.update { it.copy(tomorrowCourses = tomorrow) }
             cachedDay = todayKey
         }
         val todays = dayEntries

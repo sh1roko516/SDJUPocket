@@ -92,13 +92,18 @@ class ScheduleViewModel : ViewModel() {
         _uiState.update { it.copy(requestedWeek = week) }
     }
 
-    fun showToday() {
+    private var pendingDate: LocalDate? = null
+
+    fun showToday(tomorrow: Boolean = false) {
+        val date = LocalDate.now().plusDays(if (tomorrow) 1L else 0L)
+        pendingDate = date
         val state = _uiState.value
         val current = AcademicTerm.current()
         if (current != state.term) {
             selectTerm(current)
         } else if (state.loaded) {
-            requestWeek(state.semester.weekOf(LocalDate.now()).takeIf { it in 1..state.totalWeeks } ?: 1)
+            pendingDate = null
+            requestWeek(state.semester.weekOf(date).takeIf { it in 1..state.totalWeeks } ?: 1)
         } else {
             load()
         }
@@ -152,7 +157,8 @@ class ScheduleViewModel : ViewModel() {
         val semester = result.schedule.semester
         val reset = !state.loaded || state.semester.firstMonday != semester.firstMonday
         if (reset) {
-            visibleWeek = semester.weekOf(LocalDate.now()).takeIf { it in 1..result.schedule.totalWeeks } ?: 1
+            visibleWeek = semester.weekOf(pendingDate ?: LocalDate.now()).takeIf { it in 1..result.schedule.totalWeeks } ?: 1
+            pendingDate = null
             scheduleRepository.rememberTerm(term)
         }
         _uiState.value = state.copy(

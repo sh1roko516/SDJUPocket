@@ -86,6 +86,10 @@ import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.sh1roko.sdjupocket.workspace.Workspace
+import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -123,6 +127,7 @@ internal fun MainScreen(
     modifier: Modifier = Modifier,
     widgetRequest: WidgetKind? = null,
     onWidgetHandled: () -> Unit = {},
+    recovery: Boolean = false,
 ) {
     val store = ServiceLocator.sessionStore
     var loggingOut by remember { mutableStateOf(false) }
@@ -139,16 +144,19 @@ internal fun MainScreen(
         login = { admit -> LoginScreen(onLoggedIn = admit, modifier = modifier) },
         exiting = loggingOut,
     ) { generation ->
-        SignedInScreen(modifier, widgetRequest, onWidgetHandled) {
-            if (!loggingOut && generation == store.generation) {
-                loggingOut = true
-                scope.launch {
-                    try {
-                        if (!ServiceLocator.authRepository.logout(generation)) {
-                            Toast.makeText(context, "已退出登录，部分本地会话清理失败", Toast.LENGTH_LONG).show()
+        val accountKey = remember(generation) { com.sh1roko.sdjupocket.workspace.WorkspaceStore.storageKey(store.loginName) }
+        key(accountKey, recovery) {
+            SignedInScreen(modifier, widgetRequest, onWidgetHandled, recovery) {
+                if (!loggingOut && generation == store.generation) {
+                    loggingOut = true
+                    scope.launch {
+                        try {
+                            if (!ServiceLocator.authRepository.logout(generation)) {
+                                Toast.makeText(context, "已退出登录，部分本地会话清理失败", Toast.LENGTH_LONG).show()
+                            }
+                        } finally {
+                            loggingOut = false
                         }
-                    } finally {
-                        loggingOut = false
                     }
                 }
             }
@@ -161,6 +169,7 @@ private fun SignedInScreen(
     modifier: Modifier,
     widgetRequest: WidgetKind?,
     onWidgetHandled: () -> Unit,
+    recovery: Boolean,
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -171,8 +180,25 @@ private fun SignedInScreen(
     var dataRevision by rememberSaveable { mutableIntStateOf(0) }
     val moduleStore = ServiceLocator.modules
     val modules = moduleStore.state.collectAsState().value
-    val tabs = remember(modules) {
-        modules.tabs.map { MainTab.valueOf(checkNotNull(it.legacy)) }
+    val session = ServiceLocator.sessionStore
+    val account = remember { session.loginName }
+    val generation = remember { session.generation }
+    val workspaces = ServiceLocator.workspaces
+    val workspaceState = androidx.compose.runtime.produceState<WorkspaceState?>(null, account, generation) {
+        val snapshots = withContext(Dispatchers.IO) { workspaces.observe(account) }
+        snapshots.collect { value = it }
+    }.value ?: return
+    val workspace = if (recovery) remember { WorkspaceState.migrate().active } else workspaceState.active
+    val configured = remember(workspace.tabs, modules) {
+        workspace.availableTabs(modules).mapNotNull { modules.resolveTab(it)?.let(MainTab::valueOf) }
+    }
+    val start = MainTab.valueOf(checkNotNull(modules.resolveTab(workspace.safeStart(modules))))
+    // A permitted shortcut can open a tab the user removed without permanently restoring it.
+    var transientTab by rememberSaveable(workspace.id, workspace.revision) { mutableStateOf<MainTab?>(null) }
+    val tabs = remember(configured, transientTab, modules) {
+        val extra = transientTab
+        if (extra == null || extra in configured || !modules.allowsTab(extra.name)) configured
+        else configured + extra
     }
     // Owners survive unrelated changes. Only a changed module or an account restore retires its models.
     val stores = Builtin.entries.associateWith { owner ->
@@ -185,12 +211,15 @@ private fun SignedInScreen(
     val sessionOwner = stores.getValue(Builtin.Host)
     val scheduleOwner = stores.getValue(Builtin.ScheduleView)
 
-    var selectedTab by rememberSaveable { mutableStateOf(MainTab.Overview) }
+    var selectedTab by rememberSaveable(workspace.id, workspace.start) { mutableStateOf(start) }
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
-    var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
+    var destination by rememberSaveable {
+        mutableStateOf(if (recovery) Destination.OverviewSettings else null)
+    }
+    var guardWorkspace by remember { mutableStateOf(false) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
-    val effectiveTab = selectedTab.takeIf { it in tabs } ?: MainTab.Overview
+    val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
     val route = destination?.takeIf(modules::allows)
     fun explainDisabled() {
         Toast.makeText(context, "对应模块已停用，可在模块管理中启用", Toast.LENGTH_SHORT).show()
@@ -198,7 +227,9 @@ private fun SignedInScreen(
     }
     fun selectTab(tab: MainTab) {
         if (moduleStore.current !== modules) return
-        if (tab in tabs) selectedTab = tab else explainDisabled()
+        if (!modules.allowsTab(tab.name)) return explainDisabled()
+        transientTab = tab.takeUnless { it in configured }
+        selectedTab = tab
     }
     fun open(page: Destination) {
         if (moduleStore.current !== modules) return
@@ -206,19 +237,23 @@ private fun SignedInScreen(
         if (page == Destination.ScheduleRules) cellKey = null
         destination = page
     }
-    LaunchedEffect(modules) {
-        if (selectedTab !in tabs) selectedTab = MainTab.Overview
+    LaunchedEffect(modules, tabs) {
+        if (selectedTab !in tabs) {
+            transientTab = null
+            selectedTab = start
+        }
         if (destination?.let { !modules.allows(it) } == true) {
             cellKey = null
             back()
         }
     }
-    LaunchedEffect(widgetRequest, backup.busy, sessionOwner, modules) {
+    val editing = route == Destination.OverviewSettings
+    LaunchedEffect(widgetRequest, backup.busy, sessionOwner, modules, editing) {
         val request = widgetRequest ?: return@LaunchedEffect
-        if (backup.busy || moduleStore.current !== modules) return@LaunchedEffect
+        if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
         if (request == WidgetKind.Power) {
             open(Destination.Electricity)
-        } else if (MainTab.Schedule in tabs) {
+        } else if (modules.allowsTab(MainTab.Schedule.name)) {
             back()
             ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday()
             selectTab(MainTab.Schedule)
@@ -238,7 +273,7 @@ private fun SignedInScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
-            active = !backup.busy,
+            active = !backup.busy && !(editing && guardWorkspace),
             retainBase = true,
             previousPage = { null },
             onBack = back,
@@ -252,6 +287,7 @@ private fun SignedInScreen(
                     null -> key(dataRevision) {
                         HomeScreen(
                             selectedTab = effectiveTab,
+                            workspace = workspace,
                             tabs = tabs,
                             modules = modules,
                             onSelect = ::selectTab,
@@ -289,7 +325,19 @@ private fun SignedInScreen(
                     }
                     Destination.DadaStyle -> DadaStyleScreen(back)
                     Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
-                    Destination.OverviewSettings -> OverviewSettingsScreen(onBack = back, onManage = { open(Destination.Modules) })
+                    Destination.OverviewSettings -> WorkspaceScreen(
+                        state = workspaceState, modules = modules, active = active, onBack = back,
+                        requestedExit = widgetRequest != null, cancelExit = onWidgetHandled,
+                        recovery = recovery, guardExit = { guardWorkspace = it },
+                        onSave = { next ->
+                            withContext(Dispatchers.IO) {
+                                session.accounts.commit(generation) {
+                                    moduleStore.current === modules && session.loginName == account &&
+                                        workspaces.replace(account, workspaceState, next)
+                                }
+                            }
+                        },
+                    )
                     Destination.Appearance -> AppearanceScreen(onBack = back)
                     Destination.Backup -> BackupScreen(back, backup) {
                         dataRevision++
@@ -354,6 +402,7 @@ private fun rememberStore(factory: ViewModelProvider.Factory, revision: Int, var
 
 @Composable
 private fun HomeScreen(
+    workspace: Workspace,
     selectedTab: MainTab,
     tabs: List<MainTab>,
     modules: ModuleSnapshot,
@@ -372,10 +421,10 @@ private fun HomeScreen(
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
     val selectedIndex = tabs.indexOf(selectedTab)
-    val layout = remember(settings.overview, modules) {
-        val saved = settings.overview
-        saved.copy(hidden = saved.hidden + saved.order.filterNot(modules::allows))
+    val visibleCards = remember(workspace, modules) {
+        workspace.cards.filter { it.visible && modules.resolveCard(it.type) != null }
     }
+    val sources = remember(visibleCards) { visibleCards.mapNotNull { it.item }.distinct() }
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
     val floatingTop = settings.floatingTopBar
@@ -429,25 +478,25 @@ private fun HomeScreen(
                             backdrop = backdrops?.glass,
                             isBlurEnabled = useGlass,
                         ) {
-                            TabTransition(selectedTab) { page ->
+                            TabTransition(selectedTab, tabs) { page ->
                                 if (page !in tabs) return@TabTransition
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
                                     modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
-                                    actions = { TopBarActions(page, studyViewModel, onOpen, layout.visible) },
+                                    actions = { TopBarActions(page, studyViewModel, onOpen, sources) },
                                 )
                             }
                         }
                     }
                 } else {
                     BlurredBar(backdrops.takeIf { blurTop }, BarEdge.Top) {
-                        TabTransition(selectedTab) { page ->
+                        TabTransition(selectedTab, tabs) { page ->
                             if (page !in tabs) return@TabTransition
                             SmallTopAppBar(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
                                 color = Color.Transparent,
-                                actions = { TopBarActions(page, studyViewModel, onOpen, layout.visible) },
+                                actions = { TopBarActions(page, studyViewModel, onOpen, sources) },
                             )
                         }
                     }
@@ -492,17 +541,19 @@ private fun HomeScreen(
                                 CompositionLocalProvider(LocalViewModelStoreOwner provides moduleOwner(modules.tabOwner(page.name))) {
                                     tabStates.SaveableStateProvider(page.name) {
                                         when (page) {
-                                            MainTab.Overview -> OverviewScreen(
+                                            MainTab.Overview -> key(workspace.id) { OverviewScreen(
                                                 active = pageActive,
                                                 contentPadding = padding,
                                                 scrollUnderTopBar = scrollUnderTopBar,
-                                                layout = layout,
+                                                cards = visibleCards,
+                                                actions = workspace.actions,
+                                                sources = sources,
                                                 modules = modules,
                                                 onOpen = onOpen,
-                                                onOpenSchedule = {
+                                                onOpenSchedule = { tomorrow ->
                                                     // Only create the schedule VM when the shortcut is actually tapped.
-                                                    if (MainTab.Schedule in tabs && ServiceLocator.modules.current === modules) {
-                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday()
+                                                    if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
+                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday(tomorrow)
                                                     }
                                                     onSelect(MainTab.Schedule)
                                                 },
@@ -510,7 +561,7 @@ private fun HomeScreen(
                                                 onOpenElectricity = { onOpen(Destination.Electricity) },
                                                 onOpenCard = { onOpen(Destination.Card) },
                                                 studyViewModel = studyViewModel,
-                                            )
+                                            ) }
                                             MainTab.Study -> StudyScreen(
                                                 active = pageActive,
                                                 contentPadding = padding,
@@ -529,6 +580,7 @@ private fun HomeScreen(
                                                 contentPadding = padding,
                                                 scrollUnderTopBar = scrollUnderTopBar,
                                                 onOpen = onOpen,
+                                                workspaceName = workspace.name,
                                             )
                                             else -> modules.tabContent(page.name)?.invoke(pageActive, padding, onOpenCalendar, onOpenCell)
                                         }
@@ -544,10 +596,10 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun TabTransition(selectedTab: MainTab, content: @Composable (MainTab) -> Unit) {
+private fun TabTransition(selectedTab: MainTab, tabs: List<MainTab>, content: @Composable (MainTab) -> Unit) {
     AnimatedContent(
         targetState = selectedTab,
-        transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+        transitionSpec = { slideBetweenTabs(tabs.indexOf(targetState) > tabs.indexOf(initialState)) },
         label = "bottom tab",
     ) { page -> content(page) }
 }

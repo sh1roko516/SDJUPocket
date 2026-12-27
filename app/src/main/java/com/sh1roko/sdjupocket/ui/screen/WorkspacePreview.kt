@@ -1,0 +1,105 @@
+package com.sh1roko.sdjupocket.ui.screen
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.ui.component.*
+import com.sh1roko.sdjupocket.workspace.Workspace
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun WorkspaceDialog(
+    title: String,
+    dismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(onDismissRequest = dismiss) {
+        Card(Modifier.fillMaxWidth().imePadding().resultEntrance(), insideMargin = PaddingValues(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MiuixTheme.textStyles.title3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TopBarAction("关闭", onClick = dismiss)
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun WorkspaceHint(text: String) {
+    Text(
+        text, Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+        style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+    )
+}
+
+@Composable
+internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, section: Int, dirty: Boolean) {
+    val colors = MiuixTheme.colorScheme
+    val tabs = workspace.availableTabs(modules)
+    val start = workspace.safeStart(modules)
+    val cards = workspace.cards.filter { it.visible && modules.resolveCard(it.type) != null }
+    val actions = workspace.actions.filter { modules.resolveAction(it) != null }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val labels = when (section) {
+        2 -> cards.map { it.label }
+        3 -> actions.map(::workspaceLabel)
+        else -> tabs.map { workspaceLabel(it) + if (it == start) " · 起始页" else "" }
+    }
+    AppCard(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        insideMargin = PaddingValues(start = 14.dp, end = 6.dp, bottom = 12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(workspace.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MiuixTheme.textStyles.title3)
+            if (dirty) Text("未保存", color = colors.primary, style = MiuixTheme.textStyles.footnote2)
+            TopBarAction("预览") { expanded = true }
+        }
+        key(section) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                labels.ifEmpty { listOf(if (section == 2) "未显示卡片" else "暂无快捷动作") }.forEach { title ->
+                    Text(
+                        title, Modifier.background(colors.primary.copy(alpha = 0.09f), RoundedCornerShape(9.dp))
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        color = colors.primary, style = MiuixTheme.textStyles.footnote1, maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+    if (expanded) WorkspaceDialog("概览预览 · 示例数据", { expanded = false }) {
+        SettingsRow("快捷动作", subtitle = actions.joinToString(" · ", transform = ::workspaceLabel).ifEmpty { "无" })
+        if (cards.isEmpty()) SettingsRow("未显示卡片")
+        else {
+            // Only compose one sample at a time, even if a template contains many clocks.
+            var page by rememberSaveable { mutableIntStateOf(0) }
+            val index = page.coerceIn(cards.indices)
+            val card = cards[index]
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TopBarAction("上一张", enabled = index > 0) { page = index - 1 }
+                Text("${index + 1}/${cards.size} · ${card.label}", Modifier.weight(1f),
+                    style = MiuixTheme.textStyles.footnote1)
+                TopBarAction("下一张", enabled = index < cards.lastIndex) { page = index + 1 }
+            }
+            Box(Modifier.fillMaxWidth().background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp)).padding(14.dp)) {
+                key(card.instance) { OverviewPreview(requireNotNull(card.item), card.options, tomorrow = card.offset == 1) }
+            }
+        }
+        SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString(" · ", transform = ::workspaceLabel))
+        val missing = workspace.missing(modules)
+        if (missing.isNotEmpty()) SettingsRow("暂不可用", subtitle = missing.joinToString("、", transform = ::workspaceLabel))
+    }
+}

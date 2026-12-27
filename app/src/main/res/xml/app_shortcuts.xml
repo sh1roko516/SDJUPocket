@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="recovery" android:shortcutShortLabel="@string/shortcut_recovery">
+        <intent
+            android:action="com.sh1roko.sdjupocket.action.RECOVERY"
+            android:targetPackage="com.sh1roko.sdjupocket"
+            android:targetClass="com.sh1roko.sdjupocket.MainActivity" />
+    </shortcut>
+</shortcuts>

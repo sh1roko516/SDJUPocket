@@ -8,6 +8,7 @@ import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
+import com.sh1roko.sdjupocket.workspace.WorkspaceStore
 import java.io.IOException
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ internal class BackupRepository(
     private val invalidateSchedule: (String, Set<String>) -> Unit,
     private val owner: String,
     private val generation: Long,
+    private val workspace: WorkspaceStore,
 ) {
     fun isCurrent() = generation == session.generation && session.isLoggedIn && session.loginName == owner
 
@@ -55,7 +57,8 @@ internal class BackupRepository(
             }
         } else null
         val appearance = if (includeAppearance) settings.current else null
-        val data = db.snapshot(owner, electricity.roomNo, study, appearance, schedule)
+        val state = if (includeAppearance) session.accounts.commit(generation) { workspace.snapshot(owner) } else null
+        val data = db.snapshot(owner, electricity.roomNo, study, appearance, schedule, workspace = state)
         val context = currentCoroutineContext()
         fun write(files: WallpaperFiles?): String {
             if (data.size == 0 && study == null && appearance == null && files == null) {
@@ -77,7 +80,7 @@ internal class BackupRepository(
             }
             return listOfNotNull(
                 if (data.size > 0) "离线记录 " + data.size + " 条" else null,
-                if (appearance != null) "个性化设置" else null,
+                if (appearance != null) "个性化设置与工作区" else null,
                 if (files?.original != null) "壁纸及原图" else if (files != null) "壁纸图片" else null,
                 if (study != null) "学习通账号密码" else null,
             ).joinToString("、", prefix = "已导出 ")
@@ -160,11 +163,22 @@ internal class BackupRepository(
                     }
                 }
             }
-            if (includeAppearance) report.step("个性化设置") {
-                if (data.appearance == null) "文件中没有个性化设置，已保留本机配置"
-                else withContext(Dispatchers.Main.immediate) {
-                    session.accounts.commit(generation) { settings.restoreAppearance(data.appearance) }
-                    "已恢复概览布局与外观设置"
+            if (includeAppearance) {
+                data.workspaceForRestore()?.let { incoming ->
+                    report.step("工作区") {
+                        session.accounts.commit(generation) { workspace.merge(owner, incoming) }
+                        "已按修订号合并当前账号的工作区"
+                    }
+                }
+                report.step("个性化设置") {
+                    if (data.appearance == null) "文件中没有个性化设置，已保留本机配置"
+                    else withContext(Dispatchers.Main.immediate) {
+                        session.accounts.commit(generation) {
+                            // The device's legacy layout is also the migration source for other accounts.
+                            settings.restoreAppearance(data.appearance.copy(overview = settings.current.overview))
+                        }
+                        "已恢复外观设置"
+                    }
                 }
             }
             return report
