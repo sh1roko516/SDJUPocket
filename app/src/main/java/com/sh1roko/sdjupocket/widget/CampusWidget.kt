@@ -121,8 +121,8 @@ internal object WidgetUpdates {
         val session = ServiceLocator.sessionStore
         val owner = session.loginName
         val generation = session.generation
-        val rooms = if (WidgetKind.Power in active) EpaySessionStore(context) else null
-        val room = rooms?.roomNo.orEmpty()
+        val rooms = if (WidgetKind.Power in active) EpaySessionStore(context, session) { ServiceLocator.appDatabase } else null
+        val room = rooms?.readRoomNo().orEmpty()
         val now = LocalDateTime.now(campusZone)
         fun privacyMessage() = widgetPrivacy(
             settings.isPinEnabled, session.isLoggedIn && owner.isNotBlank(),

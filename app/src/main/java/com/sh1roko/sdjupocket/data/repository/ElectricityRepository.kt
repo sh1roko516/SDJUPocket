@@ -57,10 +57,12 @@ class ElectricityRepository internal constructor(
 
     /** 宿舍房间号（设置项，空串表示未填写） */
     val roomNo: String get() = epaySession.roomNo
+    internal fun readRoomNo() = epaySession.readRoomNo()
 
-    fun saveRoomNo(value: String) = synchronized(sessionStore) {
+    fun saveRoomNo(value: String, expectedGeneration: Long): Boolean = synchronized(sessionStore) {
+        if (expectedGeneration != sessionStore.generation || sessionStore.loginName.isBlank()) return false
         if (roomNo != value) historyJob?.cancel()
-        epaySession.saveRoomNo(value)
+        epaySession.saveRoomNo(value, expectedGeneration)
     }
 
     /** 数据来源：电机一卡通 / epay 备用 / 仅本地缓存 */
@@ -118,8 +120,10 @@ class ElectricityRepository internal constructor(
         val generation = operation.generation
         val context = currentCoroutineContext()
         operation.check(context)
+        val room = withContext(Dispatchers.IO) { readRoomNo() }
+        operation.check(context)
         if (localOnly) return loadInternal(forceRefresh, true, operation).also { operation.check(context) }
-        val key = RefreshKey(sessionStore.loginName, epaySession.roomNo, forceRefresh, generation)
+        val key = RefreshKey(sessionStore.loginName, room, forceRefresh, generation)
         val request = synchronized(inFlight) {
             operation.check(context)
             inFlight[key]?.takeUnless { it.isCancelled } ?: sessionStore.accounts.scope(generation).async(start = CoroutineStart.LAZY) {
@@ -191,7 +195,7 @@ class ElectricityRepository internal constructor(
                     payload = epayPayload
                     source = Source.EPAY
                 } else {
-                    remoteError = ErrorMessages.friendly(epayResult.exceptionOrNull())
+                    remoteError = ErrorMessages.friendly(epayResult.exceptionOrNull(), cached = hasLocal)
                 }
             }
             if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo &&

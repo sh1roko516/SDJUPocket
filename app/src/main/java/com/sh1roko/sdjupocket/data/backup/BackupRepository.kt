@@ -64,7 +64,7 @@ internal class BackupRepository(
         val state = if (includeAppearance) session.accounts.commit(generation) { workspace.snapshot(owner) } else null
         val reminderSettings = if (includeAppearance) reminders.exportSettings() else null
         val data = db.snapshot(
-            owner, electricity.roomNo, study, appearance, schedule, workspace = state, reminders = reminderSettings,
+            owner, electricity.readRoomNo(), study, appearance, schedule, workspace = state, reminders = reminderSettings,
         )
         val context = currentCoroutineContext()
         fun write(files: WallpaperFiles?): String {
@@ -134,6 +134,8 @@ internal class BackupRepository(
         checkSession()
         val files = images
         val prepared = files?.let(wallpaper::prepare)
+        // Resolve the old room against local evidence before importing any new readings.
+        electricity.readRoomNo()
         val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
             data.study.seal(owner)
         } else {
@@ -157,7 +159,7 @@ internal class BackupRepository(
                 }
                 if (data.room.isNotBlank()) report.step("房间号") {
                     session.accounts.commit(generation) {
-                        if (electricity.roomNo.isBlank()) electricity.saveRoomNo(data.room)
+                        if (electricity.roomNo.isBlank()) check(electricity.saveRoomNo(data.room, generation))
                     }
                     ""
                 }
