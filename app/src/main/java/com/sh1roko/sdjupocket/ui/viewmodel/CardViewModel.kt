@@ -164,7 +164,7 @@ class CardViewModel : ViewModel() {
         val request = ++transactionRequest
         _uiState.update { it.copy(readingTransactions = true, transactionError = false) }
         val current = _uiState.value
-        val page = runCatching { repository.transactions(current.range, current.visibleRows) }
+        val page = runCatching { repository.transactions(current.range, current.visibleRows, current.transactions) }
             .onFailure { error ->
                 if (request == transactionRequest) _uiState.update {
                     it.copy(readingTransactions = false, transactionError = error !is CancellationException)

@@ -145,8 +145,12 @@ class ElectricityRepository internal constructor(
         forceRefresh: Boolean, localOnly: Boolean, operation: AccountOperation,
     ): ElectricityData = withContext(Dispatchers.IO) {
         val generation = operation.generation
-        val account = operation.commit(coroutineContext) { resolveAccount() }
-            ?: return@withContext ElectricityData(message = "未登录，无法读取用电数据")
+        val account = if (localOnly) db.findAccount(sessionStore.loginName)
+            else operation.commit(coroutineContext) { resolveAccount() }
+        if (account == null) {
+            if (localOnly) return@withContext ElectricityData()
+            return@withContext ElectricityData(message = "未登录，无法读取用电数据")
+        }
         val roomNo = epaySession.roomNo
         val moduleActive = tokenStore.isModuleActive()
         var tokenStatus = tokenStore.tokenStatus()
@@ -164,7 +168,8 @@ class ElectricityRepository internal constructor(
         var remoteError: String? = null
         var elecError: String? = null
         var source = Source.NONE
-        val hasLocal = db.latestElecReading(account.id, roomNo, ElectricityHistory.today().toString()) != null
+        val hasLocal = !localOnly && roomNo.isNotBlank() &&
+            db.latestElecReading(account.id, roomNo, ElectricityHistory.today().toString()) != null
         // 有 token 时每次都尝试刷新（token 2h 有效，数据要跟手）；无 token 时首次/手动刷新才拉 epay
         val shouldFetch = roomNo.isNotBlank() && !localOnly &&
             (forceRefresh || !hasLocal || canRenew || tokenStatus == ElecTokenStore.TokenStatus.VALID)
@@ -241,12 +246,12 @@ class ElectricityRepository internal constructor(
             yesterdayUsage = yesterdayUsage,
             yesterdayCost = yesterdayUsage?.times(DEFAULT_PRICE_PER_KWH),
             usageByDate = usageByDate,
-            earliestDate = usageByDate.keys.minOrNull().orEmpty(),
+            earliestDate = usageByDate.keys.firstOrNull().orEmpty(),
             // 余额（剩余电量）曲线直接用每日读数的 balance：接口可信时每天一条；
             // 数据源只给余额（usage = -1）时同样带 balance，所以不需要再合并 balance_snapshot。
             balanceSeries = readings.mapNotNull { reading ->
                 reading.balance?.let { BalanceSnapshot(reading.date, it) }
-            }.sortedBy { it.date },
+            },
             updatedAt = latest.date,
             message = if (source != Source.NONE) null else availableMessage(state, remoteError, latest.date),
             source = source,
@@ -408,7 +413,7 @@ class ElectricityRepository internal constructor(
         val name = sessionStore.userName
         val id = db.upsertAccount(studentNo, name)
         if (id < 0L) return null
-        return db.findAccount(studentNo) ?: Account(id, studentNo, name)
+        return Account(id, studentNo, name)
     }
 
     companion object {

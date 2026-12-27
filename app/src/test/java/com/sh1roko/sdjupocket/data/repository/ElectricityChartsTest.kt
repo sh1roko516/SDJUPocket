@@ -8,6 +8,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ElectricityChartsTest {
+    @Test
+    fun calendarUsesOnlyVisibleDaysAndKeepsExplicitZeroOnLeapDay() {
+        val dates = mapOf("2028-02-29" to 0.0, "2028-02-30" to 2.0, "2028-03-01" to 4.0)
+        val lookupOnly = object : Map<String, Double> by dates {
+            override val entries: Set<Map.Entry<String, Double>> get() = error("Unexpected full history scan")
+        }
+        val leapDay = LocalDate.of(2028, 2, 29)
+        assertEquals(mapOf(29 to 0.0), ElectricityCharts.heatmap(lookupOnly, 0, leapDay, "").values)
+        assertTrue(ElectricityCharts.heatmap(lookupOnly, 0, leapDay.minusDays(1), "").values.isEmpty())
+    }
+
+    @Test
+    fun balanceSearchSkipsBothOutsideDatesAndPreservesOneRecord() {
+        val point = BalanceSnapshot("2026-12-04", 0.0)
+        val series = listOf(BalanceSnapshot("2026-11-27", 2.0), point, BalanceSnapshot("2026-12-06", 4.0))
+        assertEquals(listOf(point), ElectricityCharts.balance(series, BalanceRange.D7, today))
+        assertTrue(ElectricityCharts.balance(series, BalanceRange.D7, today.plusDays(10)).isEmpty())
+    }
+
 
     /** 2026-12-05，周六 */
     private val today = LocalDate.of(2026, 12, 5)

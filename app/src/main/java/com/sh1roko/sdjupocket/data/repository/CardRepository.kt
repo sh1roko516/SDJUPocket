@@ -92,6 +92,8 @@ class CardRepository internal constructor(
         /** 该范围内的总笔数 */
         val total: Int = 0,
         val totals: CardTotals = CardTotals(),
+        val days: List<CardDay> = rows.groupByDay(),
+        internal val cursor: AppDatabase.CardCursor? = null,
     ) {
         val hasMore: Boolean get() = total > rows.size
     }
@@ -171,13 +173,17 @@ class CardRepository internal constructor(
     }
 
     /** 某个时间范围内的流水（[CardRange.All] 为全部历史）与合计，最多带回 [limit] 条 */
-    suspend fun transactions(range: CardRange, limit: Int): TransactionPage = withCard {
+    suspend fun transactions(range: CardRange, limit: Int, previous: TransactionPage? = null): TransactionPage = withCard {
         val account = db.findAccount(sessionStore.loginName)
             ?: return@withCard TransactionPage(range)
         val dates = range.resolve(LocalDate.now())
-        val page = db.cardPage(account.id, dates?.fromTime.orEmpty(), dates?.toTime ?: "9999-12-31 23:59", limit)
+        val cursor = previous?.takeIf { it.range == range }?.cursor
+        val page = db.cardPage(account.id, dates?.fromTime.orEmpty(), dates?.toTime ?: "9999-12-31 23:59", limit, cursor)
+        val prefix = if (page.append) requireNotNull(previous) else null
         TransactionPage(
-            range = range, rangeTitle = dates?.title.orEmpty(), rows = page.rows, total = page.total,
+            range = range, rangeTitle = dates?.title.orEmpty(), rows = prefix?.rows?.plus(page.rows) ?: page.rows,
+            total = page.total, cursor = page.next,
+            days = prefix?.days?.appendTransactions(page.rows) ?: page.rows.groupByDay(),
             totals = CardTotals(page.spend, page.recharge, page.total),
         )
     }

@@ -12,7 +12,6 @@ import com.sh1roko.sdjupocket.data.repository.ElectricityCharts
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.HeatmapWindow
 import com.sh1roko.sdjupocket.data.repository.TrendWindow
-import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,14 +50,22 @@ data class ElectricityUiState(
     val balance: List<BalanceSnapshot> = emptyList(),
     /** 后台正在补全更早的历史数据 */
     val backfilling: Boolean = false,
+    val chartDate: LocalDate? = null,
 ) {
-    /** 按当前的历史数据和翻页位置重算三张图 */
-    fun withCharts(today: LocalDate = ElectricityHistory.today()): ElectricityUiState = copy(
-        // 当天用量要到次日抄表才公布，不把尚未结束的今天计为缺失。
-        trend = ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today.minusDays(1), data.earliestDate),
-        heatmap = ElectricityCharts.heatmap(data.usageByDate, heatmapOffset, today, data.earliestDate),
-        balance = ElectricityCharts.balance(data.balanceSeries, balanceRange, today),
-    )
+    /** 翻页只更新对应图表。数据变更或跨日时重算三张图。 */
+    fun withCharts(today: LocalDate = ElectricityHistory.today(), previous: ElectricityUiState? = null): ElectricityUiState {
+        val reuse = previous?.takeIf { it.data === data && it.chartDate == today }
+        return copy(
+            chartDate = today,
+            // 当天用量要到次日抄表才公布，不把尚未结束的今天计为缺失。
+            trend = reuse?.takeIf { it.barRange == barRange && it.barOffset == barOffset }?.trend
+                ?: ElectricityCharts.trend(data.usageByDate, barRange, barOffset, today.minusDays(1), data.earliestDate),
+            heatmap = reuse?.takeIf { it.heatmapOffset == heatmapOffset }?.heatmap
+                ?: ElectricityCharts.heatmap(data.usageByDate, heatmapOffset, today, data.earliestDate),
+            balance = reuse?.takeIf { it.balanceRange == balanceRange }?.balance
+                ?: ElectricityCharts.balance(data.balanceSeries, balanceRange, today),
+        )
+    }
 }
 
 /**
@@ -127,15 +134,23 @@ class ElectricityViewModel : ViewModel() {
         viewModelScope.launch {
             repository.historyUpdates.drop(1).collect {
                 val generation = loadGeneration
+                loadJob?.join()
+                if (generation != loadGeneration || accountGeneration != ServiceLocator.sessionStore.generation) return@collect
                 val fresh = runCatching { repository.load(localOnly = true) }.getOrNull() ?: return@collect
                 if (!fresh.available || generation != loadGeneration) return@collect
                 _uiState.update { state ->
                     if (fresh.roomId != state.roomNo) return@update state
                     state.copy(
                         data = state.data.copy(
-                            estimatedDays = if (state.data.available) {
-                                estimateElectricityDays(state.data.remainingKwh, fresh.usageByDate, ElectricityHistory.today())
-                            } else null,
+                            available = true,
+                            message = if (state.data.available && state.data.updatedAt == fresh.updatedAt)
+                                state.data.message else fresh.message,
+                            roomId = fresh.roomId,
+                            updatedAt = fresh.updatedAt,
+                            remainingKwh = fresh.remainingKwh,
+                            yesterdayUsage = fresh.yesterdayUsage,
+                            yesterdayCost = fresh.yesterdayCost,
+                            estimatedDays = fresh.estimatedDays,
                             usageByDate = fresh.usageByDate,
                             earliestDate = fresh.earliestDate,
                             balanceSeries = fresh.balanceSeries,
@@ -246,34 +261,34 @@ class ElectricityViewModel : ViewModel() {
     }
 
     fun setBarRange(range: BarRange) {
-        _uiState.update { it.copy(barRange = range, barOffset = 0).withCharts() }
+        _uiState.update { it.copy(barRange = range, barOffset = 0).withCharts(previous = it) }
     }
 
     /** 趋势图往前翻一段（更早） */
     fun showEarlierBars() {
         val current = _uiState.value
         if (!current.trend.canGoEarlier) return
-        _uiState.update { it.copy(barOffset = it.barOffset + 1).withCharts() }
+        _uiState.update { it.copy(barOffset = it.barOffset + 1).withCharts(previous = it) }
     }
 
     /** 趋势图往后翻一段（更近），到最近一段为止 */
     fun showLaterBars() {
         if (_uiState.value.barOffset == 0) return
-        _uiState.update { it.copy(barOffset = it.barOffset - 1).withCharts() }
+        _uiState.update { it.copy(barOffset = it.barOffset - 1).withCharts(previous = it) }
     }
 
     fun showEarlierMonth() {
         val current = _uiState.value
         if (!current.heatmap.canGoEarlier) return
-        _uiState.update { it.copy(heatmapOffset = it.heatmapOffset + 1).withCharts() }
+        _uiState.update { it.copy(heatmapOffset = it.heatmapOffset + 1).withCharts(previous = it) }
     }
 
     fun showLaterMonth() {
         if (_uiState.value.heatmapOffset == 0) return
-        _uiState.update { it.copy(heatmapOffset = it.heatmapOffset - 1).withCharts() }
+        _uiState.update { it.copy(heatmapOffset = it.heatmapOffset - 1).withCharts(previous = it) }
     }
 
     fun setBalanceRange(range: BalanceRange) {
-        _uiState.update { it.copy(balanceRange = range).withCharts() }
+        _uiState.update { it.copy(balanceRange = range).withCharts(previous = it) }
     }
 }

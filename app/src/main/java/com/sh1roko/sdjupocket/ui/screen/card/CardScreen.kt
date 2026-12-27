@@ -33,7 +33,6 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.repository.CardDay
 import com.sh1roko.sdjupocket.data.repository.CardRange
 import com.sh1roko.sdjupocket.data.repository.CardRepository
-import com.sh1roko.sdjupocket.data.repository.groupByDay
 import com.sh1roko.sdjupocket.data.repository.isSpend
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
@@ -90,7 +89,7 @@ fun CardScreen(
     } else remember(viewModel) { viewModel.uiState.value }
     val data = state.data
     val transactions = state.transactions
-    val days = remember(transactions.rows) { transactions.rows.groupByDay() }
+    val days = transactions.days
     val list = rememberLazyListState()
     val moreKey = "more:${state.range.name}:${transactions.rows.size}"
     if (active && preview == null && state.canLoadMore) {
