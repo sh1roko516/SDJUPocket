@@ -31,10 +31,12 @@ class NoticeServiceTest {
     private fun headline(i: Int) = Headline("Item $i", "", "https://example.org/$i")
     private val first = NoticeList(listOf(headline(1)), "second", 100)
     private val cache = mutableMapOf<NoticeCategory, NoticeList>()
+    private var reads = 0
     private var readFailure: Exception? = null
     private var writeFailure: Exception? = null
     private val store = object : NoticeIndexStore {
         override suspend fun read(category: NoticeCategory): NoticeList? {
+            reads++
             readFailure?.let { throw it }
             return cache[category]
         }
@@ -66,6 +68,34 @@ class NoticeServiceTest {
     private val public = FakeSource("public")
     private val campus = FakeSource("campus")
     private val service = NoticeService(public, campus, store)
+
+    @Test fun liveSnapshotsAreIndependentOfProviderMutationAndOtherReaders() = runBlocking {
+        val mutableRows = mutableListOf(headline(1))
+        public.load = { first.copy(items = mutableRows) }
+        val live = service.refresh(School).list
+        mutableRows.clear()
+        cache.clear()
+        assertEquals(first, live)
+        assertTrue(live === service.snapshot(School))
+        assertNull(NoticeService(public, campus, store).snapshot(School))
+    }
+
+    @Test fun revisitingCategoryKeepsLiveCursorEvenWhenPersistenceFailed() = runBlocking {
+        cache[School] = first
+        val cached = service.snapshot(School)!!
+        repeat(100) { assertTrue(cached === service.snapshot(School)) }
+        assertEquals(1, reads)
+        writeFailure = IOException()
+        public.load = { NoticeList(listOf(headline(2)), "third", 200) }
+        val live = service.refresh(School, cached).list
+        assertNull(service.snapshot(Week))
+        assertTrue(live === service.snapshot(School))
+        assertEquals(2, reads)
+        public.load = { NoticeList(listOf(headline(3)), null, 300) }
+        assertEquals(3, service.refresh(School, live).list.items.size)
+        assertEquals(School to "third", public.requests.last())
+        assertEquals(first, cache[School])
+    }
 
     @Test fun snapshotsAreLocalAndNetworkFailuresNeverReplaceThem() = runBlocking {
         cache[Week] = first

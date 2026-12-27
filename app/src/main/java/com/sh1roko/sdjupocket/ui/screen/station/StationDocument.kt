@@ -48,6 +48,7 @@ internal fun StationDocument(
     var browser by remember { mutableStateOf<WebView?>(null) }
     var ready by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
+    var awaitingSubmitCallback by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<PickupResult?>(null) }
     val session = ServiceLocator.sessionStore
@@ -126,7 +127,7 @@ internal fun StationDocument(
         failure?.let {
             // Once a parcel submission was sent, losing the session or page must not be
             // reported as a plain login/parse failure; the add may already have succeeded.
-            val uncertain = submitted && (it is PickupResult.Error || it is PickupResult.LoginRequired)
+            val uncertain = (submitted || awaitingSubmitCallback) && (it is PickupResult.Error || it is PickupResult.LoginRequired)
             if (session.stationProfile == profile) {
                 deliver(if (uncertain) PickupResult.Unconfirmed else it)
             }
@@ -140,10 +141,16 @@ internal fun StationDocument(
         var phase = "start"
         var polls = 0
         var documentPolls = 0
+        val scripts = mutableMapOf<String, String>()
         // Pause sampling and timeouts while the app is in the background; resume the
         // same page and phase when the activity is visible again.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (session.stationProfile == profile) {
+                // Pausing can cancel the callback after the page already handled the click.
+                if (awaitingSubmitCallback) {
+                    deliver(PickupResult.Unconfirmed)
+                    break
+                }
                 if (!verifying && ++polls > 55) {
                     deliver(if (submitted) PickupResult.Unconfirmed else if (ready) parseError else loadError)
                     break
@@ -157,20 +164,23 @@ internal fun StationDocument(
                     page == StationPage.Pending && documentPolls >= 5 -> "lookup"
                     else -> phase
                 }
-                val script = "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
+                val script = scripts.getOrPut(action) {
+                    "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
+                }
+                awaitingSubmitCallback = page == StationPage.Add && action == "filled"
                 val raw = withTimeoutOrNull(3000) { view.project(script) }
                 if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
-                // An uncertain form submission must never be replayed by polling.
-                if (raw == null && phase == "filled") {
-                    deliver(PickupResult.Unconfirmed)
-                    break
-                }
+                // WebView can return "null" after a script exception, even after a click.
+                // Only an explicit no-click response is safe to retry.
                 if (raw == null || raw == "null") continue
-                val fields = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                val fields = withContext(Dispatchers.Default) { runCatching { JSONObject(raw) }.getOrNull() } ?: continue
+                if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
                 when (val kind = fields.optString("kind")) {
                     "selecting", "filled" -> phase = kind
+                    "waitingForSubmit" -> awaitingSubmitCallback = false
                     "submitted" -> {
                         submitted = true
+                        awaitingSubmitCallback = false
                         phase = kind
                     }
                     "verify" -> if (page == StationPage.Add && !verifying) {
@@ -178,8 +188,10 @@ internal fun StationDocument(
                         verify()
                     }
                     else -> {
-                        val result = withContext(Dispatchers.Default) { decodePickup(fields) }
-                        if (session.stationProfile == profile) deliver(result)
+                        val result = withContext(Dispatchers.Default) { decodePickup(page, fields) }
+                        if (session.stationProfile != profile) break
+                        if (!ready || !page.matches(view.url.orEmpty())) continue
+                        deliver(result.afterSubmission(submitted))
                         break
                     }
                 }

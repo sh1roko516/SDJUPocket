@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.seat
 
+import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
@@ -18,9 +19,11 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +37,7 @@ internal class SeatClient(private val session: SessionStore, private val credent
     private var token = ""
     private val http = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(15, TimeUnit.SECONDS).build()
+    private val transport = BoundedTransport(http)
 
     private fun checkOwner() {
         if (owner.isBlank() || owner != session.loginName || generation != session.generation) {
@@ -77,19 +81,20 @@ internal class SeatClient(private val session: SessionStore, private val credent
         throw SeatError("学校认证跳转次数过多")
     }
 
-    private fun post(path: String, params: JSONObject, auth: String = ""): JSONObject {
+    private suspend fun post(path: String, params: JSONObject, auth: String = ""): JSONObject {
+        currentCoroutineContext().ensureActive()
         checkOwner()
         val req = Request.Builder().url("$ORIGIN/v4/$path")
             .header("Referer", HOME).header("X-Requested-With", "XMLHttpRequest")
             .post(params.toString().toRequestBody("application/json".toMediaType()))
         if (auth.isNotBlank()) req.header("Authorization", "bearer$auth")
-        return http.newCall(req.build()).execute().use { response ->
-            checkOwner()
-            if (response.code == 401 || response.code == 403) return@use JSONObject().put("code", 401)
-            val body = response.body ?: throw IOException()
-            if (!response.isSuccessful || body.source().request(4_194_305)) throw IOException()
-            JSONObject(body.string())
-        }
+        // Cancelling a stale date or room query must release the session lock without waiting for its timeout.
+        val response = transport.fetch(req.build(), 4 * 1024 * 1024)
+        checkOwner()
+        if (response.status == 401 || response.status == 403) return JSONObject().put("code", 401)
+        if (response.status !in 200..299) throw IOException()
+        val type = response.headers["Content-Type"]?.toMediaTypeOrNull()
+        return JSONObject(response.bytes.toResponseBody(type).string())
     }
 
     private suspend fun signIn() {
@@ -100,6 +105,8 @@ internal class SeatClient(private val session: SessionStore, private val credent
         if (member == null || member.optString("id") != owner || member.optString("token").isBlank()) {
             throw SeatError("空间预约账号核对失败，请通过学校预约页确认")
         }
+        currentCoroutineContext().ensureActive()
+        checkOwner()
         token = member.getString("token")
     }
 

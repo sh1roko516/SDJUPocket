@@ -18,6 +18,8 @@ class SeatParserTest {
         val row = SeatParser.areas(data, days, day).places.single()
         assertEquals("空闲 0 / 42", row.detail)
         assertEquals("图书馆 · 二楼", row.building)
+        data.getJSONArray("area").getJSONObject(0).put("free_num", 43)
+        assertEquals("查看时段", SeatParser.areas(data, days, day).places.single().detail)
     }
 
     @Test fun slotsBelongToChosenDateAndExcludeClosedOrInvalidPeriods() {
@@ -39,6 +41,26 @@ class SeatParserTest {
         assertEquals("seat/appointment?id=A1&date=2026-12-21&seat_id=a", selected.route(rows.first()))
         rows.drop(1).forEach { assertEquals(selected.route(), selected.route(it)) }
         assertEquals("space/apply?id=A1&date=2026-12-21", selected.copy(room = true).route(rows.first()))
+    }
+
+    @Test fun repeatedOrConflictingSeatIdsCannotInflateTheGridOrOfferAnUnavailableSeat() {
+        val rows = SeatParser.spots(JSONObject("""{"list":[
+          {"id":"a","no":"001","status":1},{"id":"a","no":"001","status":1},
+          {"id":"b","no":"002","status":2},{"id":"b","no":"002","status":1},
+          {"id":"c","no":"003","status":1},{"id":"c","no":"004","status":1},
+          {"id":"d","status":1},
+          {"id":"e","no":"005","status":1},{"id":"e","no":"005","status":1,"in_label":null},
+          {"id":"f","no":"006","status":1,"in_label":"bad"}]}"""))
+        assertEquals(6, rows.size)
+        assertEquals(listOf("a"), rows.filter(Spot::available).map(Spot::id))
+    }
+
+    @Test fun midnightIsAnEndBoundaryAndDuplicateOrReversedIntervalsAreOmitted() {
+        val data = JSONObject("""{"date":{"reserveType":1,"list":[
+          {"day":"2026-12-21","times":[{"status":1,"start":"09:00","end":"09:00"},
+            {"status":1,"start":"10:00","end":"09:00"},{"status":1,"start":"22:00","end":"24:00"},
+            {"status":1,"start":"22:00","end":"24:00"}]}]}}""")
+        assertEquals(listOf(Period("22:00", "24:00")), SeatParser.periods(data, day))
     }
 
     @Test fun roomShowsSelectedDayAndMinuteBounds() {

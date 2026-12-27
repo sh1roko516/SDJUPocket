@@ -86,7 +86,7 @@ internal object SeatParser {
             val location = listOf(it.text("premisesName"), it.text("storeyName")).filter(String::isNotEmpty).joinToString(" · ")
             val count = it.optInt("free_num", -1)
             val total = it.optInt("total_num", -1)
-            val subtitle = if (count >= 0 && total > 0) "空闲 $count / $total" else "查看时段"
+            val subtitle = if (count in 0..total && total > 0) "空闲 $count / $total" else "查看时段"
             Place(it.id(), it.text("name", "nameMerge"), subtitle, location)
         }.sortedWith(compareBy({ it.building }, { it.name }))
         return SeatPage(days, day, areas)
@@ -117,13 +117,26 @@ internal object SeatParser {
         return entry?.optJSONArray("times")?.rows().orEmpty().filter { it.optInt("status") == 1 }.mapNotNull {
             val start = it.text("start")
             val end = it.text("end")
-            if (clock.matches(start) && clock.matches(end)) Period(start, end) else null
-        }
+            if (clock.matches(start) && (clock.matches(end) || end == "24:00") && start < end) Period(start, end) else null
+        }.distinct()
     }
 
-    fun spots(data: JSONObject) = data.getJSONArray("list").rows().map {
-        Spot(it.id(), it.text("name", "no"), it.optInt("status") == 1 && it.optInt("in_label", 1) == 1)
-    }.sortedBy { it.name }
+    fun spots(data: JSONObject): List<Spot> {
+        val rows = data.getJSONArray("list")
+        val seats = HashMap<String, Spot>(rows.length())
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val id = row.id()
+            val name = row.text("name", "no")
+            val previous = seats[id]
+            // The same id is also the grid key and the booking target. Never offer conflicting rows.
+            val available = name.isNotBlank() && row.optInt("status") == 1 &&
+                (!row.has("in_label") || row.optString("in_label") == "1") &&
+                (previous == null || (previous.available && previous.name == name))
+            seats[id] = Spot(id, name, available)
+        }
+        return seats.values.sortedWith(compareBy(Spot::name, Spot::id))
+    }
 
     // Room axis values are minutes from midnight. Some deployments also return HH:mm strings.
     private fun axisTime(raw: String): String? {
