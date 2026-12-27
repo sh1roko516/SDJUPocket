@@ -23,3 +23,4 @@ dependencyResolutionManagement {
 rootProject.name = "SDJUPocket"
 include(":app", ":contracts:schedule", ":platform:api", ":platform:runtime")
 include(":core:designsystem", ":core:network", ":core:storage")
+include(":contracts:notice")
