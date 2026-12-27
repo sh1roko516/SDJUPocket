@@ -150,7 +150,7 @@ fun Modifier.cardBackdrop(
     style: CardStyle,
     fill: Color,
     preBlurred: Boolean = false,
-): Modifier = drawBackdrop(
+): Modifier = if (!preBlurred && style.blurRadius == null) background(fill, shape) else drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = {

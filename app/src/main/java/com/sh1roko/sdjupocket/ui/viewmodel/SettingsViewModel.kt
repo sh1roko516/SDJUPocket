@@ -67,8 +67,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     )
     val security: StateFlow<SecurityUiState> = _security.asStateFlow()
 
-    /** 待确认的第一次 PIN（创建流程用），只存在于内存。 */
-    private var pendingPin: String? = null
+    private val pins by lazy {
+        PinFlow(
+            _security, viewModelScope,
+            enabled = { store.isPinEnabled },
+            verify = { withContext(Dispatchers.Default) { store.verifyPin(it) } },
+            save = { withContext(Dispatchers.Default) { store.setPin(it) } },
+            disable = { withContext(Dispatchers.Default) { store.clearPin() } },
+        )
+    }
 
     fun setOverview(layout: OverviewLayout) = store.setOverview(layout)
 
@@ -162,102 +169,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _security.update { it.copy(biometricUnlock = enabled, message = null) }
     }
 
-    // ---------------------------------------------------------------- PIN 流程
-
-    /** 进入「设置 PIN」：先创建再确认。 */
-    fun startCreatePin() {
-        pendingPin = null
-        _security.update { it.copy(pinMode = PinMode.Create, message = null) }
-    }
-
-    /** 进入「关闭 PIN」：先验证当前 PIN。 */
-    fun startDisablePin() {
-        pendingPin = null
-        _security.update { it.copy(pinMode = PinMode.VerifyToDisable, message = null) }
-    }
-
-    /** 进入「修改 PIN」：先验证旧 PIN，再走创建确认流程。 */
-    fun startChangePin() {
-        pendingPin = null
-        _security.update { it.copy(pinMode = PinMode.VerifyToChange, message = null) }
-    }
-
-    fun cancelPinFlow() {
-        pendingPin = null
-        _security.update { it.copy(pinMode = null, message = null) }
-    }
-
-    /**
-     * PIN 键盘每输入满 4 位调用一次。
-     * - Create：暂存，进入 ConfirmCreate；
-     * - ConfirmCreate：一致则落盘（PBKDF2 在 Default 线程），不一致重来；
-     * - VerifyToDisable：校验通过后清除 PIN。
-     */
-    fun submitPin(pin: String) {
-        val mode = _security.value.pinMode ?: return
-        when (mode) {
-            PinMode.Create -> {
-                pendingPin = pin
-                _security.update { it.copy(pinMode = PinMode.ConfirmCreate, message = null) }
-            }
-
-            PinMode.ConfirmCreate -> {
-                if (pendingPin != pin) {
-                    pendingPin = null
-                    _security.update {
-                        it.copy(pinMode = PinMode.Create, message = "两次输入不一致，请重新设置")
-                    }
-                    return
-                }
-                pendingPin = null
-                _security.update { it.copy(busy = true, message = null) }
-                viewModelScope.launch {
-                    withContext(Dispatchers.Default) { store.setPin(pin) }
-                    _security.update {
-                        it.copy(busy = false, pinEnabled = true, pinMode = null, message = "PIN 已设置")
-                    }
-                }
-            }
-
-            PinMode.VerifyToDisable -> {
-                _security.update { it.copy(busy = true, message = null) }
-                viewModelScope.launch {
-                    val ok = withContext(Dispatchers.Default) { store.verifyPin(pin) }
-                    if (ok) {
-                        withContext(Dispatchers.Default) { store.clearPin() }
-                        _security.update {
-                            it.copy(
-                                busy = false,
-                                pinEnabled = false,
-                                biometricUnlock = false,
-                                pinMode = null,
-                                message = "已关闭 PIN 与生物识别",
-                            )
-                        }
-                    } else {
-                        _security.update { it.copy(busy = false, message = "PIN 不正确") }
-                    }
-                }
-            }
-
-            PinMode.VerifyToChange -> {
-                _security.update { it.copy(busy = true, message = null) }
-                viewModelScope.launch {
-                    val ok = withContext(Dispatchers.Default) { store.verifyPin(pin) }
-                    if (ok) {
-                        pendingPin = null
-                        _security.update {
-                            it.copy(busy = false, pinMode = PinMode.Create, message = "请输入新的 PIN")
-                        }
-                    } else {
-                        _security.update { it.copy(busy = false, message = "PIN 不正确") }
-                    }
-                }
-            }
-
-            PinMode.VerifyToUse -> Unit
-        }
-    }
+    fun startCreatePin() = pins.start(PinMode.Create)
+    fun startDisablePin() = pins.start(PinMode.VerifyToDisable)
+    fun startChangePin() = pins.start(PinMode.VerifyToChange)
+    fun cancelPinFlow() = pins.cancel()
+    fun submitPin(pin: String) = pins.submit(pin)
 
     fun consumeMessage() {
         _security.update { it.copy(message = null) }

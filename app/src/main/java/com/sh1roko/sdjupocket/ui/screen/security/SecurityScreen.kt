@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
@@ -53,6 +54,11 @@ fun SecurityScreen(
     val activity = remember(context) { BiometricHelper.findActivity(context) }
     var biometricMessage by remember { mutableStateOf<String?>(null) }
 
+    if (active) {
+        LifecycleStartEffect(viewModel) {
+            onStopOrDispose { viewModel.cancelPinFlow() }
+        }
+    }
     LaunchedEffect(Unit) {
         viewModel.onBiometricAvailabilityChecked(BiometricHelper.isAvailable(context))
         viewModel.refreshPinState()
@@ -64,6 +70,7 @@ fun SecurityScreen(
         target = pinMode,
         isDetail = { it != null },
         label = "security PIN",
+        active = active,
         modifier = modifier,
         contentKey = { it != null },
     ) { pageMode ->
@@ -117,6 +124,7 @@ fun SecurityScreen(
                         "设置 ${SettingsStore.PIN_LENGTH} 位数字 PIN，启动应用时先验证"
                     },
                     checked = pinEnabled,
+                    enabled = !security.busy,
                     onCheckedChange = { enabled ->
                         if (enabled) viewModel.startCreatePin() else viewModel.startDisablePin()
                     },
@@ -130,7 +138,7 @@ fun SecurityScreen(
                         "设备无可用生物识别，或系统未录入"
                     },
                     checked = security.biometricUnlock,
-                    enabled = pinEnabled && security.biometricAvailable,
+                    enabled = !security.busy && pinEnabled && security.biometricAvailable,
                     onCheckedChange = viewModel::onBiometricUnlockChanged,
                 )
                 SettingsReveal(pinEnabled) {
@@ -147,6 +155,7 @@ fun SecurityScreen(
                         title = "验证生物识别",
                         value = "测试",
                         onClick = {
+                            viewModel.consumeMessage()
                             BiometricHelper.authenticate(
                                 activity = activity,
                                 subtitle = "验证通过后即可用于解锁应用",
@@ -167,13 +176,14 @@ fun SecurityScreen(
                 }
             }
 
-            if (biometricMessage != null) {
+            val feedback = security.message?.takeIf { pinMode == null } ?: biometricMessage
+            if (feedback != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = biometricMessage.orEmpty(),
+                    text = feedback,
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.fillMaxWidth().resultEntrance(biometricMessage)
+                    modifier = Modifier.fillMaxWidth().resultEntrance(feedback)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
