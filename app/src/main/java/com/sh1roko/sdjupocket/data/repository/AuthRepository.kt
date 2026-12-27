@@ -43,11 +43,14 @@ class AuthRepository(
     val loginName: String get() = sessionStore.loginName
     fun isLoggedIn(): Boolean = sessionStore.isLoggedIn
 
-    suspend fun login(username: String, password: String): MportalUser = withContext(Dispatchers.IO) {
-        val expected = sessionStore.generation
+    /** Return this attempt's generation. Another window could sign out before UI delivery. */
+    suspend fun login(username: String, password: String, expected: Long): Long = withContext(Dispatchers.IO) {
+        sessionStore.accounts.check(expected)
+        check(!isLoggedIn()) { "已有校园账号登录" }
         val (user, temporary) = sessionManager.authenticate(username, password)
         val generation = transitions.withLock {
             sessionStore.accounts.check(expected)
+            check(!isLoggedIn()) { "已有校园账号登录" }
             // A stale portal cookie can leave an old identity on the login screen.
             if (loginName.isNotEmpty()) clearAccount()
             currentCoroutineContext().ensureActive()
@@ -59,7 +62,7 @@ class AuthRepository(
             }
         }
         sessionManager.warmUp(generation)
-        user
+        generation
     }
 
     suspend fun refreshUser(): MportalUser = withContext(Dispatchers.IO) {
@@ -74,9 +77,13 @@ class AuthRepository(
 
     fun hasSavedCredentials(): Boolean = credentialStore.has()
 
-    suspend fun logout(): Boolean = withContext(Dispatchers.IO + NonCancellable) {
-        transitions.withLock { clearAccount() }
-    }
+    suspend fun logout(expected: Long = sessionStore.generation): Boolean =
+        withContext(Dispatchers.IO + NonCancellable) {
+            transitions.withLock {
+                if (expected != sessionStore.generation) return@withLock true
+                clearAccount()
+            }
+        }
 
     private suspend fun clearAccount(): Boolean = withContext(NonCancellable) {
         cleanAccount(

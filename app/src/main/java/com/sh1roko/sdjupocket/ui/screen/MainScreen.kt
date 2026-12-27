@@ -127,20 +127,45 @@ internal fun MainScreen(
     widgetRequest: WidgetKind? = null,
     onWidgetHandled: () -> Unit = {},
 ) {
-    var loggedIn by remember { mutableStateOf(ServiceLocator.sessionStore.isLoggedIn) }
+    val store = ServiceLocator.sessionStore
     var loggingOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (loggingOut) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("正在退出登录…")
         }
-        return
     }
-    if (!loggedIn) {
-        LoginScreen(onLoggedIn = { loggedIn = true }, modifier = modifier)
-        return
+    val context = LocalContext.current
+    AccountContent(
+        accounts = store.accounts,
+        isLoggedIn = { store.isLoggedIn },
+        login = { admit -> LoginScreen(onLoggedIn = admit, modifier = modifier) },
+        exiting = loggingOut,
+    ) { generation ->
+        SignedInScreen(modifier, widgetRequest, onWidgetHandled) {
+            if (!loggingOut && generation == store.generation) {
+                loggingOut = true
+                scope.launch {
+                    try {
+                        if (!ServiceLocator.authRepository.logout(generation)) {
+                            Toast.makeText(context, "已退出登录，部分本地会话清理失败", Toast.LENGTH_LONG).show()
+                        }
+                    } finally {
+                        loggingOut = false
+                    }
+                }
+            }
+        }
     }
+}
 
+@Composable
+private fun SignedInScreen(
+    modifier: Modifier,
+    widgetRequest: WidgetKind?,
+    onWidgetHandled: () -> Unit,
+    onLogout: () -> Unit,
+) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
     val factory = (LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory)
@@ -267,24 +292,7 @@ internal fun MainScreen(
                                 onStudy = { account = LinkedAccount.Study },
                                 onWeChat = { account = LinkedAccount.WeChat },
                                 onTaobao = { account = LinkedAccount.Taobao },
-                                onLogout = {
-                                    if (!loggingOut) {
-                                        loggingOut = true
-                                        scope.launch {
-                                            try {
-                                                val cleared = ServiceLocator.authRepository.logout()
-                                                if (!cleared) {
-                                                    Toast.makeText(
-                                                        context, "已退出登录，部分本地会话清理失败", Toast.LENGTH_LONG,
-                                                    ).show()
-                                                }
-                                            } finally {
-                                                loggedIn = false
-                                                loggingOut = false
-                                            }
-                                        }
-                                    }
-                                },
+                                onLogout = onLogout,
                             )
                         }
                     }

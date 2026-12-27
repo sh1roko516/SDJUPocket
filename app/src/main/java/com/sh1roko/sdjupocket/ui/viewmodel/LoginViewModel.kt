@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,13 +15,19 @@ data class LoginUiState(
     val password: String = "",
     val loading: Boolean = false,
     val error: String? = null,
-    val success: Boolean = false,
+    val completedGeneration: Long? = null,
 )
+
+internal fun LoginUiState.afterConsumption(consumed: Long?) =
+    LoginUiState(loading = loading, completedGeneration = completedGeneration?.takeUnless { it == consumed })
 
 /** 登录页 MVVM：所有网络调用都在这里发起，Composable 只管渲染。 */
 class LoginViewModel : ViewModel() {
 
     private val authRepository = ServiceLocator.authRepository
+    val generations = ServiceLocator.sessionStore.accounts.generations
+    fun signedIn() = authRepository.isLoggedIn()
+    private var inputGeneration = generations.value
 
     private val _uiState = MutableStateFlow(LoginUiState())
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
@@ -33,24 +40,32 @@ class LoginViewModel : ViewModel() {
         _uiState.update { it.copy(password = value, error = null) }
     }
 
-    fun consumeSuccess() {
-        _uiState.update { it.copy(success = false, password = "") }
+    fun resetInputs(generation: Long, consumed: Long?) {
+        inputGeneration = generation
+        // The login result can arrive between composition and the effect that clears the fields.
+        _uiState.update { it.afterConsumption(consumed) }
     }
 
-    fun login() {
+    fun inputsChangedOwner(generation: Long) = inputGeneration != generation
+
+    fun login(generation: Long) {
         val state = _uiState.value
-        if (state.loading) return
+        if (state.loading || inputsChangedOwner(generation) || generation != generations.value) return
         if (state.username.isBlank() || state.password.isBlank()) {
             _uiState.update { it.copy(error = "请输入学号和密码") }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
-            runCatching { authRepository.login(state.username.trim(), state.password) }
-                .onSuccess {
-                    _uiState.update { it.copy(loading = false, success = true) }
+            runCatching { authRepository.login(state.username.trim(), state.password, generation) }
+                .onSuccess { completed ->
+                    _uiState.value = LoginUiState(completedGeneration = completed)
                 }
                 .onFailure { e ->
+                    if (generations.value != generation || e is CancellationException) {
+                        _uiState.value = LoginUiState()
+                        return@onFailure
+                    }
                     _uiState.update {
                         it.copy(
                             loading = false,
