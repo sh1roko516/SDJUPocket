@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.data.map
 
 import android.content.Context
+import com.sh1roko.sdjupocket.core.network.BoundedTransport
+import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import android.net.ConnectivityManager
 import android.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +105,7 @@ internal class CampusMapStore(context: Context) {
             .addQueryParameter("isVector", "true")
             .apply { placeTypes.keys.forEach { addQueryParameter("typeCodes", it.toString()) } }
             .build()
-        val root = JSONObject(download(url.toString(), 512L * 1024).toString(Charsets.UTF_8))
+        val root = JSONObject(download(url.toString(), 512 * 1024).toString(Charsets.UTF_8))
         if (!root.optBoolean("status")) throw IOException("地点数据加载失败")
         val data = root.getJSONArray("data")
         val normalized = JSONArray()
@@ -121,14 +123,15 @@ internal class CampusMapStore(context: Context) {
         CampusPlaceLayer(normalized.arraysOfPlaces(campus), savedOffline)
     }
 
-    private fun download(url: String, maxBytes: Long): ByteArray =
-        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            val body = response.body
-            if (!response.isSuccessful || body == null) throw IOException("地图下载失败")
-            val source = body.source()
-            if (source.request(maxBytes + 1)) throw IOException("地图文件过大")
-            source.readByteArray()
+    private suspend fun download(url: String, maxBytes: Int): ByteArray {
+        val response = try {
+            transport.fetch(Request.Builder().url(url).build(), maxBytes)
+        } catch (_: ResponseTooLarge) {
+            throw IOException("地图文件过大")
         }
+        if (response.status !in 200..299) throw IOException("地图下载失败")
+        return response.bytes
+    }
 
     private fun writeCache(file: AtomicFile, bytes: ByteArray): Boolean =
         try {
@@ -148,8 +151,10 @@ internal class CampusMapStore(context: Context) {
     private companion object {
         const val POI_URL =
             "https://gis.sdju.edu.cn/cmips-server/situationalIntelligence/publicPoint/queryAllByTypeCodesCampusCode"
-        const val MAX_MAP_BYTES = 8L * 1024 * 1024
-        val client = OkHttpClient.Builder().callTimeout(24, TimeUnit.SECONDS).followRedirects(false).build()
+        const val MAX_MAP_BYTES = 8 * 1024 * 1024
+        val transport = BoundedTransport(
+            OkHttpClient.Builder().callTimeout(24, TimeUnit.SECONDS).followRedirects(false).build(),
+        )
     }
 }
 

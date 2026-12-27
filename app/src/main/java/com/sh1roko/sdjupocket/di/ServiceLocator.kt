@@ -9,7 +9,7 @@ import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
-import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieInterceptor
+import com.sh1roko.sdjupocket.data.remote.buildATrustClient
 import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
 import com.sh1roko.sdjupocket.data.remote.buildHttpClient
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
@@ -135,17 +135,8 @@ object ServiceLocator {
      */
     private val manualCookieStore by lazy { ManualCookieStore(epaySessionStore, sessionStore) }
 
-    /**
-     * aTrust/epay 专用 OkHttp：关掉 CookieJar，改用 [ManualCookieInterceptor] 维护 cookie 表并逐跳打日志。
-     * 必须用 **network interceptor**：应用拦截器只能看到重定向链的最终响应，
-     * 而 sdp_app_session-443 恰恰是 verify 302 那一跳的 Set-Cookie。
-     */
-    private val atrustHttpClient by lazy {
-        httpClient.newBuilder()
-            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
-            .addNetworkInterceptor(ManualCookieInterceptor(manualCookieStore))
-            .build()
-    }
+    // 手动 Cookie 逐跳接收 verify 的 Set-Cookie，不继承门户的登录代次。
+    private val atrustHttpClient by lazy { buildATrustClient(manualCookieStore) }
 
     /** CAS 回调要抓 Location，不能跟随 302 */
     private val atrustNoRedirectHttpClient by lazy {

@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
+import com.sh1roko.sdjupocket.core.network.BoundedTransport
+import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
+import com.sh1roko.sdjupocket.core.network.interceptor
+import com.sh1roko.sdjupocket.data.remote.campusPolicy
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
@@ -31,17 +35,34 @@ internal const val PUBLIC = "www.sdju.edu.cn"
 private const val GATE = "atrust.sdju.edu.cn"
 private const val SSO = "authserver.sdju.edu.cn"
 private val protectedHosts = setOf(HALL, "mnews.sdju.edu.cn")
-internal fun HttpUrl.isNoticeUrl() = isHttps && port == 443 && username.isEmpty() && password.isEmpty() &&
+private fun HttpUrl.trustedOrigin() = isHttps && port == 443 && username.isEmpty() && password.isEmpty()
+internal fun HttpUrl.isNoticeUrl() = trustedOrigin() &&
     (host == PUBLIC || host in protectedHosts)
+
+internal fun publicNotices() = OkHttpClient.Builder()
+    .followRedirects(false).callTimeout(20, TimeUnit.SECONDS).build()
+
+internal fun authenticatedNotices(public: OkHttpClient) = public.newBuilder()
+    .addNetworkInterceptor { chain ->
+        val url = chain.request().url
+        if (!url.trustedOrigin() || (url.host !in protectedHosts && url.host != GATE && url.host != SSO)) {
+            throw NoticeError("请在原网页查看此通知")
+        }
+        chain.proceed(chain.request())
+    }
+    .addNetworkInterceptor(campusPolicy.interceptor())
+    .addNetworkInterceptor(ManualCookieInterceptor(ManualCookieStore(null)))
+    .build()
 
 /** A separate in-memory session per logged-in user. Never pass a portal cookie to the public site. */
 internal class NoticeWeb(private val session: SessionStore, private val credentials: CredentialStore) {
     val owner = session.loginName
     private val generation = session.generation
     private val lock = Mutex()
-    private val public = OkHttpClient.Builder().followRedirects(false).callTimeout(20, TimeUnit.SECONDS).build()
-    private val privateHttp = public.newBuilder()
-        .addNetworkInterceptor(ManualCookieInterceptor(ManualCookieStore(null))).build()
+    private val public = publicNotices()
+    private val privateHttp = authenticatedNotices(public)
+    private val guest = BoundedTransport(public)
+    private val campusHttp = BoundedTransport(privateHttp)
     private val cas = CasClient(privateHttp)
     private val gateway = ATrustClient(privateHttp.newBuilder().followRedirects(true).build(), privateHttp, cas)
 
@@ -81,6 +102,7 @@ internal class NoticeWeb(private val session: SessionStore, private val credenti
         repeat(14) {
             currentCoroutineContext().ensureActive()
             checkOwner()
+            if (!url.trustedOrigin()) throw NoticeError("请在原网页查看此通知")
             if (url.host == GATE && url.encodedPath == "/portal/shortcut.html" && !renewed) {
                 val (user, password) = account()
                 gateway.login(user, password)
@@ -98,25 +120,25 @@ internal class NoticeWeb(private val session: SessionStore, private val credenti
                 signedIn = true
                 return@repeat
             }
-            if (!url.isNoticeUrl() && !(url.isHttps && url.port == 443 && url.host == GATE &&
+            if (!url.isNoticeUrl() && !(url.host == GATE &&
                     url.encodedPath == "/controller/v1/public/verify")) {
                 throw NoticeError("请在原网页查看此通知")
             }
-            val http = if (url.host == PUBLIC) public else privateHttp
+            val http = if (url.host == PUBLIC) guest else campusHttp
             val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-            http.newCall(request).execute().use { response ->
-                checkOwner()
-                if (response.isRedirect) {
-                    url = response.header("Location")?.let { url.resolve(it) }
-                        ?: throw NoticeError("通知链接已失效")
-                    return@repeat
-                }
-                if (!response.isSuccessful) throw NoticeError("学校网站暂时无法访问（HTTP " + response.code + "）")
-                val body = response.body ?: throw IOException()
-                if (body.source().request(limit + 1L)) throw NoticeError("文件较大，请打开原网页查看")
-                val page = Page(url, body.bytes(), body.contentType()?.toString().orEmpty())
-                return page
+            val response = try {
+                http.fetch(request, limit)
+            } catch (_: ResponseTooLarge) {
+                throw NoticeError("文件较大，请打开原网页查看")
             }
+            checkOwner()
+            if (response.redirect) {
+                url = response.headers["Location"]?.let { url.resolve(it) }
+                    ?: throw NoticeError("通知链接已失效")
+                return@repeat
+            }
+            if (response.status !in 200..299) throw NoticeError("学校网站暂时无法访问（HTTP " + response.status + "）")
+            return Page(url, response.bytes, response.headers["Content-Type"].orEmpty())
         }
         throw NoticeError("校园认证未完成，请稍后重试")
     }
