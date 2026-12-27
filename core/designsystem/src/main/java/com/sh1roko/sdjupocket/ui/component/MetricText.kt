@@ -18,12 +18,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Transition only between actual readings. Never interpolate a fictitious balance or count. */
 @Composable
-internal fun MetricText(value: String, style: TextStyle = MiuixTheme.textStyles.title2) {
+fun MetricText(value: String, style: TextStyle = MiuixTheme.textStyles.title2) {
     AnimatedReading(value) { reading -> Text(reading, style = style) }
 }
 
 @Composable
-internal fun AnimatedReading(value: String, content: @Composable (String) -> Unit) {
+fun AnimatedReading(value: String, content: @Composable (String) -> Unit) {
     AnimatedContent(
         targetState = value,
         modifier = Modifier.clearAndSetSemantics { text = AnnotatedString(value) },

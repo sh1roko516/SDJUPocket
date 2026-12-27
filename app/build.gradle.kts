@@ -41,6 +41,7 @@ android {
 
 dependencies {
     implementation(project(":contracts:schedule"))
+    implementation(project(":core:designsystem"))
     implementation(project(":core:network"))
     implementation(project(":core:storage"))
     implementation(project(":platform:runtime"))

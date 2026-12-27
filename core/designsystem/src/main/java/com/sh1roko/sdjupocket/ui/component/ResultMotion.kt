@@ -35,7 +35,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Only draw the incoming result. Never keep a previous code, control or WebView alive for an exit. */
 @Composable
-internal fun Modifier.resultEntrance(key: Any? = Unit, rise: Dp = 6.dp): Modifier {
+fun Modifier.resultEntrance(key: Any? = Unit, rise: Dp = 6.dp): Modifier {
     var finished by remember(key) { mutableStateOf(false) }
     if (finished) return this
     val progress = remember(key) { Animatable(0f) }
@@ -51,7 +51,7 @@ internal fun Modifier.resultEntrance(key: Any? = Unit, rise: Dp = 6.dp): Modifie
 
 /** An inline progress indicator for places where a full skeleton card would disrupt the layout. */
 @Composable
-internal fun LoadingHint(message: String, modifier: Modifier = Modifier) {
+fun LoadingHint(message: String, modifier: Modifier = Modifier) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val phase = if (lifecycle == Lifecycle.State.RESUMED) {
         rememberInfiniteTransition(label = "loading dots").animateFloat(
@@ -76,7 +76,7 @@ internal fun LoadingHint(message: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun BusyButtonText(busy: Boolean, idle: String, working: String) {
+fun BusyButtonText(busy: Boolean, idle: String, working: String) {
     val label = if (busy) working else idle
     AnimatedReading(label) { Text(it, Modifier.busyShine(busy && it == label)) }
 }

@@ -35,7 +35,7 @@ internal class ShineGeometry(val height: Float, val radius: Float) {
 }
 
 @Composable
-internal fun Modifier.busyShine(busy: Boolean): Modifier {
+fun Modifier.busyShine(busy: Boolean): Modifier {
     val label = padding(vertical = 3.dp)
     if (!busy) return label
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
