@@ -1,0 +1,184 @@
+# 口袋电机声明式插件 API 1
+
+SDK 0.1.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
+
+入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。
+
+API 1 对所有对象执行封闭字段校验。省略可选字段使用其默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。实验消息仅限模拟器，暂无弃用字段。
+
+## 能力目录
+
+| 接口及版本 | 最早版本 | 状态 | 权限 | 作用域和限额 | 结果码 |
+| --- | --- | --- | --- | --- | --- |
+| manifest 1 | 1 | 稳定 | 无 | 整个包。单包 1–8 张卡，版本为非负整数三元组 | JSON, FIELD, LIMIT, INCOMPATIBLE |
+| View 1 | 1 | 稳定 | 静态组件无权限 | 单张卡。只允许内联树，无视图引用、循环、表达式、脚本和 HTML。按钮由宿主处理 | FIELD, REFERENCE, LIMIT |
+| academic.exams 1.0.0 | 1 | 稳定 | academic.exams.read | 当前账号与插件授权。nextExam 只显示宿主格式化的一场考试，openExams 只打开宿主考试页。无分页、轮询、缓存时间查询和原始记录导出。撤权时同时停用插件并隐藏所有卡片 | DEPENDENCY, INCOMPATIBLE, denied, offline, unavailable |
+| Preview 1 | SDK 0.1.0 | 实验 | 无账号，纯合成数据 | 本地离线预览。按给定时钟重放至多 16 帧，无宿主消息接口。支持状态独立于授权状态 | denied, offline, unavailable, empty |
+
+当前不支持以下能力。
+
+- 课程、成绩和实时 GPA 数据
+- 自定义表单、实例参数与插件私有存储
+- 运行时能力枚举、外部脚本与联网
+- 通用动作、分页读取与主动刷新
+
+## 限额
+
+Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
+
+| 项目 | 上限 |
+| --- | ---: |
+| archiveBytes | 4194304 |
+| expandedBytes | 8388608 |
+| entries | 256 |
+| manifestBytes | 65536 |
+| viewBytes | 131072 |
+| resourceBytes | 2048 |
+| viewDepth | 16 |
+| nodes | 64 |
+| jsonDepth | 34 |
+| jsonValues | 4096 |
+| stringUnits | 512 |
+| integer | 2147483647 |
+
+## 错误与恢复
+
+重试列表示能否在不改包和授权的情况下等待恢复后再试。
+
+| 代码 | 可重试 | 恢复方式 |
+| --- | --- | --- |
+| ARCHIVE | 否 | 包结构、压缩或 CRC 错误。使用 build 重新生成 |
+| JSON | 否 | 改用无 BOM 的 UTF-8、唯一键和无符号十进制整数 |
+| FIELD | 否 | 检查字段、取值或组件类型并移除未支持项 |
+| REFERENCE | 否 | 核对清单、视图与资源，删除多余文件或补齐引用 |
+| DEPENDENCY | 否 | 核对能力依赖、权限与实际使用情况 |
+| INCOMPATIBLE | 否 | 检查 API 和能力版本，使用兼容的宿主或插件版本 |
+| LIMIT | 否 | 缩减数量、层级或字节数 |
+| denied | 否 | 当前账号无授权，前往模块管理核对权限 |
+| offline | 是 | 连接恢复后在宿主内刷新 |
+| unavailable | 是 | 等待数据源恢复后在宿主内重试 |
+| empty | 否 | 暂无待参加的考试，检查宿主考试安排 |
+
+## 类型
+
+所有文案为非空单行纯文本，不接受尖括号、控制符、格式控制符和 Unicode 行段分隔符。
+
+### Manifest
+
+插件清单
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `string` | 是 | 96 字符内的小写点分 ID，至少两段。保留 host. 和 official. 前缀 · 最多 96 个 UTF-16 码元 · `^(?!host\.\|official\.)[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$` |
+| `name` | `string` | 否 | 展示名称，默认取 id · 最多 64 个 UTF-16 码元 |
+| `source` | `string` | 否 | 作者声明的来源标识，默认 local，不证明发布者身份 · `^[a-z][a-z0-9._-]{0,95}$` |
+| `version` | `string` | 是 | 三段非负整数，各段上限 2147483647，不允许多余前导零 · `^(0\|[1-9][0-9]{0,9})(\.(0\|[1-9][0-9]{0,9})){2}$` |
+| `kind` | `"declarative"` | 是 | 仅声明式 |
+| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1 |
+| `requires` | `Requirements` | 是 | 能力范围，零权限时使用空对象 |
+| `permissions` | `Array<"academic.exams.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–1 项 · 不可重复 |
+| `network` | `[]` | 是 | 固定为空数组 · 0–0 项 |
+| `resources` | `Array<ResourcePath>` | 否 | 可选，列出所有使用的文本资源 · 0–256 项 · 不可重复 |
+| `cards` | `Array<Card>` | 是 | 插件贡献的卡片 · 1–8 项 |
+
+### Api
+
+宿主 API 闭区间，须覆盖 1
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `min` | `number` | 是 | 包含下限 · 1–1 |
+| `max` | `number` | 是 | 包含上限 · 1–2147483647 |
+
+### Requirements
+
+能力范围，零权限时使用空对象
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `academic.exams` | `string` | 否 | 单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
+
+### Card
+
+单张卡片
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `string` | 是 | 包内唯一，运行标识为 插件ID/卡片ID · `^[a-z][a-z0-9_-]{0,47}$` |
+| `title` | `string` | 否 | 标题，默认取插件名 · 最多 64 个 UTF-16 码元 |
+| `view` | `string` | 是 | 本包内的视图 JSON，允许多张卡引用同一文件 · `^views/[a-z][a-z0-9_-]{0,47}\.json$` |
+
+### ResourcePath
+
+引用清单内已声明的单行 UTF-8 文本文件。可省略末尾换行
+
+`string`
+
+`^resources/[a-z][a-z0-9_-]{0,47}\.txt$`
+
+### View
+
+递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一
+
+`Container | Label | Progress | NextExam | Button`
+
+### Container
+
+分组或列表
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"group" \| "list"` | 是 | 组件类型 |
+| `children` | `Array<View>` | 是 | 按顺序展示的子组件 · 1–16 项 |
+
+### Label
+
+标题、正文或状态。提供清晰的可读文字
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"title" \| "text" \| "status"` | 是 | 组件类型 |
+| `text` | `string` | 二选一 | 行内纯文本 · 最多 512 个 UTF-16 码元 |
+| `resource` | `ResourcePath` | 二选一 | 引用清单内已声明的单行 UTF-8 文本文件。可省略末尾换行 · `^resources/[a-z][a-z0-9_-]{0,47}\.txt$` |
+
+### Progress
+
+进度条，文字说明用途
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"progress"` | 是 | 组件类型 |
+| `percent` | `number` | 是 | 整数百分比 · 0–100 |
+| `text` | `string` | 二选一 | 行内纯文本 · 最多 512 个 UTF-16 码元 |
+| `resource` | `ResourcePath` | 二选一 | 引用清单内已声明的单行 UTF-8 文本文件。可省略末尾换行 · `^resources/[a-z][a-z0-9_-]{0,47}\.txt$` |
+
+### NextExam
+
+需考试读取授权。按 Asia/Shanghai 选择下场考试，科目名最多 80 个 UTF-16 码元。倒计时取整到分钟，满一天取整到小时。缺失时由宿主显示空态或来源状态
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"nextExam"` | 是 | 组件类型 |
+
+### Button
+
+打开宿主考试页，需要考试读取授权
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"button"` | 是 | 组件类型 |
+| `action` | `"openExams"` | 是 | 宿主动作 |
+| `text` | `string` | 二选一 | 行内纯文本 · 最多 512 个 UTF-16 码元 |
+| `resource` | `ResourcePath` | 二选一 | 引用清单内已声明的单行 UTF-8 文本文件。可省略末尾换行 · `^resources/[a-z][a-z0-9_-]{0,47}\.txt$` |
+
+### Preview
+
+离线模拟器的单帧消息，不是插件输入。仅在考试就绪时包含 exam
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `fixture` | `"exams-empty" \| "exams-next" \| "offline" \| "revoked" \| "cross-term" \| "long-title" \| "source-unavailable"` | 是 | 合成场景 |
+| `at` | `string` | 是 | 带 UTC 偏移的 ISO 8601 时间，统一展示为 +08:00 |
+| `authorization` | `"granted" \| "denied" \| "none"` | 是 | 本帧合成授权状态 |
+| `result` | `"ok" \| "empty" \| "denied" \| "offline" \| "unavailable"` | 是 | 模拟数据结果，静态卡返回 ok |
+| `exam` | `string` | 否 | 合成考试显示文案，缺失时不保留旧文案 |
