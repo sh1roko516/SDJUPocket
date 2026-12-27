@@ -345,8 +345,8 @@ fun ElectricityScreen(
                         )
                     } else {
                         LineChart(
-                            values = state.balance.map { it.balance.toFloat() },
-                            labels = state.balance.map { it.date },
+                            values = remember(state.balance) { state.balance.map { it.balance.toFloat() } },
+                            labels = remember(state.balance) { state.balance.map { it.date } },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(130.dp),

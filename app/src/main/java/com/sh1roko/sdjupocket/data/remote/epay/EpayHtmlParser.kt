@@ -103,13 +103,17 @@ object EpayHtmlParser {
             )
             if (result.size >= 100) break
         }
-        if (result.isEmpty()) {
+        // An interrupted response may contain both real rows and a maintenance notice.
+        // Keep the normal path cheap and ignore notices in hidden templates.
+        if (result.isEmpty() || MAINTENANCE.containsMatchIn(html)) {
             val body = org.jsoup.Jsoup.parse(html).body()
             body.select("script, style, template, noscript, [hidden], [aria-hidden=true]").remove()
             body.select("[style]").filter { HIDDEN_STYLE.containsMatchIn(it.attr("style")) }.forEach { it.remove() }
-            val recognized = !MAINTENANCE.containsMatchIn(body.text()) &&
-                body.getAllElements().any { EMPTY_STATE.matches(it.ownText().trim()) }
-            if (!recognized || html.contains("/epay/consume/tradedetail?billno=")) invalidPage()
+            if (MAINTENANCE.containsMatchIn(body.text())) invalidPage()
+            if (result.isEmpty()) {
+                val empty = body.getAllElements().any { EMPTY_STATE.matches(it.ownText().trim()) }
+                if (!empty || html.contains("/epay/consume/tradedetail?billno=")) invalidPage()
+            }
         }
         return result
     }

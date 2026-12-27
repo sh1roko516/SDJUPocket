@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -59,7 +61,9 @@ import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -203,11 +207,13 @@ private fun aboutGradient(isDark: Boolean): DrawScope.() -> Unit {
 
 @Composable
 private fun ProjectLicenseDialog(onDismiss: () -> Unit) {
-    val resources = LocalContext.current.resources
-    val license = remember(resources) {
-        val project = resources.openRawResource(R.raw.project_license).bufferedReader().use { it.readText() }
-        val miuix = resources.openRawResource(R.raw.miuix_license).bufferedReader().use { it.readText() }
-        project + "\n\nMiuix navigation — Copyright 2026 compose-miuix-ui contributors\n" + miuix
+    val resources = LocalResources.current
+    val license by produceState("正在读取开源许可…", resources, resources.configuration.locales) {
+        value = withContext(Dispatchers.IO) {
+            val project = resources.openRawResource(R.raw.project_license).bufferedReader().use { it.readText() }
+            val miuix = resources.openRawResource(R.raw.miuix_license).bufferedReader().use { it.readText() }
+            project + "\n\nMiuix navigation — Copyright 2026 compose-miuix-ui contributors\n" + miuix
+        }
     }
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.resultEntrance(), insideMargin = PaddingValues(20.dp)) {

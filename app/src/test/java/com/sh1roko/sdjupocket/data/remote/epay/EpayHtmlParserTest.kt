@@ -68,7 +68,10 @@ class EpayHtmlParserTest {
         )
         assertEquals(CardHistoryBackfill.Outcome.FAILED, backfill.run())
         assertEquals(CardHistoryCursor(errors = 1, nextPage = 7), cursor)
-        html = row
+        html = valid + "<h1>服务维护中</h1>"
+        assertEquals(CardHistoryBackfill.Outcome.FAILED, backfill.run())
+        assertEquals(CardHistoryCursor(errors = 2, nextPage = 7), cursor)
+        html = row + "<div hidden>服务维护中</div>"
         assertEquals(CardHistoryBackfill.Outcome.COMPLETE, backfill.run())
         assertEquals(CardHistoryCursor(done = true), cursor)
     }
