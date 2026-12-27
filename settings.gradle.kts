@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "SDJUPocket"
-include(":app")
+include(":app", ":contracts:schedule")

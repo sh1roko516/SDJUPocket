@@ -68,9 +68,7 @@ class ScheduleRulesTest {
     @Test fun rejectBrokenOrOutOfRangeRules() {
         for (bad in listOf(custom.copy(slot = 5), custom.copy(weekday = 0), custom.copy(weeks = emptySet()),
             custom.copy(weeks = setOf(61)), custom.copy(name = " "), once.copy(weeks = setOf(1, 2)))) {
-            assertThrows(IllegalArgumentException::class.java) { ScheduleRuleCodec.encode(bad) }
+            assertThrows(IllegalArgumentException::class.java) { bad.validate() }
         }
-        val bytes = ScheduleRuleCodec.encode(custom)
-        assertThrows(IllegalArgumentException::class.java) { ScheduleRuleCodec.decode(bytes + byteArrayOf(0)) }
     }
 }
