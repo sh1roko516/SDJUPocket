@@ -295,9 +295,9 @@ python3 tools/foundation/test_build.py "-Dorg.gradle.java.home=$JAVA_HOME"
 
 PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` 替换为 `$env:JAVA_HOME`。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
-按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.6.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
+按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.7.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
-[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.6.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.7.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
 
 在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 
@@ -430,3 +430,9 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 ## 声明式 SDK
 
 开发示例与离线预览见 [SDK 指南](../sdk/README.md)。清单和节点定义由 [Schema](../sdk/schema.json) 维护。变更时同步宿主的受限解析器与 [共享用例](../sdk/compat/cases.json)，用 `python -B sdplugin generate` 重建 API 参考与类型提示。CI 在 SDK 目录运行生成一致性检查与独立 Python 测试，Android 的 `SdkCompatibilityTest` 将相同输入逐份装包再比较接受和拒绝结论。不要提交本地输出物、个人数据或签名材料。
+
+## 离线插件目录
+
+维护者使用[独立签名工具](../sdk/catalog/README.md)核对已审核的包摘要。目录身份、应用正式签名和 CI 签名必须分开。宿主在预览和提交时分别复核，绑定当前账号、不可回退的目录序号、签名身份以及发布来源。首次绑定与密钥轮换均展示指纹供人工核对。
+
+目录记录按账号写到私有存储，离线缓存只接受签名和本地校验一致的数据。过期保留已有安全版本，损坏或缺失时隔离相关版本。下架保留条目，安全撤回记录必须连续。解除绑定会忘记原序号和历史撤回信息，仅在已移除全部目录包及隔离项后允许。重新绑定前必须取得最新索引并独立核对指纹。请勿把目录直接写入备份或将手动导入的包标记为已验证。

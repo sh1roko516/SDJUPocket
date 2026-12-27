@@ -37,7 +37,7 @@ internal class PluginSurface(
 ) {
     val cards = buildMap<String, CardBinding> {
         if (state != null && !state.paused) {
-            for (plugin in state.plugins.filter { it.enabled && it.pkg.id !in state.quarantined }) {
+            for (plugin in state.plugins.filter { it.enabled && !it.blocked && it.pkg.id !in state.quarantined }) {
                 for (card in plugin.pkg.cards) put(card.id, CardBinding(plugin, card))
             }
         }
