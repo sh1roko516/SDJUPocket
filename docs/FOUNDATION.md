@@ -1,0 +1,70 @@
+# 模块依赖与宿主接线
+
+[开发手册](DEVELOPMENT.md)介绍项目分工与构建方式。这里记录哪些代码可以相互引用、谁持有账号服务，以及替换实现时要保留的行为。
+
+## 编译依赖
+
+下图只画[工程配置](../settings.gradle.kts)中的直接项目依赖。箭头从调用方指向依赖方，`api` 表示下游也可使用该契约。`build-logic` 是独立的构建逻辑，不随应用分发。
+
+```text
+:app               ── implementation ──▶ :contracts:schedule
+                   ├─ implementation ──▶ :core:designsystem
+                   ├─ implementation ──▶ :core:network
+                   ├─ implementation ──▶ :core:storage
+                   ├─ implementation ──▶ :platform:runtime
+                   └─ implementation ──▶ :features:notice
+:platform:runtime  ── api ─────────────▶ :platform:api
+:features:notice   ── api ─────────────▶ :contracts:notice
+                   └─ implementation ──▶ :core:designsystem
+:contracts:notice  ── api ─────────────▶ :platform:api
+```
+
+例如，课表已经共享模型，仓库与页面仍在 `:app`。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。目前注册的是编译进应用的 Kotlin 实现，不支持从文件加载第三方代码。
+
+依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。学校适配器仍留在宿主内。日后若单独提取 `:adapters:sdju`，应先把平台注册键与业务数据接口分开，避免适配器经契约间接引用平台。
+
+## 从资讯页面追到账号服务
+
+1. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 通过 [AccountContent](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/AccountContent.kt) 按登录代次持有页面的 `ViewModelStore`。[NoticeRoute](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 在这个作用域里通过 `ServiceLocator.noticeViewModel()` 创建模型。页面使用 `NoticeViewModel`，模型只通过 [NoticeReaderService](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeServices.kt) 读取列表、快照和文章。外链由宿主校验后打开。
+2. [noticeModel 与 NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt) 捕获当前登录代次，为该模型创建 `ModuleRuntime` 和 `runtime.app.child()`。首次读取时，子作用域解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 提供的 `campus.notice.read`。注册本身不会触发联网。
+3. [学校适配器](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeAdapters.kt) 提供必需的公开来源 `sdju.notice.public`、账号索引 `campus.notice.index` 以及可选的校内来源 `sdju.notice.campus`。它们留在 `:app`，因为学校地址、认证跳转、旧索引的加密格式和按登录代次提交缓存都由宿主管理。
+4. [AccountLifetime](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AccountLifetime.kt) 切换身份时先使旧代次失效，再取消旧任务。账号任务结束或模型被清理都会关闭宿主。关闭标记立即生效，运行时异步释放。读取前后都要校验归属，已交给阅读器的图片和 PDF 句柄也受此约束。
+
+### 替换公开来源
+
+在 `:app` 的挂起测试中，假设 `source` 实现 `PublicNoticeSource`，`store` 实现 `NoticeIndexStore`，`accounts` 为测试账号的 `AccountLifetime`。可直接装配没有校内来源的实例。
+
+```kotlin
+val generation = accounts.generation
+val host = NoticeHost(
+    publicSource = { source },
+    campusSource = null,
+    index = { store },
+    checkOwner = { accounts.check(generation) },
+)
+try {
+    val first = host.refresh(NoticeCategory.School).list
+    if (first.next != null) host.refresh(NoticeCategory.School, first)
+} finally {
+    host.close()
+}
+```
+
+翻页要传回同一账号、同一栏目最后返回的快照对象，复制后再传会被拒绝。生产装配若只启用公开来源，应在 `noticeModel` 传入 `campusEnabled = false`，同时关闭公开链接跳转至受保护站点的能力。替换来源时仍需校验地址、清理正文，并让取消信号向上传递。参见 [宿主测试](../app/src/test/java/com/sh1roko/sdjupocket/di/NoticeHostTest.kt) 和 [模块集成测试](../app/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeModuleIntegrationTest.kt)。
+
+## 宿主中保留的全局访问
+
+下表按用途汇总 [应用主包](../app/src/main/java/com/sh1roko/sdjupocket) 中直接引用 [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 的文件，省略 `.kt` 后缀。退出条件用于逐处替换全局访问。
+
+| 用途 | 调用处 | 何时可以移除直接引用 |
+| --- | --- | --- |
+| 进程启动 | `PocketMotorApp` | 应用入口能按进程初始化依赖，且兼容 Provider 先启动 |
+| 身份与导航 | `ui/screen/` 下的 `MainScreen`、`MoreScreen`、`account/AccountInfoScreen` | 入口集中提供账号状态与退出操作，退出后释放旧页面模型 |
+| 页面模型 | `ui/viewmodel/` 下的 `LoginViewModel`、`OverviewViewModel`、`ScheduleViewModel`、`AcademicViewModel`、`CardViewModel`、`DadaViewModel`、`StudyViewModel`、`ElectricityViewModel`、`ElectricityLoginViewModel` | 由模型工厂注入所需仓库或登录接口，保留延迟创建和账号校验 |
+| 页面装配 | `ui/screen/` 下的 `NoticeRoute`、`SeatScreen`、`BackupScreen` | 由宿主传入模型工厂、预约客户端和绑定当前账号与设置的备份仓库 |
+| 驿站会话 | `ui/screen/station/` 下的 `StationScreen`、`StationCount`、`StationDocument`、`AddParcelScreen`、`TaobaoAccountScreen` | 统一注入当前账号的驿站会话，旧页面无法更新或解绑新会话 |
+| 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
+| 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
+| 桌面小组件 | `widget/CampusWidget` | 系统独立唤起时可按当前账号读取本地快照 |
+
+复查时在仓库根目录执行 `rg -l '\bServiceLocator\b' app/src/main core contracts features platform`，排除对象声明，再检查新增调用是否能通过构造参数或宿主回调传入。

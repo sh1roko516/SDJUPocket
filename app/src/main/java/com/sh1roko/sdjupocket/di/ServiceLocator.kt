@@ -125,7 +125,7 @@ object ServiceLocator {
         elecTokenStore, miniCardClient, { appDatabase },
     ) { owner, generation -> electricityRenewal.renewToken(owner, generation) }
 
-    val sessionManager: SessionManager by lazy {
+    private val sessionManager: SessionManager by lazy {
         SessionManager(credentialStore, sessionStore, cookieJar, jwglSession) { epaySession }
     }
 
@@ -158,7 +158,7 @@ object ServiceLocator {
 
     private val epayClient by lazy { EpayClient(atrustHttpClient, casClient) }
 
-    val epaySession: EpaySession by lazy {
+    private val epaySession: EpaySession by lazy {
         EpaySession(atrustClient, epayClient, epaySessionStore, manualCookieStore) { sessionStore.loginName }
     }
 

@@ -46,6 +46,8 @@ Debug 与 Release 共用应用 ID。设备已有其他签名的安装包时，�
 
 ## 2. 代码结构与数据流
 
+[模块依赖与宿主接线](FOUNDATION.md)列出直接依赖、账号作用域、替换资讯源的示例，以及应用层还保留哪些全局访问。
+
 Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) 和 [`:platform:runtime`](../platform/runtime/build.gradle.kts)。后者对外暴露 [`:platform:api`](../platform/api/build.gradle.kts)。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
 
 | 入口 | 职责 |
@@ -284,7 +286,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 
-修改构建约定或依赖边界时，另跑以下两项。临时工程会编译 Kotlin/JVM 和 Android Compose 示例，确认测试报告存在，再主动触发单测失败和违规项目依赖。脚本只有识别到预期失败才通过。使用 JDK 21，设置 `JAVA_HOME` 和 `ANDROID_HOME`，首次运行需要下载示例依赖。
+修改构建约定或依赖边界时，另跑以下两项。脚本先把真实的 `:platform:api` 和 `:platform:runtime` 生产源码复制到独立 JVM 工程，运行[空宿主测试](../tools/foundation/EmptyHostTest.kt)，不引入学校适配器、Android 应用或业务契约。另一个临时工程编译 Kotlin/JVM 和 Android Compose 示例，并注入测试失败和越层依赖。共享 `api` 中继须保留上游的 Debug 或 Release 限制。被跳过的测试与缺失的测试一样会中止验证。脚本只有识别到预期失败才通过。使用 JDK 21，设置 `JAVA_HOME` 和 `ANDROID_HOME`，首次运行需要下载示例依赖。
 
 ```bash
 ./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" :build-logic:validatePlugins
