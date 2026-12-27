@@ -58,6 +58,9 @@ Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../
 | `data/repository/` | 缓存读写、来源选择、并发合并与数据聚合 |
 | `data/remote/`、`data/session/` | 服务访问、解析、会话恢复和错误分类。各服务保有独立的授权数据 |
 | `data/local/`、`data/local/db/` | 本地凭据、偏好、壁纸、SQLite 表与迁移 |
+| `data/mapping/` | 教务缓存行与展示模型、资讯标题 JSON 与列表之间的双向转换 |
+| [`:core:network`](../core/network/build.gradle.kts) | 纯 JVM 模块。提供逐跳请求策略及可取消、限制响应大小的传输实现 |
+| [`:core:storage`](../core/storage/build.gradle.kts) | Android 库。提供 SQLite 事务、原子文件替换及设备密钥加解密 |
 | `data/runtime/`、`xposed/` | 实验性用电运行时桥接和旧版可选的微信桥接 |
 | `app/src/test/` | 不依赖账号和设备的本地 JVM 测试 |
 | [`contracts/schedule/src/main/kotlin/`](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model) | 学期、教学周、课程、索引和规则计算，沿用 `com.sh1roko.sdjupocket.data.model` 包名 |
@@ -76,6 +79,15 @@ flowchart LR
 ```
 
 Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入，一般经 Repository。学习通目前由 `StudyViewModel` 直接调用 `StudyWebClient`，网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
+
+### 网络、存储与备份的边界
+
+- 在应用层选择网络配置。门户客户端使用持久化 Cookie 和登录代次检查，aTrust 使用单独的逐跳 Cookie 拦截器。手动 Cookie 仅对允许的 HTTPS 来源生效，网关可以为指定的业务站点写入会话。新增认证头时检查 `Http.kt` 中跨来源移除的字段，并扩展 `HttpProfileTest`。
+- `NoticeWeb` 为每个账号会话分别装配公开和认证传输。`NoticeRequests` 逐跳检查来源，公开内容并行读取，首次进入校内站点或公开重定向入口时取得互斥锁，直到整条链结束。等待锁和请求返回后重新检查账号，凭据只在获取时短暂持有账号锁。用 `NoticeRequestsTest` 模拟跳转和过期续期，无需真实账号。
+- 资讯和地图通过 `BoundedTransport` 读取有限大小的正文。对没有长度头的响应也检查实际长度。持久化会话依赖调用线程上的登录代次，不能直接将这些同步调用改成 OkHttp 异步回调。`:core:network:test` 使用本机回环端口验证断流、超时、取消和超限。
+- 数据库仍由 `AppDatabase` 统一打开并升级。`writeTransaction` 复用调用方连接，事务块内不挂起，异常回滚，成功后再通知观察者。`replaceContents` 调用方负责串行化，输出流交给 AtomicFile 结束写入。设备密钥别名、关联数据和偏好键由各存储调用方决定。
+- `ServiceLocator.backupRepository` 装配课表和壁纸适配器。`ScheduleArchive` 负责预检与字段转换，`BackupDatabase` 负责账号绑定和冲突合并。`WallpaperArchive` 在同一暂存作用域中准备图片并返回安装动作，仅在数据库合并成功且账号代次仍有效时执行。文件与数据库各自提交，壁纸通过已有的完成标记续装。`RestoreReport` 分项记录恢复结果，取消信号继续向上传递。
+- 课表读盘或请求网络之前从 `ScheduleMemory` 取得当前账号与学期的缓存项。合并事务成功后，在同一账号锁内移除发生变化的学期。旧任务发布前检查缓存项身份，避免迟到的请求覆盖已恢复数据。重复导入或事务回滚应当保留缓存，只有规则确实写入时才发出规则更新通知。
 
 ### 内置模块的装配和生命周期
 
