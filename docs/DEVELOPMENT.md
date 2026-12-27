@@ -46,7 +46,7 @@ Debug 与 Release 共用应用 ID。设备已有其他签名的安装包时，�
 
 ## 2. 代码结构与数据流
 
-工程包含一个发布模块 `:app`。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
+工程由 Android 发布模块 `:app` 和纯 Kotlin/JVM 课表模块 [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) 组成。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
 
 | 入口 | 职责 |
 | --- | --- |
@@ -60,6 +60,7 @@ Debug 与 Release 共用应用 ID。设备已有其他签名的安装包时，�
 | `data/local/`、`data/local/db/` | 本地凭据、偏好、壁纸、SQLite 表与迁移 |
 | `data/runtime/`、`xposed/` | 实验性用电运行时桥接和旧版可选的微信桥接 |
 | `app/src/test/` | 不依赖账号和设备的本地 JVM 测试 |
+| [`contracts/schedule/src/main/kotlin/`](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model) | 学期、教学周、课程、索引和规则计算，沿用 `com.sh1roko.sdjupocket.data.model` 包名 |
 
 ```mermaid
 flowchart LR
@@ -74,7 +75,7 @@ flowchart LR
     Study --> Web[学习通官方会话与只读列表]
 ```
 
-Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入，一般经 Repository。学习通目前由 `StudyViewModel` 直接调用 `StudyWebClient`，网页字段和校验逻辑集中在 `StudyWebParser`。单模块下通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
+Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入，一般经 Repository。学习通目前由 `StudyViewModel` 直接调用 `StudyWebClient`，网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
 
 ## 3. 模块开发入口
 
@@ -91,7 +92,8 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - `OverviewScreen` 只为已启用的卡片触发刷新。平板上仅在用电和校园卡相邻时并排，保留用户排序。时钟按本机时间显示，教学周遵循课表的 `Semester`，考试时间按上海时区比较。考试与培养方案沿用 `AcademicViewModel` 的本地优先策略，概览不触发成绩单查询。
 - 菜鸟卡片进入可见区域并在前台停留 450 毫秒后才会创建待取列表的短时 WebView。与驿站详情共享按淘宝档案隔离的数量摘要，3 分钟内复用。概览不请求身份码，不保留运单或取件信息。界面离开或应用暂停时释放查询页面。
 - 概览的课表、用电和校园卡刷新由 `OverviewViewModel` 并行编排。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定，点击直接打开作业栏。各卡片独立呈现错误或缓存。调整入口时同时检查内容溢出、玻璃底栏和从详情返回后的状态。
-- 课表由 `ScheduleRepository` 经 `JwglClient` 与 `ScheduleParser` 获取与解析，按账号和学期先读内存或 SQLite 再更新网络数据。AcademicTerm 保留原有学年与学期编号作为缓存键。第一学期查询 11 月，第二学期查询次年 5 月。Semester 通过日期和 weekIndex 推算第一个周一，教学周总数包含没有课程的教学周。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
+- 课表由 `ScheduleRepository` 经 `JwglClient` 与 `ScheduleParser` 获取与解析，按账号和学期先读内存或 SQLite 再更新网络数据。`:app` 负责加载结果与教务异常、`ScheduleRuleCodec`、缓存、备份和界面。`:contracts:schedule` 只接收解析后的数据，按日期展开课程并应用显示规则。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
+- 模块暂时沿用学校的五个时段和学期推算。`AcademicTerm.current` 将 9 月至次年 1 月划为第一学期，2 至 8 月为第二学期，查询月份分别为 11 月和次年 5 月。`Semester.Legacy` 仅为旧数据等场景提供 2026-09-14 起的 18 周默认值。实际学期按返回日期和 `weekIndex` 反推第一个周一，保留没有课程的教学周。调整校历策略时须同时复核缓存学期键和按首周周一归属的规则 ID。
 - 教学日历右上角以短名称显示所选学期。菜单按时间倒序展示本学年两个学期及当前账号在 course_cache 中保存的往年学期，只查询学期键，不预加载历史课表。学期选择保存完整学期键，兼容旧版仅保存学期编号的偏好。ScheduleViewModel 在切换时取消旧任务，只有加载成功或命中该学期缓存才记住选择。账号和实际学期共同限定偏好有效期。概览按当天所在学期加载，不读取课表页预览偏好。备份继续按账号导出所有学期课程缓存及规则，恢复时保留每个学期较新的数据。
 - 教务接口按学期返回数据。整学期的原始响应保留在 SQLite，`ScheduleIndex` 在仓库线程按日期建立索引并共享重复课程信息。概览只展开当天，课表只为当前周和前后各一周创建网格。切周不会访问网络或数据库，首尾周只准备真实存在的相邻页。
 - 点击课表顶部周次打开教学日历。日历按月展示学期内的教学周，只计算日期，不展开课程。跨月的同一周在两个月份均可选，整行对应同一个课表页。重新进入日历时滚动到所选周所在月份；选中后直接定位目标周，普通返回保留原周次。仅在今天属于本学期时显示「回到本周」。
@@ -236,6 +238,8 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 ```
 
 根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
+
+课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。应用侧保留教务解析、周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 

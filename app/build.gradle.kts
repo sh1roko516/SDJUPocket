@@ -40,6 +40,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":contracts:schedule"))
+
     implementation(libs.jsoup)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.core.ktx)
