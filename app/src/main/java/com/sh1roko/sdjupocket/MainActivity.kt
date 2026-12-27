@@ -23,6 +23,7 @@ import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -73,9 +74,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val settings = lifecycleScope.async(Dispatchers.IO) { SettingsStore.get(applicationContext) }
         val wallpaper = lifecycleScope.launch(Dispatchers.IO) {
+            val store = settings.await()
             try {
-                SettingsStore.get(applicationContext).wallpaper.load()
+                store.wallpaper.load()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: OutOfMemoryError) {
@@ -94,6 +97,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 legacySplash?.let { withTimeoutOrNull(FIRST_FRAME_WAIT_MS) { it.awaitFirstFrame() } }
+                // Settings (including the lock policy) are required. Never force the first
+                // composition to wait on the singleton's initialization lock on the UI thread.
+                settings.await()
                 // Compose once with the decoded wallpaper and its seed. A slow decode may
                 // finish after this deadline and update the existing theme through StateFlow.
                 withTimeoutOrNull(WALLPAPER_WAIT_MS) { wallpaper.join() }
