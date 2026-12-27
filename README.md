@@ -171,6 +171,8 @@
 
 ## 备份与恢复
 
+打开应用遇到异常时，请先看[安全启动与工作区恢复](docs/RECOVERY.md)。
+
 > 从 v0.1.2 起支持备份与恢复。换机前请确认两端都能打开「更多 → 账号与应用 → 备份与导出」。
 
 1. **旧设备**进入「导出备份」，设置 8 至 128 位的独立密码，选择保存位置。请将 `.sdjupocket` 文件与密码分开保管。密码遗失后无法找回。
@@ -195,12 +197,13 @@
 
 ## 开发与贡献
 
-应用使用 Kotlin、Jetpack Compose、[Miuix](https://github.com/compose-miuix-ui/miuix) 与 SQLite。当前开发基线为 `release/v0.2.x`。请从该分支创建独立工作分支，按[分支与合并流程](CONTRIBUTION.md#分支与合并)提交改动。工作分支仅做本地验证。版本分支及 `main` 更新时，[Android CI](https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml) 会运行单元测试和 Lint 并构建 APK。版本分支的 Actions 产物保留 3 天。
+应用使用 Kotlin、Jetpack Compose、[Miuix](https://github.com/compose-miuix-ui/miuix) 与 SQLite。当前开发基线为 `release/v0.9.x`。请从该分支创建独立工作分支，按[分支与合并流程](CONTRIBUTION.md#分支与合并)提交改动。工作分支仅做本地验证。版本分支及 `main` 更新时，[Android CI](https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml) 会运行单元测试和 Lint 并构建 APK。版本分支的 Actions 产物保留 3 天。
 
 | 文档 | 内容 |
 | --- | --- |
 | [开发手册](docs/DEVELOPMENT.md) | 搭建环境、应用架构、模块入口与本地构建 |
 | [开发规范](docs/DEVELOPMENT-STANDARDS.md) | 数据隔离、会话、UI 与交付约定 |
+| [兼容范围](docs/COMPATIBILITY.md) | 数据格式、插件权限、实验功能与升级验证 |
 | [贡献指南](CONTRIBUTION.md) | 复现问题、提交变更和 PR 模板 |
 | [M12 实施记录](docs/M12-REVIEW.md) | 宿舍用电授权的验证范围与待测场景 |
 

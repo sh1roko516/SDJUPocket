@@ -1,0 +1,28 @@
+# 兼容范围与维护分工
+
+本页说明版本分支中的候选能力。已发布安装包以对应标签及[更新日志](../CHANGELOG.md)为准。升级遇到问题可先看[安全启动与恢复](RECOVERY.md)。
+
+## 支持矩阵
+
+维护人按职责列出。每次修改由对应模块的提交者准备回归用例，合入者核对风险和恢复路径。
+
+| 对象 | 级别和行为 | 维护职责与回退 | 主要自动用例 |
+| --- | --- | --- | --- |
+| 校园账号、独立服务和受保护页面 | 宿主专有。锁屏和登录仍受系统与设备密钥约束。切号或重新登录使此前操作失效 | 账号与安全维护者检查会话代次和离线退出。异常时停止相关操作，要求重新验证 | AccountLifetimeTest、ModuleRecoveryTest |
+| 内置模块与入口 | 保持已存入布局的 ID 可解释。概览和更多始终保留。模块开关按安装保存 | 宿主维护者为改名提供别名，停用时保留数据。配置不可读时先开放基础功能 | BuiltinsTest、ResolutionTest、ModuleRuntimeTest |
+| 工作区、模板与卡片配置 v1 | 工作区按校园账号保存。模板携带布局，不安装组件。未知组件保留位置。外部非法配置拒绝导入 | 工作区维护者检查上一份可读快照、恢复默认、重试保存。变更字段时迁移旧实例 | WorkspaceCodecTest、WorkspaceStoreTest、WorkspaceRecoveryTest |
+| 加密备份 v1–v11 | 读取历史格式，输出版本随内容决定。[各代字段与限制](../README.md#备份与恢复)。不迁移系统授权、目录信任和插件包 | 数据维护者复核归属、重复导入和更新顺序。无法识别的版本先停止导入，保留原文件 | BackupCodecTest、ScheduleArchiveTest、RestoreReportTest |
+| 本地声明式插件 API 1 | 候选稳定。静态视图和经授权的考试摘要。宿主校验、渲染与导航 | 插件和 SDK 维护者负责双端兼容。可停用、撤权、回滚到可接受的上一版或移除 | PluginCodecTest、SdkCompatibilityTest、PluginStoreTest、PluginRecoveryTest |
+| 离线签名目录 | 实验。手选索引与包，须先独立核对公钥。索引及撤回不会自己联网更新 | 目录维护者核对密钥轮换、时效和序号。有安全疑问先隔离，禁止回滚到撤回版本 | CatalogVerifierTest、PluginCatalogStoreTest |
+| 本地提醒 | 内置可选，默认关闭。仅对已保存的本地数据试算。送达时间随系统而异 | 提醒维护者核对来源、权限和通知去重。可全局暂停，恢复的规则默认关闭 | [提醒测试](../app/src/test/java/com/sh1roko/sdjupocket/automation) |
+| 平台内 Kotlin 接口、绑定和注入 | 内部实现。安装包不能加载第三方 Kotlin/DEX 扩展 | 平台维护者检查模块边界、作用域和启动路径，按[依赖清单](FOUNDATION.md)逐步替换宿主桥接 | foundationCheck、ResolutionTest、ModuleRuntimeTest |
+
+不提供脚本运行、第三方联网、任意动作、在线商店、静默安装、认证或支付替换能力。学校网站、第三方登录和用户自备组件的可用性取决于各自服务。外部开发者从[声明式 SDK](../sdk/README.md)开始。
+
+## 验证方法
+
+- Android 最低 API 26，目标 API 36。构建目标不代表所有 Android 版本、设备和桌面都完成实机测试。发行前分别记录覆盖安装和全新安装的系统版本、架构及签名渠道。
+- 本地执行 `./gradlew :build-logic:validatePlugins :foundationCheck :app:assembleDebug :app:assembleRelease`。在 `sdk/` 下运行 `python sdplugin generate --check` 和 `python -m unittest discover -s tests`。旧包、缺权限、未知输入和损坏文件都要有失败路径。
+- 使用独立包名和合成数据。旧版写入两个账号、课表规则、历史账目、个性化和壁纸。分别直接覆盖、经过中间版本覆盖、同版重装。强停重开并重复导入，比较日期、账号、主键和数量。另查桌面实际放置、账户锁定和系统通知。
+- 测性能时固定设备、刷新率、数据和优化级别，交替冷启。首帧、可交互时间、首切提交、逾期帧和包体分别记录。模拟窗口结果不能代替真机滑动表现。
+- 回归若导致跨账号访问、未经授权读取、启动循环、关键数据损坏或无法恢复，暂停发布并隔离受影响能力。修复时保留新格式可读性，补入复现用例，优先提供可覆盖安装的修复版。避免要求用户清数据或降级。

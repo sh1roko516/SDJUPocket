@@ -91,7 +91,7 @@ internal fun WorkspaceCards(
     }))
     fun label(card: WorkspaceCard): String {
         val group = cards.filter { it.label == card.label }
-        val title = external[card.type]?.card?.title ?: card.label
+        val title = external[card.type]?.takeIf { card.supported }?.card?.title ?: card.label
         return if (group.size > 1) "$title ${group.indexOf(card) + 1}" else title
     }
     val canAdd = cards.size < Workspace.MAX_CARDS
@@ -104,7 +104,7 @@ internal fun WorkspaceCards(
                 selected = null
             }
         } else WorkspaceDialog(label(current), { selected = null }) {
-            val extension = external[current.type]
+            val extension = external[current.type]?.takeIf { current.supported }
             if (extension != null) {
                 SettingsRow(extension.install.pkg.name, subtitle = "插件提供的卡片")
                 PluginCardPreview(extension.card)
@@ -130,7 +130,7 @@ internal fun WorkspaceCards(
     WorkspaceHint("开关控制显隐。点齿轮调整设置、复制或删除，拖动或点按手柄排序。")
     WorkspaceOrder(cards, scroll, padding, { it.instance }, ::label, { change(workspace.copy(cards = it)) }) { card ->
         val kind = modules.resolveCard(card.type)
-        val available = kind != null || card.type in external
+        val available = card.available(modules, external.keys)
         val colors = MiuixTheme.colorScheme
         Row(
             Modifier.weight(1f).toggleable(card.visible, enabled = available, role = Role.Switch) {

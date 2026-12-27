@@ -100,14 +100,11 @@ internal class ModuleStore internal constructor(
 
         private fun create(context: Context): ModuleStore {
             val file = AtomicFile(File(context.filesDir, "builtin-modules.v1"))
-            val initial = try {
-                decode(file.openRead().bufferedReader().use { it.readText() })
-            } catch (_: FileNotFoundException) {
-                ModuleSnapshot()
-            } catch (_: IOException) {
-                recovery()
-            } catch (_: IllegalArgumentException) {
-                recovery()
+            val initial = load({ file.baseFile.exists() }) {
+                file.openRead().use { input ->
+                    require(input.channel.size() <= MAX_BYTES)
+                    input.readBytes()
+                }
             }
             return ModuleStore(initial, persist = { ids ->
                 val output = file.startWrite()
@@ -126,9 +123,25 @@ internal class ModuleStore internal constructor(
             }
         }
 
+        // v1 is ASCII, with two framing lines and at most 80 bytes per identifier.
+        private const val MAX_BYTES = 16 * 1024
+
+        internal fun load(exists: () -> Boolean, read: () -> ByteArray): ModuleSnapshot = try {
+            val bytes = read()
+            require(bytes.size <= MAX_BYTES)
+            decode(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: FileNotFoundException) {
+            if (exists()) recovery() else ModuleSnapshot()
+        } catch (_: IOException) {
+            recovery()
+        } catch (_: IllegalArgumentException) {
+            recovery()
+        }
+
         internal fun encode(ids: Set<String>) = (listOf("v1") + ids.sorted() + "end").joinToString("\n")
 
         internal fun decode(raw: String): ModuleSnapshot {
+            require(raw.length <= MAX_BYTES)
             val parts = raw.lines()
             require(parts.size in 2..(128 + Builtin.entries.size) && parts.first() == "v1" && parts.last() == "end")
             val ids = parts.drop(1).dropLast(1)
