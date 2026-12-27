@@ -41,6 +41,7 @@ android {
 
 dependencies {
     implementation(project(":contracts:schedule"))
+    implementation(project(":platform:runtime"))
 
     implementation(libs.jsoup)
     implementation(libs.androidx.webkit)

@@ -46,7 +46,7 @@ Debug 与 Release 共用应用 ID。设备已有其他签名的安装包时，�
 
 ## 2. 代码结构与数据流
 
-工程由 Android 发布模块 `:app` 和纯 Kotlin/JVM 课表模块 [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) 组成。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
+Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) 和 [`:platform:runtime`](../platform/runtime/build.gradle.kts)。后者对外暴露 [`:platform:api`](../platform/api/build.gradle.kts)。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
 
 | 入口 | 职责 |
 | --- | --- |
@@ -76,6 +76,17 @@ flowchart LR
 ```
 
 Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入，一般经 Repository。学习通目前由 `StudyViewModel` 直接调用 `StudyWebClient`，网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
+
+### 内置模块的装配和生命周期
+
+[模块接口](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/PocketModule.kt)供同一构建内的可信代码使用。宿主通过 [`assembleModules`](../app/src/main/java/com/sh1roko/sdjupocket/di/ModuleAssembly.kt) 显式传入实现。当前默认列表为空，应用启动时不创建此运行时。`permissions` 仅预留声明，具体服务仍须自行校验账号和权限。
+
+1. 用 `Descriptor` 声明模块及能力。ID 使用小写字母开头的点分段，例如 `campus.notice.read`。`Key` 绑定独立接口，避免泛型擦除。`Need` 的能力版本范围左闭右开，与模块版本独立。描述符读取和 `create` 均不得进行 I/O。
+2. 查看 `runtime.order` 和 `runtime.diagnostics` 检查依赖图。必选能力必须有唯一兼容提供者，且其作用域与消费者相同或更长。强依赖环和被阻塞的下游分别报告。可选依赖缺失、成环或启动失败时，`Inputs.optional` 返回空值。
+3. 宿主按生命周期持有 `runtime.app`、`app.child()` 创建的账号句柄及 `account.child()` 创建的实例句柄。调用 `handle.service(id, offer)` 会按需启动依赖。`create` 期间读取输入并把接口传给构造器，`start` 期间逐一绑定输出。页面仅接收所需接口，不保存运行时或输入输出容器。
+4. `handle.stop(id)` 同时停止受影响的消费者。启动失败后可先停止再显式重试。`runtime.setEnabled(id, false)` 重新解析全局依赖。退出作用域时调用 `handle.close()` 并丢弃旧引用。`stop` 需幂等，启动和释放均要配合协程取消。清理超时或抛出异常后，同一作用域内的该模块保持 `QUARANTINED`，不得复用。
+
+运行 `./gradlew :platform:api:jar :platform:runtime:test` 可独立验证。参见[依赖解析与会话测试](../platform/runtime/src/test/kotlin/com/sh1roko/sdjupocket/platform/runtime)，其中的内存实现覆盖必选读取和可选展示两种消费方式。
 
 ## 3. 模块开发入口
 
