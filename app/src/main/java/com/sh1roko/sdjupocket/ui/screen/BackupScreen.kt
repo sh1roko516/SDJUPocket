@@ -106,7 +106,11 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         scope.launch {
             try {
                 state.report = if (restore) {
-                    repository.restore(uri, secret, study, appearance, images).also { onMerged() }
+                    val report = repository.restore(uri, secret, study, appearance, images)
+                    if (!repository.isCurrent()) return@launch
+                    onMerged()
+                    state.failed = report.partial
+                    report.message
                 } else {
                     repository.export(uri, secret, study, appearance, images, original)
                 }

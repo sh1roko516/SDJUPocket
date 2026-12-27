@@ -85,7 +85,6 @@ import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
-import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
@@ -243,7 +242,6 @@ internal fun MainScreen(
                 Destination.Appearance -> AppearanceScreen(onBack = back)
                 Destination.Backup -> BackupScreen(back, backup) {
                     dataRevision++
-                    CampusDataChanges.notifyChanged()
                 }
                 Destination.Security -> SecurityScreen(onBack = back, active = active)
                 Destination.About -> AboutScreen(onBack = back)
