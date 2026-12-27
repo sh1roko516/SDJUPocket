@@ -25,6 +25,7 @@ import com.sh1roko.sdjupocket.ui.component.supportsCardBlur
 @Composable
 fun SdjupocketTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    onWallpaperApplied: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -32,6 +33,9 @@ fun SdjupocketTheme(
     val settings by settingsStore.settings.collectAsState()
     val appearance by settingsStore.wallpaper.image.collectAsState()
     val wallpaper = appearance?.bitmap
+    if (wallpaper != null && onWallpaperApplied != null) {
+        androidx.compose.runtime.SideEffect(onWallpaperApplied)
+    }
 
     val isDark = when (settings.themeMode) {
         ThemeMode.System -> darkTheme

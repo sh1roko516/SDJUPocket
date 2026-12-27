@@ -222,13 +222,16 @@ private fun SignedInScreen(
         else configured + extra
     }
     // Owners survive unrelated changes. Only a changed module or an account restore retires its models.
-    val stores = Builtin.entries.associateWith { owner ->
+    val owners = Builtin.entries.map { owner ->
         rememberStore(factory, dataRevision, modules.activation(owner))
     }
-    val overviewStore = rememberStore(
-        factory, dataRevision, modules.activation(Builtin.ScheduleData),
-        modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
-    )
+    val stores = remember(factory, dataRevision, modules) {
+        Builtin.entries.associateWith { owners[it.ordinal] }
+    }
+    val overviewActivation = remember(
+        modules.activation(Builtin.ScheduleData), modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
+    ) { Any() }
+    val overviewStore = rememberStore(factory, dataRevision, overviewActivation)
     val sessionOwner = stores.getValue(Builtin.Host)
     val scheduleOwner = stores.getValue(Builtin.ScheduleView)
 
@@ -463,15 +466,23 @@ internal val LocalOverviewStore = androidx.compose.runtime.compositionLocalOf<Vi
 internal fun moduleOwner(module: Builtin) = LocalModuleStores.current[module] ?: checkNotNull(LocalViewModelStoreOwner.current)
 
 @Composable
-private fun rememberStore(factory: ViewModelProvider.Factory, revision: Int, vararg tokens: Any): ViewModelStoreOwner {
-    val owner = remember(factory, revision, *tokens) {
-        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
-            override val viewModelStore = ViewModelStore()
-            override val defaultViewModelProviderFactory = factory
-        }
-    }
-    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+private fun rememberStore(
+    factory: ViewModelProvider.Factory,
+    revision: Int,
+    activation: Any,
+): ViewModelStoreOwner {
+    val owner = remember(factory, revision, activation) { ModuleOwner(factory) }
+    DisposableEffect(owner) { onDispose { owner.clear() } }
     return owner
+}
+
+// Main-thread only. Disabled modules and unopened pages need no ViewModelStore.
+private class ModuleOwner(
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory,
+) : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+    private var store: ViewModelStore? = null
+    override val viewModelStore get() = store ?: ViewModelStore().also { store = it }
+    fun clear() { store?.clear() }
 }
 
 @Composable

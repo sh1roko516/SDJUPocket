@@ -20,6 +20,7 @@ import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -77,8 +78,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) receiveEntry(intent)
+        val settings = lifecycleScope.async(Dispatchers.IO) { SettingsStore.get(applicationContext) }
         val wallpaper = lifecycleScope.async(Dispatchers.IO) {
-            SettingsStore.get(applicationContext).wallpaper.load()
+            val store = settings.await().wallpaper
+            try {
+                store.load()
+                store.image.value != null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: OutOfMemoryError) {
+                // The optional bitmap may be too large for a low-memory device.
+                false
+            } catch (_: Exception) {
+                false
+            }
         }
         enableEdgeToEdge()
         val legacySplash = LaunchMotion.install(this)
@@ -89,17 +102,19 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 legacySplash?.let { withTimeoutOrNull(FIRST_FRAME_WAIT_MS) { it.awaitFirstFrame() } }
-                // A slow or failed wallpaper decode must never delay or skip the UI.
-                withTimeoutOrNull(WALLPAPER_WAIT_MS) { wallpaper.await() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // Fall through to show the app without the optional wallpaper.
+                // Prepare navigation and the lock gate while decoding. Release the cover only
+                // after Compose has applied the wallpaper and its matching accent together.
+                settings.await()
+                val themed = CompletableDeferred<Unit>()
+                showContent { themed.complete(Unit) }
+                withTimeoutOrNull(WALLPAPER_WAIT_MS) {
+                    if (wallpaper.await()) themed.await()
+                }
             } finally {
                 if (legacySplash == null) decor.viewTreeObserver.removeOnPreDrawListener(hold)
+                else legacySplash.contentReady()
+                decor.postInvalidateOnAnimation()
             }
-            showContent()
-            legacySplash?.contentReady()
         }
     }
 
@@ -108,9 +123,9 @@ class MainActivity : ComponentActivity() {
         const val WALLPAPER_WAIT_MS = 1_200L
     }
 
-    private fun showContent() {
+    private fun showContent(onWallpaperApplied: () -> Unit) {
         setContent {
-            SdjupocketTheme {
+            SdjupocketTheme(onWallpaperApplied = onWallpaperApplied) {
                 val dark = LocalIsDarkTheme.current
                 LaunchedEffect(dark) {
                     // Apply the window background after attachment, as in MiuixPredictiveBack.
