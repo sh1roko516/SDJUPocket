@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
@@ -69,9 +70,7 @@ internal fun AppDatabase.merge(
     }
     return synchronized(this) {
         checkActive()
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
+        writeTransaction { db ->
             val id = upsertAccount(owner, name)
             check(id >= 0)
             var inserted = insertCardTx(id, data.transactions)
@@ -140,10 +139,8 @@ internal fun AppDatabase.merge(
                 }
             }
             checkActive()
-            db.setTransactionSuccessful()
             MergeResult(inserted, updated, data.size - inserted - updated)
-        } finally {
-            db.endTransaction()
+        }.also {
             if (data.rules.isNotEmpty()) rulesChanged()
         }
     }

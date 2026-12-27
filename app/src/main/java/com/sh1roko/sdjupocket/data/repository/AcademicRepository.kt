@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
-import com.sh1roko.sdjupocket.data.local.db.AcademicSection
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.saveAcademic

@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.util.AtomicFile
+import com.sh1roko.sdjupocket.core.storage.replaceContents
 import androidx.exifinterface.media.ExifInterface
 import com.sh1roko.sdjupocket.data.backup.WallpaperFiles
 import com.sh1roko.sdjupocket.data.backup.BackupFailure
@@ -109,7 +110,7 @@ class WallpaperStore(context: Context) {
     private fun saveSeed(seed: Int?) {
         val record = WallpaperPalette(file.baseFile.lastModified(), file.baseFile.length(), seed)
         try {
-            write(palette) { it.write(record.encode().encodeToByteArray()) }
+            palette.replaceContents { it.write(record.encode().encodeToByteArray()) }
         } catch (_: IOException) {
             // The image is already valid, even if caching its palette failed.
         }
@@ -173,7 +174,7 @@ class WallpaperStore(context: Context) {
             coroutineContext.ensureActive()
             // Invalidate first, even if two crops have the same encoded size and timestamp.
             palette.delete()
-            write(file) { output ->
+            file.replaceContents { output ->
                 val format = if (bitmap.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
                 if (!bitmap.compress(format, 92, output)) throw IOException("无法保存壁纸")
             }
@@ -182,7 +183,7 @@ class WallpaperStore(context: Context) {
             if (!session.reusesSource) {
                 // 结果已生效：原图存不下来就撤掉旧的，避免之后按另一张图调整区域
                 val promoted = try {
-                    write(source) { output -> input.inputStream().use { it.copyTo(output) } }
+                    source.replaceContents { output -> input.inputStream().use { it.copyTo(output) } }
                     true
                 } catch (_: IOException) {
                     runCatching { source.delete() }
@@ -312,18 +313,6 @@ class WallpaperStore(context: Context) {
         _crop.value = null
         pending?.delete()
         pending = null
-    }
-
-    private inline fun write(target: AtomicFile, block: (output: java.io.FileOutputStream) -> Unit) {
-        val output = target.startWrite()
-        var success = false
-        try {
-            block(output)
-            target.finishWrite(output)
-            success = true
-        } finally {
-            if (!success) target.failWrite(output)
-        }
     }
 
     /**

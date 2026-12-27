@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
 import android.webkit.CookieManager
-import com.sh1roko.sdjupocket.data.local.DeviceCipher
+import com.sh1roko.sdjupocket.core.storage.DeviceCipher
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import java.io.IOException

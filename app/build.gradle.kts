@@ -42,6 +42,7 @@ android {
 dependencies {
     implementation(project(":contracts:schedule"))
     implementation(project(":core:network"))
+    implementation(project(":core:storage"))
     implementation(project(":platform:runtime"))
 
     implementation(libs.jsoup)

@@ -2,7 +2,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.sh1roko.sdjupocket.data.local.db.AcademicSection
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.model.CasException
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup

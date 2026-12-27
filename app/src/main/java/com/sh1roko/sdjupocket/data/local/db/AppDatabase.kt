@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import android.database.sqlite.SQLiteOpenHelper
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
@@ -259,10 +260,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun upsertElecReadings(accountId: Long, readings: List<ElecReading>): Int {
         if (accountId < 0L || readings.isEmpty()) return 0
-        val db = writableDatabase
         var written = 0
-        db.beginTransaction()
-        try {
+        writeTransaction { db ->
             readings.forEach { reading ->
                 if (reading.date < ElectricityHistory.firstDateKey) return@forEach
                 val previous = if (reading.yesterdayUsage < 0 || reading.balance == null) {
@@ -289,9 +288,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                 )
                 if (rowId >= 0L) written++
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         if (written > 0) CampusDataChanges.notifyChanged()
         return written
@@ -341,10 +337,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun insertCardTx(accountId: Long, transactions: List<CardTx>): Int {
         if (accountId < 0L || transactions.isEmpty()) return 0
-        val db = writableDatabase
         var written = 0
-        db.beginTransaction()
-        try {
+        writeTransaction { db ->
             transactions.forEach { tx ->
                 val values = ContentValues().apply {
                     put("accountId", accountId)
@@ -359,9 +353,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                 )
                 if (rowId >= 0L) written++
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         return written
     }
@@ -493,10 +484,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun upsertBalanceSnapshots(accountId: Long, snapshots: List<BalanceSnapshot>): Int {
         if (accountId < 0L || snapshots.isEmpty()) return 0
-        val db = writableDatabase
         var written = 0
-        db.beginTransaction()
-        try {
+        writeTransaction { db ->
             snapshots.forEach { snapshot ->
                 val values = ContentValues().apply {
                     put("accountId", accountId)
@@ -508,9 +497,6 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                 )
                 if (rowId >= 0L) written++
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
         return written
     }

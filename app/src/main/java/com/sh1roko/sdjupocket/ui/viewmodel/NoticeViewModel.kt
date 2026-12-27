@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.NoticeCache
+import com.sh1roko.sdjupocket.data.mapping.read
+import com.sh1roko.sdjupocket.data.mapping.write
 import com.sh1roko.sdjupocket.data.remote.notices.*
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.CancellationException

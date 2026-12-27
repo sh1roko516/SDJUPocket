@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import android.net.ConnectivityManager
 import android.util.AtomicFile
+import com.sh1roko.sdjupocket.core.storage.replaceContents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -135,14 +136,7 @@ internal class CampusMapStore(context: Context) {
 
     private fun writeCache(file: AtomicFile, bytes: ByteArray): Boolean =
         try {
-            val output = file.startWrite()
-            try {
-                output.write(bytes)
-                file.finishWrite(output)
-            } catch (error: IOException) {
-                file.failWrite(output)
-                throw error
-            }
+            file.replaceContents { it.write(bytes) }
             true
         } catch (_: IOException) {
             false
