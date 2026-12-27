@@ -35,6 +35,7 @@ class CredentialStore(context: Context) {
             prefs.edit { putString(KEY_BLOB, blob) }
             Log.i(TAG, "credentials saved (keystore encrypted)")
         }.onFailure { error ->
+            clear()
             Log.w(TAG, "save failed: " + error.javaClass.simpleName)
         }
     }

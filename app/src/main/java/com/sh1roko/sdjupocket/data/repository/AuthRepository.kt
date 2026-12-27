@@ -1,112 +1,119 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import android.content.Context
+import android.webkit.CookieManager
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.model.AuthExpiredException
 import com.sh1roko.sdjupocket.data.model.MportalUser
-import com.sh1roko.sdjupocket.data.remote.cas.CasClient
-import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
+import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
-import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
-import android.content.Context
-import kotlinx.coroutines.CancellationException
+import com.sh1roko.sdjupocket.data.session.JwglSession
+import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.data.session.cleanAccount
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
-/**
- * 登录与会话仓库：CAS 登录 → 换取 mportal 会话 → 拉取学生信息 → 落盘。
- */
 class AuthRepository(
-    private val casClient: CasClient,
     private val mportalClient: MportalClient,
     private val sessionStore: SessionStore,
     private val cookieJar: PersistentCookieJar,
-    private val scheduleRepository: ScheduleRepository,
-    private val epaySession: EpaySession,
+    private val jwgl: JwglSession,
+    private val epaySession: () -> EpaySession,
     private val credentialStore: CredentialStore,
     private val sessionManager: SessionManager,
     private val elecTokenStore: ElecTokenStore,
     private val context: Context,
 ) {
-
+    private val transitions = Mutex()
     val userName: String get() = sessionStore.userName
     val loginName: String get() = sessionStore.loginName
-
     fun isLoggedIn(): Boolean = sessionStore.isLoggedIn
 
-    /** 登录并建立 mportal 会话（会抛出 CasException / MportalException / IOException） */
-    suspend fun login(username: String, password: String): MportalUser {
-        val cookieGeneration = cookieJar.currentGeneration()
-        return withContext(Dispatchers.IO + cookieJar.requestContext(cookieGeneration)) {
-            val ticket = casClient.login(username, password, MportalClient.CAS_SERVICE)
-            mportalClient.exchangeTicket(ticket.ticket)
-            val user = mportalClient.getUser()
-            var staleStation: String? = null
-            val saved = cookieJar.commit(cookieGeneration) {
-                staleStation = sessionStore.saveSession(
-                    username = username,
-                    loginName = user.loginName.ifEmpty { username },
-                    userName = user.userName,
-                )
+    suspend fun login(username: String, password: String): MportalUser = withContext(Dispatchers.IO) {
+        val expected = sessionStore.generation
+        val (user, temporary) = sessionManager.authenticate(username, password)
+        val generation = transitions.withLock {
+            sessionStore.accounts.check(expected)
+            // A stale portal cookie can leave an old identity on the login screen.
+            if (loginName.isNotEmpty()) clearAccount()
+            currentCoroutineContext().ensureActive()
+            sessionStore.accounts.rotate(sessionStore.generation) {
+                credentialStore.clear()
                 credentialStore.save(username, password)
+                cookieJar.replaceFrom(temporary)
+                sessionStore.saveSession(username, user.loginName.ifEmpty { username }, user.userName)
             }
-            if (!saved) throw CancellationException("会话已失效")
-            staleStation?.let { old ->
-                withContext(Dispatchers.Main.immediate) { StationProfiles.clear(old) }
-            }
-            sessionManager.onLogout()
-            // 顺手预热教务 idToken（课表用）；失败不阻塞登录
-            scheduleRepository.warmUpToken(username, password)
-            // 预热 aTrust + epay 会话（校园卡/电费真实数据用）；失败不阻塞登录，页面会提示
-            epaySession.warmUp(username, password)
+        }
+        sessionManager.warmUp(generation)
+        user
+    }
+
+    suspend fun refreshUser(): MportalUser = withContext(Dispatchers.IO) {
+        val generation = sessionStore.generation
+        val owner = loginName
+        sessionManager.run(SessionManager.Scope.MPORTAL, generation) {
+            val user = mportalClient.getUser()
+            if (user.loginName.isNotEmpty() && user.loginName != owner) throw AuthExpiredException("需要重新登录")
             user
         }
     }
 
-    /** 刷新学生信息（会话过期会静默续期后重试） */
-    suspend fun refreshUser(): MportalUser = withContext(Dispatchers.IO) {
-        sessionManager.run(SessionManager.Scope.MPORTAL) { mportalClient.getUser() }
-    }
-
-    /** 是否已保存可自动续期的凭据 */
     fun hasSavedCredentials(): Boolean = credentialStore.has()
 
-    suspend fun logout() = withContext(Dispatchers.IO) {
-        val invalidated = runCatching { ImportedElectricityRuntime.invalidateSession(context) }.isSuccess
-        if (!invalidated) {
-            // A missing active marker prevents loading an uncleared session on the next login.
-            runCatching { java.io.File(context.noBackupFilesDir, "electricity-runtime-import/active").delete() }
-        }
-        // 凭据 + 会话全部清除；课表本地缓存按 accountId 保留（下次登录同一账号仍可离线查看）
-        sessionManager.logout {
-            cookieJar.clear()
-            credentialStore.clear()
-            sessionStore.clear()
-            elecTokenStore.clear()
-            scheduleRepository.clearTokenState()
-            epaySession.clearSession()
-        }
-        withContext(Dispatchers.Main.immediate) {
-            StationProfiles.clearAll()
-        }
-        val runtime = ImportedElectricityRuntime(context)
-        val cleared = try {
-            ImportedElectricityRuntime.operations.withLock { runtime.clearSession() }
-            true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // The persisted invalidation forces cleanup before the next runtime initialization.
-            false
-        } finally {
-            runtime.close()
-        }
-        // No runtime or token owner is left after logout; stop the background renewal.
-        com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler.refresh(context)
-        cleared
+    suspend fun logout(): Boolean = withContext(Dispatchers.IO + NonCancellable) {
+        transitions.withLock { clearAccount() }
+    }
+
+    private suspend fun clearAccount(): Boolean = withContext(NonCancellable) {
+        cleanAccount(
+            {
+                try {
+                    ImportedElectricityRuntime.invalidateSession(context)
+                } catch (error: Exception) {
+                    java.io.File(context.noBackupFilesDir, "electricity-runtime-import/active").delete()
+                    throw error
+                }
+            },
+            { sessionStore.accounts.rotate(sessionStore.generation) { sessionStore.clearIdentity() } },
+            { cookieJar.clear() },
+            { credentialStore.clear() },
+            { jwgl.clear() },
+            { epaySession().clearSession() },
+            { elecTokenStore.clear() },
+            { ElectricityRenewalScheduler.refresh(context) },
+            {
+                // The default WebView profile carries the interactive study login.
+                withTimeout(3_000) {
+                    withContext(Dispatchers.Main.immediate) {
+                        val cookies = CookieManager.getInstance()
+                        suspendCancellableCoroutine<Unit> { waiting ->
+                            cookies.removeAllCookies { waiting.resume(Unit) }
+                        }
+                    }
+                }
+            },
+            { withContext(Dispatchers.Main.immediate) { StationProfiles.clearAll() } },
+            {
+                withTimeout(8_000) {
+                    ImportedElectricityRuntime.operations.withLock {
+                        ImportedElectricityRuntime(context).use { it.clearSession() }
+                    }
+                }
+            },
+        )
     }
 }

@@ -27,6 +27,7 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
+import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
 import com.sh1roko.sdjupocket.data.repository.AcademicRepository
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
@@ -34,6 +35,9 @@ import com.sh1roko.sdjupocket.data.repository.DadaRepository
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
 import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.data.session.CachedJwglSession
+import com.sh1roko.sdjupocket.data.runtime.ElectricityTokenRenewal
+import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 
 /**
  * 极简手动 DI（暂不引入 Hilt，减少构建风险）。
@@ -43,6 +47,7 @@ object ServiceLocator {
 
     private lateinit var appContext: Context
 
+    @Synchronized
     fun init(context: Context) {
         if (!::appContext.isInitialized) {
             appContext = context.applicationContext
@@ -73,22 +78,25 @@ object ServiceLocator {
 
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
 
+    private val jwglSession by lazy { CachedJwglSession(sessionStore, jwglCacheStore, jwglClient) }
+
+    internal fun noticeWeb() = NoticeWeb(sessionStore, credentialStore)
+
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 
     internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase)
 
     val scheduleRepository: ScheduleRepository by lazy {
-        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore, appDatabase) { sessionManager }
+        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore, appDatabase, jwglSession, sessionManager)
     }
 
     val authRepository: AuthRepository by lazy {
         AuthRepository(
-            casClient = casClient,
             mportalClient = mportalClient,
             sessionStore = sessionStore,
             cookieJar = cookieJar,
-            scheduleRepository = scheduleRepository,
-            epaySession = epaySession,
+            jwgl = jwglSession,
+            epaySession = { epaySession },
             credentialStore = credentialStore,
             sessionManager = sessionManager,
             elecTokenStore = elecTokenStore,
@@ -106,28 +114,10 @@ object ServiceLocator {
     internal fun dadaRepository() = DadaRepository(
         mportalClient, sessionManager, sessionStore, { epayClient },
         elecTokenStore, miniCardClient, { appDatabase },
-    ) { owner, generation -> electricityRepository.renewToken(owner, generation) }
+    ) { owner, generation -> electricityRenewal.renewToken(owner, generation) }
 
-    /**
-     * 统一会话管理：请求前检查 + 过期静默续期（Lazily 依赖 repositories，用 lambda 打断循环）。
-     */
     val sessionManager: SessionManager by lazy {
-        SessionManager(
-            credentials = credentialStore,
-            casClient = casClient,
-            mportalClient = mportalClient,
-            sessionStore = sessionStore,
-            cookieJar = cookieJar,
-            scheduleTokenValid = { scheduleRepository.hasValidToken() },
-            epayReady = { epaySession.isReady() },
-            scheduleTokenRefresh = { username, password ->
-                scheduleRepository.refreshToken(username, password)
-            },
-            epayWarmUp = { username, password ->
-                runCatching { epaySession.warmUp(username, password) }
-                Unit
-            },
-        )
+        SessionManager(credentialStore, sessionStore, cookieJar, jwglSession) { epaySession }
     }
 
     // ---------------- 本地库（宿舍用电 / 校园卡） ----------------
@@ -169,7 +159,7 @@ object ServiceLocator {
     private val epayClient by lazy { EpayClient(atrustHttpClient, casClient) }
 
     val epaySession: EpaySession by lazy {
-        EpaySession(atrustClient, epayClient, epaySessionStore, manualCookieStore)
+        EpaySession(atrustClient, epayClient, epaySessionStore, manualCookieStore) { sessionStore.loginName }
     }
 
     // ---------------- 电机一卡通 电费（M9b，token 由 LSPosed 模块广播提供） ----------------
@@ -195,6 +185,10 @@ object ServiceLocator {
 
     private val historySyncStore by lazy { HistorySyncStore(appContext) }
 
+    internal val electricityRenewal by lazy {
+        ElectricityTokenRenewal(sessionStore, elecTokenStore, elecWxClient) { ImportedElectricityRuntime(appContext) }
+    }
+
     val electricityRepository: ElectricityRepository by lazy {
         ElectricityRepository(
             db = appDatabase,
@@ -203,9 +197,8 @@ object ServiceLocator {
             sessionStore = sessionStore,
             epaySession = epaySession,
             tokenStore = elecTokenStore,
-            wxClient = elecWxClient,
             historyStore = historySyncStore,
-            runtimeFactory = { com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime(appContext) },
+            renewToken = { owner, generation -> electricityRenewal.renewToken(owner, generation) },
         ) { sessionManager }
     }
 

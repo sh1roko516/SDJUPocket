@@ -22,7 +22,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** Shared only by the current campus session's two screens. No disk cache of academic records. */
+/** Shared only by the current campus session's two screens. Persist only while the same login is active. */
 internal class AcademicRepository(private val web: JwglWeb, private val db: AppDatabase) {
     // Cache reads never wait behind another tab's network request.
     suspend fun <T> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
@@ -34,7 +34,7 @@ internal class AcademicRepository(private val web: JwglWeb, private val db: AppD
     suspend fun <T> save(section: AcademicSection<T>, value: T, time: Long) = withContext(Dispatchers.IO) {
         val rows = section.encode(value, time)
         currentCoroutineContext().ensureActive()
-        db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner)
+        web.commit { db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner) }
     }
 
     private val lock = Mutex()

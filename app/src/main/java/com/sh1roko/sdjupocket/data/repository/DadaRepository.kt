@@ -103,7 +103,7 @@ internal class DadaRepository(
     private suspend fun <T> request(scope: SessionManager.Scope, block: suspend () -> T): T =
         withContext(Dispatchers.IO) {
             checkOwner()
-            sessionManager.run(scope) {
+            sessionManager.run(scope, generation) {
                 checkOwner()
                 if (scope == SessionManager.Scope.EPAY) check(sessionManager.isValid(scope))
                 block().also { checkOwner() }

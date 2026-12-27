@@ -22,7 +22,7 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
         val generation = store.requestGeneration()
         if (!store.isCurrent(generation)) throw java.io.IOException("会话已失效")
         val host = original.url.host
-        val manual = store.cookieHeader(host)
+        val manual = store.cookieHeader(host, generation)
         val request = if (manual != null) {
             original.newBuilder().header("Cookie", manual).build()
         } else {

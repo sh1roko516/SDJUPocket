@@ -6,7 +6,7 @@ import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.saveRule
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
+import com.sh1roko.sdjupocket.data.session.JwglSession
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
@@ -37,8 +37,8 @@ class ScheduleRepository(
     private val cacheStore: JwglCacheStore,
     private val sessionStore: SessionStore,
     private val db: AppDatabase,
-    /** 延迟取 SessionManager（与 SessionManager 互相引用，用 lambda 打断循环依赖） */
-    private val sessionProvider: () -> SessionManager,
+    private val jwgl: JwglSession,
+    private val session: SessionManager,
 ) {
 
     /** Each view model binds to the current login, even if a delayed write outlives the page. */
@@ -54,18 +54,20 @@ class ScheduleRepository(
         }.flowOn(Dispatchers.IO)
 
         suspend fun save(rule: ScheduleRule, remove: Boolean = false) = withContext(Dispatchers.IO) {
-            check(active())
-            val account = checkNotNull(resolveAccountId(owner))
-            check(active())
-            db.saveRule(account, rule.copy(updatedAt = maxOf(System.currentTimeMillis(), rule.updatedAt + 1)), remove)
+            sessionStore.accounts.commit(generation) {
+                check(active())
+                val account = checkNotNull(resolveAccountId(owner))
+                db.saveRule(account, rule.copy(updatedAt = maxOf(System.currentTimeMillis(), rule.updatedAt + 1)), remove)
+            }
         }
     }
 
     private val mutex = Mutex()
-    private val tokenLock = Any()
-    private var tokenGeneration = 0L
-
     private val memory = ConcurrentHashMap<Pair<String, AcademicTerm>, ScheduleLoadResult>()
+
+    init {
+        sessionStore.onIdentityChanged { memory.clear() }
+    }
 
     fun selectedTerm(): AcademicTerm {
         val current = AcademicTerm.current()
@@ -83,38 +85,16 @@ class ScheduleRepository(
         if (generation == sessionStore.generation && owner == sessionStore.loginName) keys else emptyList()
     }
 
-    fun hasValidToken(): Boolean =
-        cacheStore.idToken.isNotEmpty() && cacheStore.idTokenExpiresAt > System.currentTimeMillis()
-
-    fun tokenExpiresAt(): Long = cacheStore.idTokenExpiresAt
-
-    /** 用学号密码换 idToken 并缓存 */
-    suspend fun refreshToken(username: String, password: String) {
-        val requestGeneration = synchronized(tokenLock) { tokenGeneration }
-        withContext(Dispatchers.IO) {
-            val token = jwglClient.fetchIdToken(username, password)
-            synchronized(tokenLock) {
-                if (tokenGeneration != requestGeneration || sessionStore.username != username) {
-                    throw CancellationException("会话已失效")
-                }
-                cacheStore.saveToken(token, jwglClient.expiresAtMillis(token))
-            }
-        }
-    }
-
-    /** 登录时预热 idToken；失败不阻塞登录（课表页会用缓存兜底） */
-    suspend fun warmUpToken(username: String, password: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching { refreshToken(username, password) }
-        }
-
     /** Never make a cached term wait behind a different semester's network request. */
     suspend fun loadCached(term: AcademicTerm = AcademicTerm.current()): ScheduleLoadResult? =
-        withContext(Dispatchers.IO) { cached(sessionStore.loginName, term) }
+        withContext(Dispatchers.IO) {
+            val generation = sessionStore.generation
+            cached(sessionStore.loginName, term, generation).also { sessionStore.accounts.check(generation) }
+        }
 
     suspend fun refresh(term: AcademicTerm = AcademicTerm.current()): ScheduleLoadResult = withContext(Dispatchers.IO) {
-        val account = sessionStore.loginName
         val generation = sessionStore.generation
+        val account = sessionStore.loginName
         fun checkOwner() {
             if (account.isBlank() || account != sessionStore.loginName || generation != sessionStore.generation) {
                 throw CancellationException("校园账号已切换")
@@ -122,34 +102,34 @@ class ScheduleRepository(
         }
         mutex.withLock {
             checkOwner()
-            val accountId = resolveAccountId(account)
+            val accountId = sessionStore.accounts.commit(generation) { resolveAccountId(account) }
             try {
-                val raw = sessionProvider().run(SessionManager.Scope.JWGL) {
-                    checkOwner()
-                    if (!hasValidToken()) throw ScheduleAuthExpiredException("教务登录态无效")
-                    jwglClient.fetchSchedulesRaw(cacheStore.idToken, term.queryMonth)
+                val raw = session.run(SessionManager.Scope.JWGL, generation) {
+                    jwglClient.fetchSchedulesRaw(jwgl.token(generation), term.queryMonth)
                 }
                 val parsed = ScheduleParser.parse(raw, term)
                 currentCoroutineContext().ensureActive()
                 checkOwner()
                 val result = ScheduleLoadResult(parsed, System.currentTimeMillis(), fromCache = false)
-                if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
-                memory[account to term] = result
+                sessionStore.accounts.commit(generation) {
+                    if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
+                    memory[account to term] = result
+                }
                 result
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 checkOwner()
-                cached(account, term)?.copy(error = ErrorMessages.friendly(error)) ?: throw error
+                cached(account, term, generation)?.copy(error = ErrorMessages.friendly(error)) ?: throw error
             }
         }
     }
 
-    private fun cached(account: String, term: AcademicTerm): ScheduleLoadResult? {
+    private fun cached(account: String, term: AcademicTerm, generation: Long): ScheduleLoadResult? {
         if (account.isBlank()) return null
         val key = account to term
         memory[key]?.let { return it.copy(fromCache = true) }
-        val accountId = resolveAccountId(account) ?: return null
+        val accountId = sessionStore.accounts.commit(generation) { resolveAccountId(account) } ?: return null
         val row = db.loadCourseCache(accountId, term.key)
         // Pre-SQLite caches must not masquerade as another semester.
         if (row == null && (cacheStore.scheduleAccount != account ||
@@ -157,8 +137,10 @@ class ScheduleRepository(
         val raw = row?.payloadJson ?: cacheStore.scheduleRaw
         val parsed = runCatching { ScheduleParser.parse(raw, term) }.getOrNull() ?: return null
         val result = ScheduleLoadResult(parsed, row?.fetchedAt ?: cacheStore.scheduleSavedAt, fromCache = true)
-        if (row == null) db.saveCourseCache(accountId, term.key, raw, legacyTimestamp = result.updatedAt)
-        return memory.putIfAbsent(key, result)?.copy(fromCache = true) ?: result
+        return sessionStore.accounts.commit(generation) {
+            if (row == null) db.saveCourseCache(accountId, term.key, raw, legacyTimestamp = result.updatedAt)
+            memory.putIfAbsent(key, result)?.copy(fromCache = true) ?: result
+        }
     }
 
     private fun AcademicTerm.containsStartOfCache(at: Long): Boolean =
@@ -170,24 +152,8 @@ class ScheduleRepository(
         return if (id >= 0L) id else null
     }
 
-    /** 退出登录：只清 token/内存，**保留**课表本地缓存（task-11） */
-    fun clearTokenState() {
-        synchronized(tokenLock) {
-            tokenGeneration++
-            memory.clear()
-            cacheStore.clearToken()
-        }
-    }
-
     suspend fun invalidateSchedule() = mutex.withLock {
         memory.clear()
     }
 
-    fun clear() {
-        synchronized(tokenLock) {
-            tokenGeneration++
-            memory.clear()
-            cacheStore.clear()
-        }
-    }
 }

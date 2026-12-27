@@ -18,6 +18,7 @@ class EpaySession(
     private val epayClient: EpayClient,
     private val store: EpaySessionStore,
     private val cookieStore: ManualCookieStore,
+    private val activeOwner: () -> String,
 ) {
 
     /**
@@ -26,10 +27,10 @@ class EpaySession(
      * 这时页面会一直报「未找到余额字段」，不如明确要求重新登录。
      */
     fun isReady(): Boolean {
-        if (!store.loggedIn) return false
+        val owner = activeOwner()
+        if (owner.isBlank() || owner != store.owner || !store.loggedIn) return false
         if (!cookieStore.hasCardSession()) {
             android.util.Log.w(TAG, "isReady=false: no valid card-domain session cookie, need re-login")
-            store.loggedIn = false
             return false
         }
         return true
@@ -41,19 +42,24 @@ class EpaySession(
         store.roomNo = value
     }
 
+    internal fun requestContext() = cookieStore.requestContext(cookieStore.currentGeneration())
+
     /** 登录时预热（best-effort，失败不阻塞登录） */
     suspend fun warmUp(username: String, password: String): Result<Unit> {
-        val generation = cookieStore.currentGeneration()
+        val generation = cookieStore.requestGeneration()
+        val owner = activeOwner()
+        if (owner.isBlank()) throw CancellationException("校园账号已切换")
         return withContext(Dispatchers.IO + cookieStore.requestContext(generation)) {
             runCatching {
+                if (!cookieStore.prepare(generation, owner)) throw CancellationException("会话已失效")
                 android.util.Log.i(TAG, "warmUp: start")
                 atrustClient.login(username, password)
                 android.util.Log.i(TAG, "warmUp: aTrust ok")
                 epayClient.login(username, password)
                 android.util.Log.i(TAG, "warmUp: epay ok")
                 val saved = cookieStore.commit(generation) {
-                    store.loggedIn = true
-                    store.lastLoginAt = System.currentTimeMillis()
+                    if (owner != activeOwner()) throw CancellationException("校园账号已切换")
+                    store.markLoggedIn(owner)
                 }
                 if (!saved) throw CancellationException("会话已失效")
             }.onFailure { error ->
@@ -65,10 +71,9 @@ class EpaySession(
 
     private companion object {
         const val TAG = "EpaySession"
-        const val CARD_HOST = "card.sdju.edu.cn"
     }
 
     fun clearSession() {
-        cookieStore.clear { store.loggedIn = false }
+        cookieStore.clear { store.invalidateLogin() }
     }
 }

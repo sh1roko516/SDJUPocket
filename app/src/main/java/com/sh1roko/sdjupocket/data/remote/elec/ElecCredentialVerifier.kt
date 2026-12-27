@@ -52,8 +52,10 @@ object ElecCredentialVerifier {
     suspend fun handle(
         store: ElecTokenStore,
         credential: Credential,
+        generation: Long,
         exchange: suspend (String) -> Result<ElecAuthToken>,
     ): String {
+        if (generation != store.generation()) return "stale"
         if (credential.token.isEmpty() && credential.code.isEmpty() && credential.ts <= 0L) {
             store.lastError = "广播内容为空"
             DebugTrace.log("ELEC broadcast empty payload")
@@ -97,14 +99,14 @@ object ElecCredentialVerifier {
                 credential.expiresAt > 0L -> credential.expiresAt
                 else -> now + DEFAULT_TTL_MILLIS
             }
-            store.saveToken(credential.token, expire)
+            if (!store.saveToken(credential.token, expire, generation)) return "stale"
             DebugTrace.log("ELEC token received expiresAt=" + expire)
             ElecCredentialBus.notifyUpdated()
             return ""
         }
         if (credential.code.isNotEmpty()) {
-            val generation = store.generation()
             val result = exchange(credential.code)
+            if (generation != store.generation()) return "stale"
             result.onSuccess { auth ->
                 if (store.saveToken(auth.token, auth.expiresAtMillis, generation)) {
                     DebugTrace.log("ELEC exchanged code -> token expiresAt=" + auth.expiresAtMillis)

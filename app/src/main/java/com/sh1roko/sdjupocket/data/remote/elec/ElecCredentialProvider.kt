@@ -55,8 +55,9 @@ class ElecCredentialProvider : ContentProvider() {
         // Provider 可能早于 Application.onCreate，通过同一实例协调清除与在途请求。
         ServiceLocator.init(appContext)
         val store = ServiceLocator.elecTokenStore
+        val generation = store.generation()
         scope.launch {
-            val error = ElecCredentialVerifier.handle(store, credential) { code ->
+            val error = ElecCredentialVerifier.handle(store, credential, generation) { code ->
                 runCatching { ElecWxClient(sharedHttp).exchangeCode(code) }
             }
             if (error.isNotEmpty()) DebugTrace.log("ELEC provider rejected: " + error)

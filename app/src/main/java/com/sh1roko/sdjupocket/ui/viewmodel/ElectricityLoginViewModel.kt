@@ -151,7 +151,9 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                                     if (!current()) return@withContext false
                                     val auth = client.exchangeCode(status.code)
                                     current() && client.accountStudentNo(auth.token) == account && current() &&
-                                        tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                                        session.accounts.commit(sessionGeneration) {
+                                            tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                                        }
                                 }
                                 if (!current()) {
                                     fail(requestGeneration, "校园账号已变更，请重新登录")

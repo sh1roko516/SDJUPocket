@@ -92,10 +92,22 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 ### 校园登录与应用锁
 
-- `LoginViewModel` 启动 `AuthRepository.login`，后者通过 `CasClient` 及 `MportalClient` 建立校园会话。`SessionStore` 存门户会话和登录身份，`CredentialStore` 使用 Android Keystore 保护供静默续期使用的凭据。
-- `SessionManager.Scope` 分别处理 `MPORTAL`、`JWGL` 与 `EPAY`。它区分不同服务的有效性和认证错误，对允许的过期场景执行续期与重试。网页登录过期、缺少凭据和普通网络失败需要各自的恢复路径。
-- 退出校园登录由 `AuthRepository.logout` 协调，清理校园会话与加密凭据、导入用电运行时的授权状态、教务令牌和 epay 会话。账号绑定的业务缓存留在本机。学习通关联标记随校园会话清理，显示和刷新依赖当前校园账号的关联状态。
+- `LoginViewModel` 通过 `AuthRepository.login` 发起登录。`SessionManager.authenticate` 用独立的 Cookie 容器完成 CAS 换票与用户查询，登录尝试限时 60 秒。只有仍属于本次尝试的成功结果才能替换正式会话。`SessionStore` 保存门户会话和身份，`CredentialStore` 使用 Android Keystore 保护供续期使用的凭据。
+- 登录提交后，`SessionManager` 在账号任务作用域内预热教务及 epay。`Renewals` 按登录代次和 `MPORTAL`、`JWGL`、`EPAY` 三个域分别共享进行中的续期。请求遇到认证失效时根据发起时的续期序号决定是否再次续期，业务请求最多重试一次。`JwglSession` 管理课表的 idToken，考试与成绩、培养方案仍使用 `JwglWeb` 独立的网页会话。未标记账号的旧教务和 epay 票据需重新获取。
+- `AuthRepository.logout` 先标记小程序会话待清理，撤销账号代次、取消旧任务，再逐项清除各域凭据、默认 WebView Cookie、菜鸟隔离资料及导入运行时会话。退出期间移除登录页面树并释放对应 ViewModel。单项清理失败时保留其余步骤，账号绑定的业务缓存留在本机。
 - `AppLockGate`、`SettingsStore`、`ui/screen/security/` 负责 PIN 和生物识别。应用锁保护本机界面，校园和学习通的会话有各自独立的生命周期。
+
+#### 账号写入与进程归属
+
+`SessionStore.accounts` 是主进程内的写入边界。发起异步操作前捕获 `generation`，网络和解析在锁外执行，最终写入使用 `accounts.commit(generation) { … }`。同一账号退出再登录会获得新代次。需要跨页面共享的任务通过 `accounts.scope(generation)` 创建。切换时先撤销旧代次的提交资格，释放锁后再取消旧任务。不要在提交区内发起网络请求、挂起等待或回调页面。
+
+| 入口 | 归属与限制 |
+| --- | --- |
+| 页面、微件、后台作业 | 同一主进程。微件仅读取 SQLite 和旧版课表缓存，发布前复核账号、房间和应用锁。续期作业只调用 `ElectricityTokenRenewal`，与前台共用续期互斥锁。 |
+| 电费广播与 ContentProvider | 接收端位于主进程，提交使用接收时捕获的电费凭据代次。数据库事务与账号写入检查由主进程负责。 |
+| 导入运行时服务 | 在清单指定的独立进程内执行。通过既有服务接口返回结果，主进程核对归属后提交。进程内的账号锁不跨进程生效。 |
+
+回归见 [AccountLifetimeTest](../app/src/test/java/com/sh1roko/sdjupocket/data/session/AccountLifetimeTest.kt)。真机复核应使用测试账号和隔离数据，覆盖同账号重新登录、无网络退出、微件锁定及后台作业。
 
 ### 概览、课表与达达码
 

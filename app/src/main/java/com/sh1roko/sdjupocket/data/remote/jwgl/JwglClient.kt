@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
 import com.sh1roko.sdjupocket.data.model.JwglException
+import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import okhttp3.OkHttpClient
@@ -37,7 +38,7 @@ class JwglClient(
             val location = response.header("Location")
                 ?: throw JwglException("教务未返回 idToken（HTTP " + response.code + "）")
             val match = ID_TOKEN_REGEX.find(location)
-                ?: throw JwglException("教务 idToken 解析失败：" + location.take(120))
+                ?: throw JwglException("教务 idToken 解析失败")
             val token = match.groupValues[1]
             if (token.isBlank()) throw JwglException("教务 idToken 为空")
             return token
@@ -59,6 +60,9 @@ class JwglClient(
             .build()
         noRedirectHttp.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            if (response.code == 401 || response.code == 403 || response.isRedirect) {
+                throw ScheduleAuthExpiredException("教务登录态已失效")
+            }
             if (!response.isSuccessful) {
                 throw JwglException("课表接口失败（HTTP " + response.code + "）")
             }

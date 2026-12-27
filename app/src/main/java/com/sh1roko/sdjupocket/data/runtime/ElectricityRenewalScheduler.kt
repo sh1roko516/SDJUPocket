@@ -38,6 +38,7 @@ object ElectricityRenewalScheduler {
     }
 
     /** Re-evaluates whether renewal should run and (re)schedules or cancels the jobs. */
+    @Synchronized
     fun refresh(context: Context) {
         val app = context.applicationContext
         val jobScheduler = app.getSystemService(JobScheduler::class.java) ?: return
@@ -54,9 +55,9 @@ object ElectricityRenewalScheduler {
 
     private fun eligible(context: Context): Boolean {
         val session = ServiceLocator.sessionStore
+        if (!session.isLoggedIn || ElectricityRuntimeBootstrap.activeApk(context) == null) return false
         val tokens = ServiceLocator.elecTokenStore
-        val runtimePresent = ElectricityRuntimeBootstrap.activeApk(context) != null
-        return RenewalPolicy.eligible(session.isLoggedIn, runtimePresent, tokens.authorizedAccount, session.loginName)
+        return RenewalPolicy.eligible(session.isLoggedIn, true, tokens.authorizedAccount, session.loginName)
     }
 
     private fun schedulePeriodic(context: Context): Int {
@@ -75,13 +76,13 @@ object ElectricityRenewalScheduler {
 
     private fun registerNetworkCallback(context: Context) {
         if (networkRegistered) return
-        networkRegistered = synchronizeRegistration {
-            if (networkRegistered) return@synchronizeRegistration false
-            val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return@synchronizeRegistration false
+        synchronized(this) {
+            if (networkRegistered) return
+            val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
             val request = NetworkRequest.Builder()
                 .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
-            runCatching {
+            networkRegistered = runCatching {
                 connectivity.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) = triggerRenewal(context)
                 })
@@ -89,6 +90,7 @@ object ElectricityRenewalScheduler {
         }
     }
 
+    @Synchronized
     private fun triggerRenewal(context: Context) {
         val now = System.currentTimeMillis()
         val previous = lastNetworkTrigger.get()
@@ -104,5 +106,4 @@ object ElectricityRenewalScheduler {
         runCatching { jobScheduler.schedule(job) }
     }
 
-    private fun synchronizeRegistration(block: () -> Boolean): Boolean = synchronized(this) { block() }
 }

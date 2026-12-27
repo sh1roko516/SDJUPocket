@@ -100,7 +100,8 @@ class ManualCookieStore(
     }
 
     @Synchronized
-    fun cookieHeader(host: String): String? {
+    fun cookieHeader(host: String, expected: Long = generation): String? {
+        if (expected != generation) throw java.io.IOException("会话已失效")
         val bucket = hostCookies[host] ?: return null
         if (bucket.isEmpty()) return null
         return bucket.entries.joinToString("; ") { it.key + "=" + it.value }
@@ -119,6 +120,18 @@ class ManualCookieStore(
     @Synchronized
     fun summary(): List<String> =
         hostCookies.map { (host, map) -> host + ": " + map.keys.joinToString(",") }
+
+    /** Unowned legacy sessions must reauthenticate without inheriting another account's cookies. */
+    @Synchronized
+    internal fun prepare(expected: Long, owner: String): Boolean {
+        if (generation != expected || store == null) return false
+        if (store.owner != owner) {
+            hostCookies.clear()
+            store.cookieSnapshot = ""
+            store.invalidateLogin()
+        }
+        return true
+    }
 
     @Synchronized
     fun clear(onClear: () -> Unit = {}) {

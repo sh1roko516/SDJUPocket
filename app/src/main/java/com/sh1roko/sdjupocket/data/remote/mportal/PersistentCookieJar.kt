@@ -18,7 +18,7 @@ import kotlinx.coroutines.asContextElement
  * 2) 持久化时**显式记下 domain**：OkHttp 的 [Cookie.toString] 对 host-only cookie 会省略 domain，
  *    只用它做快照会把 sid / sdp_app_session 全部还原成同一个 host，重启后 aTrust 会话就丢了。
  */
-class PersistentCookieJar(private val store: SessionStore) : CookieJar {
+class PersistentCookieJar(private val store: SessionStore? = null) : CookieJar {
 
     private val cookies = LinkedHashMap<String, MutableList<Cookie>>()
     private var generation = 0L
@@ -30,10 +30,15 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
     fun requestContext(generation: Long) = requestGeneration.asContextElement(generation)
 
     @Synchronized
-    fun commit(value: Long, block: () -> Unit): Boolean {
-        if (value != generation) return false
-        block()
-        return true
+    internal fun hasCookies() = cookies.values.any { list -> list.any { it.expiresAt > System.currentTimeMillis() } }
+
+    /** Publish a verified sign-in. An unsuccessful attempt never changes the live jar. */
+    @Synchronized
+    internal fun replaceFrom(temporary: PersistentCookieJar) {
+        generation++
+        cookies.clear()
+        temporary.cookies.forEach { (host, values) -> cookies[host] = values.toMutableList() }
+        persist()
     }
 
     fun intercept(chain: Interceptor.Chain): Response {
@@ -82,7 +87,7 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
     fun clear() {
         generation++
         cookies.clear()
-        store.cookieSnapshot = ""
+        store?.cookieSnapshot = ""
     }
 
     private fun persist() {
@@ -95,11 +100,11 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
                 lines.add(cookie.domain.ifEmpty { domain } + "\t" + cookie.toString())
             }
         }
-        store.cookieSnapshot = lines.joinToString("\n")
+        store?.cookieSnapshot = lines.joinToString("\n")
     }
 
     private fun load() {
-        val snapshot = store.cookieSnapshot
+        val snapshot = store?.cookieSnapshot ?: return
         if (snapshot.isBlank()) return
         snapshot.split("\n").filter { it.isNotBlank() }.forEach { line ->
             val tab = line.indexOf('\t')
