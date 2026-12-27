@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
@@ -78,9 +78,11 @@ import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -89,11 +91,17 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+// Exams and grades share a tab animation. The plan is a separate destination and can be
+// populated by Overview even when only the results page is open.
+@Composable
+private fun <T> StateFlow<AcademicState<T>>.collectSection(shown: Boolean): AcademicState<T> =
+    if (shown) collectAsStateWithLifecycle().value else remember { AcademicState<T>() }
+
 @Composable
 internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicViewModel = viewModel()) {
-    val exams by model.exams.collectAsState()
-    val grades by model.grades.collectAsState()
-    val training by model.plan.collectAsState()
+    val exams = model.exams.collectSection(!plan)
+    val grades = model.grades.collectSection(!plan)
+    val training = model.plan.collectSection(plan)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val state = when {
         plan -> training
@@ -105,7 +113,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
         tab == 0 -> model::loadExams
         else -> model::loadGrades
     }
-    LaunchedEffect(plan, tab) { if (state.needsRefresh()) refresh() }
+    LaunchedEffect(model, plan, tab) { if (state.needsRefresh()) refresh() }
     val examScroll = rememberLazyListState()
     val gradeScroll = rememberLazyListState()
     val examRows = remember { mutableStateMapOf<Any, Boolean>() }

@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceStoreTest {
+    @Test fun existingUtf8AccountKeysAreStable() {
+        assertEquals("334cf38be2eb3ad6f3719b6b874c12857cf0425a0164090d8e91c7f6a359381f", WorkspaceStore.storageKey("示例账号01"))
+    }
+
+    @Test fun catalogIsNeededOnlyForVisibleSupportedExtensions() {
+        val home = WorkspaceState.migrate().active
+        val card = WorkspaceCard("test", "community.demo/count")
+        assertEquals(false, home.usesPluginCards())
+        assertEquals(false, home.copy(cards = listOf(card.copy(visible = false))).usesPluginCards())
+        assertEquals(false, home.copy(cards = listOf(card.copy(configVersion = 99))).usesPluginCards())
+        assertEquals(true, home.copy(cards = home.cards + card).usesPluginCards())
+    }
+
     private val disk = mutableMapOf<String, String>()
     private var fail = false
     private fun open() = WorkspaceStore({ OverviewLayout() }, disk::get) { key, text ->

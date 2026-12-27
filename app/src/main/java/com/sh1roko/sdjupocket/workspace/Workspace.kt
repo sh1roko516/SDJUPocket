@@ -60,6 +60,8 @@ internal data class Workspace(
     val actions: List<String> = emptyList(),
     val start: String = HOME,
 ) {
+    fun usesPluginCards(): Boolean = cards.any { it.visible && it.supported && it.item == null }
+
     fun availableTabs(modules: ModuleSnapshot): List<String> = tabs.filter(modules::allowsTab)
 
     fun safeStart(modules: ModuleSnapshot): String =

@@ -78,6 +78,7 @@ import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
@@ -94,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
+import com.sh1roko.sdjupocket.workspace.WorkspaceStore
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -144,13 +146,20 @@ internal fun MainScreen(
     val context = LocalContext.current
     AccountContent(
         accounts = store.accounts,
-        admittedOwner = store::admittedOwner,
+        // Load the module registry and layout on the same IO pass as session admission.
+        // AccountContent checks the generation again before publishing the window.
+        admittedOwner = { expected ->
+            store.admittedOwner(expected)?.let { owner ->
+                val modules = ServiceLocator.modules
+                if (modules.current.enabled(Builtin.Electricity)) ServiceLocator.readElectricityRoom()
+                SignedInWindow(owner, modules, ServiceLocator.workspaces.observe(owner))
+            }
+        },
         login = { admit -> LoginScreen(onLoggedIn = admit, modifier = modifier) },
         exiting = loggingOut,
-    ) { generation, account ->
-        val accountKey = remember(account) { com.sh1roko.sdjupocket.workspace.WorkspaceStore.storageKey(account) }
-        key(accountKey, recovery) {
-            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery, account, generation) {
+    ) { generation, window ->
+        key(window.storageKey, recovery) {
+            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery, window, generation) {
                 if (!loggingOut && generation == store.generation) {
                     loggingOut = true
                     scope.launch {
@@ -168,13 +177,21 @@ internal fun MainScreen(
     }
 }
 
+private class SignedInWindow(
+    val account: String,
+    val modules: com.sh1roko.sdjupocket.modules.ModuleStore,
+    val workspaces: StateFlow<WorkspaceState>,
+) {
+    val storageKey = WorkspaceStore.storageKey(account)
+}
+
 @Composable
 private fun SignedInScreen(
     modifier: Modifier,
     entryRequest: EntryTarget?,
     onEntryHandled: () -> Unit,
     recovery: Boolean,
-    account: String,
+    window: SignedInWindow,
     generation: Long,
     onLogout: () -> Unit,
 ) {
@@ -184,19 +201,19 @@ private fun SignedInScreen(
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
     val backup = remember { BackupState() }
     var dataRevision by rememberSaveable { mutableIntStateOf(0) }
-    val moduleStore = ServiceLocator.modules
+    val account = window.account
+    val moduleStore = window.modules
     val modules = moduleStore.state.collectAsState().value
     val session = ServiceLocator.sessionStore
     val workspaces = ServiceLocator.workspaces
-    val workspaceState = androidx.compose.runtime.produceState<WorkspaceState?>(null, account, generation) {
-        val snapshots = withContext(Dispatchers.IO) { workspaces.observe(account) }
-        snapshots.collect { value = it }
-    }.value ?: return
+    val workspaceState = window.workspaces.collectAsState().value
     val workspace = if (recovery) remember { WorkspaceState.migrate().active } else workspaceState.active
     val configured = remember(workspace.tabs, modules) {
         workspace.availableTabs(modules).mapNotNull { modules.resolveTab(it)?.let(MainTab::valueOf) }
     }
-    val start = MainTab.valueOf(checkNotNull(modules.resolveTab(workspace.safeStart(modules))))
+    val start = remember(workspace, modules) {
+        MainTab.valueOf(checkNotNull(modules.resolveTab(workspace.safeStart(modules))))
+    }
     // A permitted shortcut can open a tab the user removed without permanently restoring it.
     var transientTab by rememberSaveable(workspace.id, workspace.revision) { mutableStateOf<MainTab?>(null) }
     val tabs = remember(configured, transientTab, modules) {
@@ -252,19 +269,24 @@ private fun SignedInScreen(
             back()
         }
     }
-    // Never open an imported file on a recovery launch unless the user enters plugin management.
-    val plugins = ServiceLocator.plugins
+    // Reading a catalog verifies its archives. A built-in-only home never needs that work.
+    // Recovery allows explicit management only and never renders third-party cards.
+    val managePlugins = route == Destination.Plugins
+    val needsPlugins = managePlugins || (!recovery &&
+        (route == Destination.OverviewSettings || remember(workspace) { workspace.usesPluginCards() }))
     var readFailure by remember { mutableStateOf(false) }
-    val installed = androidx.compose.runtime.produceState<StateFlow<PluginState>?>(
-        null, generation, route == Destination.Plugins,
-    ) {
-        if ((value == null && !recovery) || route == Destination.Plugins) {
-            readFailure = false
-            try {
-                value = withContext(Dispatchers.IO) { plugins.observe(account) }
-            } catch (_: IllegalArgumentException) { readFailure = true }
-        }
-    }.value
+    val installed = if (needsPlugins) {
+        androidx.compose.runtime.produceState<StateFlow<PluginState>?>(null, generation, managePlugins) {
+            if (value == null || managePlugins) {
+                readFailure = false
+                try {
+                    value = withContext(Dispatchers.IO) { ServiceLocator.plugins.observe(account) }
+                } catch (_: IllegalArgumentException) {
+                    readFailure = true
+                }
+            }
+        }.value
+    } else null
     val catalog = installed?.collectAsState()?.value
     val extensions = remember(catalog, recovery, generation) {
         if (recovery || catalog == null) PluginSurface() else PluginSurface(catalog) {
@@ -357,7 +379,7 @@ private fun SignedInScreen(
                     Destination.Plugins -> when {
                         catalog != null -> PluginScreen(catalog, applyChange = { change ->
                             withContext(Dispatchers.IO) {
-                                plugins.change(account, catalog, change) { publish ->
+                                ServiceLocator.plugins.change(account, catalog, change) { publish ->
                                     session.accounts.commit(generation) {
                                         require(session.loginName == account) { "当前账号已变更" }
                                         publish()
@@ -479,7 +501,9 @@ private fun HomeScreen(
     }
     val sources = remember(visibleCards, plugins, modules) {
         buildSet {
-            visibleCards.mapNotNullTo(this) { it.item }
+            visibleCards.mapNotNullTo(this) { card ->
+                card.item?.takeUnless { it == OverviewItem.Clock && !card.options[OverviewOption.Week] }
+            }
             if (visibleCards.any { card -> plugins.cards[card.type]?.let { it.showsExam && plugins.readsExams(it, modules) } == true }) {
                 add(OverviewItem.Exams)
             }
@@ -676,20 +700,20 @@ private fun RowScope.TopBarActions(
         MainTab.Overview -> {
             val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
             val state by overview.uiState.collectAsState()
-            val studyState by studyViewModel.state.collectAsState()
-            val academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic))
-            val exams by academic.exams.collectAsState()
-            val plan by academic.plan.collectAsState()
-            val station: StationCountModel = viewModel(moduleOwner(Builtin.Station))
+            val academic: AcademicViewModel? = if (OverviewItem.Exams in cards || OverviewItem.Plan in cards) {
+                viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
+            } else null
+            val station = if (OverviewItem.Station in cards) viewModel<StationCountModel>(moduleOwner(Builtin.Station)) else null
             val refreshing = state.loading ||
-                (OverviewItem.Homework in cards && studyState.refreshing) ||
-                (OverviewItem.Exams in cards && exams.loading) || (OverviewItem.Plan in cards && plan.loading)
+                (OverviewItem.Homework in cards && studyViewModel.state.collectAsState().value.refreshing) ||
+                (OverviewItem.Exams in cards && academic?.exams?.collectAsState()?.value?.loading == true) ||
+                (OverviewItem.Plan in cards && academic?.plan?.collectAsState()?.value?.loading == true)
             RefreshAction(refreshing) {
                 overview.refresh(cards)
                 if (OverviewItem.Homework in cards) studyViewModel.refresh()
-                if (OverviewItem.Exams in cards) academic.loadExams()
-                if (OverviewItem.Plan in cards) academic.loadPlan()
-                if (OverviewItem.Station in cards) station.refresh()
+                if (OverviewItem.Exams in cards) academic?.loadExams()
+                if (OverviewItem.Plan in cards) academic?.loadPlan()
+                station?.refresh()
             }
         }
         MainTab.Payment -> TopBarAction("自定义") { onOpen(Destination.DadaStyle) }
