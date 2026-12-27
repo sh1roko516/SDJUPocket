@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
@@ -26,7 +25,18 @@ import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
-import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
+import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
+import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
+import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
+import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
+import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
+import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
+import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
+import java.time.LocalDate
+import java.time.ZoneId
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -52,23 +62,25 @@ internal fun OverviewOptionsDialog(
                 TopBarAction("恢复默认", enabled = defaults != draft) { encoded = defaults.encode() }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                if (card == OverviewItem.Clock) {
-                    val state by viewModel<OverviewViewModel>().uiState.collectAsState()
-                    AnimatedContent(
-                        targetState = draft,
-                        transitionSpec = { fadeIn(tween(160, 65)) togetherWith fadeOut(tween(95)) },
-                        label = "clock preview",
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                            .background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp))
-                            .padding(14.dp),
-                    ) { preview ->
-                        ClockFace(true, preview, state.semester)
-                    }
+                Text("效果预览 · 示例数据", Modifier.padding(horizontal = 16.dp),
+                    style = MiuixTheme.textStyles.footnote2, color = colors.onSurfaceVariantSummary)
+                AnimatedContent(
+                    targetState = draft,
+                    transitionSpec = { fadeIn(tween(160, 65)) togetherWith fadeOut(tween(95)) },
+                    label = "card preview",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                        .background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                ) { preview ->
+                    OverviewPreview(card, preview)
                 }
                 OverviewOption.entries.filter { it.card == card }.forEach { option ->
                     val visible = when (option) {
-                        OverviewOption.EndTime, OverviewOption.Teacher -> draft[OverviewOption.Courses]
-                        OverviewOption.HandMotion -> draft[OverviewOption.Dial]
+                        OverviewOption.EndTime, OverviewOption.Teacher, OverviewOption.Remaining,
+                        OverviewOption.LessonNote, OverviewOption.FullPlace -> draft[OverviewOption.Courses]
+                        OverviewOption.Year -> draft[OverviewOption.Date]
+                        OverviewOption.BalanceDate -> draft[OverviewOption.Balance]
+                        OverviewOption.HandMotion, OverviewOption.DialLeft -> draft[OverviewOption.Dial]
                         else -> true
                     }
                     SettingsReveal(visible) {
@@ -85,6 +97,10 @@ internal fun OverviewOptionsDialog(
                                     OverviewOption.Week -> "仅在教学周内显示"
                                     OverviewOption.Courses -> "关闭后只显示今日课程摘要"
                                     OverviewOption.Deadline -> "关闭后仍显示剩余时间"
+                                    OverviewOption.ParcelCount -> "关闭后仅保留入口，概览不再发起包裹查询"
+                                    OverviewOption.ExamSeat -> "仅在教务系统已公布时显示"
+                                    OverviewOption.CreditGap -> "按要求学分减去已通过学分计算，各类别要求以培养方案为准"
+                                    OverviewOption.LessonNote -> "仅显示课表规则中填写的备注"
                                     else -> null
                                 },
                             )
@@ -96,6 +112,58 @@ internal fun OverviewOptionsDialog(
                 TopBarAction("取消", onClick = dismiss)
                 TopBarAction("保存", enabled = draft != options) { save(draft) }
             }
+        }
+    }
+}
+
+// Fixed lesson time makes the finished-course switch visible even in the evening.
+@Composable
+private fun OverviewPreview(card: OverviewItem, options: OverviewOptions) {
+    val date = remember { LocalDate.now() }
+    val now = remember { mutableStateOf(date.atTime(9, 50).atZone(ZoneId.systemDefault()).toInstant()) }
+    val sample = remember {
+        OverviewUiState(
+            todayTitle = "下一节 10:00 · 高等数学", todayDetail = "10 分钟后 · C203",
+            todayCourses = listOf(
+                ScheduleEntry(date.toString(), "程序设计", "实验楼 A201", "08:10", "09:40", 5, 1, teacher = "李老师"),
+                ScheduleEntry(date.toString(), "高等数学", "教学楼 C203", "10:00", "11:30", 5, 2, teacher = "陈老师", note = "带上习题册"),
+            ),
+            roomNo = "示例宿舍", electricityAvailable = true, remainingKwh = 86.54, estimatedDays = 14.7,
+            yesterdayUsage = 4.26, powerDate = date.toString(),
+            cardAvailable = true, cardBalance = 56.8, balanceDate = date.toString(),
+            todaySpend = 12.5, weekSpend = 63.2, monthSpend = 246.3,
+        )
+    }
+    when (card) {
+        OverviewItem.Clock -> ClockFace(true, options, Semester(Semester.startOf(date, 5), 18))
+        OverviewItem.Schedule -> TodayScheduleCard(sample, now, options, null)
+        OverviewItem.Card -> CampusCardSummary(Modifier, sample, options, null)
+        OverviewItem.Electricity -> ElectricitySummary(Modifier, sample, options, null)
+        OverviewItem.Station -> StationSummary(options, "2 件待取", "查看身份码与包裹详情", null)
+        OverviewItem.Homework -> {
+            val state = remember {
+                val assignments = listOf("函数与极限" to "高等数学", "实验报告" to "大学物理", "阅读练习" to "大学英语")
+                    .mapIndexed { i, (title, course) ->
+                        StudyAssignment(title, course, null, now.value.plusSeconds(3600L * (6 + 24 * i)), false)
+                    }
+                StudyUiState(connected = true, assignments = assignments)
+            }
+            HomeworkSummary(state, now, options, null)
+        }
+        OverviewItem.Exams -> {
+            val state = remember {
+                val exams = listOf("高等数学", "大学英语", "机械制图").mapIndexed { i, subject ->
+                    Exam(subject, "期末考试", "${date.plusDays(i + 1L)} 09:00–11:00", "教学楼 A20$i", mapOf("座位号" to "1$i"))
+                }
+                AcademicState(listOf(ExamGroup(false, exams, emptyList())))
+            }
+            ExamSummary(state, now, options, null)
+        }
+        OverviewItem.Plan -> {
+            val state = remember {
+                AcademicState(TrainingPlan("机械设计制造及其自动化", Credits("160", "96", "44", "20", emptyMap()), emptyList()))
+            }
+            PlanSummaryCard(state, options, null)
         }
     }
 }

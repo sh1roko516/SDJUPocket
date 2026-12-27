@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
+import com.sh1roko.sdjupocket.data.local.WidgetOption
 import com.sh1roko.sdjupocket.data.local.DadaStyle
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
@@ -62,10 +63,13 @@ internal object BackupCodec {
     private val withRules = "SDJUPKT\u0006".toByteArray()
     private val withDada = "SDJUPKT\u0007".toByteArray()
     private val withWidgets = "SDJUPKT\u0008".toByteArray()
-    private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || contentEquals(withWidgets)
+    private val withWidgetContent = "SDJUPKT\u0009".toByteArray()
+    private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || contentEquals(withWidgetContent)
+    private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
 
-    // Only opt into v8 when there are non-default widget preferences to transfer.
+    // Keep v8 for appearance-only preferences. v9 adds a length-prefixed content field.
     private fun AccountBackup.version(images: Boolean) = when {
+        appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
         appearance != null && appearance.widgets != WidgetAppearance() -> withWidgets
         appearance?.dada != null -> withDada
         rules.isNotEmpty() -> withRules
@@ -157,11 +161,12 @@ internal object BackupCodec {
             validate(data)
             DataOutputStream(buffer).apply {
                 writeData(data)
-                if (version.contentEquals(withWidgets)) {
+                if (version.hasWidgets()) {
                     val appearance = requireNotNull(data.appearance)
                     writeUTF(appearance.dada?.encode().orEmpty())
                     writeBoolean(appearance.widgets.monet)
                     writeBoolean(appearance.widgets.showIcons)
+                    if (version.contentEquals(withWidgetContent)) writeUTF(appearance.widgets.encode())
                 } else data.appearance?.dada?.let { writeUTF(it.encode()) }
                 if (version.hasRules()) {
                     writeInt(data.rules.size)
@@ -313,9 +318,12 @@ internal object BackupCodec {
                         AcademicRow(key, time, ByteArray(length).also { readFully(it) })
                     } else emptyList(),
                     appearance = when {
-                        version.contentEquals(withWidgets) -> requireNotNull(readAppearance()).copy(
+                        version.hasWidgets() -> requireNotNull(readAppearance()).copy(
                             dada = readUTF().takeIf { it.isNotEmpty() }?.let { DadaStyle.decode(it) },
-                            widgets = WidgetAppearance(monet = readBoolean(), showIcons = readBoolean()),
+                            widgets = WidgetAppearance(
+                                monet = readBoolean(), showIcons = readBoolean(),
+                                changes = if (version.contentEquals(withWidgetContent)) WidgetOption.decode(readUTF()) else emptySet(),
+                            ),
                         )
                         version.contentEquals(withDada) -> requireNotNull(readAppearance()).copy(dada = DadaStyle.decode(readUTF()))
                         hasAppearance -> readAppearance()

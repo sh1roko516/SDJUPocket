@@ -21,9 +21,6 @@ enum class ThemeMode {
 
 enum class ThemeColorMode { Default, Manual, Wallpaper }
 
-/** Launcher-specific preferences. Never persist colors sampled from this device. */
-data class WidgetAppearance(val monet: Boolean = false, val showIcons: Boolean = true)
-
 /** 全部用户可调设置项。默认值即「首次安装」的状态。 */
 data class UserSettings(
     val overview: OverviewLayout = OverviewLayout(),
@@ -213,6 +210,9 @@ class SettingsStore private constructor(context: Context) {
             widgets = WidgetAppearance(
                 monet = prefs.getBoolean(KEY_WIDGET_MONET, false),
                 showIcons = prefs.getBoolean(KEY_WIDGET_ICONS, true),
+                changes = runCatching {
+                    WidgetOption.decode(prefs.getString(KEY_WIDGET_CONTENT, "").orEmpty())
+                }.getOrDefault(emptySet()),
             ),
             overview = prefs.getString(KEY_OVERVIEW, null)?.let {
                 runCatching { OverviewLayout.decode(it) }.getOrNull()
@@ -244,6 +244,7 @@ class SettingsStore private constructor(context: Context) {
         prefs.edit {
             putBoolean(KEY_WIDGET_MONET, s.widgets.monet)
             putBoolean(KEY_WIDGET_ICONS, s.widgets.showIcons)
+            putString(KEY_WIDGET_CONTENT, s.widgets.encode())
             if (s.overview != current.overview) putString(KEY_OVERVIEW, s.overview.encode())
             putString(KEY_THEME_MODE, s.themeMode.name)
             putString(KEY_THEME_COLOR_MODE, s.themeColorMode.name)
@@ -326,6 +327,7 @@ class SettingsStore private constructor(context: Context) {
 
         private const val KEY_DADA = "dada_appearance"
         private const val KEY_WIDGET_MONET = "widget_monet"
+        private const val KEY_WIDGET_CONTENT = "widget_content"
         private const val KEY_WIDGET_ICONS = "widget_icons"
         private const val KEY_OVERVIEW = "overview_layout"
         private const val KEY_THEME_MODE = "theme_mode"

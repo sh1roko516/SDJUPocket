@@ -13,6 +13,15 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class OverviewLayoutTest {
+    @Test fun everyCardHasItsOwnOptionsAndMissingCreditsAreNotZero() {
+        for (item in OverviewItem.entries) assertEquals(true, OverviewOption.entries.count { it.card == item } >= 2)
+        assertEquals("2.15", creditGap("160", "157.85"))
+        assertEquals("0", creditGap("160", "163"))
+        for (bad in listOf("", "未知", "NaN", "-1", "1E1000000")) assertEquals(null, creditGap("160", bad))
+        assertEquals(null, creditGap("0", "0"))
+    }
+
+
     @Test fun hiddenCardsKeepTheirPositionAndCanAllBeHidden() {
         val moved = OverviewLayout().move(OverviewItem.Plan, 0).show(OverviewItem.Plan, false)
         val restored = OverviewLayout.decode(moved.encode())

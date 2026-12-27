@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.widget
 
+import com.sh1roko.sdjupocket.data.local.WidgetAppearance
+import com.sh1roko.sdjupocket.data.local.WidgetOption
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
@@ -15,6 +17,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetDataTest {
+    @Test fun everyWidgetHasIndependentReversibleSettings() {
+        val groups = WidgetKind.entries.map { it.options }
+        assertTrue(groups.all { it.size >= 3 })
+        assertEquals(WidgetOption.entries.size, groups.flatten().size)
+        assertEquals(WidgetOption.entries.toSet(), groups.flatten().toSet())
+        val defaults = WidgetAppearance(monet = true, showIcons = false)
+        for (group in groups) {
+            val changed = group.fold(defaults) { style, option -> style.set(option, !option.default) }
+            val decoded = defaults.copy(changes = WidgetOption.decode(changed.encode()))
+            assertEquals(changed, decoded)
+            assertEquals(defaults, group.fold(decoded) { style, option -> style.set(option, option.default) })
+        }
+        for (bad in listOf("unknown", "nextSlot,nextSlot", "nextSlot,")) {
+            assertTrue(runCatching { WidgetOption.decode(bad) }.isFailure)
+        }
+    }
+
+    @Test fun hiddenPastLessonsDoNotBackfillOrPullTomorrowIntoToday() {
+        val current = agenda("08:10")
+        assertEquals(listOf("课程0"), current.visibleToday(1, true).map { it.name })
+        assertEquals("课程1", agenda("09:40").visibleToday(1, true).single().name)
+        val end = agenda("19:05")
+        assertTrue(end.visibleToday(5, true).isEmpty())
+        assertNull(end.nextLesson(false))
+        assertEquals("次日课程", end.nextLesson(true)?.name)
+    }
+
     private val monday = Semester.Legacy.firstMonday
     private val index = ScheduleIndex.Builder().apply {
         ScheduleEntry.TIME_SLOTS.forEachIndexed { i, (start, end) ->

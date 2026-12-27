@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.animateContentSize
+import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -83,18 +86,18 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
         ) { insets ->
             PageContent(insets, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (detail) {
-                    WidgetOptions(style, store::setWidgetAppearance)
+                    WidgetOptions(style, sample, store::setWidgetAppearance)
+                    return@PageContent
                 }
                 Text(
                     when {
-                        detail -> "效果预览 · 更改会应用到所有桌面小组件"
                         canPin -> "以下为示例。点击「添加」，在桌面确认放置。"
                         else -> MANUAL_ADD
                     },
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                val pin = if (detail || !canPin) null else add
+                val pin = if (!canPin) null else add
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (kind in listOf(WidgetKind.Next, WidgetKind.Power)) {
                         WidgetPreview(kind, sample, style, pin, Modifier.weight(1f))
@@ -102,7 +105,7 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
                 }
                 WidgetPreview(WidgetKind.Day, sample, style, pin)
                 WidgetPreview(WidgetKind.Week, sample, style, pin)
-                if (!detail) Text(
+                Text(
                     "小组件显示本机缓存，点击可打开对应页面。开启应用锁后，桌面会隐藏具体内容。",
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -113,8 +116,45 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
 }
 
 @Composable
-private fun WidgetOptions(style: WidgetAppearance, update: (WidgetAppearance) -> Unit) {
-    SettingsSection("外观") {
+private fun WidgetOptions(style: WidgetAppearance, sample: WidgetData, update: (WidgetAppearance) -> Unit) {
+    var kind by rememberSaveable { mutableStateOf(WidgetKind.Next) }
+    val options = kind.options
+    SegmentedTextSwitch(
+        options = listOf("下节课", "今日", "本周", "电量"),
+        selectedIndex = kind.ordinal,
+        onSelect = { kind = WidgetKind.entries[it] },
+        modifier = Modifier.fillMaxWidth(),
+        equalWidth = true,
+    )
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(200)), horizontalAlignment = Alignment.CenterHorizontally) {
+        Crossfade(kind, animationSpec = tween(180), label = "widget preview type") { selected ->
+            val compact = selected == WidgetKind.Next || selected == WidgetKind.Power
+            WidgetPreview(selected, sample, style, null, if (compact) Modifier.widthIn(max = 180.dp) else Modifier.fillMaxWidth())
+        }
+    }
+    Text(
+        "示例预览 · 修改即生效，同款小组件共用内容设置。",
+        style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+    )
+    Column(Modifier.animateContentSize(tween(180))) {
+        key(kind) {
+            SettingsSection(stringResource(kind.title)) {
+                options.forEachIndexed { i, option ->
+                    if (i > 0) SettingsRowDivider()
+                    SettingSwitchRow(
+                        title = option.title, checked = style[option],
+                        onCheckedChange = { update(style.set(option, it)) },
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    TopBarAction("恢复本款默认内容", enabled = options.any { it in style.changes }) {
+                        update(style.copy(changes = style.changes - options.toSet()))
+                    }
+                }
+            }
+        }
+    }
+    SettingsSection("所有小组件的外观") {
         SettingSwitchRow(
             title = "Monet 配色",
             subtitle = if (supportsWidgetMonet) {
@@ -193,7 +233,7 @@ private fun previewData(): WidgetData {
     val now = LocalDateTime.of(dates[2], java.time.LocalTime.of(9, 50))
     return WidgetData(
         WidgetAgenda.from(builder.build(), ScheduleRules(emptyList(), semester), now),
-        WidgetPower(86.5, now.toLocalDate().toString(), 4.2),
+        WidgetPower(86.54, now.toLocalDate().toString(), 4.26),
         roomConfigured = true,
     )
 }

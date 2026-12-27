@@ -42,11 +42,16 @@ data class OverviewUiState(
     val roomNo: String = "",
     val electricityAvailable: Boolean = false,
     val remainingKwh: Double = 0.0,
+    val yesterdayUsage: Double? = null,
+    val powerDate: String = "",
     val estimatedDays: Double? = null,
     val electricityError: String? = null,
     // ---- 校园卡 ----
     val cardAvailable: Boolean = false,
     val cardBalance: Double? = null,
+    val balanceDate: String = "",
+    val weekSpend: Double = 0.0,
+    val monthSpend: Double = 0.0,
     val todaySpend: Double = 0.0,
     val cardError: String? = null,
 )
@@ -116,6 +121,7 @@ class OverviewViewModel : ViewModel() {
                 _uiState.update { state ->
                     if (!state.electricityAvailable || state.roomNo != fresh.roomId) return@update state
                     state.copy(
+                        yesterdayUsage = fresh.yesterdayUsage,
                         estimatedDays = estimateElectricityDays(
                             state.remainingKwh,
                             fresh.usageByDate,
@@ -239,6 +245,8 @@ class OverviewViewModel : ViewModel() {
                                 roomNo = room,
                                 electricityAvailable = true,
                                 remainingKwh = data.remainingKwh,
+                                yesterdayUsage = data.yesterdayUsage,
+                                powerDate = data.updatedAt,
                                 estimatedDays = data.estimatedDays,
                                 electricityError = null,
                             )
@@ -254,6 +262,8 @@ class OverviewViewModel : ViewModel() {
                         roomNo = room,
                         electricityAvailable = data.available,
                         remainingKwh = data.remainingKwh,
+                        yesterdayUsage = data.yesterdayUsage,
+                        powerDate = data.updatedAt,
                         estimatedDays = data.estimatedDays,
                         electricityError = if (data.available) null else data.message,
                     )
@@ -280,6 +290,9 @@ class OverviewViewModel : ViewModel() {
                         cardAvailable = data.available,
                         cardBalance = data.balance,
                         todaySpend = data.todaySpend,
+                        weekSpend = data.weekSpend,
+                        monthSpend = data.monthSpend,
+                        balanceDate = data.updatedAt,
                         cardError = data.message,
                     )
                 }

@@ -53,7 +53,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
-import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureIcon
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -188,21 +187,17 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                                     Text(card.title, Modifier.weight(1f), color = titleColor)
                                     Switch(checked = checked, onCheckedChange = null)
                                 }
-                                if (OverviewOption.entries.any { it.card == card }) {
-                                    val customized = layout.options.customized(card)
-                                    val tint by animateColorAsState(
-                                        if (customized) colors.primary else colors.onSurfaceVariantSummary,
-                                        tween(180), label = "card options",
-                                    )
-                                    Box(
-                                        Modifier.size(48.dp).clip(CircleShape)
-                                            .clickable(enabled = dragged == null, role = Role.Button) { editing = card },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(MiuixIcons.Settings, "设置" + card.title + "卡片", Modifier.size(21.dp), tint = tint)
-                                    }
-                                } else {
-                                    Box(Modifier.size(48.dp))
+                                val customized = layout.options.customized(card)
+                                val tint by animateColorAsState(
+                                    if (customized) colors.primary else colors.onSurfaceVariantSummary,
+                                    tween(180), label = "card options",
+                                )
+                                Box(
+                                    Modifier.size(48.dp).clip(CircleShape)
+                                        .clickable(enabled = dragged == null, role = Role.Button) { editing = card },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(MiuixIcons.Settings, "设置" + card.title + "卡片", Modifier.size(21.dp), tint = tint)
                                 }
                                 Box(
                                     Modifier.size(48.dp)

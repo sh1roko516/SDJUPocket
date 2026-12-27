@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.ThemeColorMode
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
+import com.sh1roko.sdjupocket.data.local.WidgetOption
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AcademicSection
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
@@ -245,7 +246,12 @@ class BackupCodecTest {
     @Test fun widgetPreferencesCoexistWithWallpaperAndCourseRules() {
         val crop = temp.newFile().apply { writeText("wallpaper") }
         val rules = listOf(ScheduleRule(RuleKind.Hide, "测试课程"))
-        val settings = UserSettings(widgets = WidgetAppearance(showIcons = false))
+        val settings = UserSettings(
+            widgets = WidgetAppearance(showIcons = false, changes = WidgetOption.entries.toSet()),
+            overview = OverviewLayout(options = OverviewOptions().set(OverviewOption.ParcelCount, false)
+                .set(OverviewOption.MoreExams, true).set(OverviewOption.MonthSpend, true)),
+            dada = DadaStyle(),
+        )
         val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
             appearance = settings, rules = rules)
         val buffer = ByteArrayOutputStream()
@@ -254,6 +260,9 @@ class BackupCodecTest {
         val parsed = BackupCodec.decode(buffer.toByteArray().inputStream(), password, sample.owner, temp.newFolder()) {
             images.add(it)
         }
+        assertEquals(9, buffer.toByteArray()[7].toInt())
+        assertEquals(settings.overview, parsed.appearance?.overview)
+        assertEquals(settings.dada, parsed.appearance?.dada)
         assertEquals(settings.widgets, parsed.appearance?.widgets)
         assertEquals(rules, parsed.rules)
         assertEquals(crop.readText(), images.single().crop.readText())

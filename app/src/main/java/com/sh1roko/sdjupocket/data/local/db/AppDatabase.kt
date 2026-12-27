@@ -428,7 +428,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     )
 
     /**
-     * Overview only needs whether history exists plus today's spend; it never counts all rows
+     * Overview reads at most the current month and week. It never counts all rows
      * or builds history aggregates. Other callers receive the complete summary.
      */
     @Synchronized
@@ -436,16 +436,23 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         val id = accountId.toString()
         val db = readableDatabase
         if (overview) {
+            // One bounded scan, including a week that starts in the previous month.
+            val monday = day.with(DayOfWeek.MONDAY)
+            val month = day.withDayOfMonth(1)
             return db.rawQuery(
                 """
                 SELECT EXISTS(SELECT 1 FROM card_tx WHERE accountId = ?),
-                       TOTAL(CASE WHEN $SPEND THEN amount END)
-                FROM card_tx WHERE accountId = ? AND time >= ? AND time < ?
+                       TOTAL(CASE WHEN time >= ? THEN amount END),
+                       TOTAL(CASE WHEN time >= ? THEN amount END),
+                       TOTAL(CASE WHEN time >= ? THEN amount END)
+                FROM card_tx WHERE accountId = ? AND time >= ? AND time < ? AND $SPEND
                 """.trimIndent(),
-                arrayOf(id, id, day.toString(), day.plusDays(1).toString()),
+                arrayOf(id, day.toString(), monday.toString(), month.toString(), id,
+                    minOf(monday, month).toString(), day.plusDays(1).toString()),
             ).use {
                 check(it.moveToFirst())
-                CardStats(count = 0, today = it.getDouble(1), hasAny = it.getInt(0) != 0)
+                CardStats(count = 0, today = it.getDouble(1), week = it.getDouble(2),
+                    month = it.getDouble(3), hasAny = it.getInt(0) != 0)
             }
         }
         val merchants = db.rawQuery(

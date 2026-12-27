@@ -26,25 +26,45 @@ enum class OverviewOption(
     Dial(OverviewItem.Clock, "noDial", "显示指针表盘"),
     HandMotion(OverviewItem.Clock, "noHandMotion", "指针动画"),
     Date(OverviewItem.Clock, "noDate", "显示日期和星期"),
+    Year(OverviewItem.Clock, "clockYear", "显示年份", false),
+    DialLeft(OverviewItem.Clock, "dialLeft", "表盘放在左侧", false),
     Week(OverviewItem.Clock, "noWeek", "显示教学周"),
 
     Courses(OverviewItem.Schedule, "summaryOnly", "显示今日课程列表"),
     EndTime(OverviewItem.Schedule, "endTime", "显示下课时间", false),
     Teacher(OverviewItem.Schedule, "teacher", "显示任课教师", false),
+    Remaining(OverviewItem.Schedule, "remaining", "隐藏已结束的课程", false),
+    FullPlace(OverviewItem.Schedule, "fullPlace", "显示完整上课地点", false),
+    LessonNote(OverviewItem.Schedule, "lessonNote", "显示课程备注", false),
 
     Course(OverviewItem.Homework, "noCourse", "显示所属课程"),
     Deadline(OverviewItem.Homework, "noDeadline", "显示完整截止时间"),
+    MoreHomework(OverviewItem.Homework, "moreHomework", "展示最近三项作业", false),
+    UrgentCount(OverviewItem.Homework, "urgentCount", "统计 24 小时内到期的作业", false),
 
     ExamPlace(OverviewItem.Exams, "noExamPlace", "显示考试地点"),
     ExamType(OverviewItem.Exams, "noExamType", "显示考试类型"),
+    ExamSeat(OverviewItem.Exams, "examSeat", "显示座位号", false),
+    MoreExams(OverviewItem.Exams, "moreExams", "展示最近三场考试", false),
 
     Room(OverviewItem.Electricity, "noRoom", "显示房间号"),
     Estimate(OverviewItem.Electricity, "noEstimate", "显示预计可用天数"),
+    Yesterday(OverviewItem.Electricity, "yesterday", "显示昨日用电量", false),
+    PowerDate(OverviewItem.Electricity, "powerDate", "显示抄表日期", false),
+    PrecisePower(OverviewItem.Electricity, "precisePower", "电量保留两位小数", false),
 
     Balance(OverviewItem.Card, "noBalance", "显示余额"),
     Spending(OverviewItem.Card, "noSpending", "显示今日消费"),
+    WeekSpend(OverviewItem.Card, "weekSpend", "显示本周消费", false),
+    MonthSpend(OverviewItem.Card, "monthSpend", "显示本月消费", false),
+    BalanceDate(OverviewItem.Card, "balanceDate", "显示余额更新日期", false),
+
+    ParcelCount(OverviewItem.Station, "noParcelCount", "自动查询待取件数"),
+    StationHint(OverviewItem.Station, "noStationHint", "显示操作提示"),
 
     Progress(OverviewItem.Plan, "noProgress", "显示学分进度条"),
+    Percent(OverviewItem.Plan, "planPercent", "显示学分完成率", false),
+    CreditGap(OverviewItem.Plan, "creditGap", "显示总学分差额", false),
     PlanName(OverviewItem.Plan, "noPlanName", "显示培养方案名称"),
     CreditDetails(OverviewItem.Plan, "noCredits", "显示在读和未完成学分"),
 }

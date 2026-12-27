@@ -11,6 +11,7 @@ import android.widget.RemoteViews
 import com.sh1roko.sdjupocket.MainActivity
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
+import com.sh1roko.sdjupocket.data.local.WidgetOption
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import java.util.Locale
 
@@ -24,6 +25,13 @@ internal enum class WidgetKind(
     Day(TodayWidget::class.java, R.string.widget_today, R.layout.widget_today, "4 × 2"),
     Week(WeekWidget::class.java, R.string.widget_week, R.layout.widget_week, "4 × 4"),
     Power(PowerWidget::class.java, R.string.widget_power, R.layout.widget_power, "2 × 2");
+
+    val options: List<WidgetOption> get() = when (this) {
+        Next -> listOf(WidgetOption.NextPlace, WidgetOption.NextSlot, WidgetOption.Tomorrow)
+        Day -> listOf(WidgetOption.DayPlace, WidgetOption.DayRemaining, WidgetOption.DayBadge)
+        Week -> listOf(WidgetOption.WeekDates, WidgetOption.WeekSlots, WidgetOption.WeekPlace, WidgetOption.WeekBadge)
+        Power -> listOf(WidgetOption.PowerUsage, WidgetOption.PowerDate, WidgetOption.PowerPrecise)
+    }
 
     fun build(
         context: Context,
@@ -56,25 +64,28 @@ internal enum class WidgetKind(
             Next, Power -> {
                 val info = when {
                     problem != null -> listOf(context.getString(title), "—", problem, "打开口袋电机")
-                    this == Power -> powerText(requireNotNull(data.power))
-                    else -> nextText(requireNotNull(agenda))
+                    this == Power -> powerText(requireNotNull(data.power), style)
+                    else -> nextText(requireNotNull(agenda), style)
                 }
                 listOf(R.id.widget_title, R.id.widget_number, R.id.widget_name, R.id.widget_detail)
                     .forEachIndexed { index, id -> views.setTextViewText(id, info[index]) }
-                views.setContentDescription(R.id.widget_root, info.joinToString("，"))
+                views.visible(R.id.widget_name, info[2].isNotBlank())
+                views.visible(R.id.widget_detail, info[3].isNotBlank())
+                views.setContentDescription(R.id.widget_root, info.filter { it.isNotBlank() }.joinToString("，"))
             }
             Day, Week -> {
                 val empty = problem ?: when {
                     agenda?.week == null -> "当前不在教学周"
                     this == Day && agenda.today.isEmpty() -> "今天没有安排课程"
+                    this == Day && style[WidgetOption.DayRemaining] && agenda.remaining.isEmpty() -> "今天的课已结束"
                     this == Week && agenda.days.all { it.isEmpty() } -> "这周没有安排课程"
                     else -> null
                 }
                 views.setTextViewText(R.id.widget_message, empty.orEmpty())
                 views.visible(R.id.widget_message, empty != null)
-                views.visible(R.id.widget_badge, problem == null)
-                if (this == Day) views.daily(context, palette, if (problem == null) agenda else null, height)
-                else views.weekly(context, palette, if (empty == null) agenda else null, if (problem == null) agenda?.week else null)
+                if (this == Day) views.daily(context, palette, if (problem == null) agenda else null, height, style)
+                else views.weekly(context, palette, if (empty == null) agenda else null,
+                    if (problem == null) agenda?.week else null, style)
             }
         }
         return views
@@ -94,18 +105,27 @@ internal enum class WidgetKind(
         private fun RemoteViews.visible(id: Int, value: Boolean) =
             setViewVisibility(id, if (value) View.VISIBLE else View.GONE)
 
-        private fun powerText(power: WidgetPower): List<CharSequence> {
-            fun kwh(value: Double) = String.format(Locale.ROOT, "%.1f 度", value)
+        private fun powerText(power: WidgetPower, style: WidgetAppearance): List<CharSequence> {
+            val format = if (style[WidgetOption.PowerPrecise]) "%.2f 度" else "%.1f 度"
+            fun kwh(value: Double) = String.format(Locale.ROOT, format, value)
             val value = SpannableString(kwh(power.balance)).apply {
                 setSpan(RelativeSizeSpan(0.5f), length - 2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            return listOf("宿舍电量", value, power.yesterday?.let { "昨日 " + kwh(it) }
-                ?: "昨日用量暂无", power.date.replace('-', '/') + " 抄表")
+            val usage = if (style[WidgetOption.PowerUsage]) power.yesterday?.let { "昨日 " + kwh(it) } ?: "昨日用量暂无" else ""
+            val date = if (style[WidgetOption.PowerDate]) power.date.replace('-', '/') + " 抄表" else ""
+            return listOf("宿舍电量", value, usage, date)
         }
 
-        private fun nextText(agenda: WidgetAgenda): List<String> {
-            val course = agenda.next ?: return listOf("下一节课", "暂无课程", "今明两天无后续课", "查看完整课表")
+        private fun nextText(agenda: WidgetAgenda, style: WidgetAppearance): List<String> {
+            val tomorrow = style[WidgetOption.Tomorrow]
+            val course = agenda.nextLesson(tomorrow) ?: return listOf(
+                "下一节课", "暂无课程", if (tomorrow) "今明两天无后续课" else "今天无后续课", "查看完整课表",
+            )
             val current = agenda.ongoing(course)
+            val details = buildList {
+                if (style[WidgetOption.NextSlot]) add("时段 ${course.slot}")
+                if (style[WidgetOption.NextPlace]) add(course.place.ifBlank { "地点待定" })
+            }
             return listOf(
                 when {
                     current -> "下课时间"
@@ -113,17 +133,21 @@ internal enum class WidgetKind(
                     else -> "下一节课"
                 },
                 (if (current) course.endTime else course.startTime).take(5),
-                course.name, course.place.ifBlank { "地点待定" },
+                course.name, details.joinToString(" · "),
             )
         }
 
-        private fun RemoteViews.daily(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, height: Int) {
+        private fun RemoteViews.daily(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, height: Int, style: WidgetAppearance) {
             val count = dayRowCount(height, context.resources.configuration.fontScale)
-            val lessons = agenda?.visibleToday(count).orEmpty()
+            val hideFinished = style[WidgetOption.DayRemaining]
+            val lessons = agenda?.visibleToday(count, hideFinished).orEmpty()
             val date = agenda?.now?.toLocalDate()
-            val heading = if (date == null) "" else "${date.monthValue}/${date.dayOfMonth} 周${"一二三四五六日"[agenda.dayIndex]} · ${agenda.today.size} 节"
+            val heading = if (date == null) "" else {
+                val total = if (hideFinished) "余 ${agenda.remaining.size} 节" else "${agenda.today.size} 节"
+                "${date.monthValue}/${date.dayOfMonth} 周${"一二三四五六日"[agenda.dayIndex]} · $total"
+            }
             val ongoing = agenda != null && agenda.today.any(agenda::ongoing)
-            visible(R.id.widget_badge, agenda != null)
+            visible(R.id.widget_badge, agenda != null && style[WidgetOption.DayBadge])
             palette.badge(this, ongoing)
             setTextViewText(R.id.widget_badge, heading)
             rows.indices.forEach { i ->
@@ -131,7 +155,9 @@ internal enum class WidgetKind(
                 visible(rows[i], entry != null)
                 setTextViewText(times[i], entry?.startTime?.take(5).orEmpty())
                 setTextViewText(names[i], entry?.name.orEmpty())
-                setTextViewText(places[i], entry?.place.orEmpty())
+                val place = entry?.place.orEmpty().takeIf { style[WidgetOption.DayPlace] }.orEmpty()
+                visible(places[i], place.isNotBlank())
+                setTextViewText(places[i], place)
                 val live = entry != null && agenda?.ongoing(entry) == true
                 palette.timeDivider(this, times[i])
                 palette.text(this, times[i], if (live) palette.secondary else palette.primary)
@@ -140,22 +166,26 @@ internal enum class WidgetKind(
             }
         }
 
-        private fun RemoteViews.weekly(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?) {
+        private fun RemoteViews.weekly(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?, style: WidgetAppearance) {
             setTextViewText(R.id.widget_badge, week?.let { "第 $it 周" }.orEmpty())
             palette.badge(this, false)
-            visible(R.id.widget_badge, week != null)
+            visible(R.id.widget_badge, week != null && style[WidgetOption.WeekBadge])
             visible(R.id.widget_days, agenda != null)
             visible(R.id.widget_grid, agenda != null)
             removeAllViews(R.id.widget_grid)
             if (agenda == null) return
             days.forEachIndexed { i, id ->
+                val date = agenda.now.toLocalDate().plusDays((i - agenda.dayIndex).toLong())
+                val dayName = "一二三四五六日"[i].toString()
+                setTextViewText(id, if (style[WidgetOption.WeekDates]) date.dayOfMonth.toString() else dayName)
+                setContentDescription(id, "${date.monthValue} 月 ${date.dayOfMonth} 日 星期$dayName")
                 setInt(id, "setBackgroundResource", if (i == agenda.dayIndex) R.drawable.widget_active else 0)
                 palette.tint(this, id, R.color.widget_monet_active)
                 palette.text(this, id, if (i == agenda.dayIndex) palette.onActive else palette.muted)
             }
             ScheduleEntry.TIME_SLOTS.forEachIndexed { index, (time, _) ->
                 val row = RemoteViews(context.packageName, R.layout.widget_week_row)
-                row.setTextViewText(R.id.widget_slot, time)
+                row.setTextViewText(R.id.widget_slot, if (style[WidgetOption.WeekSlots]) "时段${index + 1}" else time)
                 palette.text(row, R.id.widget_slot, palette.muted)
                 cells.forEachIndexed { day, id ->
                     val matches = agenda.cell(day, index + 1)
@@ -164,10 +194,14 @@ internal enum class WidgetKind(
                     val label = when {
                         first == null -> ""
                         matches.size > 1 -> first.name.take(4) + " +" + (matches.size - 1)
+                        style[WidgetOption.WeekPlace] && first.place.isNotBlank() ->
+                            first.name + "\n" + first.place.trim().substringAfterLast(' ')
                         else -> first.name
                     }
                     row.setTextViewText(id, label)
-                    row.setContentDescription(id, matches.joinToString("，") { it.name + " " + it.place })
+                    row.setContentDescription(id, matches.joinToString("，") {
+                        if (style[WidgetOption.WeekPlace]) it.name + " " + it.place else it.name
+                    })
                     row.setInt(id, "setBackgroundResource", when {
                         live -> R.drawable.widget_active
                         first != null -> R.drawable.widget_tint

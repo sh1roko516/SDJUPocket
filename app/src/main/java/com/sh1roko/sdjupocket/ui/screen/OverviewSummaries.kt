@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -61,6 +63,7 @@ internal val OverviewItem.icon: ImageVector
 private val time24 = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
 private val time12 = DateTimeFormatter.ofPattern("h:mm", Locale.CHINA)
 private val secondFormat = DateTimeFormatter.ofPattern(":ss", Locale.CHINA)
+private val fullDateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日  EEEE", Locale.CHINA)
 private val dateFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 
 private const val digits = "零一二三四五六七八九"
@@ -121,17 +124,23 @@ internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Seme
         val dialSize = if (maxWidth < 260.dp) 56.dp else 76.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val showDial = options[OverviewOption.Dial]
+            val left = options[OverviewOption.DialLeft]
+            val animateHands = active && options[OverviewOption.HandMotion]
+            if (showDial && left) ClockDial(now.toLocalTime(), seconds, animateHands, dialSize)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 ClockReading(clockTime(now.toLocalTime(), options), active && options[OverviewOption.ClockMotion])
                 val details = listOfNotNull(
-                    if (options[OverviewOption.Date]) dateFormat.format(now) else null,
+                    when {
+                        !options[OverviewOption.Date] -> null
+                        options[OverviewOption.Year] -> fullDateFormat.format(now)
+                        else -> dateFormat.format(now)
+                    },
                     if (options[OverviewOption.Week] && week != null) "第 $week 周" else null,
                 )
                 if (details.isNotEmpty()) OverviewDetail(details.joinToString("  ·  "))
             }
-            if (options[OverviewOption.Dial]) {
-                ClockDial(now.toLocalTime(), seconds, active && options[OverviewOption.HandMotion], dialSize)
-            }
+            if (showDial && !left) ClockDial(now.toLocalTime(), seconds, animateHands, dialSize)
         }
     }
 }
@@ -162,32 +171,60 @@ private fun AcademicStatus(state: AcademicState<*>) {
 }
 
 @Composable
-internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Instant>, options: OverviewOptions, onOpen: () -> Unit) {
+internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard(OverviewItem.Exams.title, OverviewItem.Exams.icon, onOpen) {
         state.data?.let { groups ->
             val now by clock
             val pending = remember(groups, now) { upcomingExams(groups, now.atZone(ZoneId.of("Asia/Shanghai")).toLocalDateTime()) }
-            val next = pending.firstOrNull()
-            if (next == null) OverviewDetail("暂无待参加的考试")
-            else {
-                MetricText(next.title, style = MiuixTheme.textStyles.title3)
-                Text(next.time.ifBlank { "时间待公布" }, color = MiuixTheme.colorScheme.primary)
-                if (options[OverviewOption.ExamPlace]) OverviewDetail(next.place.ifBlank { "地点待公布" })
-                OverviewDetail(listOf(next.type.takeIf { options[OverviewOption.ExamType] }.orEmpty(), "共 ${pending.size} 场待参加").filter { it.isNotBlank() }.joinToString(" · "))
+            if (pending.isEmpty()) OverviewDetail("暂无待参加的考试")
+            val shown = pending.take(if (options[OverviewOption.MoreExams]) 3 else 1)
+            shown.forEachIndexed { i, exam ->
+                if (i > 0) Spacer(Modifier.height(4.dp))
+                MetricText(exam.title, style = MiuixTheme.textStyles.title3)
+                Text(exam.time.ifBlank { "时间待公布" }, color = MiuixTheme.colorScheme.primary)
+                val details = buildList {
+                    if (options[OverviewOption.ExamPlace]) add(exam.place.ifBlank { "地点待公布" })
+                    if (options[OverviewOption.ExamSeat]) exam.fields.entries.firstOrNull {
+                        it.key.trim() in setOf("座位号", "座位", "座号", "座位号码", "座次") && it.value.isNotBlank()
+                    }?.let { add("座位号 ${it.value}") }
+                }
+                if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
+                val info = buildList {
+                    if (options[OverviewOption.ExamType] && exam.type.isNotBlank()) add(exam.type)
+                    if (i == shown.lastIndex) add("共 ${pending.size} 场待参加")
+                }
+                if (info.isNotEmpty()) OverviewDetail(info.joinToString(" · "))
             }
         }
         AcademicStatus(state)
     }
 }
 
+internal fun creditGap(required: String, passed: String): String? {
+    val amount = Regex("""\d{1,6}(?:\.\d{1,6})?""")
+    if (!amount.matches(required) || !amount.matches(passed)) return null
+    val total = required.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return null
+    val earned = passed.toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: return null
+    return (total - earned).max(java.math.BigDecimal.ZERO).stripTrailingZeros().toPlainString()
+}
+
 @Composable
-internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, options: OverviewOptions, onOpen: () -> Unit) {
+internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard(OverviewItem.Plan.title, OverviewItem.Plan.icon, onOpen) {
         state.data?.let { plan ->
             val totals = plan.totals
             MetricText(totals.passed.ifBlank { "—" } + " / " + totals.required.ifBlank { "—" } + " 学分",
                 style = MiuixTheme.textStyles.title2)
             if (options[OverviewOption.Progress]) CreditBar(totals)
+            val progress = buildList {
+                if (options[OverviewOption.Percent]) totals.fraction?.takeIf { it.isFinite() }?.let {
+                    add(String.format(Locale.ROOT, "已完成 %.1f%%", it * 100))
+                }
+                if (options[OverviewOption.CreditGap]) creditGap(totals.required, totals.passed)?.let {
+                    add(if (it == "0") "总学分已达标" else "总学分还差 $it")
+                }
+            }
+            if (progress.isNotEmpty()) OverviewDetail(progress.joinToString(" · "))
             if (options[OverviewOption.PlanName]) OverviewDetail(plan.title)
             val details = listOfNotNull(
                 totals.taking.takeIf { it.isNotBlank() }?.let { "在读 $it 学分" },

@@ -143,7 +143,7 @@ internal fun OverviewScreen(
                         }
                     }
                     card == OverviewItem.Clock -> ClockSummary(active && clockVisible, state.semester, options)
-                    card == OverviewItem.Schedule -> TodayScheduleCard(state, options, onOpenSchedule)
+                    card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, onOpenSchedule)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
                     card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock, options) {
                         onOpen(Destination.ExamsAndGrades)
@@ -154,13 +154,12 @@ internal fun OverviewScreen(
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
                     card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
-                        StationCount(active && stationVisible) { count, hint ->
-                            OverviewCard(card.title, card.icon, { onOpen(Destination.Station) }) {
-                                if (count == null) LoadingHint("正在查询待取包裹")
-                                else MetricText(count, style = MiuixTheme.textStyles.title3)
-                                OverviewDetail(hint)
+                        val open = { onOpen(Destination.Station) }
+                        if (options[OverviewOption.ParcelCount]) {
+                            StationCount(active && stationVisible) { count, hint ->
+                                StationSummary(options, count, hint, open)
                             }
-                        }
+                        } else StationSummary(options, null, "查看身份码与包裹详情", open)
                     }
                 }
             }
@@ -182,19 +181,35 @@ internal fun overviewRows(visible: List<OverviewItem>, wide: Boolean): List<List
 }
 
 @Composable
-private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options: OverviewOptions, onOpen: () -> Unit) {
+internal fun StationSummary(options: OverviewOptions, count: String?, hint: String, onOpen: (() -> Unit)?) {
+    OverviewCard(OverviewItem.Station.title, OverviewItem.Station.icon, onOpen) {
+        if (options[OverviewOption.ParcelCount]) {
+            if (count == null) LoadingHint("正在查询待取包裹")
+            else MetricText(count, style = MiuixTheme.textStyles.title3)
+        }
+        if (options[OverviewOption.StationHint]) OverviewDetail(hint)
+    }
+}
+
+@Composable
+internal fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
     val now by clock
     val pending = state.pendingAssignments(now)
-    val next = pending?.minByOrNull { it.deadline }
     OverviewCard("作业", MiuixIcons.Tasks, onOpen) {
         when {
             !state.connected -> OverviewDetail(state.accountMessage ?: "登录学习通后查看待交作业")
-            next != null -> {
-                MetricText(next.title, style = MiuixTheme.textStyles.title3)
-                if (options[OverviewOption.Course] && next.course.isNotBlank()) OverviewDetail(next.course)
-                AssignmentCountdown(next, now)
-                if (options[OverviewOption.Deadline]) OverviewDetail(next.deadlineLabel())
-                OverviewDetail("${pending.size} 项待交")
+            !pending.isNullOrEmpty() -> {
+                val shown = if (options[OverviewOption.MoreHomework]) pending.sortedBy { it.deadline }.take(3)
+                    else listOf(pending.minBy { it.deadline })
+                shown.forEachIndexed { i, next ->
+                    if (i > 0) Spacer(Modifier.height(4.dp))
+                    MetricText(next.title, style = MiuixTheme.textStyles.title3)
+                    if (options[OverviewOption.Course] && next.course.isNotBlank()) OverviewDetail(next.course)
+                    AssignmentCountdown(next, now)
+                    if (options[OverviewOption.Deadline]) OverviewDetail(next.deadlineLabel())
+                }
+                val urgent = if (options[OverviewOption.UrgentCount]) " · 24 小时内到期 ${pending.count { it.isUrgent(now) }} 项" else ""
+                OverviewDetail("${pending.size} 项待交$urgent")
                 state.assignmentError?.let { OverviewDetail(it) }
             }
             state.assignmentError != null -> OverviewDetail(state.assignmentError)
@@ -205,7 +220,7 @@ private fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options:
 }
 
 @Composable
-private fun TodayScheduleCard(state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
+internal fun TodayScheduleCard(state: OverviewUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard("今日课表", TabScheduleIcon, onOpen) {
         if (state.todayTitle.isBlank()) LoadingHint("正在读取课表")
         else if (state.todayTitle != "今日课表") MetricText(state.todayTitle, style = MiuixTheme.textStyles.title3)
@@ -217,8 +232,16 @@ private fun TodayScheduleCard(state: OverviewUiState, options: OverviewOptions, 
             Text(it, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.error)
         }
         if (options[OverviewOption.Courses] && state.todayCourses.isNotEmpty()) {
-            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.todayCourses.forEach { CourseTimelineRow(it, options) }
+            val courses = if (options[OverviewOption.Remaining]) {
+                val now = clock.value.atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                state.todayCourses.filter { course ->
+                    runCatching { java.time.LocalTime.parse(course.endTime.take(5)) > now }.getOrDefault(true)
+                }
+            } else state.todayCourses
+            if (courses.isNotEmpty()) {
+                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    courses.forEach { CourseTimelineRow(it, options) }
+                }
             }
         }
     }
@@ -245,16 +268,18 @@ private fun CourseTimelineRow(course: ScheduleEntry, options: OverviewOptions) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(course.name, style = MiuixTheme.textStyles.footnote1)
             val details = listOfNotNull(
-                course.place.trim().substringAfterLast(' ').takeIf { it.isNotBlank() },
+                course.place.trim().let { if (options[OverviewOption.FullPlace]) it else it.substringAfterLast(' ') }
+                    .takeIf { it.isNotBlank() },
                 course.teacher.takeIf { options[OverviewOption.Teacher] && it.isNotBlank() },
             )
             if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
+            if (options[OverviewOption.LessonNote] && course.note.isNotBlank()) OverviewDetail(course.note)
         }
     }
 }
 
 @Composable
-private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
+internal fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard("宿舍电量", ElectricityIcon, onOpen, modifier) {
         when {
             state.roomNo.isBlank() -> {
@@ -262,7 +287,12 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, optio
                 OverviewDetail("配置后查看剩余电量与可用天数")
             }
             state.electricityAvailable -> {
-                MetricText("${format1(state.remainingKwh)} 度")
+                fun energy(kwh: Double) = if (options[OverviewOption.PrecisePower]) format2(kwh) else format1(kwh)
+                MetricText("${energy(state.remainingKwh)} 度")
+                if (options[OverviewOption.Yesterday]) {
+                    OverviewDetail(state.yesterdayUsage?.let { "昨日用电 ${energy(it)} 度" } ?: "暂无昨日用电记录")
+                }
+                if (options[OverviewOption.PowerDate] && state.powerDate.isNotBlank()) OverviewDetail("抄表日期 ${state.powerDate}")
                 if (options[OverviewOption.Estimate]) OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
             }
             else -> {
@@ -275,14 +305,22 @@ private fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, optio
 }
 
 @Composable
-private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: () -> Unit) {
+internal fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
             if (options[OverviewOption.Balance]) {
                 MetricText(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据")
             }
-            if (options[OverviewOption.Spending]) {
-                OverviewDetail("今日消费 ¥${format2(state.todaySpend)}")
+            if (options[OverviewOption.Balance] && options[OverviewOption.BalanceDate] && state.balanceDate.isNotBlank()) {
+                OverviewDetail("余额更新于 ${state.balanceDate}")
+            }
+            val periods = buildList {
+                if (options[OverviewOption.Spending]) add("今日" to state.todaySpend)
+                if (options[OverviewOption.WeekSpend]) add("本周" to state.weekSpend)
+                if (options[OverviewOption.MonthSpend]) add("本月" to state.monthSpend)
+            }
+            if (periods.isNotEmpty()) {
+                periods.forEach { (label, amount) -> OverviewDetail("${label}消费 ¥${format2(amount)}") }
                 OverviewDetail("基于本地流水，可能不完整")
             } else if (!options[OverviewOption.Balance]) {
                 OverviewDetail("金额已隐藏 · 点按查看详情")
@@ -298,10 +336,18 @@ private fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, option
 internal fun OverviewCard(
     title: String,
     icon: ImageVector,
-    onOpen: () -> Unit,
+    onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Settings uses the same content without a navigation target or an extra card surface.
+    if (onOpen == null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
+            content()
+        }
+        return
+    }
     AppCard(
         modifier = modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen),
         insideMargin = PaddingValues(16.dp),

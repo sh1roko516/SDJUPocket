@@ -30,12 +30,15 @@ internal data class WidgetAgenda(
     val dayIndex = now.dayOfWeek.value - 1
     val today = days[dayIndex]
     private val time = now.format(clockFormat)
-    val next = today.firstOrNull { it.endTime.take(5) > time } ?: tomorrow
+    val remaining = today.filter { it.endTime.take(5) > time }
+    val next = remaining.firstOrNull() ?: tomorrow
+    fun nextLesson(includeTomorrow: Boolean) = if (includeTomorrow) next else remaining.firstOrNull()
     fun ongoing(lesson: ScheduleEntry) = lesson.date == now.toLocalDate().toString() &&
         time >= lesson.startTime.take(5) && time < lesson.endTime.take(5)
 
     /** Keep the current or upcoming class visible, then fill remaining space with earlier lessons. */
-    fun visibleToday(count: Int): List<ScheduleEntry> {
+    fun visibleToday(count: Int, hideFinished: Boolean = false): List<ScheduleEntry> {
+        if (hideFinished) return remaining.take(count)
         val first = today.indexOfFirst { it.endTime.take(5) > time }.let { if (it < 0) today.size else it }
         return today.drop(minOf(first, (today.size - count).coerceAtLeast(0))).take(count)
     }
