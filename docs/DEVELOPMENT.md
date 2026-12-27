@@ -295,9 +295,9 @@ python3 tools/foundation/test_build.py "-Dorg.gradle.java.home=$JAVA_HOME"
 
 PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` 替换为 `$env:JAVA_HOME`。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
-按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.9.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
+按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v1.0.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
-[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.9.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v1.0.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
 
 在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 

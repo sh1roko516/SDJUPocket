@@ -33,7 +33,16 @@ def countdown(start, now):
     return f"还有 {minutes} 分钟"
 
 
-def frame(fixture, now, needs_exams):
+def exam_title(name):
+    # Keep the host's 80 UTF-16 unit bound without emitting half a surrogate pair.
+    return name.encode("utf-16-le")[:160].decode("utf-16-le", errors="ignore")
+
+
+def shows_exam(node):
+    return node["type"] == "nextExam" or any(shows_exam(item) for item in node.get("children", ()))
+
+
+def frame(fixture, now, needs_exams, *, reads_exams=True):
     if fixture not in FIXTURES:
         raise Invalid("dev", "--fixture", "未知合成场景，请见 dev --help")
     state = {"fixture": fixture, "at": now.isoformat(), "result": "ok",
@@ -41,6 +50,9 @@ def frame(fixture, now, needs_exams):
     if needs_exams:
         if fixture == "revoked":
             state.update(authorization="denied", result="denied")
+        elif not reads_exams:
+            # A navigation button needs permission, but does not subscribe to the data.
+            pass
         elif fixture in ("offline", "source-unavailable"):
             state["result"] = "offline" if fixture == "offline" else "unavailable"
         else:
@@ -50,7 +62,7 @@ def frame(fixture, now, needs_exams):
             else:
                 name = {"cross-term": "新学期模拟考试", "long-title": "跨学科综合能力与实践应用课程期末考核" * 8}.get(
                     fixture, "示例数学")
-                state["exam"] = f"{name[:80]} · {start.month}月{start.day}日 {start:%H:%M} · {countdown(start, now)}"
+                state["exam"] = f"{exam_title(name)} · {start.month}月{start.day}日 {start:%H:%M} · {countdown(start, now)}"
     validate(state, DEFS["Preview"], "dev")
     return state
 
@@ -104,8 +116,9 @@ def preview(project, fixtures, now):
         "<h1>插件离线预览</h1><p>合成数据 · +08:00 · 每帧独立，按钮禁用。字体、截断、无障碍及宿主状态以 Android 实机为准。</p>",
     ]
     frames = []
+    reads_exams = any(shows_exam(views[card["view"]]) for card in manifest["cards"])
     for i, fixture in enumerate(fixtures, 1):
-        state = frame(fixture, now, bool(manifest["permissions"]))
+        state = frame(fixture, now, bool(manifest["permissions"]), reads_exams=reads_exams)
         frames.append(state)
         output.append(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {state["result"]}</p>')
         if state["result"] in ("offline", "unavailable"):

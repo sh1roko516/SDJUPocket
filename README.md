@@ -197,12 +197,14 @@
 
 ## 开发与贡献
 
-应用使用 Kotlin、Jetpack Compose、[Miuix](https://github.com/compose-miuix-ui/miuix) 与 SQLite。当前开发基线为 `release/v0.9.x`。请从该分支创建独立工作分支，按[分支与合并流程](CONTRIBUTION.md#分支与合并)提交改动。工作分支仅做本地验证。版本分支及 `main` 更新时，[Android CI](https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml) 会运行单元测试和 Lint 并构建 APK。版本分支的 Actions 产物保留 3 天。
+应用使用 Kotlin、Jetpack Compose、[Miuix](https://github.com/compose-miuix-ui/miuix) 与 SQLite。当前开发基线为 `release/v1.0.x`。请从该分支创建独立工作分支，按[分支与合并流程](CONTRIBUTION.md#分支与合并)提交改动。工作分支仅做本地验证。版本分支及 `main` 更新时，[Android CI](https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml) 会运行单元测试和 Lint 并构建 APK。版本分支的 Actions 产物保留 3 天。
 
 | 文档 | 内容 |
 | --- | --- |
 | [开发手册](docs/DEVELOPMENT.md) | 搭建环境、应用架构、模块入口与本地构建 |
 | [开发规范](docs/DEVELOPMENT-STANDARDS.md) | 数据隔离、会话、UI 与交付约定 |
+| [离线插件 SDK](sdk/README.md) | 从空目录创建一张卡片、检查权限、模拟数据并打包 |
+| [插件兼容政策](sdk/COMPATIBILITY.md) | 声明式 API 1、变更约束与旧包迁移 |
 | [兼容范围](docs/COMPATIBILITY.md) | 数据格式、插件权限、实验功能与升级验证 |
 | [贡献指南](CONTRIBUTION.md) | 复现问题、提交变更和 PR 模板 |
 | [M12 实施记录](docs/M12-REVIEW.md) | 宿舍用电授权的验证范围与待测场景 |
