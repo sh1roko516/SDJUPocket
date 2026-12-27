@@ -61,12 +61,18 @@ private const val MANUAL_ADD = "长按桌面空白处，在小组件中找到「
 @Composable
 internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
     val context = LocalContext.current
-    val manager = remember(context) { AppWidgetManager.getInstance(context) }
-    val canPin = remember(manager) { manager.isRequestPinAppWidgetSupported }
+    val manager = remember(context) { context.getSystemService(AppWidgetManager::class.java) }
+    val canPin = remember(manager) {
+        try {
+            manager?.isRequestPinAppWidgetSupported == true
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
     val sample = remember { previewData() }
     val add: (WidgetKind) -> Unit = { kind ->
         val requested = runCatching {
-            manager.requestPinAppWidget(ComponentName(context, kind.provider), null, null)
+            manager?.requestPinAppWidget(ComponentName(context, kind.provider), null, null) == true
         }.getOrDefault(false)
         if (!requested) Toast.makeText(context, MANUAL_ADD, Toast.LENGTH_LONG).show()
     }
@@ -92,6 +98,7 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
                 }
                 Text(
                     when {
+                        manager == null -> "当前系统不支持桌面小组件，仍可预览和调整外观。"
                         canPin -> "以下为示例。点击「添加」，在桌面确认放置。"
                         else -> MANUAL_ADD
                     },

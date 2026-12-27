@@ -106,7 +106,7 @@ internal object WidgetUpdates {
     }
 
     private suspend fun render(context: Context) {
-        val manager = AppWidgetManager.getInstance(context)
+        val manager = context.getSystemService(AppWidgetManager::class.java) ?: return
         val widgets = WidgetKind.entries.associateWith { kind ->
             manager.getAppWidgetIds(ComponentName(context, kind.provider))
         }.filterValues { it.isNotEmpty() }

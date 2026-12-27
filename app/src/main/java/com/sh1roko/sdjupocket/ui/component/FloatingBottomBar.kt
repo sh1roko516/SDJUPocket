@@ -121,6 +121,8 @@ fun RowScope.FloatingBottomBarItem(
     )
 }
 
+private class FloatingHighlight(val surface: Modifier, val reflection: Modifier)
+
 @Composable
 fun FloatingBottomBar(
     modifier: Modifier = Modifier,
@@ -134,13 +136,6 @@ fun FloatingBottomBar(
     val pillShape = FloatingBarShape
     val accentColor = MiuixTheme.colorScheme.primary
     val tabContentColor = MiuixTheme.colorScheme.onSurface
-    // 栏面与悬浮顶栏共用同一份外观（底色、投影、高光）。
-    val style = rememberFloatingBarStyle(isBlurEnabled)
-    val containerColor = style.containerColor
-
-    // 没有可采样的背景（没开模糊）时用一层空的兜底，栏面是实色胶囊。
-    val backdrop = backdrop ?: rememberLayerBackdrop()
-    val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val animationScope = rememberCoroutineScope()
@@ -237,20 +232,29 @@ fun FloatingBottomBar(
         dampedDragAnimation.animateToValue(index.toFloat())
     }
 
-    val interactiveHighlight = remember(animationScope, tabWidthPx, dampedDragAnimation) {
-        InteractiveHighlight(
-            animationScope = animationScope,
-            position = { size, _ ->
-                Offset(
-                    if (isLtr) (dampedDragAnimation.value + 0.5f) * tabWidthPx + panelOffset
-                    else size.width - (dampedDragAnimation.value + 0.5f) * tabWidthPx + panelOffset,
-                    size.height / 2f
+    // InteractiveHighlight 在构造时就编译 AGSL。实色栏不应加载着色器或创建采样层。
+    val highlight = if (isBlurEnabled && backdrop != null && supportsCardBlur) {
+        remember(animationScope, dampedDragAnimation) {
+            try {
+                val effect = InteractiveHighlight(
+                    animationScope = animationScope,
+                    position = { size, _ ->
+                        Offset(
+                            if (isLtr) (dampedDragAnimation.value + 0.5f) * tabWidthPx + panelOffset
+                            else size.width - (dampedDragAnimation.value + 0.5f) * tabWidthPx + panelOffset,
+                            size.height / 2f
+                        )
+                    }
                 )
+                FloatingHighlight(effect.modifier.then(effect.gestureModifier), effect.modifier)
+            } catch (_: RuntimeException) {
+                // 某些设备的着色器编译可能失败，仍保留实色选中态及拖动。
+                null
             }
-        )
-    }
-
-    val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
+        }
+    } else null
+    val style = rememberFloatingBarStyle(highlight != null)
+    val containerColor = style.containerColor
 
     Box(
         modifier = modifier,
@@ -269,7 +273,7 @@ fun FloatingBottomBar(
                 .floatingBarSurface(
                     style = style,
                     backdrop = backdrop,
-                    isBlurEnabled = isBlurEnabled,
+                    isBlurEnabled = highlight != null,
                     layerBlock = {
                         val width = size.width.coerceAtLeast(1f)
                         val s = lerp(1f, 1f + 16.dp.toPx() / width, dampedDragAnimation.pressProgress)
@@ -277,11 +281,7 @@ fun FloatingBottomBar(
                         scaleY = s
                     },
                 )
-                .then(
-                    if (isBlurEnabled) {
-                        interactiveHighlight.modifier.then(interactiveHighlight.gestureModifier)
-                    } else Modifier
-                )
+                .then(highlight?.surface ?: Modifier)
                 .then(dampedDragAnimation.modifier)
                 .height(FloatingBarHeight)
                 .padding(4.dp),
@@ -292,7 +292,8 @@ fun FloatingBottomBar(
             }
         }
 
-        if (isBlurEnabled) {
+        val combinedBackdrop = if (highlight != null && backdrop != null) {
+            val tabsBackdrop = rememberLayerBackdrop()
             CompositionLocalProvider(
                 LocalFloatingBottomBarTabScale provides {
                     lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
@@ -319,18 +320,19 @@ fun FloatingBottomBar(
                             },
                             onDrawSurface = { drawRect(containerColor) },
                         )
-                        .then(interactiveHighlight.modifier)
+                        .then(highlight.reflection)
                         .height(56.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     content = { content(::activateTab) }
                 )
             }
-        }
+            rememberCombinedBackdrop(backdrop, tabsBackdrop)
+        } else null
 
         if (tabWidthPx > 0f) {
             val tabWidthDp = with(density) { tabWidthPx.toDp() }
-            if (isBlurEnabled) {
+            if (combinedBackdrop != null) {
                 Box(
                     Modifier
                         .padding(horizontal = 4.dp)
