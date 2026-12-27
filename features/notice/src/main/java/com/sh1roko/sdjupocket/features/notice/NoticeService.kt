@@ -70,8 +70,10 @@ internal class NoticeService(
     override suspend fun snapshot(category: NoticeCategory): NoticeList? = request {
         val feed = feeds.getValue(category)
         feed.lock.withLock {
-            // Reopening a category must not roll a live page back to an older on-disk cursor.
-            feed.latest?.let { return@withLock it }
+            // Reuse in-budget pages even after a write failure. A longer live result only
+            // belongs to the current view. Reopening must resume at the last complete
+            // saved page, never at a cursor past omitted items.
+            feed.latest?.takeIf { it.items.size <= MAX_CACHED_ITEMS }?.let { return@withLock it }
             try {
                 val cached = index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }
                 currentCoroutineContext().ensureActive()

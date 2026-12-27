@@ -159,6 +159,9 @@ class NoticeServiceTest {
         assertEquals(501, result.list.items.size)
         assertEquals("third", result.list.next)
         assertEquals(whole, cache[Week])
+        val reopened = service.snapshot(Week)!!
+        assertEquals(whole, reopened)
+        assertEquals(result.list, service.refresh(Week, reopened).list)
     }
 
     @Test fun duplicateHeadlinesCannotProduceDuplicateListKeys() = runBlocking {
@@ -175,6 +178,7 @@ class NoticeServiceTest {
         assertEquals(501, service.refresh(School).list.items.size)
         assertEquals(500, cache.getValue(School).items.size)
         assertNull(cache.getValue(School).next)
+        assertEquals(cache.getValue(School), service.snapshot(School))
     }
 
     @Test fun providerReturningAfterCancellationCannotPublish() = runBlocking {
