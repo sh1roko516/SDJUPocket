@@ -81,7 +81,7 @@ data class AcademicTerm(val startYear: Int, val number: Int) {
     companion object {
         private val termKey = Regex("""([0-9]{4})-([0-9]{4})-([12])""")
 
-        private fun parseKey(key: String): AcademicTerm? {
+        fun parseKey(key: String): AcademicTerm? {
             val (start, end, number) = termKey.matchEntire(key)?.destructured ?: return null
             if (end.toInt() != start.toInt() + 1) return null
             return AcademicTerm(start.toInt(), number.toInt())

@@ -18,8 +18,9 @@ object ScheduleParser {
 
     private data class DatedItem(val firstMonday: LocalDate, val date: String, val item: JSONObject)
 
-    fun parse(raw: String, term: AcademicTerm): ScheduleIndex {
-        val root = JSONObject(raw)
+    fun parse(raw: String, term: AcademicTerm): ScheduleIndex = parse(JSONObject(raw), term)
+
+    internal fun parse(root: JSONObject, term: AcademicTerm): ScheduleIndex {
         val weeksByMonday = mutableMapOf<LocalDate, MutableSet<Int>>()
         val lessons = mutableListOf<DatedItem>()
         for (key in root.keys()) {

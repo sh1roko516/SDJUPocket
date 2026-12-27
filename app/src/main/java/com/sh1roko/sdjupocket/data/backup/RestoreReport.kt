@@ -11,6 +11,10 @@ internal class RestoreReport(result: MergeResult) {
     )
     private val failed = mutableListOf<String>()
 
+    init {
+        if (result.unreadableTerms > 0) notes.add("已跳过 ${result.unreadableTerms} 份无法读取的学期课表，保留本机数据")
+    }
+
     val partial get() = failed.isNotEmpty()
     val message get() = notes.joinToString("\n") + if (partial) {
         "\n${failed.joinToString("、")}未完全恢复，请重启应用后重试导入。已有记录会自动查重。"
