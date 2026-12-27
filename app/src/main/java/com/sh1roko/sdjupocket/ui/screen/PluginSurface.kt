@@ -51,7 +51,10 @@ internal class PluginSurface(
 internal val LocalPlugins = compositionLocalOf { PluginSurface() }
 
 private val campusZone = ZoneId.of("Asia/Shanghai")
-private val examTime = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+private val examTime = DateTimeFormatter.ofPattern("M月d日 HH:mm", java.util.Locale.ROOT)
+
+// API 1 caps the title in UTF-16 units. Do not expose half a surrogate pair.
+private fun String.examTitle() = take(80).dropLastWhile { it.isHighSurrogate() }
 
 /** Projection never carries seat, place, account identifiers, credentials or server error text. */
 internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
@@ -59,7 +62,7 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
     val pending = examStarts(groups, local)
     val next = pending.firstOrNull { it.second > local && it.second.toLocalTime() != java.time.LocalTime.MAX }
         ?: return pending.firstOrNull { it.second.toLocalTime() == java.time.LocalTime.MAX }
-            ?.let { "${it.first.title.take(80)} · 时间待公布" }
+            ?.let { "${it.first.title.examTitle()} · 时间待公布" }
     val minutes = Duration.between(local, next.second).minusNanos(1).toMinutes() + 1
     val hours = (minutes + 59L) / 60L
     val wait = when {
@@ -67,7 +70,7 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
         minutes >= 60 -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
         else -> "$minutes 分钟"
     }
-    return "${next.first.title.take(80)} · ${next.second.format(examTime)} · 还有 $wait"
+    return "${next.first.title.examTitle()} · ${next.second.format(examTime)} · 还有 $wait"
 }
 
 @Composable
