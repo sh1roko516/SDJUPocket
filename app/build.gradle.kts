@@ -6,6 +6,8 @@ plugins {
 android {
     namespace = "com.sh1roko.sdjupocket"
 
+    sourceSets.getByName("test").resources.srcDir(rootProject.file("sdk/compat"))
+
     defaultConfig {
         applicationId = "com.sh1roko.sdjupocket"
         targetSdk = 36

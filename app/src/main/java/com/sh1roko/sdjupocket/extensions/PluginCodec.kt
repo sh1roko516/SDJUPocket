@@ -107,9 +107,11 @@ internal object PluginCodec {
     }
 
     private fun label(text: String, max: Int): String {
-        require(text.length <= max && text.isNotBlank() && text.none {
-            it == '<' || it == '>' || it.isISOControl() || it.category == CharCategory.FORMAT ||
-                it == '\u2028' || it == '\u2029'
+        require(text.length <= max && text.isNotBlank() && text.indices.none { index ->
+            val ch = text[index]
+            ch == '<' || ch == '>' || ch.isISOControl() ||
+                Character.getType(text.codePointAt(index)) == Character.FORMAT.toInt() ||
+                ch == '\u2028' || ch == '\u2029'
         }) { "插件文案应为长度合规的单行纯文本" }
         require(text.toByteArray().toString(Charsets.UTF_8) == text) { "插件文案编码无效" }
         return text
