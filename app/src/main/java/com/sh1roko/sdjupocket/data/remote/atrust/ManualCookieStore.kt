@@ -11,7 +11,7 @@ import kotlinx.coroutines.asContextElement
  * （sid / sid.sig / sdp_app_session-443 / sdp_app_session-legacy-443 / JSESSIONID ...），
  * OkHttp 的持久化会丢 domain；手写表与 node/requests 行为一致，且可以逐跳打印。
  *
- * 保存规则：有 Domain 属性就存到该 host（去掉前导点），否则存到响应请求的 host。
+ * 只接受本主机设置的 Cookie，以及 aTrust 在 verify 回调里发给校内服务的 Cookie。
  * 发送规则：按请求 host **精确匹配**拼 Cookie 头。
  */
 class ManualCookieStore(
@@ -86,8 +86,11 @@ class ManualCookieStore(
             val name = firstPair.substring(0, eq).trim()
             val value = firstPair.substring(eq + 1).trim()
             if (name.isEmpty()) return@forEach
-            val domainAttr = DOMAIN_REGEX.find(raw)?.groupValues?.get(1)?.trim()?.removePrefix(".")
-            val targetHost = domainAttr?.takeIf { it.isNotEmpty() } ?: requestHost
+            val domain = DOMAIN_REGEX.find(raw)?.groupValues?.get(1)?.trim()?.removePrefix(".")?.lowercase()
+            val targetHost = domain?.takeIf { it.isNotEmpty() } ?: requestHost
+            if (targetHost != requestHost && !(requestHost == "atrust.sdju.edu.cn" && targetHost in gatewayTargets)) {
+                return@forEach
+            }
             val bucket = hostCookies.getOrPut(targetHost) { LinkedHashMap() }
             val deleting = value.isEmpty() || MAX_AGE_ZERO_REGEX.containsMatchIn(raw)
             if (deleting) {
@@ -161,7 +164,8 @@ class ManualCookieStore(
     }
 
     private companion object {
-        private val DOMAIN_REGEX = Regex("(?i)domain=([^;]+)")
+        private val gatewayTargets = setOf("card.sdju.edu.cn", "ehall.sdju.edu.cn", "mnews.sdju.edu.cn")
+        private val DOMAIN_REGEX = Regex("""(?i);\s*domain\s*=([^;]+)""")
         private val MAX_AGE_ZERO_REGEX = Regex("(?i)max-age=0(?:[^0-9]|$)")
     }
 }

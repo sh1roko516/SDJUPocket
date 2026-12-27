@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.local
 
+import com.sh1roko.sdjupocket.core.storage.DeviceCipher
+
 /** Never put this in saved UI state or a generated toString(). */
 internal class StudyCredentials(val account: String, val password: String) {
     init {

@@ -62,9 +62,10 @@ class ATrustClient(
             .addQueryParameter("ticket", ticket)
             .build()
             .toString()
-        val callbackResponse = callGet(callbackUrl, followRedirect = false)
-        val location = callbackResponse.header("Location")
-            ?: throw AtrustException("aTrust CAS 回调无 Location（HTTP " + callbackResponse.code + "）")
+        val location = callGet(callbackUrl, followRedirect = false).use { response ->
+            response.header("Location")
+                ?: throw AtrustException("aTrust CAS 回调无 Location（HTTP " + response.code + "）")
+        }
         val sidTicket = extractDataTicket(location)
             ?: throw AtrustException("aTrust CAS 回调 data.ticket 解析失败")
         reportEnv(sidTicket)
@@ -73,10 +74,11 @@ class ATrustClient(
 
     private fun fetchAuthConfig() {
         val url = ATRUST_BASE + "/passport/v1/public/authConfig?" + CLIENT_QUERY + "&mod=1"
-        val response = callGet(url, followRedirect = true)
-        val body = response.body?.string().orEmpty()
-        val json = runCatching { JSONObject(body) }.getOrNull()
-            ?: throw AtrustException("authConfig 返回非 JSON（HTTP " + response.code + "）")
+        val json = callGet(url, followRedirect = true).use { response ->
+            val body = response.body?.string().orEmpty()
+            runCatching { JSONObject(body) }.getOrNull()
+                ?: throw AtrustException("authConfig 返回非 JSON（HTTP " + response.code + "）")
+        }
         val data = json.optJSONObject("data") ?: JSONObject()
         val security = data.optJSONObject("security") ?: JSONObject()
         csrf = security.optString("csrfToken").ifEmpty { csrf }

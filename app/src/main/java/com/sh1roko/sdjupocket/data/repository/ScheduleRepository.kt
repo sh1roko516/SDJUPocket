@@ -14,7 +14,6 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import java.time.Instant
 import java.time.ZoneId
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -63,7 +62,7 @@ class ScheduleRepository(
     }
 
     private val mutex = Mutex()
-    private val memory = ConcurrentHashMap<Pair<String, AcademicTerm>, ScheduleLoadResult>()
+    private val memory = ScheduleMemory()
 
     init {
         sessionStore.onIdentityChanged { memory.clear() }
@@ -102,7 +101,9 @@ class ScheduleRepository(
         }
         mutex.withLock {
             checkOwner()
-            val accountId = sessionStore.accounts.commit(generation) { resolveAccountId(account) }
+            val (accountId, entry) = sessionStore.accounts.commit(generation) {
+                resolveAccountId(account) to memory.entry(account, term.key)
+            }
             try {
                 val raw = session.run(SessionManager.Scope.JWGL, generation) {
                     jwglClient.fetchSchedulesRaw(jwgl.token(generation), term.queryMonth)
@@ -111,11 +112,12 @@ class ScheduleRepository(
                 currentCoroutineContext().ensureActive()
                 checkOwner()
                 val result = ScheduleLoadResult(parsed, System.currentTimeMillis(), fromCache = false)
-                sessionStore.accounts.commit(generation) {
-                    if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
-                    memory[account to term] = result
+                val published = sessionStore.accounts.commit(generation) {
+                    entry.publish(result) {
+                        if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
+                    }
                 }
-                result
+                published ?: cached(account, term, generation) ?: error("恢复后的课表不可用")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -127,8 +129,20 @@ class ScheduleRepository(
 
     private fun cached(account: String, term: AcademicTerm, generation: Long): ScheduleLoadResult? {
         if (account.isBlank()) return null
-        val key = account to term
-        memory[key]?.let { return it.copy(fromCache = true) }
+        while (true) {
+            val snapshot = memory.entry(account, term.key)
+            val value = readSnapshot(account, term, generation, snapshot)
+            if (snapshot.current) return value
+        }
+    }
+
+    private fun readSnapshot(
+        account: String,
+        term: AcademicTerm,
+        generation: Long,
+        snapshot: ScheduleMemory.Entry,
+    ): ScheduleLoadResult? {
+        snapshot.cached()?.let { return it }
         val accountId = sessionStore.accounts.commit(generation) { resolveAccountId(account) } ?: return null
         val row = db.loadCourseCache(accountId, term.key)
         // Pre-SQLite caches must not masquerade as another semester.
@@ -138,8 +152,9 @@ class ScheduleRepository(
         val parsed = runCatching { ScheduleParser.parse(raw, term) }.getOrNull() ?: return null
         val result = ScheduleLoadResult(parsed, row?.fetchedAt ?: cacheStore.scheduleSavedAt, fromCache = true)
         return sessionStore.accounts.commit(generation) {
-            if (row == null) db.saveCourseCache(accountId, term.key, raw, legacyTimestamp = result.updatedAt)
-            memory.putIfAbsent(key, result)?.copy(fromCache = true) ?: result
+            snapshot.publish(result) {
+                if (row == null) db.saveCourseCache(accountId, term.key, raw, legacyTimestamp = result.updatedAt)
+            }
         }
     }
 
@@ -152,8 +167,9 @@ class ScheduleRepository(
         return if (id >= 0L) id else null
     }
 
-    suspend fun invalidateSchedule() = mutex.withLock {
-        memory.clear()
+    /** Runs under the account commit gate. Never wait for a network refresh inside that gate. */
+    internal fun invalidateSchedule(owner: String, terms: Set<String>) {
+        memory.invalidate(owner, terms)
     }
 
 }

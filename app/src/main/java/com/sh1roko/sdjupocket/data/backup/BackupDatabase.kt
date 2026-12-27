@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
@@ -12,11 +13,16 @@ import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
-import org.json.JSONObject
 
 internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int)
 
-internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCredentials?, appearance: UserSettings? = null): AccountBackup = synchronized(this) {
+internal fun AppDatabase.snapshot(
+    owner: String,
+    room: String,
+    study: StudyCredentials?,
+    appearance: UserSettings? = null,
+    schedule: ScheduleArchive = LocalScheduleArchive,
+): AccountBackup = synchronized(this) {
     val id = findAccount(owner)?.id ?: -1L
     var remaining = BackupCodec.MAX_ROWS
     fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
@@ -41,7 +47,7 @@ internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCrede
             CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
         },
         balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) },
-        courses = read("course_cache", "term,fetchedAt,payloadJson") { CourseBackup(getString(0), getLong(1), getString(2)) },
+        courses = read("course_cache", "term,fetchedAt,payloadJson") { schedule.readCourse(this) },
         academic = academicRows(id),
         rules = scheduleRules(id),
         appearance = appearance,
@@ -54,24 +60,17 @@ internal fun AppDatabase.merge(
     owner: String,
     name: String,
     data: AccountBackup,
+    schedule: ScheduleArchive = LocalScheduleArchive,
+    invalidateSchedule: (String, Set<String>) -> Unit = { _, _ -> },
     checkActive: () -> Unit,
 ): MergeResult {
     data.checkOwner(owner)
-    data.courses.forEach { course ->
-        val json = JSONObject(course.payload)
-        for (key in json.keys()) {
-            val items = json.optJSONArray(key) ?: continue
-            for (i in 0 until items.length()) {
-                val week = items.optJSONObject(i)?.optInt("weekIndex", 0) ?: continue
-                require(week in 0..60)
-            }
-        }
-    }
+    schedule.preflight(data.courses)
     return synchronized(this) {
         checkActive()
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
+        val changedTerms = mutableSetOf<String>()
+        var rulesModified = false
+        writeTransaction { db ->
             val id = upsertAccount(owner, name)
             check(id >= 0)
             var inserted = insertCardTx(id, data.transactions)
@@ -108,43 +107,39 @@ internal fun AppDatabase.merge(
                     if (missing.size() > 0) updated += db.update("elec_reading", missing, key, args)
                 }
             }
+            fun mergeNewer(
+                table: String, values: ContentValues, condition: String, key: String, timestamp: Long,
+            ): Boolean {
+                if (add(table, values)) return true
+                val count = db.update(table, values, condition, arrayOf(id.toString(), key, timestamp.toString()))
+                updated += count
+                return count > 0
+            }
             data.courses.forEach { course ->
-                val values = ContentValues().apply {
-                    put("term", course.term)
-                    put("fetchedAt", course.fetchedAt)
-                    put("payloadJson", course.payload)
-                }
-                if (!add("course_cache", values)) {
-                    updated += db.update(
-                        "course_cache", values, "accountId = ? AND term = ? AND fetchedAt < ?",
-                        arrayOf(id.toString(), course.term, course.fetchedAt.toString()),
-                    )
-                }
+                val changed = mergeNewer(
+                    "course_cache", schedule.courseValues(course), "accountId = ? AND term = ? AND fetchedAt < ?",
+                    course.term, course.fetchedAt,
+                )
+                if (changed) changedTerms.add(course.term)
             }
             data.rules.forEach { rule ->
-                val values = rule.values()
-                if (!add("schedule_rule", values)) {
-                    updated += db.update(
-                        "schedule_rule", values, "accountId = ? AND ruleId = ? AND updatedAt < ?",
-                        arrayOf(id.toString(), rule.id, rule.updatedAt.toString()),
-                    )
-                }
+                val changed = mergeNewer(
+                    "schedule_rule", schedule.ruleValues(rule), "accountId = ? AND ruleId = ? AND updatedAt < ?",
+                    rule.id, rule.updatedAt,
+                )
+                if (changed) rulesModified = true
             }
             data.academic.forEach { row ->
-                val values = row.values(id)
-                if (!add("academic_cache", values)) {
-                    updated += db.update(
-                        "academic_cache", values, "accountId = ? AND kind = ? AND fetchedAt < ?",
-                        arrayOf(id.toString(), row.key, row.fetchedAt.toString()),
-                    )
-                }
+                mergeNewer(
+                    "academic_cache", row.values(id), "accountId = ? AND kind = ? AND fetchedAt < ?",
+                    row.key, row.fetchedAt,
+                )
             }
             checkActive()
-            db.setTransactionSuccessful()
             MergeResult(inserted, updated, data.size - inserted - updated)
-        } finally {
-            db.endTransaction()
-            if (data.rules.isNotEmpty()) rulesChanged()
+        }.also {
+            if (changedTerms.isNotEmpty()) invalidateSchedule(owner, changedTerms)
+            if (rulesModified) rulesChanged()
         }
     }
 }

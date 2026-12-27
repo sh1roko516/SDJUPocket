@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.data.remote.atrust
 
 import okhttp3.Interceptor
+import okhttp3.HttpUrl
+import okhttp3.Request
 import okhttp3.Response
 
 /**
@@ -14,20 +16,24 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
 
     private val debug = com.sh1roko.sdjupocket.BuildConfig.DEBUG
 
+    private fun HttpUrl.allowsSession() = isHttps && port == 443 && username.isEmpty() && password.isEmpty() &&
+        host in sessionHosts
+
+    internal fun prepare(original: Request, generation: Long): Request {
+        if (!store.isCurrent(generation)) throw java.io.IOException("会话已失效")
+        // Only the destination's own cookies may be attached. Keep HTTP redirect hops anonymous.
+        val url = original.url
+        val manual = if (url.allowsSession()) store.cookieHeader(url.host, generation) else null
+        return original.newBuilder().apply {
+            removeHeader("Cookie")
+            if (manual != null) header("Cookie", manual)
+        }.build()
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
-        // 注意：network interceptor 里不能改 host/port（OkHttp 会抛
-        // "must retain the same host and port"）。aTrust 那一跳 http://card.sdju.edu.cn/
-        // 的明文重定向由 res/xml/network_security_config.xml 只对该域名放开 cleartext 来解决。
         val original = chain.request()
         val generation = store.requestGeneration()
-        if (!store.isCurrent(generation)) throw java.io.IOException("会话已失效")
-        val host = original.url.host
-        val manual = store.cookieHeader(host, generation)
-        val request = if (manual != null) {
-            original.newBuilder().header("Cookie", manual).build()
-        } else {
-            original
-        }
+        val request = prepare(original, generation)
         if (debug) {
             android.util.Log.i(
                 "EpayHttp",
@@ -36,8 +42,8 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
         }
         val response = chain.proceed(request)
         val setCookies = response.headers("Set-Cookie")
-        if (setCookies.isNotEmpty()) {
-            store.save(host, setCookies, generation)
+        if (request.url.allowsSession() && setCookies.isNotEmpty()) {
+            store.save(request.url.host, setCookies, generation)
             if (debug) {
                 android.util.Log.i(
                     "EpayHttp",
@@ -48,5 +54,11 @@ class ManualCookieInterceptor(private val store: ManualCookieStore) : Intercepto
             android.util.Log.i("EpayHttp", "<- " + response.code + " " + original.url.host + original.url.encodedPath)
         }
         return response
+    }
+
+    private companion object {
+        val sessionHosts = setOf(
+            "atrust.sdju.edu.cn", "authserver.sdju.edu.cn", "card.sdju.edu.cn", "ehall.sdju.edu.cn", "mnews.sdju.edu.cn",
+        )
     }
 }

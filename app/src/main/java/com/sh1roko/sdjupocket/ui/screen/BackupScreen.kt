@@ -28,7 +28,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.backup.BackupFailure
-import com.sh1roko.sdjupocket.data.backup.BackupRepository
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
@@ -71,15 +70,9 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         }
     }
     val settings = com.sh1roko.sdjupocket.data.local.SettingsStore.get(LocalContext.current)
-    val resolver = LocalContext.current.contentResolver
     val focus = LocalFocusManager.current
     val session = ServiceLocator.sessionStore
-    val repository = remember {
-        BackupRepository(
-            resolver, session, settings, ServiceLocator.appDatabase, ServiceLocator.electricityRepository,
-            ServiceLocator.scheduleRepository, session.loginName, session.generation,
-        )
-    }
+    val repository = remember { ServiceLocator.backupRepository(settings) }
     var importing by remember { mutableStateOf(false) }
     var includeAppearance by remember { mutableStateOf(true) }
     val wallpaper by settings.wallpaper.image.collectAsState()
@@ -113,7 +106,11 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         scope.launch {
             try {
                 state.report = if (restore) {
-                    repository.restore(uri, secret, study, appearance, images).also { onMerged() }
+                    val report = repository.restore(uri, secret, study, appearance, images)
+                    if (!repository.isCurrent()) return@launch
+                    onMerged()
+                    state.failed = report.partial
+                    report.message
                 } else {
                     repository.export(uri, secret, study, appearance, images, original)
                 }
