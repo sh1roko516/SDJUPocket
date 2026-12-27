@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote
 
 import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
+import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieInterceptor
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.notices.authenticatedNotices
 import com.sh1roko.sdjupocket.data.remote.notices.publicNotices
@@ -11,6 +12,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpProfileTest {
+    @Test fun manualCookiesRespectDestinationAfterRedirectPolicy() {
+        val store = ManualCookieStore(null)
+        val generation = store.currentGeneration()
+        val card = "card.sdju.edu.cn"
+        val gate = "atrust.sdju.edu.cn"
+        store.save(gate, listOf("sid=a", "sdp=b; Domain=.$card"), generation)
+        store.save(card, listOf("sid=bad; Domain=$gate", "extra=bad; Domain=other.test"), generation)
+        val injector = ManualCookieInterceptor(store)
+        val start = Request.Builder().url("https://$gate/").header("Cookie", "unexpected").build()
+        fun cookie(url: String): String? {
+            val target = campusPolicy.prepare(start, start.newBuilder().url(url).build())
+            return injector.prepare(target, generation).header("Cookie")
+        }
+        assertEquals("sid=a", cookie("https://$gate/"))
+        assertEquals("sdp=b", cookie("https://$card/"))
+        assertNull(cookie("https://$card:8443/"))
+        assertNull(cookie("http://$card/"))
+        assertNull(store.cookieHeader("other.test"))
+        store.clear()
+        assertThrows(java.io.IOException::class.java) { cookie("https://$card/") }
+    }
+
     @Test fun sessionsDoNotInheritInterceptors() {
         val jar = PersistentCookieJar()
         val portal = buildHttpClient(jar)
