@@ -295,7 +295,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.2.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
-[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.2.x` 的版本分支推送时自动运行。手动补跑请选择主分支或版本分支。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.2.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
 
 在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 
@@ -317,7 +317,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 仓库 Secret `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHANNEL_ID` 用于频道，`TELEGRAM_GROUP_ID` 用于正式发布群组。Android CI 开始时向频道发送消息，结束时更新结果和产物链接。成功时回复 Debug 和已签名的 CI Release，未签名的 APK 不发到频道。失败或取消时只更新状态。通知故障不改变构建结果。
 
-[Release Notify](../.github/workflows/release-notify.yml) 在正式版发布时读取 Release 正文和 `SDJUPocket-v*.apk`，发送至频道和群组。跳过预发布版本，已发布版本可在 Actions 手动填写 tag 补发。修改 [通知脚本](../.github/scripts/telegram_notify.py) 后运行 `python -m unittest discover -s .github/scripts -p 'test_*.py'` 进行离线测试。
+[Release Notify](../.github/workflows/release-notify.yml) 在正式版发布时读取 Release 正文和 `SDJUPocket-v*.apk`，发送至频道和群组。跳过预发布版本，已发布版本可在 Actions 手动填写 tag 补发。修改分支筛选、签名或[通知脚本](../.github/scripts/telegram_notify.py) 后，用 Bash（Windows 可使用 Git Bash）和 Python 运行 `python -m unittest discover -s .github/scripts -p 'test_*.py'` 进行离线测试。
 
 | 改动 | 建议覆盖 |
 | --- | --- |
