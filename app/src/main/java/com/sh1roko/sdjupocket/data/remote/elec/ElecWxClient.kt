@@ -69,7 +69,7 @@ class ElecWxClient(private val http: OkHttpClient) {
         val data = root.optJSONObject("data") ?: throw ElecException("查询房间电量失败：data 为空")
         ensureOk(data, "查询房间电量失败")
         val rest = data.optDouble("restElecDegree", Double.NaN)
-        if (rest.isNaN()) throw ElecException("接口未返回剩余电量（房间可能未绑定电控系统）")
+        if (!rest.isFinite()) throw ElecException("接口未返回剩余电量（房间可能未绑定电控系统）")
         return ElecRoomInfo(
             roomNo = data.optString("roomname").ifEmpty { data.optString("roomName") }.ifEmpty { roomNo },
             roomName = data.optString("roomName"),

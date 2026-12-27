@@ -46,7 +46,7 @@ class CasClient(private val http: OkHttpClient) {
         }
 
         val json = runCatching { JSONObject(body) }.getOrElse {
-            throw CasException("CAS 返回非 JSON：${body.take(120)}")
+            throw CasException("无法识别统一认证的响应，请稍后重试")
         }
         val tgt = json.optString("tgt")
         val ticket = json.optString("ticket")
@@ -55,14 +55,7 @@ class CasClient(private val http: OkHttpClient) {
         }
         // 失败：{"data":{"code":"PASSERROR","data":"3"}}
         val data = json.optJSONObject("data")
-        val code = data?.optString("code").orEmpty()
-        val reason = when (code) {
-            "PASSERROR" -> "学号或密码错误" + data?.optString("data").orEmpty().let { if (it.isNotEmpty()) "（已失败 $it 次）" else "" }
-            "CAPTCHAERROR" -> "验证码错误（暂不支持，请稍后重试）"
-            "" -> body.take(160)
-            else -> code
-        }
-        throw CasException(reason)
+        throw CasException(casFailureMessage(data))
     }
 
     private companion object {
@@ -70,4 +63,15 @@ class CasClient(private val http: OkHttpClient) {
         const val TICKETS_URL = "$AUTH_BASE/lyuapServer/v1/tickets"
         const val REPLAY_TAG = "lyasp"
     }
+}
+
+/** Never pass through a service response, a ticket or an arbitrary error field to the login screen. */
+internal fun casFailureMessage(data: JSONObject?): String = when (data?.optString("code")) {
+    "PASSERROR" -> {
+        val failures = data.optString("data").toIntOrNull()?.takeIf { it > 0 }
+        "学号或密码错误" + (failures?.let { "（已失败 $it 次）" } ?: "")
+    }
+    "NOUSER" -> "请检查学号是否正确"
+    "CAPTCHAERROR" -> "验证码错误（暂不支持，请稍后重试）"
+    else -> "统一认证未通过，请稍后重试"
 }

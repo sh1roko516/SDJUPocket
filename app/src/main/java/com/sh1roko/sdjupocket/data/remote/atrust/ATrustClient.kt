@@ -124,13 +124,13 @@ class ATrustClient(
             val json = runCatching { JSONObject(body) }.getOrNull()
                 ?: throw AtrustException("authCheck 返回非 JSON（HTTP " + response.code + "）")
             if (json.optInt("code", -1) != 0) {
-                throw AtrustException("authCheck 失败：" + body.take(160))
+                throw AtrustException("校园网认证失败，请稍后重试")
             }
             val data = json.optJSONObject("data") ?: JSONObject()
             nextService = data.optString("nextService")
             onlineInfo = data.optJSONObject("onlineInfo")?.toString().orEmpty()
             if (nextService.isNotEmpty()) {
-                throw AtrustException("aTrust 要求二次认证（nextService=" + nextService + "）")
+                throw AtrustException("校园网要求二次认证，请先完成验证")
             }
         }
     }

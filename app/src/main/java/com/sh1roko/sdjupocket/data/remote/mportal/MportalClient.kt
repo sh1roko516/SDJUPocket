@@ -42,7 +42,7 @@ class MportalClient(private val http: OkHttpClient) {
             .get()
             .build()
         val json = executeJson(request)
-        val data = json.optJSONObject("data") ?: throw MportalException("用户信息为空：$json")
+        val data = json.optJSONObject("data") ?: throw MportalException("校园门户未返回用户信息，请稍后重试")
         return MportalUser(
             userName = data.optString("userName"),
             loginName = data.optString("loginName"),
@@ -60,7 +60,7 @@ class MportalClient(private val http: OkHttpClient) {
             .post(FormBody.Builder().build())
             .build()
         val json = executeJson(request)
-        val data = json.optJSONObject("data") ?: throw MportalException("达达码为空：$json")
+        val data = json.optJSONObject("data") ?: throw MportalException("校园门户未返回达达码，请稍后重试")
         val qrcode = data.optString("qrcode")
         if (qrcode.isEmpty()) throw MportalException("达达码内容为空（可能未登录会话已过期）")
         return DadaCode(qrcode = qrcode, code = data.optString("code"))
@@ -71,12 +71,11 @@ class MportalClient(private val http: OkHttpClient) {
         http.newCall(request).execute().use { response ->
             val text = readText(response)
             val json = runCatching { JSONObject(text) }.getOrElse {
-                throw MportalException("mportal 返回非 JSON（HTTP " + response.code + "）：" + text.take(160))
+                throw MportalException("无法识别校园门户的响应（HTTP " + response.code + "）")
             }
             val code = json.optInt("code", -1)
             if (code != 0) {
-                val msg = json.optString("msg").ifEmpty { "接口返回 code=$code" }
-                throw MportalException(msg)
+                throw MportalException("校园门户请求失败（错误码 $code），请稍后重试")
             }
             return json
         }

@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
 import com.sh1roko.sdjupocket.data.model.EpayTransaction
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
 
 /** 真实数据源：epay 余额 + 交易流水（写库由 CardRepository 负责） */
 class EpayCardDataSource(
@@ -23,11 +24,18 @@ class EpayCardDataSource(
         }
         val balance = epayClient.fetchBalance()
         // 这里只取最前面几页保证刷新够快；更早的流水由仓库在后台逐页补全
-        val transactions = runCatching { epayClient.fetchTransactions(2) }.getOrDefault(emptyList())
+        val transactions = try {
+            epayClient.fetchTransactions(2)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         return CardPayload(
             balance = balance.balance,
             updatedAt = LocalDate.now().toString(),
-            transactions = transactions.map { it.toCardTx() },
+            transactions = transactions.orEmpty().map { it.toCardTx() },
+            transactionsUpdated = transactions != null,
         )
     }
 

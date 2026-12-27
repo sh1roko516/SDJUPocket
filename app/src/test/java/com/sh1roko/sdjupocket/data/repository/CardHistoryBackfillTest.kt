@@ -2,6 +2,9 @@ package com.sh1roko.sdjupocket.data.repository
 
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -219,6 +222,27 @@ class CardHistoryBackfillTest {
         assertEquals(listOf(3, 4), rig.fetched)
         assertEquals(80, rig.stored.size)
         assertFalse(rig.saved!!.done)
+    }
+
+    @Test
+    fun cancellationDuringFetchCannotConsumeThePageEvenIfTheResponseIsEmpty() = runBlocking {
+        for (rows in listOf(emptyList(), listOf("new"))) {
+            var saved = CardHistoryCursor(nextPage = 4)
+            val backfill = CardHistoryBackfill(
+                pageSize = 20,
+                loadCursor = { saved },
+                saveCursor = { saved = it },
+                fetchPage = {
+                    currentCoroutineContext().cancel()
+                    rows
+                },
+                store = { error("Cancelled data must not be saved") },
+            )
+            val job = launch { backfill.run() }
+            job.join()
+            assertTrue(job.isCancelled)
+            assertEquals(CardHistoryCursor(nextPage = 4), saved)
+        }
     }
 
     @Test
