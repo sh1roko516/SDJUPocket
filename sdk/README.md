@@ -2,6 +2,8 @@
 
 SDK 0.1.0 面向声明式插件 API 1。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
 
+[API 1 兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。[历史样例和兼容用例](compat/api1/README.md) 可独立复验。
+
 ## 第一次做考试卡片
 
 在仓库根目录打开终端，将 `sdk` 目录临时加入本次会话的 PATH。也可以直接把命令中的 `sdplugin` 换成 `python sdk/sdplugin` 或 `python3 sdk/sdplugin`。

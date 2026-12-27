@@ -4,12 +4,12 @@
 
 ## 分支与合并
 
-当前开发线是 `release/v0.9.x`。`release/v0.1.x` 从 v0.1.5 保留，供旧版维护。`main` 用于正式发布。
+当前开发线是 `release/v1.0.x`。`release/v0.1.x` 从 v0.1.5 保留，供旧版维护。`main` 用于正式发布。
 
 | 场景 | 来源 → 目标 | 合并方式 |
 | --- | --- | --- |
-| 新功能、优化、修复及工程改动 | 独立工作分支 → `release/v0.9.x` | Squash and merge，每个 PR 在版本分支保留一个提交 |
-| 正式发布 | `release/v0.9.x` → `main` | Create a merge commit，保留每个已合并 PR 的提交 |
+| 新功能、优化、修复及工程改动 | 独立工作分支 → `release/v1.0.x` | Squash and merge，每个 PR 在版本分支保留一个提交 |
+| 正式发布 | `release/v1.0.x` → `main` | Create a merge commit，保留每个已合并 PR 的提交 |
 
 一个请求可以在同一工作分支上多次提交和修正。先提交并推送，说明实际变化、本地验证和待验证项。等维护者确认本次改动后再创建 PR，核对目标分支后使用表中对应的合并方式。未完成的独立任务各自从最新版本分支起步，避免相互带入改动。
 
@@ -17,14 +17,14 @@
 
 ## 开始开发
 
-1. 克隆仓库，从最新的 `origin/release/v0.9.x` 创建描述目的的分支，例如 `fix/study-deadline`。
+1. 克隆仓库，从最新的 `origin/release/v1.0.x` 创建描述目的的分支，例如 `fix/study-deadline`。
 2. 参考[开发手册](docs/DEVELOPMENT.md)安装 JDK 21 与 Android SDK，先用 Wrapper 构建 `:app:assembleDebug`。
 3. 拿现有测试或可复现步骤确认问题，按[开发规范](docs/DEVELOPMENT-STANDARDS.md)选择代码入口和验证范围。
 4. 在专用模拟器或自己有权使用的设备和账号上测试。涉及外部服务时，也可以用合成样本覆盖客户端逻辑，再注明尚待验证的真实场景。
 
 ```bash
 git fetch origin
-git switch --no-track -c fix/study-deadline origin/release/v0.9.x
+git switch --no-track -c fix/study-deadline origin/release/v1.0.x
 ./gradlew :foundationCheck :app:assembleDebug :app:assembleRelease
 git diff --check
 ```

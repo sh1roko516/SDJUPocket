@@ -12,7 +12,7 @@
 | 内置模块与入口 | 保持已存入布局的 ID 可解释。概览和更多始终保留。模块开关按安装保存 | 宿主维护者为改名提供别名，停用时保留数据。配置不可读时先开放基础功能 | BuiltinsTest、ResolutionTest、ModuleRuntimeTest |
 | 工作区、模板与卡片配置 v1 | 工作区按校园账号保存。模板携带布局，不安装组件。未知组件保留位置。外部非法配置拒绝导入 | 工作区维护者检查上一份可读快照、恢复默认、重试保存。变更字段时迁移旧实例 | WorkspaceCodecTest、WorkspaceStoreTest、WorkspaceRecoveryTest |
 | 加密备份 v1–v11 | 读取历史格式，输出版本随内容决定。[各代字段与限制](../README.md#备份与恢复)。不迁移系统授权、目录信任和插件包 | 数据维护者复核归属、重复导入和更新顺序。无法识别的版本先停止导入，保留原文件 | BackupCodecTest、ScheduleArchiveTest、RestoreReportTest |
-| 本地声明式插件 API 1 | 候选稳定。静态视图和经授权的考试摘要。宿主校验、渲染与导航 | 插件和 SDK 维护者负责双端兼容。可停用、撤权、回滚到可接受的上一版或移除 | PluginCodecTest、SdkCompatibilityTest、PluginStoreTest、PluginRecoveryTest |
+| 本地声明式插件 API 1 | [稳定契约候选](../sdk/COMPATIBILITY.md)。静态视图和经授权的考试摘要。宿主校验、渲染与导航 | 插件和 SDK 维护者负责双端兼容。可停用、撤权、回滚到可接受的上一版或移除 | Api1StabilityTest、Api1ExamContractTest、SdkCompatibilityTest、PluginStoreTest、PluginRecoveryTest |
 | 离线签名目录 | 实验。手选索引与包，须先独立核对公钥。索引及撤回不会自己联网更新 | 目录维护者核对密钥轮换、时效和序号。有安全疑问先隔离，禁止回滚到撤回版本 | CatalogVerifierTest、PluginCatalogStoreTest |
 | 本地提醒 | 内置可选，默认关闭。仅对已保存的本地数据试算。送达时间随系统而异 | 提醒维护者核对来源、权限和通知去重。可全局暂停，恢复的规则默认关闭 | [提醒测试](../app/src/test/java/com/sh1roko/sdjupocket/automation) |
 | 平台内 Kotlin 接口、绑定和注入 | 内部实现。安装包不能加载第三方 Kotlin/DEX 扩展 | 平台维护者检查模块边界、作用域和启动路径，按[依赖清单](FOUNDATION.md)逐步替换宿主桥接 | foundationCheck、ResolutionTest、ModuleRuntimeTest |
