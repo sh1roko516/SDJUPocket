@@ -13,11 +13,16 @@ import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
-import org.json.JSONObject
 
 internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int)
 
-internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCredentials?, appearance: UserSettings? = null): AccountBackup = synchronized(this) {
+internal fun AppDatabase.snapshot(
+    owner: String,
+    room: String,
+    study: StudyCredentials?,
+    appearance: UserSettings? = null,
+    schedule: ScheduleArchive = LocalScheduleArchive,
+): AccountBackup = synchronized(this) {
     val id = findAccount(owner)?.id ?: -1L
     var remaining = BackupCodec.MAX_ROWS
     fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
@@ -42,7 +47,7 @@ internal fun AppDatabase.snapshot(owner: String, room: String, study: StudyCrede
             CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
         },
         balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) },
-        courses = read("course_cache", "term,fetchedAt,payloadJson") { CourseBackup(getString(0), getLong(1), getString(2)) },
+        courses = read("course_cache", "term,fetchedAt,payloadJson") { schedule.readCourse(this) },
         academic = academicRows(id),
         rules = scheduleRules(id),
         appearance = appearance,
@@ -55,19 +60,11 @@ internal fun AppDatabase.merge(
     owner: String,
     name: String,
     data: AccountBackup,
+    schedule: ScheduleArchive = LocalScheduleArchive,
     checkActive: () -> Unit,
 ): MergeResult {
     data.checkOwner(owner)
-    data.courses.forEach { course ->
-        val json = JSONObject(course.payload)
-        for (key in json.keys()) {
-            val items = json.optJSONArray(key) ?: continue
-            for (i in 0 until items.length()) {
-                val week = items.optJSONObject(i)?.optInt("weekIndex", 0) ?: continue
-                require(week in 0..60)
-            }
-        }
-    }
+    schedule.preflight(data.courses)
     return synchronized(this) {
         checkActive()
         writeTransaction { db ->
@@ -108,11 +105,7 @@ internal fun AppDatabase.merge(
                 }
             }
             data.courses.forEach { course ->
-                val values = ContentValues().apply {
-                    put("term", course.term)
-                    put("fetchedAt", course.fetchedAt)
-                    put("payloadJson", course.payload)
-                }
+                val values = schedule.courseValues(course)
                 if (!add("course_cache", values)) {
                     updated += db.update(
                         "course_cache", values, "accountId = ? AND term = ? AND fetchedAt < ?",
@@ -121,7 +114,7 @@ internal fun AppDatabase.merge(
                 }
             }
             data.rules.forEach { rule ->
-                val values = rule.values()
+                val values = schedule.ruleValues(rule)
                 if (!add("schedule_rule", values)) {
                     updated += db.update(
                         "schedule_rule", values, "accountId = ? AND ruleId = ? AND updatedAt < ?",
