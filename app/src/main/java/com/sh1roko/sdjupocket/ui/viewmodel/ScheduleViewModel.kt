@@ -11,6 +11,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.Instant
 import java.time.LocalDate
@@ -43,6 +44,9 @@ data class ScheduleUiState(
 ) {
     val semester: Semester get() = schedule.semester
     val totalWeeks get() = maxOf(schedule.totalWeeks, rules.lastWeek)
+
+    internal fun weekToOpen(date: LocalDate): Int? = if (!loaded || !rulesReady) null
+        else semester.weekOf(date).takeIf { it in 1..totalWeeks } ?: 1
 }
 
 /**
@@ -72,9 +76,9 @@ class ScheduleViewModel : ViewModel() {
         viewModelScope.launch {
             ruleSession.rules.collect { rows ->
                 allRules = rows
-                _uiState.update { state ->
-                    state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true)
-                }
+                val state = _uiState.value
+                val next = state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true)
+                _uiState.value = if (state.rulesReady) next else resolveWeek(next)
             }
         }
         load()
@@ -94,16 +98,23 @@ class ScheduleViewModel : ViewModel() {
 
     private var pendingDate: LocalDate? = null
 
+    // The rules may extend the semester. Keep the requested date until both sources arrive.
+    private fun resolveWeek(state: ScheduleUiState): ScheduleUiState {
+        val week = state.weekToOpen(pendingDate ?: LocalDate.now(campusTimeZone)) ?: return state
+        visibleWeek = week
+        pendingDate = null
+        return state.copy(requestedWeek = week)
+    }
+
     fun showToday(tomorrow: Boolean = false) {
-        val date = LocalDate.now().plusDays(if (tomorrow) 1L else 0L)
+        val date = LocalDate.now(campusTimeZone).plusDays(if (tomorrow) 1L else 0L)
         pendingDate = date
         val state = _uiState.value
-        val current = AcademicTerm.current()
+        val current = AcademicTerm.current(date)
         if (current != state.term) {
             selectTerm(current)
         } else if (state.loaded) {
-            pendingDate = null
-            requestWeek(state.semester.weekOf(date).takeIf { it in 1..state.totalWeeks } ?: 1)
+            _uiState.value = resolveWeek(state)
         } else {
             load()
         }
@@ -111,6 +122,7 @@ class ScheduleViewModel : ViewModel() {
 
     fun selectTerm(term: AcademicTerm) {
         if (term == _uiState.value.term) return
+        pendingDate = pendingDate?.takeIf { AcademicTerm.current(it) == term }
         request?.cancel()
         visibleWeek = 1
         _uiState.value = ScheduleUiState(
@@ -155,18 +167,15 @@ class ScheduleViewModel : ViewModel() {
         val state = _uiState.value
         if (state.term != term) return
         val semester = result.schedule.semester
+        val rules = if (state.loaded && semester == state.semester) state.rules else ScheduleRules(allRules.orEmpty(), semester)
         val reset = !state.loaded || state.semester.firstMonday != semester.firstMonday
-        if (reset) {
-            visibleWeek = semester.weekOf(pendingDate ?: LocalDate.now()).takeIf { it in 1..result.schedule.totalWeeks } ?: 1
-            pendingDate = null
-            scheduleRepository.rememberTerm(term)
-        }
-        _uiState.value = state.copy(
+        if (reset) scheduleRepository.rememberTerm(term)
+        val next = state.copy(
             loading = false, refreshing = refreshing, loaded = true, error = null,
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
-            rules = ScheduleRules(allRules.orEmpty(), semester),
-            requestedWeek = if (reset) visibleWeek else state.requestedWeek,
+            rules = rules,
         )
+        _uiState.value = if (reset) resolveWeek(next) else next
     }
 
     companion object {

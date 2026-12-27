@@ -64,6 +64,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
@@ -75,7 +76,6 @@ import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.math.ceil
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
@@ -110,7 +110,7 @@ fun ScheduleScreen(
     val state by viewModel.uiState.collectAsState()
     val clock = rememberCampusClock(active)
     val today by remember(clock) {
-        derivedStateOf { clock.value.atZone(ZoneId.systemDefault()).toLocalDate() }
+        derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }
     }
     val totalWeeks = state.totalWeeks
     val showGrid = state.rulesReady && state.loaded

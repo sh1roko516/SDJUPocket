@@ -25,12 +25,30 @@ class ScheduleIndex private constructor(
             )
         }
 
-    /** Only the rule picker needs the catalog, not the week pager. */
-    fun courseNames(): List<String> = buildSet {
-        for (week in 1..totalWeeks) for (date in semester.datesOf(week)) {
-            days[date.toString()].orEmpty().filter { it.week == week }.forEach { add(it.lesson.name) }
+    internal fun countOn(date: String, week: Int, hidden: ((String, Int) -> Boolean)? = null): Int =
+        days[date].orEmpty().count {
+            it.week == week && hidden?.invoke(it.lesson.name, it.lesson.slot) != true
         }
-    }.sorted()
+
+    /** Only the rule picker needs the catalog, not the week pager. */
+    private val catalog by lazy {
+        val names = sortedSetOf<String>()
+        for (week in 1..totalWeeks) for (date in semester.datesOf(week)) {
+            for (item in days[date.toString()].orEmpty()) if (item.week == week) names.add(item.lesson.name)
+        }
+        buildList { addAll(names) }
+    }
+
+    fun courseNames(): List<String> = catalog
+
+    fun weeksOf(name: String, weekday: Int, slot: Int): Set<Int> = buildSet {
+        for (week in 1..totalWeeks) {
+            val date = semester.mondayOf(week).plusDays(weekday - 1L)
+            if (days[date.toString()].orEmpty().any {
+                    it.week == week && it.lesson.slot == slot && it.lesson.name == name
+                }) add(week)
+        }
+    }
 
     class Builder(private val semester: Semester = Semester.Legacy) {
         private val lessons = hashMapOf<Lesson, Lesson>()

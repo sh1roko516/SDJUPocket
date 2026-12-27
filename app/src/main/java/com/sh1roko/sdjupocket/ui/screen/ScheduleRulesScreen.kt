@@ -63,9 +63,9 @@ internal fun ScheduleRulesScreen(
     model: ScheduleViewModel = viewModel(),
 ) {
     val state by model.uiState.collectAsState()
-    if (!state.loaded) {
+    if (!state.loaded || !state.rulesReady) {
         SubPageScaffold("课表规则", onBack) {
-            if (state.refreshing) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
+            if (state.refreshing || !state.rulesReady) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
             else Text("请先在教学日历中选择可用学期")
         }
         return
@@ -77,6 +77,10 @@ internal fun ScheduleRulesScreen(
     val slot = cellKey?.substringAfter('/')?.substringBefore('/')?.toInt() ?: 1
     val quickAdd = cellKey?.endsWith("/add") == true
     val week = date?.let(state.semester::weekOf) ?: model.visibleWeek.coerceIn(1, state.totalWeeks)
+    if (week !in 1..state.totalWeeks) {
+        SubPageScaffold("课表规则", onBack) { RuleHint("所选日期已不在本学期课表中") }
+        return
+    }
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Confirmation?>(null) }
     var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
@@ -246,13 +250,8 @@ private fun CourseDetails(
         if (entries.size > 1) RuleHint("这个时段有 ${entries.size} 门课程重叠，已全部列出。")
         for (entry in entries) {
             val custom = entry.customId?.let { id -> state.rules.items.find { it.customId == id } }
-            val weeks = remember(state.schedule, entry, custom, state.totalWeeks) {
-                custom?.weeks ?: (1..state.totalWeeks).filterTo(sortedSetOf()) { index ->
-                    val day = state.semester.mondayOf(index).plusDays(date.dayOfWeek.value - 1L)
-                    state.schedule.entriesOn(day.toString()).any {
-                        it.weekIndex == index && it.name == entry.originalName && it.slot == entry.slot
-                    }
-                }
+            val weeks = remember(state.schedule, entry, custom) {
+                custom?.weeks ?: state.schedule.weeksOf(entry.originalName, date.dayOfWeek.value, entry.slot)
             }
             SettingsSection(if (custom == null) "教务课程" else "自定义课程") {
                 SettingsRow(entry.name, subtitle = "$date  ${ruleDays[date.dayOfWeek.value - 1]} · 第${week}周")

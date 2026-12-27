@@ -36,7 +36,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import java.time.LocalDate
-import java.time.ZoneId
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -120,8 +120,8 @@ internal fun OverviewOptionsDialog(
 // Fixed lesson time makes the finished-course switch visible even in the evening.
 @Composable
 internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean = false) {
-    val date = remember { LocalDate.now() }
-    val now = remember { mutableStateOf(date.atTime(9, 50).atZone(ZoneId.systemDefault()).toInstant()) }
+    val date = remember { LocalDate.now(campusTimeZone) }
+    val now = remember { mutableStateOf(date.atTime(9, 50).atZone(campusTimeZone).toInstant()) }
     val sample = remember {
         OverviewUiState(
             todayTitle = "下一节 10:00 · 高等数学", todayDetail = "10 分钟后 · C203",

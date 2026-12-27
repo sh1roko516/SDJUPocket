@@ -2,6 +2,10 @@ package com.sh1roko.sdjupocket.data.model
 
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
+
+/** Academic dates follow the campus even when a user's device changes time zone. */
+val campusTimeZone: ZoneId = ZoneId.of("Asia/Shanghai")
 
 /**
  * 一节课。字段来自 jwgl 的 getSchedules 接口（date -> List<item>），
@@ -94,7 +98,7 @@ data class AcademicTerm(val startYear: Int, val number: Int) {
             else -> parseKey(selection)?.takeIf { it.startYear <= current.startYear } ?: current
         }
 
-        fun current(today: LocalDate = LocalDate.now()): AcademicTerm = when (today.monthValue) {
+        fun current(today: LocalDate = LocalDate.now(campusTimeZone)): AcademicTerm = when (today.monthValue) {
             in 9..12 -> AcademicTerm(today.year, 1)
             1 -> AcademicTerm(today.year - 1, 1)
             else -> AcademicTerm(today.year - 1, 2)

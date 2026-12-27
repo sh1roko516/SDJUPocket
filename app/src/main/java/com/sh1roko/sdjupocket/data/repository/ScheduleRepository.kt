@@ -16,7 +16,7 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import java.time.Instant
-import java.time.ZoneId
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,7 +117,7 @@ class ScheduleRepository internal constructor(
                 val raw = session.run(SessionManager.Scope.JWGL, generation) {
                     jwglClient.fetchSchedulesRaw(jwgl.token(generation), term.queryMonth)
                 }
-                val parsed = ScheduleParser.parse(raw, term)
+                val parsed = ScheduleParser.cachedIndex(accountId ?: -1L, raw, term)
                 currentCoroutineContext().ensureActive()
                 checkOwner()
                 val result = ScheduleLoadResult(parsed, System.currentTimeMillis(), fromCache = false)
@@ -158,7 +158,7 @@ class ScheduleRepository internal constructor(
         if (row == null && (cacheStore.scheduleAccount != account ||
                 !term.containsStartOfCache(cacheStore.scheduleSavedAt))) return null
         val raw = row?.payloadJson ?: cacheStore.scheduleRaw
-        val parsed = runCatching { ScheduleParser.parse(raw, term) }.getOrNull() ?: return null
+        val parsed = runCatching { ScheduleParser.cachedIndex(row?.accountId ?: -1L, raw, term) }.getOrNull() ?: return null
         val result = ScheduleLoadResult(parsed, row?.fetchedAt ?: cacheStore.scheduleSavedAt, fromCache = true)
         return operation.commit(currentCoroutineContext()) {
             snapshot.publish(result) {
@@ -170,7 +170,7 @@ class ScheduleRepository internal constructor(
     }
 
     private fun AcademicTerm.containsStartOfCache(at: Long): Boolean =
-        this == AcademicTerm.current(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate())
+        this == AcademicTerm.current(Instant.ofEpochMilli(at).atZone(campusTimeZone).toLocalDate())
 
     private fun resolveAccountId(account: String): Long? {
         if (account.isBlank()) return null
@@ -180,6 +180,7 @@ class ScheduleRepository internal constructor(
 
     /** Runs under the account commit gate. Never wait for a network refresh inside that gate. */
     internal fun invalidateSchedule(owner: String, terms: Set<String>) {
+        ScheduleParser.clearCachedIndexes()
         memory.invalidate(owner, terms)
     }
 

@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.InkScrollPane
@@ -63,6 +65,7 @@ import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.TopBarMenu
 import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import java.time.LocalDate
 import java.time.YearMonth
@@ -86,7 +89,10 @@ internal fun ScheduleCalendarScreen(
     onBack: () -> Unit,
     onSelectWeek: (Int) -> Unit,
 ) {
-    val today = LocalDate.now()
+    val clock = rememberCampusClock(active = true, tickMillis = 60_000L)
+    val today by remember(clock) {
+        derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }
+    }
     val semester = state.semester
     val thisWeek = semester.weekOf(today)
     val year = state.term.startYear
@@ -94,7 +100,7 @@ internal fun ScheduleCalendarScreen(
         title = "教学日历",
         onBack = onBack,
         actions = {
-            TermMenu(state.term, state.cachedTermKeys, onSelectTerm)
+            TermMenu(state.term, AcademicTerm.current(today), state.cachedTermKeys, onSelectTerm)
         },
     ) { insets ->
         InkScrollPane(
@@ -148,7 +154,7 @@ internal fun ScheduleCalendarScreen(
 }
 
 @Composable
-private fun TermMenu(selected: AcademicTerm, cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit) {
+private fun TermMenu(selected: AcademicTerm, current: AcademicTerm, cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var height by remember { mutableIntStateOf(0) }
     val angle by animateFloatAsState(if (expanded) -90f else 90f, label = "term menu arrow")
@@ -167,8 +173,8 @@ private fun TermMenu(selected: AcademicTerm, cachedKeys: List<String>, onSelect:
             Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp).rotate(angle), tint = colors.primary)
         }
         TopBarMenu(expanded, height, onDismiss = { expanded = false }) {
-            val terms = remember(selected, cachedKeys) {
-                AcademicTerm.choices(AcademicTerm.current(), cachedKeys + selected.key)
+            val terms = remember(selected, current, cachedKeys) {
+                AcademicTerm.choices(current, cachedKeys + selected.key)
             }
             Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
                 LazyColumn(

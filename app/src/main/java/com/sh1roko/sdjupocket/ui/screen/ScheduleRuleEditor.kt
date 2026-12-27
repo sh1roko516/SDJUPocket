@@ -34,7 +34,7 @@ internal fun ScheduleRuleEditor(
     onRemove: () -> Unit,
 ) {
     val custom = rule.kind == RuleKind.Add
-    val existing = state.rules.items.any { it.id == rule.id }
+    val existing = remember(state.rules, rule.id) { state.rules.items.any { it.id == rule.id } }
     val title = when {
         custom -> if (existing) "编辑自定义课程" else "添加自定义课程"
         rule.kind == RuleKind.Hide -> "隐藏课程"
@@ -52,7 +52,7 @@ internal fun ScheduleRuleEditor(
     var end by rememberSaveable { mutableIntStateOf(rule.slot + rule.span - 1) }
     var selected by rememberSaveable { mutableStateOf(rule.weeks.toIntArray()) }
     val weeks = remember(selected) { selected.toSortedSet() }
-    val total = state.totalWeeks.coerceIn(1, 60)
+    val total = maxOf(state.totalWeeks, rule.weeks.maxOrNull() ?: 0).coerceIn(1, 60)
     val slots = ScheduleEntry.TIME_SLOTS
     val conflicts = remember(state.schedule, state.rules, day, weeks, start, end, enabled) {
         if (!custom || !enabled) emptySet() else weeks.filterTo(sortedSetOf()) { w ->

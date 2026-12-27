@@ -98,7 +98,7 @@ internal fun OverviewScreen(
         actions.mapNotNull { id -> modules.actions.find { it.id == id } }
     }
     val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
-        it == OverviewItem.Schedule || it == OverviewItem.Exams })
+        it == OverviewItem.Schedule || it == OverviewItem.Exams || it == OverviewItem.Clock })
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
         onPauseOrDispose { viewModel.onScreenHidden() }
@@ -108,7 +108,9 @@ internal fun OverviewScreen(
         if (OverviewItem.Homework in visible) studyViewModel.loadIfNeeded()
         if (OverviewItem.Exams in visible && academic.exams.value.needsRefresh()) academic.loadExams()
         if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
-        if (OverviewItem.Schedule in visible) snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
+        if (OverviewItem.Schedule in visible || OverviewItem.Clock in visible) {
+            snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
+        }
     }
     val scroll = rememberLazyListState()
     // A single visible instance owns the WebView. All copies observe the same count.
@@ -268,23 +270,28 @@ internal fun TodayScheduleCard(
 ) {
     val entries = if (tomorrow) state.tomorrowCourses else state.todayCourses
     OverviewCard(if (tomorrow) "明日课表" else "今日课表", TabScheduleIcon, onOpen) {
-        if (state.todayTitle.isBlank()) LoadingHint("正在读取课表")
-        else if (tomorrow && state.scheduleError == null) {
+        val adjacent = tomorrow && state.adjacentTerm
+        if (adjacent && state.adjacentUpdatedAt == null) {
+            OverviewDetail("暂无新学期课表")
+        } else if (!adjacent && state.todayTitle.isBlank()) LoadingHint("正在读取课表")
+        else if (tomorrow && (adjacent || state.scheduleError == null)) {
             val title = entries.firstOrNull()?.let { "首节 ${it.startTime} · ${it.name}" } ?: "明天没课"
             MetricText(title, style = MiuixTheme.textStyles.title3)
         }
         else if (!tomorrow && state.todayTitle != "今日课表") MetricText(state.todayTitle, style = MiuixTheme.textStyles.title3)
         if (tomorrow && entries.isNotEmpty()) OverviewDetail("共 ${entries.size} 节课")
         if (!tomorrow && state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
-        if (state.scheduleFromCache && state.scheduleUpdatedAt > 0L) {
-            OverviewDetail("离线数据 · 更新于 ${ScheduleViewModel.formatUpdatedAt(state.scheduleUpdatedAt)}")
+        val cachedAt = if (adjacent) state.adjacentUpdatedAt
+            else state.scheduleUpdatedAt.takeIf { state.scheduleFromCache }
+        if (cachedAt != null && cachedAt > 0L) {
+            OverviewDetail("离线数据 · 更新于 ${ScheduleViewModel.formatUpdatedAt(cachedAt)}")
         }
-        state.scheduleError?.let {
+        if (!adjacent) state.scheduleError?.let {
             Text(it, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.error)
         }
         if (options[OverviewOption.Courses] && entries.isNotEmpty()) {
             val courses = if (!tomorrow && options[OverviewOption.Remaining]) {
-                val now = clock.value.atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                val now = clock.value.atZone(com.sh1roko.sdjupocket.data.model.campusTimeZone).toLocalTime()
                 entries.filter { course ->
                     runCatching { java.time.LocalTime.parse(course.endTime.take(5)) > now }.getOrDefault(true)
                 }

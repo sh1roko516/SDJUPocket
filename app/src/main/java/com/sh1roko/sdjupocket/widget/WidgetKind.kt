@@ -33,6 +33,18 @@ internal enum class WidgetKind(
         Power -> listOf(WidgetOption.PowerUsage, WidgetOption.PowerDate, WidgetOption.PowerPrecise)
     }
 
+    internal fun agendaFor(data: WidgetData, style: WidgetAppearance): WidgetAgenda? =
+        data.agenda?.takeIf {
+            data.hidden == null && (it.todayCached || (this == Next && style[WidgetOption.Tomorrow] && it.tomorrow != null))
+        }
+
+    internal fun targetDate(data: WidgetData, style: WidgetAppearance): String? {
+        if (this != Next || !style[WidgetOption.Tomorrow]) return null
+        val agenda = agendaFor(data, style) ?: return null
+        if (agenda.remaining.isNotEmpty() || (agenda.tomorrowCached && agenda.tomorrow == null)) return null
+        return agenda.now.toLocalDate().plusDays(1).toString()
+    }
+
     fun build(
         context: Context,
         data: WidgetData,
@@ -44,16 +56,18 @@ internal enum class WidgetKind(
         val palette = WidgetPalette(context, style)
         palette.panel(views, this)
         if (!preview) {
+            val date = targetDate(data, style)
             val intent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_OPEN
                 putExtra(EXTRA_KIND, name)
+                if (date != null) putExtra(EXTRA_TARGET_DATE, date)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(
                 context, ordinal, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ))
         }
-        val agenda = data.agenda
+        val agenda = agendaFor(data, style)
         val problem = data.hidden ?: when {
             this == Power && !data.roomConfigured -> "请先设置房间号"
             this == Power && data.power == null -> "点击查询电量"
@@ -94,6 +108,7 @@ internal enum class WidgetKind(
     companion object {
         const val ACTION_OPEN = "com.sh1roko.sdjupocket.OPEN_WIDGET"
         const val EXTRA_KIND = "widget_kind"
+        const val EXTRA_TARGET_DATE = "widget_date"
 
         private val rows = intArrayOf(R.id.widget_row_0, R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3, R.id.widget_row_4)
         private val times = intArrayOf(R.id.widget_time_0, R.id.widget_time_1, R.id.widget_time_2, R.id.widget_time_3, R.id.widget_time_4)
@@ -116,8 +131,11 @@ internal enum class WidgetKind(
             return listOf("宿舍电量", value, usage, date)
         }
 
-        private fun nextText(agenda: WidgetAgenda, style: WidgetAppearance): List<String> {
+        internal fun nextText(agenda: WidgetAgenda, style: WidgetAppearance): List<String> {
             val tomorrow = style[WidgetOption.Tomorrow]
+            if (tomorrow && agenda.remaining.isEmpty() && !agenda.tomorrowCached) {
+                return listOf("下一节课", "—", "未缓存明日课表", "查看完整课表")
+            }
             val course = agenda.nextLesson(tomorrow) ?: return listOf(
                 "下一节课", "暂无课程", if (tomorrow) "今明两天无后续课" else "今天无后续课", "查看完整课表",
             )

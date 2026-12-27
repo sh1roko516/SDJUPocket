@@ -14,9 +14,11 @@ import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.data.local.WidgetOption
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -115,6 +117,7 @@ internal object WidgetUpdates {
             return
         }
         val settings = SettingsStore.get(context)
+        val appearance = settings.current.widgets
         val modules = ServiceLocator.modules
         val snapshot = modules.current
         val active = widgets.keys.filter { it.disabledMessage(snapshot) == null }
@@ -123,7 +126,7 @@ internal object WidgetUpdates {
         val generation = session.generation
         val rooms = if (WidgetKind.Power in active) EpaySessionStore(context, session) { ServiceLocator.appDatabase } else null
         val room = rooms?.readRoomNo().orEmpty()
-        val now = LocalDateTime.now(campusZone)
+        val now = LocalDateTime.now(campusTimeZone)
         fun privacyMessage() = widgetPrivacy(
             settings.isPinEnabled, session.isLoggedIn && owner.isNotBlank(),
             generation == session.generation && owner == session.loginName && room == rooms?.roomNo.orEmpty() &&
@@ -136,14 +139,24 @@ internal object WidgetUpdates {
             val agenda = if (active.any { it != WidgetKind.Power } && modules.current === snapshot) runCatching {
                 // A launcher tick must never initialize authentication, start a migration or upsert an account.
                 val term = AcademicTerm.current(now.toLocalDate())
-                val raw = accountId?.let { db.loadCourseCache(it, term.key)?.payloadJson }
-                    ?: JwglCacheStore(context).run {
-                        val cachedTerm = AcademicTerm.current(Instant.ofEpochMilli(scheduleSavedAt).atZone(campusZone).toLocalDate())
-                        scheduleRaw.takeIf { scheduleAccount == owner && cachedTerm == term && it.isNotBlank() }
-                    }
-                raw?.let { ScheduleParser.parse(it, term) }?.let {
-                    val rules = ScheduleRules(accountId?.let { id -> db.scheduleRules(id) }.orEmpty(), it.semester)
-                    WidgetAgenda.from(it, rules, now)
+                val index = runCatching {
+                    val raw = accountId?.let { db.loadCourseCache(it, term.key)?.payloadJson }
+                        ?: JwglCacheStore(context).run {
+                            val saved = Instant.ofEpochMilli(scheduleSavedAt).atZone(campusTimeZone).toLocalDate()
+                            scheduleRaw.takeIf { scheduleAccount == owner && AcademicTerm.current(saved) == term && it.isNotBlank() }
+                        }
+                    raw?.let { ScheduleParser.cachedIndex(accountId ?: -1L, it, term) }
+                }.getOrNull()
+                val rows by lazy(LazyThreadSafetyMode.NONE) { accountId?.let { db.scheduleRules(it) }.orEmpty() }
+                val rules = index?.let { ScheduleRules(rows, it.semester) } ?: ScheduleRules.Empty
+                WidgetAgenda.from(index, rules, now) { adjacent, date ->
+                    // Each term remains usable if the other cache is missing or unreadable.
+                    if (accountId == null || WidgetKind.Next !in active || !appearance[WidgetOption.Tomorrow]) null else runCatching {
+                        db.loadCourseCache(accountId, adjacent.key)?.payloadJson?.let { payload ->
+                            val next = ScheduleParser.cachedIndex(accountId, payload, adjacent)
+                            ScheduleRules(rows, next.semester).entriesOn(next, date)
+                        }
+                    }.getOrNull()
                 }
             }.getOrNull() else null
             val power = if (WidgetKind.Power in active && accountId != null && room.isNotBlank() &&
@@ -158,7 +171,6 @@ internal object WidgetUpdates {
             WidgetData(agenda, power, room.isNotBlank())
         }.getOrElse { WidgetData(hidden = "点击重新加载") }
 
-        val appearance = settings.current.widgets
         for ((kind, ids) in widgets) for (id in ids) {
             val options = manager.getAppWidgetOptions(id)
             val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -189,6 +201,6 @@ internal object WidgetUpdates {
         val flags = if (boundary == null) PendingIntent.FLAG_NO_CREATE else PendingIntent.FLAG_UPDATE_CURRENT
         val tick = PendingIntent.getBroadcast(context, 0, intent, flags or PendingIntent.FLAG_IMMUTABLE) ?: return
         if (boundary == null) alarms.cancel(tick)
-        else alarms.set(AlarmManager.RTC, boundary.atZone(campusZone).toInstant().toEpochMilli(), tick)
+        else alarms.set(AlarmManager.RTC, boundary.atZone(campusTimeZone).toInstant().toEpochMilli(), tick)
     }
 }

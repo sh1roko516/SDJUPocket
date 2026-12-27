@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.widget
 
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -7,11 +8,9 @@ import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal val campusZone: ZoneId = ZoneId.of("Asia/Shanghai")
 internal val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
 /** Leave both 18dp insets, the title row and its gap intact even when the host is short. */
@@ -26,6 +25,8 @@ internal data class WidgetAgenda(
     val week: Int?,
     val days: List<List<ScheduleEntry>>,
     val tomorrow: ScheduleEntry?,
+    val tomorrowCached: Boolean = true,
+    val todayCached: Boolean = true,
 ) {
     val dayIndex = now.dayOfWeek.value - 1
     val today = days[dayIndex]
@@ -54,15 +55,35 @@ internal data class WidgetAgenda(
     }
 
     companion object {
-        fun from(index: ScheduleIndex, rules: ScheduleRules, now: LocalDateTime): WidgetAgenda {
+        fun from(
+            index: ScheduleIndex?,
+            rules: ScheduleRules,
+            now: LocalDateTime,
+            readAdjacent: (AcademicTerm, LocalDate) -> List<ScheduleEntry>? = { _, _ -> null },
+        ): WidgetAgenda {
             val date = now.toLocalDate()
+            val nextDate = date.plusDays(1)
+            val nextTerm = AcademicTerm.current(nextDate)
+            val crossesTerm = nextTerm != AcademicTerm.current(date)
+            if (index == null) {
+                val lessons = if (crossesTerm) readAdjacent(nextTerm, nextDate) else null
+                return WidgetAgenda(
+                    now, null, List(7) { emptyList() }, lessons?.minByOrNull { it.startTime },
+                    tomorrowCached = lessons != null, todayCached = false,
+                )
+            }
             val semester = index.semester
             val week = semester.weekOf(date)
             val days = semester.datesOf(week).map { rules.entriesOn(index, it).sortedBy { row -> row.startTime } }
-            val tomorrow = if (date.dayOfWeek.value == 7) {
-                rules.entriesOn(index, date.plusDays(1)).minByOrNull { it.startTime }
-            } else days[date.dayOfWeek.value].firstOrNull()
-            return WidgetAgenda(now, week.takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }, days, tomorrow)
+            val lessons = when {
+                crossesTerm -> readAdjacent(nextTerm, nextDate)
+                date.dayOfWeek.value == 7 -> rules.entriesOn(index, nextDate)
+                else -> days[date.dayOfWeek.value]
+            }
+            return WidgetAgenda(
+                now, week.takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }, days,
+                lessons?.minByOrNull { it.startTime }, tomorrowCached = lessons != null,
+            )
         }
     }
 }

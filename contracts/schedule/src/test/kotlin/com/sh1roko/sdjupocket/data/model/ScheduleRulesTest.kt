@@ -21,6 +21,34 @@ class ScheduleRulesTest {
     private val once = ScheduleRule.forCourse(first, RuleKind.Edit, false).copy(place = "实验室")
     private val custom = ScheduleRule(RuleKind.Add, name = "机械设计", weekday = 1, slot = 4, span = 2, weeks = setOf(1, 3))
 
+    @Test fun dayLookupPreservesEditOrderAndSnapshotsSelectedWeeks() {
+        val selected = mutableSetOf(1, 3)
+        val extra = custom.copy(name = "实训", weeks = selected)
+        val rules = ScheduleRules(listOf(once, once.copy(place = "旧教室"), all, custom, extra))
+        selected.clear()
+        val entries = rules.entriesOn(original, monday)
+        assertEquals(listOf("设计", "设计", "机械设计", "实训"), entries.map { it.name })
+        assertEquals("实验室", entries.first().place)
+        assertEquals(4, rules.lessonCount(original, monday))
+        assertEquals(2, rules.lessonCount(original, monday.plusWeeks(2)))
+        assertEquals(setOf(1, 3), rules.items.last().weeks)
+    }
+
+    @Test fun countsMatchTheGridForSingleAndWholeCourseHidesInEitherOrder() {
+        val hideOnce = once.copy(kind = RuleKind.Hide)
+        val hideAll = all.copy(kind = RuleKind.Hide)
+        for (hide in listOf(hideOnce, hideAll)) {
+            val rows = listOf(once, all, hide, custom)
+            for (source in listOf(rows, rows.reversed())) {
+                val rules = ScheduleRules(source)
+                assertEquals(if (hide.wholeCourse) 1 else 2, rules.lessonCount(original, monday))
+                for (week in 1..4) for (date in Semester.Legacy.datesOf(week)) {
+                    assertEquals(rules.entriesOn(original, date).count { it.weekIndex == week }, rules.lessonCount(original, date))
+                }
+            }
+        }
+    }
+
     @Test fun editsLayerByFieldAndLeaveTheRawCacheUntouched() {
         val rules = ScheduleRules(listOf(all, once))
         val edited = rules.entriesOn(original, monday).first()

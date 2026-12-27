@@ -52,6 +52,11 @@ class MainActivity : ComponentActivity() {
         entryRequest.value = when (intent.action) {
             WidgetKind.ACTION_OPEN -> when (val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)) {
                 WidgetKind.Power.name -> EntryTarget.Power
+                WidgetKind.Next.name -> {
+                    val tomorrow = java.time.LocalDate.now(com.sh1roko.sdjupocket.data.model.campusTimeZone).plusDays(1)
+                    if (intent.getStringExtra(WidgetKind.EXTRA_TARGET_DATE) == tomorrow.toString()) EntryTarget.Tomorrow
+                    else EntryTarget.Schedule
+                }
                 else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == name } }
             }
             OPEN_REMINDER -> when (intent.getStringExtra("kind")) {
