@@ -8,5 +8,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 internal object CampusDataChanges {
     private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events = changed.asSharedFlow()
-    fun notifyChanged() { changed.tryEmit(Unit) }
+    private val serial = java.util.concurrent.atomic.AtomicLong()
+    val revision: Long get() = serial.get()
+
+    fun notifyChanged() {
+        serial.incrementAndGet()
+        changed.tryEmit(Unit)
+    }
 }

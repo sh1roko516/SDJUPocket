@@ -90,7 +90,7 @@ object ServiceLocator {
     private val jwglSession by lazy { CachedJwglSession(sessionStore, jwglCacheStore, jwglClient) }
 
     internal fun backupRepository(settings: SettingsStore) = BackupRepository(
-        appContext.contentResolver, sessionStore, settings, appDatabase, electricityRepository,
+        appContext, sessionStore, settings, appDatabase, electricityRepository,
         LocalWallpaperArchive(settings.wallpaper), LocalScheduleArchive, scheduleRepository::invalidateSchedule,
         sessionStore.loginName, sessionStore.generation, workspaces,
     )
@@ -145,6 +145,7 @@ object ServiceLocator {
     // ---------------- aTrust + epay（校园卡 / 宿舍电费真实数据） ----------------
 
     private val epaySessionStore by lazy { EpaySessionStore(appContext) }
+    internal val electricityRoom: String get() = epaySessionStore.roomNo
 
     /**
      * aTrust/epay 专用 cookie 表（手写，不走 OkHttp CookieJar）：

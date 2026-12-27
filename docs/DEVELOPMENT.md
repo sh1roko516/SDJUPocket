@@ -295,9 +295,9 @@ python3 tools/foundation/test_build.py "-Dorg.gradle.java.home=$JAVA_HOME"
 
 PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` 替换为 `$env:JAVA_HOME`。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
-按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.7.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
+按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.8.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
-[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.7.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.8.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
 
 在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 
@@ -436,3 +436,9 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 维护者使用[独立签名工具](../sdk/catalog/README.md)核对已审核的包摘要。目录身份、应用正式签名和 CI 签名必须分开。宿主在预览和提交时分别复核，绑定当前账号、不可回退的目录序号、签名身份以及发布来源。首次绑定与密钥轮换均展示指纹供人工核对。
 
 目录记录按账号写到私有存储，离线缓存只接受签名和本地校验一致的数据。过期保留已有安全版本，损坏或缺失时隔离相关版本。下架保留条目，安全撤回记录必须连续。解除绑定会忘记原序号和历史撤回信息，仅在已移除全部目录包及隔离项后允许。重新绑定前必须取得最新索引并独立核对指纹。请勿把目录直接写入备份或将手动导入的包标记为已验证。
+
+## 本地提醒
+
+- `automation/ReminderEngine` 是纯 Kotlin 求值器，统一使用毫秒时刻和上海时区。按账号、发生实例和规则去重，持久化最少量的执行游标。没有账户身份、时间回拨或缓存不完整时不投递。真实通知只包含固定提示和打开目标。
+- `ReminderSources` 读取本地课程、明确待交的近期作业摘要、当前房间电量。引入来源时必须定义时效、撤权与停用语义，禁止从提醒入口发起登录或刷新。试算使用相同数据，不能改动游标或通知。
+- `ReminderCoordinator` 串行化保存、恢复与检查。每次规则保存和业务变动都触发本地重算。闹钟为单个非精确唤醒信号，进程重启或系统时间变化时重算，系统不保证准时到达。提醒设置仅作为个性化备份 v11 的可选内容，旧档不改变规则，恢复的规则一律禁用。

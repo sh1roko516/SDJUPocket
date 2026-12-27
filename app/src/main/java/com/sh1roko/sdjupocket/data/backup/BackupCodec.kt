@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.automation.ReminderCodec
+import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
@@ -30,6 +32,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import org.json.JSONObject
+import org.json.JSONTokener
 
 internal data class CourseBackup(val term: String, val fetchedAt: Long, val payload: String)
 
@@ -47,6 +51,7 @@ internal class AccountBackup(
     val appearance: UserSettings? = null,
     val rules: List<ScheduleRule> = emptyList(),
     val workspace: WorkspaceState? = null,
+    val reminders: ReminderSettings? = null,
 ) {
     val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
 
@@ -73,12 +78,15 @@ internal object BackupCodec {
     private val withWidgets = "SDJUPKT\u0008".toByteArray()
     private val withWidgetContent = "SDJUPKT\u0009".toByteArray()
     private val withWorkspace = "SDJUPKT\u000a".toByteArray()
-    private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || contentEquals(withWorkspace)
+    private val withReminders = "SDJUPKT\u000b".toByteArray()
+    private fun ByteArray.hasWorkspace() = contentEquals(withWorkspace) || contentEquals(withReminders)
+    private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
 
-    // Retain the earliest compatible format when the workspace is omitted.
+    // Use the earliest format that can preserve all selected settings.
     private fun AccountBackup.version(images: Boolean) = when {
+        reminders != null -> withReminders
         workspace != null -> withWorkspace
         appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
         appearance != null && appearance.widgets != WidgetAppearance() -> withWidgets
@@ -93,6 +101,7 @@ internal object BackupCodec {
     private const val MAX_BYTES = 16 * 1024 * 1024
     const val MAX_ROWS = 100_000
     private const val MAX_COURSE = 1024 * 1024
+    private const val MAX_REMINDER_SETTINGS = 4 * 1024
     private val roomNumber = Regex("[0-9]{6}")
 
     private class LimitedBytes : ByteArrayOutputStream() {
@@ -187,6 +196,7 @@ internal object BackupCodec {
                         write(bytes)
                     }
                     data.workspace?.let { field(WorkspaceCodec.encode(it), WorkspaceCodec.MAX_BYTES) }
+                    data.reminders?.let { field(ReminderCodec.encodeSettings(it).toString(), MAX_REMINDER_SETTINGS) }
                     writeBoolean(images != null)
                 }
                 images?.header(this)
@@ -346,9 +356,10 @@ internal object BackupCodec {
                         require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
                         ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
                     } else emptyList(),
-                    workspace = if (version.contentEquals(withWorkspace)) {
+                    workspace = if (version.hasWorkspace()) {
                         WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES))
                     } else null,
+                    reminders = if (version.contentEquals(withReminders)) readReminders() else null,
                 )
                 data.checkOwner(owner)
                 validate(data)
@@ -363,6 +374,16 @@ internal object BackupCodec {
         } finally {
             plain.fill(0)
         }
+    }
+
+    private fun DataInputStream.readReminders(): ReminderSettings {
+        val raw = field(MAX_REMINDER_SETTINGS)
+        // The closed rule schema uses only objects and scalar fields. Bound recursion before parsing.
+        require('[' !in raw && raw.count { it == '{' } <= 16)
+        val input = JSONTokener(raw)
+        val settings = requireNotNull(ReminderCodec.decodeSettings(JSONObject(input)))
+        require(input.nextClean() == '\u0000')
+        return settings
     }
 
     private fun DataOutputStream.field(value: String, limit: Int = 65536) {
@@ -401,6 +422,7 @@ internal object BackupCodec {
             require(it.balance.isFinite())
         }
         require(data.workspace == null || data.appearance != null)
+        require(data.reminders == null || data.workspace != null)
         data.appearance?.dada?.let { require(DadaStyle.decode(it.encode()) == it) }
         require(data.rules.distinctBy { it.id }.size == data.rules.size)
         require(data.academic.size <= AcademicRow.MAX_ROWS)

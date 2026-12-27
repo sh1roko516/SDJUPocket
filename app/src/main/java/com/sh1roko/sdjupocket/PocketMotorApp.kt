@@ -22,6 +22,7 @@ class PocketMotorApp : Application() {
         if (isHostProcess(name, packageName)) {
             ServiceLocator.init(this)
             com.sh1roko.sdjupocket.widget.WidgetUpdates.observe(this)
+            com.sh1roko.sdjupocket.automation.ReminderWake.observe(this)
             // Keeps the imported runtime session warm while the app is not in use.
             ElectricityRenewalScheduler.install(this)
         }

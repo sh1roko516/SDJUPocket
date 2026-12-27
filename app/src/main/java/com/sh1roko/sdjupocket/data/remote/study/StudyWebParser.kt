@@ -18,6 +18,8 @@ data class StudyAssignment(
     val courseId: String?,
     val deadline: Instant,
     val approximateDeadline: Boolean,
+    /** Present only for a confirmed pending state and an absolute deadline. */
+    val reminderId: String? = null,
 ) {
     fun isDue(now: Instant) = deadline.isAfter(now)
 
@@ -72,11 +74,18 @@ internal object StudyWebParser {
             val course = option.selectFirst("span:nth-of-type(2)")?.fullLabel().orEmpty()
             val link = rowDataUrl(row, url)
             val courseId = link?.queryParameter("courseId")
-            val assignment = StudyAssignment(title, course, courseId, deadline, approximateDeadline = exact == null)
             val id = link?.let {
-                val workId = it.queryParameter("taskrefId") ?: it.queryParameter("workId")
+                val workId = it.queryParameter("taskrefId")?.takeIf(String::isNotBlank)
+                    ?: it.queryParameter("workId")?.takeIf(String::isNotBlank)
                 if (workId == null) null else listOf(courseId, it.queryParameter("clazzId"), workId)
             }
+            // A CSS class alone is useful for display but insufficient for a notification.
+            val reminderId = when {
+                exact == null || !dueStatus.containsMatchIn(status) -> null
+                id != null -> "work\u0000" + id.joinToString("\u0000") { it.orEmpty() }
+                else -> "title\u0000${courseId ?: course}\u0000$title"
+            }
+            val assignment = StudyAssignment(title, course, courseId, deadline, exact == null, reminderId)
             (id ?: listOf(course, title, assignment.deadline, status)) to assignment
         }.distinctBy { it.first }.map { it.second }
     }

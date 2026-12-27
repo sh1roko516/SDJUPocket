@@ -82,7 +82,8 @@ import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
-import com.sh1roko.sdjupocket.widget.WidgetKind
+import com.sh1roko.sdjupocket.EntryTarget
+import com.sh1roko.sdjupocket.automation.ReminderCoordinator
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
@@ -112,7 +113,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins, Reminders,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -128,8 +129,8 @@ internal enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector)
 @Composable
 internal fun MainScreen(
     modifier: Modifier = Modifier,
-    widgetRequest: WidgetKind? = null,
-    onWidgetHandled: () -> Unit = {},
+    entryRequest: EntryTarget? = null,
+    onEntryHandled: () -> Unit = {},
     recovery: Boolean = false,
 ) {
     val store = ServiceLocator.sessionStore
@@ -149,7 +150,7 @@ internal fun MainScreen(
     ) { generation ->
         val accountKey = remember(generation) { com.sh1roko.sdjupocket.workspace.WorkspaceStore.storageKey(store.loginName) }
         key(accountKey, recovery) {
-            SignedInScreen(modifier, widgetRequest, onWidgetHandled, recovery) {
+            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery) {
                 if (!loggingOut && generation == store.generation) {
                     loggingOut = true
                     scope.launch {
@@ -170,8 +171,8 @@ internal fun MainScreen(
 @Composable
 private fun SignedInScreen(
     modifier: Modifier,
-    widgetRequest: WidgetKind?,
-    onWidgetHandled: () -> Unit,
+    entryRequest: EntryTarget?,
+    onEntryHandled: () -> Unit,
     recovery: Boolean,
     onLogout: () -> Unit,
 ) {
@@ -220,6 +221,7 @@ private fun SignedInScreen(
         mutableStateOf(if (recovery) Destination.OverviewSettings else null)
     }
     var guardWorkspace by remember { mutableStateOf(false) }
+    var guardReminder by remember { mutableStateOf(false) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
@@ -269,20 +271,24 @@ private fun SignedInScreen(
             installed.value === catalog && session.generation == generation && session.loginName == account
         }
     }
-    val editing = route == Destination.OverviewSettings
-    LaunchedEffect(widgetRequest, backup.busy, sessionOwner, modules, editing) {
-        val request = widgetRequest ?: return@LaunchedEffect
+    val editing = route == Destination.OverviewSettings || route == Destination.Reminders
+    LaunchedEffect(entryRequest, backup.busy, sessionOwner, modules, editing) {
+        val request = entryRequest ?: return@LaunchedEffect
         if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
-        if (request == WidgetKind.Power) {
+        if (request == EntryTarget.Power) {
             open(Destination.Electricity)
+        } else if (request == EntryTarget.Homework) {
+            back()
+            studyTab = StudyTab.Homework
+            selectTab(MainTab.Study)
         } else if (modules.allowsTab(MainTab.Schedule.name)) {
             back()
-            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday()
+            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday(request == EntryTarget.Tomorrow)
             selectTab(MainTab.Schedule)
         } else {
             explainDisabled()
         }
-        onWidgetHandled()
+        onEntryHandled()
     }
     CompositionLocalProvider(
         LocalViewModelStoreOwner provides sessionOwner,
@@ -296,7 +302,8 @@ private fun SignedInScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
-            active = !backup.busy && !(editing && guardWorkspace),
+            active = !backup.busy && !(route == Destination.OverviewSettings && guardWorkspace) &&
+                !(route == Destination.Reminders && guardReminder),
             retainBase = true,
             previousPage = { null },
             onBack = back,
@@ -365,10 +372,14 @@ private fun SignedInScreen(
                         }
                         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在检查插件") }
                     }
+                    Destination.Reminders -> ReminderScreen(
+                        active, remember(account, generation) { ReminderCoordinator(context, account, generation) }, back,
+                        requestedExit = entryRequest != null, cancelExit = onEntryHandled, guardExit = { guardReminder = it },
+                    )
                     Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
                     Destination.OverviewSettings -> WorkspaceScreen(
                         state = workspaceState, modules = modules, active = active, onBack = back,
-                        requestedExit = widgetRequest != null, cancelExit = onWidgetHandled,
+                        requestedExit = entryRequest != null, cancelExit = onEntryHandled,
                         recovery = recovery, guardExit = { guardWorkspace = it },
                         onSave = { next ->
                             withContext(Dispatchers.IO) {

@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
@@ -24,6 +25,7 @@ internal fun AppDatabase.snapshot(
     appearance: UserSettings? = null,
     schedule: ScheduleArchive = LocalScheduleArchive,
     workspace: WorkspaceState? = null,
+    reminders: ReminderSettings? = null,
 ): AccountBackup = synchronized(this) {
     val id = findAccount(owner)?.id ?: -1L
     var remaining = BackupCodec.MAX_ROWS
@@ -54,6 +56,7 @@ internal fun AppDatabase.snapshot(
         rules = scheduleRules(id),
         appearance = appearance,
         workspace = workspace,
+        reminders = reminders,
         study = study,
     )
 }

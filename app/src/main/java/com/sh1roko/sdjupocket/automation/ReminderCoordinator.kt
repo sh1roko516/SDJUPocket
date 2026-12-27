@@ -1,0 +1,135 @@
+package com.sh1roko.sdjupocket.automation
+
+import android.app.NotificationManager
+import android.content.Context
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
+import com.sh1roko.sdjupocket.di.ServiceLocator
+import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Serialized across settings, restore, alarm and data changes. No network or per-rule timers. */
+internal class ReminderCoordinator(context: Context, private val owner: String, private val generation: Long) {
+    private val app = context.applicationContext
+    private val session = ServiceLocator.sessionStore
+    private val store = ReminderStore.create(app) { publish -> current(publish) }
+    private val notifications = ReminderNotifications(app)
+
+    private fun <T> current(block: () -> T): T = session.accounts.commit(generation) {
+        require(owner.isNotBlank() && session.isLoggedIn && session.loginName == owner) { "当前账号已变更" }
+        block()
+    }
+
+    private suspend fun <T> serialized(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current { }
+            block().also { session.accounts.check(generation) }
+        }
+    }
+
+    suspend fun read(): ReminderState = serialized { store.read(owner) }
+
+    suspend fun exportSettings(): ReminderSettings? = read().settings.takeUnless { it == ReminderSettings() }
+
+    // Serialize database restoration with alarm and foreground checks. The data layer may
+    // emit several invalidations while the old rules still exist on disk.
+    suspend fun <T> duringRestore(merge: suspend ((ReminderSettings) -> Unit) -> T) = serialized {
+        merge { settings ->
+            val rules = settings.rules.mapValues { it.value.copy(enabled = false) }
+            store.saveSettings(owner, settings.copy(rules = rules))
+            CampusDataChanges.notifyChanged()
+        }
+    }
+
+    suspend fun save(expected: ReminderSettings, settings: ReminderSettings): ReminderState = serialized {
+        require(settings.rules.values.all { it.valid }) { "请检查提醒规则" }
+        require(store.read(owner).settings == expected) { "设置已更改，请重新打开本地提醒" }
+        val saved = store.saveSettings(owner, settings)
+        // A committed edit survives the editor and the account can change while sources are read.
+        // Dispatch from the application observer even if this screen is already gone.
+        CampusDataChanges.notifyChanged()
+        saved
+    }
+
+    suspend fun preview(settings: ReminderSettings): ReminderResult = serialized {
+        runCheck(store.read(owner).copy(settings = settings), true)
+    }
+
+    suspend fun refresh(): ReminderState = serialized {
+        val result = runCheck(store.read(owner), false)
+        result.state.copy(last = result.records)
+    }
+
+    private suspend fun runCheck(state: ReminderState, preview: Boolean): ReminderResult {
+        val modules = ServiceLocator.modules.current
+        val settings = state.settings
+        val revision = CampusDataChanges.revision
+        val input = reminderInputs(owner, generation, modules, System.currentTimeMillis(), settings)
+        val now = System.currentTimeMillis()
+        val allowed = notificationsAllowed(app)
+        val active = ReminderKind.entries.filter { settings.shouldRead(it, modules) }.toSet()
+        val inbox = if (preview) null else notifications.inbox()
+        fun <T> guarded(block: () -> T): T = current {
+            ServiceLocator.modules.withSnapshot { actual ->
+                require(actual === modules && CampusDataChanges.revision == revision) { "数据已变更，请重试" }
+                block()
+            }
+        }
+        if (!preview && !inbox.isNullOrEmpty()) {
+            val obsolete = notifications.obsolete(inbox, reminderDigest(owner), active, input, settings, now)
+            if (obsolete.isNotEmpty()) guarded { notifications.cancel(obsolete) }
+        }
+        val evaluation = ReminderEngine.evaluate(owner, state, input, now, notificationsAllowed = allowed, preview = preview) { action ->
+            guarded { action.kind in active && notifications.send(action, now, input) }
+        }
+        val result = if (allowed) evaluation else {
+            val records = evaluation.records.mapValues { (_, record) ->
+                if (record.nextAt == null) record else record.copy(reason = ReminderReason.PERMISSION, nextAt = null)
+            }
+            ReminderResult(evaluation.state.copy(last = records), records)
+        }
+        if (preview) return guarded { result }
+        if (settings.active && result.state != state) store.save(owner, result.state)
+        val at = reminderWakeAt(result.nextAt, ReminderKind.COURSE in active, now)
+        guarded { notifications.schedule(if (allowed && active.isNotEmpty()) at else null) }
+        return result
+    }
+
+    companion object {
+        const val CHANNEL = "reminders-v1"
+        private val lock = Mutex()
+
+        fun notificationsAllowed(context: Context): Boolean {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            return manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+        suspend fun dispatch(context: Context) {
+            val session = ServiceLocator.sessionStore
+            val generation = session.generation
+            val account = session.loginName
+            if (!session.isLoggedIn || account.isBlank()) {
+                lock.withLock {
+                    session.accounts.commit(generation) {
+                        if (!session.isLoggedIn) ReminderNotifications(context).apply {
+                            clear()
+                            schedule(null)
+                        }
+                    }
+                }
+                return
+            }
+            ReminderCoordinator(context, account, generation).refresh()
+        }
+    }
+}
+
+internal fun reminderWakeAt(next: Long?, courses: Boolean, now: Long): Long? {
+    // Day rollover may introduce a new course even when the current window is empty.
+    val tomorrow = if (courses) Instant.ofEpochMilli(now).atZone(ReminderEngine.DEFAULT_ZONE)
+        .toLocalDate().plusDays(1).atStartOfDay(ReminderEngine.DEFAULT_ZONE).toInstant().toEpochMilli() else null
+    return listOfNotNull(next, tomorrow).minOrNull()?.coerceAtLeast(now + 30_000L)
+}

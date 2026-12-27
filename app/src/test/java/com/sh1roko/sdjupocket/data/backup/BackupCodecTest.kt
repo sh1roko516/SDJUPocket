@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.automation.ReminderKind
+import com.sh1roko.sdjupocket.automation.ReminderRule
+import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.local.CardEffects
 import com.sh1roko.sdjupocket.data.local.CardTuning
@@ -247,6 +250,68 @@ class BackupCodecTest {
         assertEquals(null, restored.study)
         assertFalse(restored.legacyStudy)
         assertNull(restored.workspaceForRestore())
+        assertNull(restored.reminders)
+    }
+
+    @Test fun originalV10WorkspaceDoesNotSupplyOrResetReminderSettings() {
+        // Synthetic account exported by the pre-reminders v10 encoder.
+        val bytes = java.util.Base64.getDecoder().decode(
+            "U0RKVVBLVAoAAAI3nc0G/Yw6RJEIT28C3n2YqdNgKWPn2mUdIzPu7bktGthkciUrjiCJ9cqv7a06pQIWuPdcN+3oh80agGUUDD0NyqbG1JkbvB04eRQOsZqwk4Bb6h2UNTP5JVDkTLLTpnUy0pm044erZvQqucOpzqtBpNbVRuhk4edgjIt+8yclVMqi4/iRiGkP1fCJ4DMhYPHC13DOLSmBENhe0R3Zl/U7ftZbVJkrUkOoSyOKy61VufnqcWKkIColo/7bk2fzLrBFRiiajj+cOnvq/aX3+aNoKiCq6bFxQbApAhGnEEhs/SrR9mhOV/maAjhS9Xbdbow1ydw5RL2dBTlqjuBeHxw/CSiNO+LWDgmjSTWv1g6fKVPsKQ5nPmN4DOaob5vk2kfnkH4DB6m7nUbReXrQRph1HAELozP7KTtIOcllF5nhHltQeMyegAlBdFQeNLV52Lro4jOA8VhVzDud7dOjqCc6J42PBGodg6uImsKAZa9lIhnKoMXPtNz2i4eXYV35tGnnnnLyaWpRUR3RRpqHz+aJ47mkamyM4rNRiBvlxZ1fpuVo5tkHfwQpplQEGNJMcd1JTxpXtouk5GSMUBgfsQYh2AqnOOXRY0T/yvuQHdtZOk6gW6kzTACSSinoqsDrNizvb+3xk0xo+L+UepT2W3nbxWNN0eC6mTFZ+M4nOl8r5RFxtzK7jtp2QnjUp+RELh1vPZpB1y4SDJcL37H6hypvwPt342NarbOOIACu36j79g==",
+        )
+        val data = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+        assertEquals("旧方案", data.workspace?.active?.name)
+        assertEquals(7L, data.workspace?.active?.revision)
+        assertNull(data.reminders)
+        assertEquals(10, BackupCodec.encode(data, password)[7].toInt())
+    }
+
+    @Test fun v11PreservesReminderOptionsButDisablesEveryRuleWithOrWithoutWallpaper() {
+        val workspace = WorkspaceState.migrate()
+        val rules = listOf(ScheduleRule(RuleKind.Hide, "示例课程"))
+        val source = ReminderSettings(rules = ReminderKind.entries.associateWith { kind ->
+            ReminderRule(enabled = true, dailyLimit = kind.ordinal + 1, quietStart = 1320, quietEnd = 480,
+                threshold = 15.5, hysteresis = 2.25)
+        })
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        for (files in listOf(null, WallpaperFiles(crop, null, 123))) {
+            val reminders = source.copy(paused = files != null)
+            val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(), rules = rules, workspace = workspace, reminders = reminders)
+            val buffer = ByteArrayOutputStream()
+            BackupCodec.write(data, password, files, {}) { buffer }
+            val bytes = buffer.toByteArray()
+            assertEquals(11, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains("quietStart"))
+            val images = mutableListOf<WallpaperFiles>()
+            val parsed = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                images.add(it)
+            }
+            assertEquals(files?.crop?.readText(), images.singleOrNull()?.crop?.readText())
+            assertEquals(rules, parsed.rules)
+            assertEquals(workspace, parsed.workspace)
+            val restored = requireNotNull(parsed.reminders)
+            assertFalse(restored.active)
+            assertEquals(reminders.paused, restored.paused)
+            for (kind in ReminderKind.entries) {
+                assertEquals(reminders.rule(kind).copy(enabled = false), restored.rule(kind))
+            }
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decode(bytes.inputStream(), password, "other-owner")
+            }
+        }
+    }
+
+    @Test fun remindersRequireAWorkspaceAndValidSettings() {
+        fun backup(workspace: WorkspaceState?, reminders: ReminderSettings) =
+            AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), emptyList(),
+                appearance = UserSettings(), workspace = workspace, reminders = reminders)
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(backup(null, ReminderSettings()), password)
+        }
+        val invalid = ReminderSettings().withRule(ReminderKind.COURSE, ReminderRule(dailyLimit = 0))
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(backup(WorkspaceState.migrate(), invalid), password)
+        }
     }
 
     @Test fun workspacePreservesIdentitiesRevisionsAndAttachmentsInAnEncryptedV10Archive() {
@@ -282,6 +347,7 @@ class BackupCodecTest {
         assertEquals(settings.dada, parsed.appearance?.dada)
         assertEquals(rules, parsed.rules)
         assertEquals(workspace, parsed.workspace)
+        assertNull(parsed.reminders)
         val incoming = requireNotNull(parsed.workspaceForRestore())
         val merged = initial.merge(incoming)
         assertEquals(workspace, merged)

@@ -1,0 +1,119 @@
+package com.sh1roko.sdjupocket.automation
+
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
+import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.RuleKind
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.remote.study.StudyWebParser
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import java.time.Instant
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReminderSourcesTest {
+    private val now = Instant.parse("2026-09-20T15:55:00Z").toEpochMilli()
+    private val day = 86_400_000L
+    private val owner = "synthetic-owner"
+
+    @Test fun readsOnlyEnabledRulesWithAvailableSourcesAndDestinations() {
+        val all = ModuleSnapshot()
+        val settings = ReminderSettings(rules = ReminderKind.entries.associateWith { ReminderRule(enabled = true) })
+        for (kind in ReminderKind.entries) {
+            assertTrue(settings.shouldRead(kind, all))
+            assertFalse(ReminderSettings().shouldRead(kind, all))
+            assertFalse(settings.copy(paused = true).shouldRead(kind, all))
+            val invalid = settings.withRule(kind, ReminderRule(enabled = true, dailyLimit = 0))
+            assertFalse(invalid.shouldRead(kind, all))
+            assertFalse(settings.shouldRead(kind, ModuleSnapshot(setOf(kind.source))))
+        }
+        val noTimetable = all.changed(Builtin.ScheduleView, false)
+        assertFalse(settings.shouldRead(ReminderKind.COURSE, noTimetable))
+        assertTrue(settings.shouldRead(ReminderKind.HOMEWORK, noTimetable))
+    }
+
+    @Test fun appliesHiddenAndAddedLessonsAcrossSundayMidnightAndPreservesIdentityAfterEdits() {
+        val raw = """
+            {
+              "2026-09-20":[{"weekIndex":1,"context":"隐藏课","startTime":"23:58"}],
+              "2026-09-21":[{"weekIndex":2,"context":"实验课","startTime":"00:05"},
+                            {"weekIndex":2,"context":"实验课","startTime":"00:05"},
+                            {"weekIndex":2,"context":"时间无效","startTime":"25:30"}],
+              "2026-09-22":[{"weekIndex":2,"context":"后天","startTime":"08:10"}]
+            }
+        """.trimIndent()
+        val hide = ScheduleRule(RuleKind.Hide, target = "隐藏课")
+        val extra = ScheduleRule(RuleKind.Add, name = "自习", weekday = 1, slot = 2, weeks = setOf(2))
+        val edit = ScheduleRule(RuleKind.Edit, target = "实验课", name = "实验课新名称", place = "新教室")
+        fun read(rules: List<ScheduleRule>) = courseReminders(now, 7, rules) {
+            CourseCacheRow(7, it.key, now, raw)
+        }
+        val items = requireNotNull(read(listOf(hide, extra)))
+        assertEquals(listOf(now + 600_000, Instant.parse("2026-09-21T02:00:00Z").toEpochMilli()), items.map { it.at })
+        assertEquals(items, read(listOf(hide, extra, edit)))
+        assertEquals(3, read(listOf(hide.copy(enabled = false), extra))!!.size)
+    }
+
+    @Test fun checksActualSemesterPerDateAndRejectsUntrustedOrStaleCourseCaches() {
+        val boundary = Instant.parse("2027-01-31T15:55:00Z").toEpochMilli()
+        val raw = """{"2027-02-01":[{"weekIndex":1,"context":"新学期","startTime":"00:02"}]}"""
+        val row = CourseCacheRow(7, "2026-2027-2", boundary, raw)
+        val requested = mutableListOf<String>()
+        val items = courseReminders(boundary, 7, emptyList()) { term ->
+            requested += term.key
+            row.takeIf { it.term == term.key }
+        }
+        assertEquals(listOf("2026-2027-1", "2026-2027-2"), requested)
+        assertEquals(boundary + 420_000, items!!.single().at)
+        for (bad in listOf(
+            row.copy(accountId = 8), row.copy(term = "2025-2026-2"), row.copy(payloadJson = "{}"),
+            row.copy(fetchedAt = boundary + 1), row.copy(fetchedAt = boundary - 7 * day),
+        )) {
+            assertNull(courseReminders(boundary, 7, emptyList()) { bad })
+        }
+    }
+
+    @Test fun usesActualMeterDayAndRoomWithoutConvertingMissingBalancesToZero() {
+        val meter = ElecReading("room-a", "2026-09-20", 1.2, 0.0)
+        val measuredAt = Instant.parse("2026-09-19T16:00:00Z").toEpochMilli()
+        assertEquals(PowerReading(0.0, measuredAt, "room-a"), powerReading("room-a", meter))
+        assertNull(powerReading("room-b", meter))
+        assertNull(powerReading("", meter.copy(roomId = "")))
+        assertNull(powerReading("room-a", meter.copy(balance = null)))
+        assertNull(powerReading("room-a", meter.copy(balance = Double.NaN)))
+        assertNull(powerReading("room-a", meter.copy(date = "2026-09-31")))
+    }
+
+    @Test fun persistsOnlyConfirmedPendingAssignmentsAndScopesThemToAnOwnerAndFreshSnapshot() {
+        val url = "https://example.invalid/work".toHttpUrl()
+        fun row(work: Int, status: String, deadline: String) = """
+            <li data="/work?workId=$work&amp;courseId=52"><div role="option">
+              <p>同名作业</p><span class="status">$status</span><span>课程甲</span>
+              <span class="fr">$deadline</span>
+            </div></li>
+        """.trimIndent()
+        val exact = "2026-09-21 12:00"
+        val html = """<ul class="nav">""" + listOf(
+            row(1, "未交", exact), row(2, "待提交", exact), row(3, "待批阅", exact),
+            row(4, "", exact), row(5, "未交", "剩余 10 小时"), row(6, "未交", "--"),
+            row(7, "未交", "2026-09-20 15:00"), row(8, "未交", "2026-10-10 09:00"),
+        ).joinToString("") + "</ul>"
+        val assignments = StudyWebParser.assignments(html, url, Instant.ofEpochMilli(now))
+        val raw = encodeStudyReminders(owner, assignments, now)
+        assertFalse(raw.contains("同名作业") || raw.contains("课程甲") || raw.contains(owner))
+        val items = requireNotNull(studyReminders(owner, raw, now))
+        assertEquals(2, items.map { it.id }.distinct().size)
+        assertTrue(items.all { it.at == Instant.parse("2026-09-21T04:00:00Z").toEpochMilli() })
+        val renamed = assignments.map { it.copy(title = "更名") }
+        assertEquals(items, studyReminders(owner, encodeStudyReminders(owner, renamed, now), now))
+        assertNull(studyReminders("other", raw, now))
+        assertNull(studyReminders(owner, raw, now - 1))
+        assertNull(studyReminders(owner, raw, now + day))
+        assertNull(studyReminders(owner, "{}", now))
+        assertEquals(emptyList<ReminderItem>(), studyReminders(owner, encodeStudyReminders(owner, emptyList(), now), now))
+    }
+}
