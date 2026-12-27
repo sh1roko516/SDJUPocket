@@ -11,8 +11,6 @@ import android.os.Build
 import android.util.AtomicFile
 import com.sh1roko.sdjupocket.core.storage.replaceContents
 import androidx.exifinterface.media.ExifInterface
-import com.sh1roko.sdjupocket.data.backup.WallpaperFiles
-import com.sh1roko.sdjupocket.data.backup.BackupFailure
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
@@ -25,6 +23,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+internal class WallpaperAssets(val crop: File, val original: File?, val seed: Int?)
+internal class WallpaperImportFailure(val reason: String) : IOException(reason)
 
 /** Publish both values together so a new crop never appears with the previous accent. */
 data class WallpaperImage(val bitmap: Bitmap, val seed: Int?)
@@ -213,11 +214,11 @@ class WallpaperStore(context: Context) {
     }
 
     /** Called on the backup IO dispatcher. Keep the crop and its source from different edits apart. */
-    internal suspend fun <T> exportFiles(includeOriginal: Boolean, block: (WallpaperFiles?) -> T): T {
+    internal suspend fun <T> exportFiles(includeOriginal: Boolean, block: (WallpaperAssets?) -> T): T {
         load()
         return lock.withLock {
             val files = current.value?.let { image ->
-                WallpaperFiles(file.baseFile, source.baseFile.takeIf { includeOriginal && it.exists() }, image.seed)
+                WallpaperAssets(file.baseFile, source.baseFile.takeIf { includeOriginal && it.exists() }, image.seed)
             }
             block(files)
         }
@@ -226,7 +227,7 @@ class WallpaperStore(context: Context) {
     internal suspend fun <T> stageImport(block: suspend (File) -> T): T {
         load()
         return lock.withLock {
-            if (ready.exists()) throw BackupFailure("上次壁纸恢复中断，请重启应用后重试")
+            if (ready.exists()) throw WallpaperImportFailure("上次壁纸恢复中断，请重启应用后重试")
             cleanStaging()
             if (!incoming.mkdir()) throw IOException("无法暂存壁纸")
             try {
@@ -238,12 +239,12 @@ class WallpaperStore(context: Context) {
     }
 
     /** Verify both images before the account merge. Decode only a small preview of the original. */
-    internal fun prepareImport(files: WallpaperFiles): WallpaperImage {
+    internal fun prepareImport(files: WallpaperAssets): WallpaperImage {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(files.crop.path, bounds)
         if (bounds.outWidth !in 1..DECODE_MAX_EDGE || bounds.outHeight !in 1..DECODE_MAX_EDGE ||
             bounds.outMimeType !in setOf("image/jpeg", "image/png")
-        ) throw BackupFailure("备份中的壁纸格式或尺寸无效")
+        ) throw WallpaperImportFailure("备份中的壁纸格式或尺寸无效")
         files.original?.let { decodeUpright(it, PREVIEW_MAX_EDGE).recycle() }
         val bitmap = decodeUpright(files.crop, DECODE_MAX_EDGE)
         bitmap.prepareToDraw()
@@ -251,7 +252,7 @@ class WallpaperStore(context: Context) {
     }
 
     /** After this marker is committed, each same-directory rename can be resumed at startup. */
-    internal fun installImport(files: WallpaperFiles, image: WallpaperImage) {
+    internal fun installImport(files: WallpaperAssets, image: WallpaperImage) {
         check(files.crop == File(incoming, "crop"))
         val marker = File(incoming, "pending")
         val action = when {

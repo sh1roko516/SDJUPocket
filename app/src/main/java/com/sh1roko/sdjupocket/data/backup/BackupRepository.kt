@@ -7,7 +7,6 @@ import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
-import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
 import java.io.IOException
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +21,9 @@ internal class BackupRepository(
     private val settings: SettingsStore,
     private val db: AppDatabase,
     private val electricity: ElectricityRepository,
-    private val schedule: ScheduleRepository,
+    private val wallpaper: WallpaperArchive,
+    private val schedule: ScheduleArchive,
+    private val invalidateSchedule: suspend () -> Unit,
     private val owner: String,
     private val generation: Long,
 ) {
@@ -51,7 +52,7 @@ internal class BackupRepository(
             }
         } else null
         val appearance = if (includeAppearance) settings.current else null
-        val data = db.snapshot(owner, electricity.roomNo, study, appearance)
+        val data = db.snapshot(owner, electricity.roomNo, study, appearance, schedule)
         val context = currentCoroutineContext()
         fun write(files: WallpaperFiles?): String {
             if (data.size == 0 && study == null && appearance == null && files == null) {
@@ -78,7 +79,7 @@ internal class BackupRepository(
                 if (study != null) "学习通账号密码" else null,
             ).joinToString("、", prefix = "已导出 ")
         }
-        if (includeWallpaper) settings.wallpaper.exportFiles(includeOriginal, ::write) else write(null)
+        if (includeWallpaper) wallpaper.export(includeOriginal, ::write) else write(null)
     }
 
     /** A failed or partial export must not leave an empty or truncated backup behind. */
@@ -94,7 +95,7 @@ internal class BackupRepository(
         includeWallpaper: Boolean,
     ): String = withContext(Dispatchers.IO) {
         checkSession()
-        if (includeWallpaper) settings.wallpaper.stageImport { directory ->
+        if (includeWallpaper) wallpaper.stage { directory ->
             merge(uri, password, includeStudy, includeAppearance, directory)
         } else merge(uri, password, includeStudy, includeAppearance, null)
     }
@@ -118,14 +119,14 @@ internal class BackupRepository(
         context.ensureActive()
         checkSession()
         val files = images
-        val prepared = files?.let { settings.wallpaper.prepareImport(it) }
+        val prepared = files?.let(wallpaper::prepare)
         val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
             data.study.seal(owner)
         } else {
             null
         }
         val result = session.accounts.commit(generation) {
-            db.merge(owner, session.userName, data) {
+            db.merge(owner, session.userName, data, schedule) {
                 context.ensureActive()
                 checkSession()
             }
@@ -135,7 +136,7 @@ internal class BackupRepository(
             files == null || prepared == null -> "\n文件中没有壁纸图片，已保留本机壁纸"
             else -> {
                 checkSession()
-                session.accounts.commit(generation) { settings.wallpaper.installImport(files, prepared) }
+                session.accounts.commit(generation) { prepared() }
                 if (files.original == null) "\n已恢复壁纸图片" else "\n已恢复壁纸和可重新裁剪的原图"
             }
         }
@@ -160,7 +161,7 @@ internal class BackupRepository(
                 "\n已恢复概览布局与外观设置"
             }
         }
-        if (data.courses.isNotEmpty()) schedule.invalidateSchedule()
+        if (data.courses.isNotEmpty()) invalidateSchedule()
         return "新增 " + result.inserted + " 条，更新 " + result.updated + " 条，跳过 " + result.skipped + " 条" + appearanceNote + wallpaperNote + note
     }
 }

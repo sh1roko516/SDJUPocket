@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.data.backup.BackupRepository
+import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
+import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
+import com.sh1roko.sdjupocket.data.local.SettingsStore
 import android.content.Context
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
@@ -79,6 +83,12 @@ object ServiceLocator {
     private val jwglClient by lazy { JwglClient(casClient, noRedirectHttpClient) }
 
     private val jwglSession by lazy { CachedJwglSession(sessionStore, jwglCacheStore, jwglClient) }
+
+    internal fun backupRepository(settings: SettingsStore) = BackupRepository(
+        appContext.contentResolver, sessionStore, settings, appDatabase, electricityRepository,
+        LocalWallpaperArchive(settings.wallpaper), LocalScheduleArchive, scheduleRepository::invalidateSchedule,
+        sessionStore.loginName, sessionStore.generation,
+    )
 
     internal fun noticeWeb() = NoticeWeb(sessionStore, credentialStore)
 
