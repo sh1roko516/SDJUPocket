@@ -86,6 +86,9 @@ import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
+import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.sh1roko.sdjupocket.workspace.Workspace
@@ -109,7 +112,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -247,6 +250,25 @@ private fun SignedInScreen(
             back()
         }
     }
+    // Never open an imported file on a recovery launch unless the user enters plugin management.
+    val plugins = ServiceLocator.plugins
+    var readFailure by remember { mutableStateOf(false) }
+    val installed = androidx.compose.runtime.produceState<StateFlow<PluginState>?>(
+        null, generation, route == Destination.Plugins,
+    ) {
+        if (value == null && (!recovery || route == Destination.Plugins)) {
+            readFailure = false
+            try {
+                value = withContext(Dispatchers.IO) { plugins.observe(account) }
+            } catch (_: IllegalArgumentException) { readFailure = true }
+        }
+    }.value
+    val catalog = installed?.collectAsState()?.value
+    val extensions = remember(catalog, recovery, generation) {
+        if (recovery || catalog == null) PluginSurface() else PluginSurface(catalog) {
+            installed.value === catalog && session.generation == generation && session.loginName == account
+        }
+    }
     val editing = route == Destination.OverviewSettings
     LaunchedEffect(widgetRequest, backup.busy, sessionOwner, modules, editing) {
         val request = widgetRequest ?: return@LaunchedEffect
@@ -265,6 +287,7 @@ private fun SignedInScreen(
     CompositionLocalProvider(
         LocalViewModelStoreOwner provides sessionOwner,
         LocalModuleStores provides stores,
+        LocalPlugins provides extensions,
         LocalOverviewStore provides overviewStore,
     ) {
         val studyViewModel: StudyViewModel = viewModel(stores.getValue(Builtin.Study))
@@ -324,6 +347,24 @@ private fun SignedInScreen(
                         )
                     }
                     Destination.DadaStyle -> DadaStyleScreen(back)
+                    Destination.Plugins -> when {
+                        catalog != null -> PluginScreen(catalog, applyChange = { change ->
+                            withContext(Dispatchers.IO) {
+                                plugins.change(account, catalog, change) { publish ->
+                                    session.accounts.commit(generation) {
+                                        require(session.loginName == account) { "当前账号已变更" }
+                                        publish()
+                                    }
+                                }
+                            }
+                        }, active = active, onBack = back)
+                        readFailure -> LaunchedEffect(Unit) {
+                            readFailure = false
+                            Toast.makeText(context, "无法读取扩展目录，请检查存储空间", Toast.LENGTH_SHORT).show()
+                            back()
+                        }
+                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在检查插件") }
+                    }
                     Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
                     Destination.OverviewSettings -> WorkspaceScreen(
                         state = workspaceState, modules = modules, active = active, onBack = back,
@@ -421,10 +462,18 @@ private fun HomeScreen(
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
     val selectedIndex = tabs.indexOf(selectedTab)
-    val visibleCards = remember(workspace, modules) {
-        workspace.cards.filter { it.visible && modules.resolveCard(it.type) != null }
+    val plugins = LocalPlugins.current
+    val visibleCards = remember(workspace, modules, plugins) {
+        workspace.cards.filter { it.visible && (modules.resolveCard(it.type) != null || plugins.cards.containsKey(it.type)) }
     }
-    val sources = remember(visibleCards) { visibleCards.mapNotNull { it.item }.distinct() }
+    val sources = remember(visibleCards, plugins, modules) {
+        buildSet {
+            visibleCards.mapNotNullTo(this) { it.item }
+            if (visibleCards.any { card -> plugins.cards[card.type]?.let { it.showsExam && plugins.readsExams(it, modules) } == true }) {
+                add(OverviewItem.Exams)
+            }
+        }.toList()
+    }
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
     val floatingTop = settings.floatingTopBar

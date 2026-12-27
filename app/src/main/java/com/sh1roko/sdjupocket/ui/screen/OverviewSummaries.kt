@@ -148,7 +148,9 @@ internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Seme
 private val datePattern = Regex("""(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})""")
 private val timePattern = Regex("""(\d{1,2})[:：](\d{2})""")
 
-internal fun upcomingExams(groups: List<ExamGroup>, now: LocalDateTime): List<Exam> =
+internal fun upcomingExams(groups: List<ExamGroup>, now: LocalDateTime) = examStarts(groups, now).map { it.first }
+
+internal fun examStarts(groups: List<ExamGroup>, now: LocalDateTime): List<Pair<Exam, LocalDateTime>> =
     groups.filterNot { it.finished }.flatMap { it.entries }.mapNotNull { exam ->
         val date = datePattern.find(exam.time)?.groupValues?.let {
             runCatching { LocalDate.of(it[1].toInt(), it[2].toInt(), it[3].toInt()) }.getOrNull()
@@ -159,7 +161,7 @@ internal fun upcomingExams(groups: List<ExamGroup>, now: LocalDateTime): List<Ex
         val end = times.getOrNull(1) ?: LocalTime.MAX
         if (!date.atTime(end).isAfter(now)) return@mapNotNull null
         exam to date.atTime(times.firstOrNull() ?: LocalTime.MAX)
-    }.sortedBy { it.second }.map { it.first }
+    }.sortedBy { it.second }
 
 @Composable
 private fun AcademicStatus(state: AcademicState<*>) {

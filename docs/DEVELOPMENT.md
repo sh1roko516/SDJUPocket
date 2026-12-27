@@ -295,9 +295,9 @@ python3 tools/foundation/test_build.py "-Dorg.gradle.java.home=$JAVA_HOME"
 
 PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` 替换为 `$env:JAVA_HOME`。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
-按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.4.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
+按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.5.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
-[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.4.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.5.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
 
 在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 
@@ -420,3 +420,9 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 - 卡片实例以 UUID 区分。页面按实例渲染，数据请求按类型去重。课表共用课程索引和规则，驿站的多个待取件摘要共用一份计数。
 - 每个校园账号使用独立的私有文件。旧布局首次迁移时确定性生成实例 ID。写入前校验原快照，保留上次有效配置。单个实例无法迁移时只重置该实例的显示配置。安全启动不改磁盘布局，仍须经过锁屏和校园账号检查。
 - 公开 JSON 模板上限为 64 KiB，只包含展示选项。重新导入时创建新标识。个人加密备份选择个性化设置时使用 v10，新增最多 1 MiB 的工作区对象。新设备原样还原，已有方案同 ID 取较新修订，同修订优先本机。缺少组件不会触发安装或联网。
+
+## 外部卡片运行时
+
+- `extensions/PluginCodec` 从受限的 ZIP32 字节流生成封闭的节点树。限制归档 4 MiB、展开 8 MiB、256 个文件、每卡 64 节点与 16 层深度。每账号最多 16 个包，共享 24 MiB，计入上版和暂存的新包。首版关闭脚本、联网与任意动作。样例位于 `app/src/test/resources/plugins/exam-countdown`。
+- `PluginStore` 按账号串行处理、按快照身份检查并发。在 IO 线程校验和同步暂存文件，进入会话提交锁后只发布指针。替换须确认被替换包的摘要，原权限不继承。上一版损坏时禁止回滚，当前包损坏时整项隔离，移除后再安装。安全启动仅在进入管理页时读取安装目录。
+- `PluginSurface` 只将宿主教务缓存中「下一场」的标题、校区时区开考时间投影到有权限的活跃卡片。没有插件自有请求、响应回调或数据缓存。撤权会撤下卡片，迟到响应只能更新宿主缓存。重新授权后与内置卡片复用该账号的最新缓存。工作区模板和备份不带安装文件、授权及快照。

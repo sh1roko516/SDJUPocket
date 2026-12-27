@@ -157,6 +157,7 @@ private val catalog: Catalog = Catalog().apply {
         page("appearance", Destination.Appearance, "外观设置", Section.Personal, 10, "配色、全局壁纸与导航栏")
         page("overview", Destination.OverviewSettings, "工作区", Section.Personal, 20, "自定义概览、底栏与快捷操作")
         page("modules", Destination.Modules, "模块管理", Section.Personal, 30, "启用或暂停内置功能")
+        page("plugins", Destination.Plugins, "插件管理", Section.Personal, 35, "从文件安装、授权和暂停插件")
         page("widgets", Destination.Widgets, "桌面小组件", Section.Personal, 40, "课表与宿舍电量")
         page("account", Destination.Account, "登录信息", Section.App, 10)
         page("backup", Destination.Backup, "备份与导出", Section.App, 20, "加密备份与同账号合并")

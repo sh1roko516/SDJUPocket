@@ -24,7 +24,7 @@ class BuiltinsTest {
         assertEquals(listOf("学校事务", "生活服务", "个性化", "账号与应用"), initial.more.keys.toList())
         assertEquals(
             listOf("ExamsAndGrades", "TrainingPlan", "Notices", "Seats", "Electricity", "Card", "CampusMap",
-                "Station", "Appearance", "OverviewSettings", "Modules", "Widgets", "Account", "Backup", "Security", "About"),
+                "Station", "Appearance", "OverviewSettings", "Modules", "Plugins", "Widgets", "Account", "Backup", "Security", "About"),
             initial.more.values.flatten().map { it.destination.name },
         )
         for (name in oldTabs) {

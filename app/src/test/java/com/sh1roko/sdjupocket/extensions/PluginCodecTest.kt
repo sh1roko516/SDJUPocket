@@ -1,0 +1,261 @@
+package com.sh1roko.sdjupocket.extensions
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class PluginCodecTest {
+    @Test fun bundledExampleDecodesToRestrictedHostOperations() {
+        val archive = zip(
+            MANIFEST to example(MANIFEST),
+            "views/" to byteArrayOf(),
+            VIEW to example(VIEW),
+        )
+        val parsed = PluginCodec.parse(PluginCodec.read(archive.inputStream()))
+        assertEquals("community.examcountdown", parsed.id)
+        assertEquals("0.1.0", parsed.version)
+        assertEquals("community.examples", parsed.source)
+        assertEquals("考试倒计时", parsed.name)
+        assertEquals(setOf(PluginCodec.EXAMS_READ), parsed.permissions)
+        assertTrue(parsed.sha256.matches(Regex("[0-9a-f]{64}")))
+        val card = parsed.cards.single()
+        assertEquals("community.examcountdown/next", card.id)
+        assertEquals("下一场考试", card.title)
+        assertEquals(
+            PluginNode.Group(listOf(
+                PluginNode.Title("考试倒计时"),
+                PluginNode.NextExam,
+                PluginNode.Button("查看考试安排"),
+            )),
+            card.root,
+        )
+    }
+
+    @Test fun storedPackageSupportsPlainTextResourcesAndNoPermissions() {
+        val view = """
+            {"type":"list","children":[
+              {"type":"title","text":"标题"},
+              {"type":"text","resource":"resources/note.txt"},
+              {"type":"status","text":"离线"},
+              {"type":"progress","text":"进度","percent":60}
+            ]}
+        """.trimIndent()
+        val bytes = zip(
+            MANIFEST to withResources.toByteArray(), VIEW to view.toByteArray(),
+            RESOURCE to "文本\r\n".toByteArray(), stored = true,
+        )
+        val parsed = PluginCodec.parse(bytes)
+        assertEquals("local", parsed.source)
+        assertEquals("community.hello", parsed.name)
+        assertEquals(emptySet<String>(), parsed.permissions)
+        assertEquals(
+            PluginNode.Items(listOf(
+                PluginNode.Title("标题"),
+                PluginNode.Text("文本"),
+                PluginNode.Status("离线"),
+                PluginNode.Progress("进度", 60),
+            )),
+            parsed.cards.single().root,
+        )
+        assertTrue(PluginCodec.version("1.10.0") > PluginCodec.version("1.2.9"))
+    }
+
+    @Test fun rejectsUnknownFieldsCoercionCollidingKeysAndUnsafePayloads() {
+        listOf(
+            manifest + "{}",
+            manifest.replace("\"id\":", "\"id\":\"first.id\",\"\\u0069d\":"),
+            manifest.replace("\"min\":1", "\"min\":01"),
+            manifest.replace("\"min\":1", "\"min\":\"1\""),
+            manifest.replace("\"min\":1", "\"min\":1.0"),
+            manifest.replace("\"min\":1", "\"min\":true"),
+            manifest.replace("\"max\":1", "\"max\":1,"),
+            manifest.replace("\"max\":1", "\"max\":1,\"extra\":1"),
+            manifest.replace("declarative", "script"),
+            manifest.replace("\"network\":[]", "\"network\":[\"https://example.org\"]"),
+            manifest.replace("\"network\":[]", "\"network\":null"),
+            manifest.replace("\"cards\":", "\"entry\":\"classes.dex\",\"cards\":"),
+            manifest.replace("\"cards\":", "\"source\":\"file:///private\",\"cards\":"),
+            manifest.replace("\"cards\":", "\"name\":\"\\u202eFake\",\"cards\":"),
+            manifest.replace("\"cards\":", "\"name\":\"\\ud800\",\"cards\":"),
+            manifest.replace("\"cards\":", "\"name\":\"<b>text</b>\",\"cards\":"),
+            manifest.replace("\"cards\":", "\"name\":\"" + "a".repeat(513) + "\",\"cards\":"),
+            "[".repeat(10_000),
+        ).forEach { rejects(pack(it)) }
+        rejects(zip(MANIFEST to manifest.toByteArray(), VIEW to byteArrayOf(0xff.toByte())))
+    }
+
+    @Test fun rejectsInvalidIdsVersionsAndPermissions() {
+        listOf("host.core", "official.notice", "bad", ".bad", "Upper.Case", "test.a/b", "a." + "b".repeat(95))
+            .forEach { rejects(pack(manifest.replace("community.hello", it))) }
+        listOf("1", "1.0", "-1.0.0", "1.2.3.4", "1.02.3", "1.0.*", "2147483648.0.0", "1.0.0-beta")
+            .forEach { rejects(pack(manifest.replace("1.0.0", it))) }
+        listOf(
+            manifest.replace("\"min\":1", "\"min\":0"),
+            manifest.replace("\"min\":1", "\"min\":2"),
+            manifest.replace("\"max\":1", "\"max\":0"),
+            manifest.replace("[$card]", "[]"),
+            manifest.replace("[$card]", "[$card,$card]"),
+            manifest.replace("[$card]", (1..9).joinToString(",", "[", "]") { card.replace("hello", "test$it") }),
+            manifest.replace(card, card.replace("hello", "other/id")),
+            manifest.replace("[]", "[\"unknown\"]"),
+            manifest.replace("\"permissions\":[]", "\"permissions\":[\"academic.exams.read\"]"),
+            manifest.replace("\"requires\":{}", "\"requires\":{\"unknown\":\">=1.0.0 <2.0.0\"}"),
+        ).forEach { rejects(pack(it)) }
+        val exam = example(MANIFEST).decodeToString()
+        val view = example(VIEW).decodeToString()
+        listOf("1.*", ">=1.0.0", ">=2.0.0 <3.0.0", ">=0.1.0 <1.0.0", ">=2.0.0 <1.0.0", ">=1.0.0 <=2.0.0")
+            .forEach { rejects(pack(exam.replace(">=1.0.0 <2.0.0", it), view)) }
+        rejects(pack(exam.replace("\"academic.exams.read\"", "\"academic.exams.read\",\"academic.exams.read\""), view))
+        rejects(pack(exam.replace("\"academic.exams.read\"", ""), view))
+        rejects(pack(exam, view.replace("openExams", "openUrl")))
+        rejects(pack(exam, view.replace("openExams", "install")))
+        rejects(pack(exam, plain))
+    }
+
+    @Test fun componentTreeAndActionsAreBounded() {
+        listOf(
+            """{"type":"nextExam"}""",
+            """{"type":"button","text":"打开","action":"openExams"}""",
+            """{"type":"webview","url":"https://example.org"}""",
+            """{"type":"text","text":"a","class":"java.lang.Runtime"}""",
+            """{"type":"text","text":"<script>bad()</script>"}""",
+            """{"type":"progress","text":"a","percent":101}""",
+            """{"type":"progress","text":"a","percent":"20"}""",
+            """{"type":"text","resource":"resources/note.txt"}""",
+            """{"type":"group","children":[]}""",
+            group(List(17) { plain }),
+            group(List(4) { group(List(16) { plain }) }),
+            (1..16).fold(plain) { child, _ -> group(listOf(child)) },
+        ).forEach { rejects(pack(view = it)) }
+        val depth16 = (1..15).fold(plain) { child, _ -> group(listOf(child)) }
+        PluginCodec.parse(pack(view = depth16))
+        val nodes64 = group(List(3) { group(List(16) { plain }) } + group(List(11) { plain }))
+        PluginCodec.parse(pack(view = nodes64))
+    }
+
+    @Test fun referencesMustAccountForAllFilesAndTheirUses() {
+        val ref = """{"type":"status","resource":"$RESOURCE"}"""
+        val text = "note".toByteArray()
+        rejects(zip(VIEW to plain.toByteArray()))
+        rejects(zip(MANIFEST to manifest.toByteArray()))
+        rejects(pack(manifest.replace(VIEW, "views/missing.json")))
+        rejects(pack(withResources, ref))
+        rejects(pack(withResources, plain, RESOURCE to text))
+        rejects(pack(manifest, ref, RESOURCE to text))
+        rejects(pack(withResources, ref.replace("note", "other"), RESOURCE to text))
+        rejects(pack(withResources, ref.replace("status\"", "status\",\"text\":\"x\""), RESOURCE to text))
+        rejects(pack(withResources, ref, RESOURCE to "<b>unsafe</b>".toByteArray()))
+        rejects(pack(withResources.replace(RESOURCE, RESOURCE + "\",\"" + RESOURCE), ref, RESOURCE to text))
+        rejects(pack(manifest, plain, "views/other.json" to plain.toByteArray()))
+        rejects(pack(manifest, plain, RESOURCE to text))
+    }
+
+    @Test fun rejectsNonCanonicalPathsExecutablesAndExcessEntries() {
+        listOf(
+            "../x", "views/../a.json", "/views/a.json", "views\\a.json", "views//a.json",
+            "views/A.json", "./manifest.json", "C:/views/a.json", "views/a.json\u0000",
+            "views/script.js", "resources/main.dex", "classes.dex", "lib/arm64-v8a/lib.so", "app.apk",
+        ).forEach { rejects(pack(manifest, plain, it to byteArrayOf())) }
+        val entries = List(257) { "views/test$it.json" to byteArrayOf() }
+        rejects(zip(*entries.toTypedArray()))
+        rejects(pack(view = plain + " ".repeat(128 * 1024)))
+        val tooLarge = List(65) { "views/test$it.json" to ByteArray(128 * 1024) }
+        rejects(zip(*tooLarge.toTypedArray()))
+        val stream = ByteArray(PluginCodec.MAX_ARCHIVE_BYTES + 50).inputStream()
+        assertThrows(IllegalArgumentException::class.java) { PluginCodec.read(stream) }
+        assertEquals(49, stream.available())
+        rejects(ByteArray(PluginCodec.MAX_ARCHIVE_BYTES + 1))
+    }
+
+    @Test fun verifiesZipDirectoryAndLocalHeadersIncludingLinkTypesAndDescriptors() {
+        val bytes = pack()
+        PluginCodec.parse(bytes)
+        rejects(bytes.copyOf(bytes.size - 1))
+        rejects(bytes + 0)
+        val central = buffer(bytes).getInt(bytes.size - 6)
+        fun mutate(change: ByteBuffer.() -> Unit) = rejects(bytes.copyOf().also { buffer(it).change() })
+        mutate { putInt(central + 38, 0xa1ff0000.toInt()) } // Unix symlink
+        mutate { putInt(central + 38, 0x0400) } // reparse point
+        mutate { putShort(central + 8, 1) } // encrypted
+        mutate { putInt(central + 42, 1) } // unaccounted prefix
+        mutate { putInt(central + 20, Int.MAX_VALUE) }
+        mutate { putInt(central + 24, Int.MAX_VALUE) }
+        mutate { put(central + 46, 'x'.code.toByte()) }
+        mutate { put(30, 'x'.code.toByte()) }
+        mutate { putShort(28, 0x7fff) }
+        mutate { putInt(central - 4, 1) }
+        mutate { putInt(central - 12, 0) }
+        mutate { putInt(bytes.size - 6, -1) }
+        mutate { putInt(bytes.size - 10, -1) }
+        mutate { putShort(bytes.size - 14, 0) }
+        // Forge the same smaller uncompressed size in both records. Inflater must still stop at the cap.
+        val compressed = buffer(bytes).getInt(central + 20)
+        val descriptor = 30 + MANIFEST.length + buffer(bytes).getShort(28) + compressed
+        mutate { putInt(central + 24, 1); putInt(descriptor + 12, 1) }
+        val second = central + 46 + MANIFEST.length + buffer(bytes).getShort(central + 30)
+        mutate { putInt(second + 42, 0) } // overlapping local files
+        val duplicate = pack(manifest, plain, "views/copy.json" to plain.toByteArray())
+        val copy = "views/copy.json".toByteArray()
+        for (offset in 0..duplicate.size - copy.size) {
+            if (copy.indices.all { duplicate[offset + it] == copy[it] }) VIEW.toByteArray().copyInto(duplicate, offset)
+        }
+        rejects(duplicate)
+    }
+
+    private val card = """{"id":"hello","view":"$VIEW"}"""
+    private val manifest = """
+        {"id":"community.hello","version":"1.0.0","kind":"declarative","api":{"min":1,"max":1},
+         "requires":{},"permissions":[],"network":[],"cards":[$card]}
+    """.trimIndent()
+    private val withResources = manifest.replace("\"cards\":", "\"resources\":[\"$RESOURCE\"],\"cards\":")
+    private val plain = """{"type":"text","text":"hello"}"""
+
+    private fun group(items: List<String>) = """{"type":"group","children":[${items.joinToString(",")}]}"""
+    private fun buffer(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+    private fun example(path: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/plugins/exam-countdown/$path")).use { it.readBytes() }
+
+    private fun rejects(bytes: ByteArray) {
+        assertThrows(IllegalArgumentException::class.java) { PluginCodec.parse(bytes) }
+    }
+
+    private fun pack(
+        root: String = manifest,
+        view: String = plain,
+        vararg extra: Pair<String, ByteArray>,
+    ) = zip(MANIFEST to root.toByteArray(), VIEW to view.toByteArray(), *extra)
+
+    private fun zip(vararg files: Pair<String, ByteArray>, stored: Boolean = false): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            for ((name, bytes) in files) {
+                val entry = ZipEntry(name).apply {
+                    time = 0L
+                    if (stored) {
+                        method = ZipEntry.STORED
+                        size = bytes.size.toLong()
+                        crc = CRC32().apply { update(bytes) }.value
+                    }
+                }
+                zip.putNextEntry(entry)
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
+
+    private companion object {
+        const val MANIFEST = "manifest.json"
+        const val VIEW = "views/next.json"
+        const val RESOURCE = "resources/note.txt"
+    }
+}

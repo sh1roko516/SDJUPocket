@@ -1,0 +1,292 @@
+package com.sh1roko.sdjupocket.extensions
+
+import com.sh1roko.sdjupocket.extensions.PluginChange.Enable
+import com.sh1roko.sdjupocket.extensions.PluginChange.Grant
+import com.sh1roko.sdjupocket.extensions.PluginChange.Install
+import com.sh1roko.sdjupocket.extensions.PluginChange.Pause
+import com.sh1roko.sdjupocket.extensions.PluginChange.Remove
+import com.sh1roko.sdjupocket.extensions.PluginChange.Rollback
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PluginStoreTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val root get() = folder.root
+    private val accountDir get() = root.listFiles()!!.single()
+    private val pointer get() = accountDir.resolve("p-$ID.ptr")
+    private val archives get() = accountDir.listFiles()!!.filter { it.extension == "sdplugin" }
+    private fun open() = PluginStore(root)
+    private fun PluginStore.state(owner: String = A) = observe(owner).value
+    private fun PluginStore.single() = state().plugins.single()
+    private fun PluginStore.apply(change: PluginChange, owner: String = A) = change(owner, state(owner), change)
+    private fun PluginStore.reject(change: PluginChange) {
+        val before = state()
+        assertThrows(IllegalArgumentException::class.java) { apply(change) }
+        assertSame(before, state())
+    }
+
+    private fun PluginStore.installEnabled() {
+        apply(Install(pack()))
+        apply(Grant(ID, true))
+        apply(Enable(ID, true))
+    }
+
+    @Test fun accountChangeBeforePublishDropsStagedArchiveAndPreservesPreviousGrant() {
+        val store = open()
+        val before = store.state()
+        assertThrows(IllegalStateException::class.java) {
+            store.change(A, before, Install(pack())) { error("account changed") }
+        }
+        assertTrue(archives.isEmpty())
+        assertSame(before, store.state())
+        store.installEnabled()
+        val enabled = store.state()
+        for (change in listOf(Remove(ID), Pause(true), Grant(ID, false))) {
+            assertThrows(IllegalStateException::class.java) {
+                store.change(A, enabled, change) { error("account changed") }
+            }
+            assertSame(enabled, store.state())
+            assertEquals(enabled.plugins, open().state().plugins)
+            assertFalse(open().state().paused)
+        }
+    }
+
+    @Test fun grantsAreBoundToAccountPackageCapabilityAndRevision() {
+        val store = open()
+        val flow = store.observe(A)
+        val bytes = pack()
+        store.apply(Install(bytes))
+        val pkg = store.single().pkg
+        assertEquals(InstalledPlugin(pkg, false, false, false), store.single())
+        store.reject(Enable(ID, true))
+        store.apply(Grant(ID, true))
+        assertFalse(flow.value.allows(pkg, READ))
+        store.apply(Enable(ID, true))
+        val running = flow.value
+        store.apply(Enable(ID, true))
+        assertSame(running, flow.value)
+        assertTrue(running.allows(pkg, READ))
+        assertFalse(running.allows(pkg, "undeclared.read"))
+        assertFalse(running.allows(pkg.copy(sha256 = "0".repeat(64)), READ))
+        store.apply(Install(bytes), B)
+        assertFalse(store.state(B).allows(pkg, READ))
+        assertThrows(IllegalArgumentException::class.java) { store.change(B, running, Grant(ID, true)) }
+        store.apply(Grant(ID, false))
+        assertFalse(flow.value.allows(pkg, READ))
+        assertFalse(store.single().enabled)
+        store.apply(Grant(ID, true))
+        store.apply(Enable(ID, true))
+        assertTrue(flow.value.allows(pkg, READ))
+        assertFalse(flow.value.allows(pkg, READ, running.revision))
+        assertThrows(IllegalArgumentException::class.java) { store.change(A, running, Remove(ID)) }
+        store.apply(Enable(ID, false))
+        assertFalse(open().single().granted)
+        store.apply(Grant(ID, true))
+        store.apply(Enable(ID, false))
+        assertFalse(open().single().granted)
+        store.apply(Remove(ID))
+        assertTrue(open().state().plugins.isEmpty())
+        assertEquals(pkg, open().state(B).plugins.single().pkg)
+    }
+
+    @Test fun safeModeSurvivesRestartAndResumingInvalidatesOldRequests() {
+        val store = open()
+        store.installEnabled()
+        val pkg = store.single().pkg
+        val revision = store.state().revision
+        store.apply(Pause(true))
+        assertTrue(store.single().enabled && store.single().granted)
+        assertFalse(store.state().allows(pkg, READ))
+        assertFalse(store.state(B).paused)
+        val next = open()
+        assertTrue(next.state().paused)
+        assertFalse(next.state().allows(pkg, READ))
+        next.apply(Pause(false))
+        assertTrue(next.state().allows(pkg, READ))
+        assertFalse(next.state().allows(pkg, READ, revision))
+        next.apply(Pause(true))
+        next.apply(Grant(ID, false))
+        next.apply(Pause(false))
+        assertFalse(next.state().allows(pkg, READ))
+    }
+
+    @Test fun localReplacementRequiresExplicitConfirmationAndResetsGrantsInBothDirections() {
+        val store = open()
+        store.installEnabled()
+        val before = store.single()
+        val digest = before.pkg.sha256
+        val update = pack("1.10.0")
+        store.reject(Install(update))
+        store.reject(Install(update, "a".repeat(64)))
+        store.reject(Install(pack("1.10.0", source = "changed"), digest))
+        store.reject(Install(pack("1.2.0"), digest))
+        store.reject(Install(pack("1.1.0"), digest))
+        store.reject(Install(update.copyOf(16), digest))
+        assertEquals(before, open().single())
+        assertEquals(1, archives.size)
+        store.apply(Install(update, digest))
+        val next = open()
+        assertEquals(InstalledPlugin(PluginCodec.parse(update), false, false, true), next.single())
+        assertEquals(2, archives.size)
+        next.apply(Grant(ID, true))
+        next.apply(Enable(ID, true))
+        next.apply(Rollback(ID))
+        assertEquals(before.copy(enabled = false, granted = false), open().single())
+        next.reject(Rollback(ID))
+        assertEquals(1, archives.size)
+        next.apply(Remove(ID))
+        assertTrue(accountDir.listFiles()!!.isEmpty())
+    }
+
+    @Test fun updatesRetainJustOneArchiveAndBrokenRollbackCannotDisplaceActiveVersion() {
+        val store = open()
+        store.installEnabled()
+        val pkg = store.single().pkg
+        store.apply(Install(pack("2.0.0"), pkg.sha256))
+        val second = store.single().pkg
+        store.apply(Install(pack("3.0.0"), second.sha256))
+        assertEquals(2, archives.size)
+        assertFalse(archives.any { pkg.sha256 in it.name })
+        archives.single { second.sha256 in it.name }.writeBytes(pack("1.5.0"))
+        store.reject(Rollback(ID))
+        val reopened = open()
+        assertFalse(reopened.single().canRollback)
+        assertEquals("3.0.0", reopened.single().pkg.version)
+        reopened.apply(Grant(ID, true))
+        reopened.apply(Enable(ID, true))
+        assertTrue(open().single().enabled)
+    }
+
+    @Test fun interruptionQuotaAndDiskFailurePreserveCommittedPackageAndAccess() {
+        val store = open()
+        store.installEnabled()
+        val original = store.single()
+        val update = pack("1.3.0")
+        val quota = PluginStore(root, archives.single().length())
+        quota.reject(Install(update, original.pkg.sha256))
+        val staging = accountDir.resolve("staging")
+        assertTrue(staging.mkdir())
+        val failure = assertThrows(IllegalArgumentException::class.java) { store.apply(Grant(ID, false)) }
+        assertFalse(failure.message.orEmpty().contains(root.path))
+        assertEquals(original, store.single())
+        // Simulate termination after writing the new blob but before committing the pointer.
+        val archive = accountDir.resolve("p-$ID.${PluginCodec.parse(update).sha256}.sdplugin")
+        archive.writeBytes(update)
+        staging.writeText("incomplete pointer")
+        val next = open()
+        assertEquals(original, next.single())
+        assertFalse(staging.exists())
+        assertFalse(archive.exists())
+        assertEquals(1, archives.size)
+    }
+
+    @Test fun damagedActiveArchiveIsIsolatedUntilRemovedWithoutAffectingOtherCards() {
+        val store = open()
+        store.installEnabled()
+        archives.single().writeBytes(pack("1.9.0"))
+        store.apply(Install(pack(id = OTHER, exams = false)))
+        store.apply(Enable(OTHER, true))
+        val next = open()
+        assertEquals(setOf(ID), next.state().quarantined)
+        assertEquals(OTHER, next.single().pkg.id)
+        assertTrue(next.single().enabled)
+        next.reject(Grant(OTHER, true))
+        next.reject(Grant(ID, true))
+        next.reject(Enable(ID, true))
+        next.reject(Rollback(ID))
+        next.reject(Install(pack("2.0.0")))
+        next.apply(Remove(ID))
+        assertTrue(open().state().quarantined.isEmpty())
+        assertEquals(1, archives.size)
+        assertTrue(open().single().enabled)
+    }
+
+    @Test fun unknownHostProvenanceCannotBeClaimedByLocalMetadata() {
+        val store = open()
+        store.installEnabled()
+        val digest = store.single().pkg.sha256
+        val payload = pointer.readText().substringBeforeLast(" ").replaceFirst("local-v1", "catalog-v1")
+        val binding = "${accountDir.name} $ID $payload".toByteArray()
+        val checksum = MessageDigest.getInstance("SHA-256").digest(binding).toHexString()
+        pointer.writeText("$payload $checksum")
+        val next = open()
+        assertEquals(setOf(ID), next.state().quarantined)
+        next.reject(Install(pack("2.0.0"), digest))
+        assertEquals("$payload $checksum", pointer.readText())
+        next.apply(Remove(ID))
+        assertTrue(archives.isEmpty())
+    }
+
+    @Test fun corruptedMetadataCannotRestoreOrTransferGrants() {
+        val store = open()
+        store.installEnabled()
+        val original = pointer.readBytes()
+        val a = accountDir
+        val bytes = archives.single().readBytes()
+        store.apply(Install(bytes), B)
+        val b = root.listFiles()!!.single { it != a }
+        assertFalse(a.name.contains(A))
+        b.resolve("p-$ID.ptr").writeBytes(original)
+        a.resolve("p-$ID.ptr").writeBytes(ByteArray(513))
+        val next = open()
+        assertEquals(setOf(ID), next.state().quarantined)
+        assertEquals(setOf(ID), next.state(B).quarantined)
+    }
+
+    @Test fun namesFromActionsCannotSelectPathsAndCountLimitIncludesQuarantine() {
+        val store = open()
+        assertThrows(IllegalArgumentException::class.java) { store.observe(" ") }
+        store.reject(Remove("../other"))
+        repeat(16) { store.apply(Install(pack(id = "test.pkg$it", exams = false))) }
+        accountDir.resolve("p-test.pkg0.ptr").writeText("broken")
+        val next = open()
+        next.reject(Install(pack()))
+        assertEquals(15, next.state().plugins.size)
+        next.apply(Remove("test.pkg0"))
+        next.apply(Install(pack()))
+        assertEquals(16, open().state().plugins.size)
+    }
+
+    private fun pack(
+        version: String = "1.2.0",
+        source: String = "test.author",
+        id: String = ID,
+        exams: Boolean = true,
+    ): ByteArray {
+        val requires = if (exams) """{"academic.exams":">=1.0.0 <2.0.0"}""" else "{}"
+        val permissions = if (exams) """["$READ"]""" else "[]"
+        val manifest = """
+            {"id":"$id","version":"$version","source":"$source","kind":"declarative","api":{"min":1,"max":1},
+             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"}]}
+        """.trimIndent()
+        val view = if (exams) """{"type":"nextExam"}""" else """{"type":"text","text":"test"}"""
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            for ((name, text) in listOf("manifest.json" to manifest, "views/one.json" to view)) {
+                zip.putNextEntry(ZipEntry(name).apply { time = 0 })
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
+
+    private companion object {
+        const val A = "example/a"
+        const val B = "example/b"
+        const val ID = "test.exams"
+        const val OTHER = "test.hello"
+        const val READ = PluginCodec.EXAMS_READ
+    }
+}
