@@ -148,7 +148,7 @@ internal fun OverviewScreen(
                     }
                 }
             }
-            if (visible.isEmpty()) item {
+            if (cards.isEmpty()) item {
                 val paused = modules.cards.isEmpty()
                 OverviewCard(if (paused) "模块管理" else "自定义工作区", TabOverviewIcon, {
                     onOpen(if (paused) Destination.Modules else Destination.OverviewSettings)
@@ -158,7 +158,12 @@ internal fun OverviewScreen(
             }
             items(rows, key = { it.first().instance }) { row ->
                 val instance = row.first()
-                val card = instance.item ?: return@items
+                val card = instance.item
+                if (card == null) {
+                    val binding = LocalPlugins.current.cards[instance.type] ?: return@items
+                    ExtensionSummary(binding, modules, clock, academic, onOpen)
+                    return@items
+                }
                 val options = instance.options
                 val inView by remember(instance.instance) {
                     derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == instance.instance } }

@@ -61,6 +61,7 @@ object ServiceLocator {
         com.sh1roko.sdjupocket.data.session.DebugTrace.init(appContext)
     }
 
+    internal val plugins by lazy { com.sh1roko.sdjupocket.extensions.PluginStore.create(appContext) }
     internal val workspaces by lazy { com.sh1roko.sdjupocket.workspace.WorkspaceStore.create(appContext) }
     internal val modules by lazy { ModuleStore.get(appContext) }
     internal val studyLogin by lazy { StudyLogin(appContext) }

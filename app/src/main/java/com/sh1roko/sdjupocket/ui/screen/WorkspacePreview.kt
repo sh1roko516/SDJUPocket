@@ -50,11 +50,13 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
     val colors = MiuixTheme.colorScheme
     val tabs = workspace.availableTabs(modules)
     val start = workspace.safeStart(modules)
-    val cards = workspace.cards.filter { it.visible && modules.resolveCard(it.type) != null }
+    val external = LocalPlugins.current.cards
+    val cards = workspace.cards.filter { it.visible && (modules.resolveCard(it.type) != null || it.type in external) }
+    fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.card?.title ?: card.label
     val actions = workspace.actions.filter { modules.resolveAction(it) != null }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val labels = when (section) {
-        2 -> cards.map { it.label }
+        2 -> cards.map(::title)
         3 -> actions.map(::workspaceLabel)
         else -> tabs.map { workspaceLabel(it) + if (it == start) " · 起始页" else "" }
     }
@@ -90,16 +92,20 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             val card = cards[index]
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TopBarAction("上一张", enabled = index > 0) { page = index - 1 }
-                Text("${index + 1}/${cards.size} · ${card.label}", Modifier.weight(1f),
+                Text("${index + 1}/${cards.size} · ${title(card)}", Modifier.weight(1f),
                     style = MiuixTheme.textStyles.footnote1)
                 TopBarAction("下一张", enabled = index < cards.lastIndex) { page = index + 1 }
             }
             Box(Modifier.fillMaxWidth().background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp)).padding(14.dp)) {
-                key(card.instance) { OverviewPreview(requireNotNull(card.item), card.options, tomorrow = card.offset == 1) }
+                key(card.instance) {
+                    val ext = external[card.type]
+                    if (ext != null) PluginCardPreview(ext.card)
+                    else card.item?.let { OverviewPreview(it, card.options, tomorrow = card.offset == 1) }
+                }
             }
         }
         SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString(" · ", transform = ::workspaceLabel))
-        val missing = workspace.missing(modules)
+        val missing = workspace.missing(modules) - external.keys
         if (missing.isNotEmpty()) SettingsRow("暂不可用", subtitle = missing.joinToString("、", transform = ::workspaceLabel))
     }
 }

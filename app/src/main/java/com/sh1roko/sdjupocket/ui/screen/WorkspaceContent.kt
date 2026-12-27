@@ -83,6 +83,7 @@ internal fun WorkspaceCards(
     change: (Workspace) -> Unit, remove: (WorkspaceCard) -> Unit,
 ) {
     val cards = workspace.cards
+    val external = LocalPlugins.current.cards
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var options by rememberSaveable { mutableStateOf(false) }
     fun update(new: WorkspaceCard) = change(workspace.copy(cards = cards.map {
@@ -90,7 +91,8 @@ internal fun WorkspaceCards(
     }))
     fun label(card: WorkspaceCard): String {
         val group = cards.filter { it.label == card.label }
-        return if (group.size > 1) "${card.label} ${group.indexOf(card) + 1}" else card.label
+        val title = external[card.type]?.card?.title ?: card.label
+        return if (group.size > 1) "$title ${group.indexOf(card) + 1}" else title
     }
     val canAdd = cards.size < Workspace.MAX_CARDS
     val current = cards.find { it.instance == selected }
@@ -102,7 +104,11 @@ internal fun WorkspaceCards(
                 selected = null
             }
         } else WorkspaceDialog(label(current), { selected = null }) {
-            if (kind == null) {
+            val extension = external[current.type]
+            if (extension != null) {
+                SettingsRow(extension.install.pkg.name, subtitle = "插件提供的卡片")
+                PluginCardPreview(extension.card)
+            } else if (kind == null) {
                 SettingsRow("组件暂不可用", subtitle = "已保留位置和配置，组件可用后自动恢复。")
             } else {
                 if (kind == OverviewItem.Schedule) {
@@ -124,9 +130,10 @@ internal fun WorkspaceCards(
     WorkspaceHint("开关控制显隐。点齿轮调整设置、复制或删除，拖动或点按手柄排序。")
     WorkspaceOrder(cards, scroll, padding, { it.instance }, ::label, { change(workspace.copy(cards = it)) }) { card ->
         val kind = modules.resolveCard(card.type)
+        val available = kind != null || card.type in external
         val colors = MiuixTheme.colorScheme
         Row(
-            Modifier.weight(1f).toggleable(card.visible, enabled = kind != null, role = Role.Switch) {
+            Modifier.weight(1f).toggleable(card.visible, enabled = available, role = Role.Switch) {
                 update(card.copy(visible = it))
             }.padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -134,10 +141,10 @@ internal fun WorkspaceCards(
         ) {
             if (kind != null) FeatureIcon(kind.icon)
             Text(
-                label(card) + if (kind == null) " · 暂不可用" else "", Modifier.weight(1f),
-                color = if (card.visible && kind != null) colors.onSurface else colors.onSurfaceVariantSummary,
+                label(card) + if (!available) " · 暂不可用" else "", Modifier.weight(1f),
+                color = if (card.visible && available) colors.onSurface else colors.onSurfaceVariantSummary,
             )
-            Switch(checked = card.visible, enabled = kind != null, onCheckedChange = null)
+            Switch(checked = card.visible, enabled = available, onCheckedChange = null)
         }
         Box(
             Modifier.size(48.dp).clickable(role = Role.Button) { options = false; selected = card.instance },
@@ -147,6 +154,14 @@ internal fun WorkspaceCards(
                 MiuixIcons.Settings, "管理${label(card)}卡片", Modifier.size(21.dp),
                 tint = if (kind != null && card.options.customized(kind)) colors.primary else colors.onSurfaceVariantSummary,
             )
+        }
+    }
+    if (canAdd && external.isNotEmpty()) SettingsSection("插件卡片") {
+        external.forEach { (type, binding) ->
+            SettingActionRow(binding.card.title + " · " + binding.install.pkg.name, {
+                val card = WorkspaceCard(java.util.UUID.randomUUID().toString(), type)
+                change(workspace.copy(cards = cards + card))
+            }, trailingText = "添加")
         }
     }
     if (!canAdd) WorkspaceHint("最多可以添加 ${Workspace.MAX_CARDS} 张卡片。")

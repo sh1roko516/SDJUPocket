@@ -84,7 +84,7 @@ internal fun WorkspaceTemplates(
     }
     preview?.let { incoming ->
         WorkspaceDialog("导入“${incoming.name}”", { preview = null }) {
-            val missing = incoming.missing(modules)
+            val missing = incoming.missing(modules) - LocalPlugins.current.cards.keys
             val start = incoming.safeStart(modules)
             val next = incoming.copy(start = start)
             SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = incoming.tabs.joinToString("、", transform = ::workspaceLabel))

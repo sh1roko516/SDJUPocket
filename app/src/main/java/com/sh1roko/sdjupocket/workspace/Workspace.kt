@@ -15,6 +15,9 @@ private val contribution = Regex("""[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+/[a-z][a-
 private val uuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 private fun validId(id: String) = id.length <= 96 && contribution.matches(id)
+private val pluginCard = Regex("""[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+/[a-z][a-z0-9_-]{0,47}""")
+private fun validCard(id: String) = validId(id) || (id.substringBefore('/').length <= 96 &&
+    !id.startsWith("host.") && !id.startsWith("official.") && pluginCard.matches(id))
 private fun newId() = UUID.randomUUID().toString()
 private fun migrationId(key: String) = UUID.nameUUIDFromBytes("sdjupocket/workspace/v1/$key".toByteArray()).toString()
 
@@ -29,7 +32,7 @@ internal data class WorkspaceCard(
     val item: OverviewItem? get() = cardTypes[type]
 
     fun validate() {
-        require(uuid.matches(instance) && validId(type))
+        require(uuid.matches(instance) && validCard(type))
         val kind = item
         require(configVersion > 0 && (kind == null || configVersion == VERSION))
         require(offset == 0 || (kind == OverviewItem.Schedule && offset == 1))
