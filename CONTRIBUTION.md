@@ -2,15 +2,29 @@
 
 欢迎贡献问题复现、文档、测试、界面改进和功能修复。口袋电机是非官方 Android 客户端，设备和服务条件会影响验证结果，提交时说明实际验证环境即可。
 
+## 分支与合并
+
+当前开发线是 `release/v0.2.x`。`release/v0.1.x` 从 v0.1.5 保留，供旧版维护。`main` 用于正式发布。
+
+| 场景 | 来源 → 目标 | 合并方式 |
+| --- | --- | --- |
+| 新功能、优化、修复及工程改动 | 独立工作分支 → `release/v0.2.x` | Squash and merge，每个 PR 在版本分支保留一个提交 |
+| 正式发布 | `release/v0.2.x` → `main` | Create a merge commit，保留每个已合并 PR 的提交 |
+
+一个请求可以在同一工作分支上多次提交和修正。先提交并推送，说明实际变化、本地验证和待验证项。等维护者确认本次改动后再创建 PR，核对目标分支后使用表中对应的合并方式。未完成的独立任务各自从最新版本分支起步，避免相互带入改动。
+
+积累多个 PR 后，收到发布要求再整理版本号、更新日志及 README。发布准备改动也通过独立分支进入版本分支。随后从版本分支向 `main` 提交发布 PR。合并后用 `main` 上该次合并提交构建、签名、打标签并发布 GitHub Release，保留长期版本分支。
+
 ## 开始开发
 
-1. 克隆仓库，从 `main` 创建描述目的的分支，例如 `fix/study-deadline`。
+1. 克隆仓库，从最新的 `origin/release/v0.2.x` 创建描述目的的分支，例如 `fix/study-deadline`。
 2. 参考[开发手册](docs/DEVELOPMENT.md)安装 JDK 21 与 Android SDK，先用 Wrapper 构建 `:app:assembleDebug`。
 3. 拿现有测试或可复现步骤确认问题，按[开发规范](docs/DEVELOPMENT-STANDARDS.md)选择代码入口和验证范围。
 4. 在专用模拟器或自己有权使用的设备和账号上测试。涉及外部服务时，也可以用合成样本覆盖客户端逻辑，再注明尚待验证的真实场景。
 
 ```bash
-git switch -c fix/study-deadline
+git fetch origin
+git switch --no-track -c fix/study-deadline origin/release/v0.2.x
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
 git diff --check
 ```
@@ -35,7 +49,7 @@ Windows PowerShell 使用 `.\gradlew.bat`。本机 JDK 路径不同或初次配�
 - 每次修改都在 [CHANGELOG.md](CHANGELOG.md) 的「未发布」下记录详细变化，包括触发条件、处理方式、兼容性和验证范围。发布时再按用户可感知的变化合并、精简并移入对应版本。
 - 提交信息建议使用 `feat`、`fix`、`refactor`、`style`、`test` 或 `docs`，后面用短句说明实际变化，例如 `fix(study): 过滤已截止的作业`。
 - 暂存前检查差异。提交源码、配置与脱敏样本。个人的 `local.properties`、缓存、构建产物、签名材料、外部安装包和真实服务日志留在本机。
-- 按改动范围完成本地验证，每次提交后直接推送当前分支。GitHub Actions 仍会自动构建每次推送。日常开发以本地验证和推送成功为准，无需轮询或等待远程 CI。只有明确要求检查 CI 时才查询。
+- 按改动范围完成本地验证，每次提交后直接推送当前工作分支。工作分支和 PR 不触发 Android CI。合入版本分支后自动构建，Actions 中的 APK 产物保留 3 天。合入 `main` 后自动构建，产物沿用仓库默认保留期。日常开发无需轮询或等待远程 CI。只有明确要求检查 CI 时才查询。
 - 打开 PR 时写明入口、影响、已经通过的验证以及仍待验证的设备或服务条件。升级应用、SQLite 表或认证相关改动时，补上相应回归结果。纯文档变更检查链接和命令即可。
 
 ```bash

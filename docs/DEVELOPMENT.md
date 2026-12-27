@@ -237,7 +237,11 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
-日常开发在本地验证后，按改动范围逐次提交并推送。[Android CI](../.github/workflows/android-ci.yml) 在分支推送后自动运行，默认无需查询或等待其进度。可在 Actions 页面手动运行。产物位于 **Artifacts → SDJUPocket-APKs**。
+按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.2.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
+
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.2.x` 的版本分支推送时自动运行。手动补跑请选择主分支或版本分支。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+
+在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 
 ### CI 测试包签名
 
@@ -251,7 +255,7 @@ PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/buil
 - 两项只传给 [签名步骤](../.github/scripts/sign_ci.py)。脚本在运行器临时目录解码密钥，使用 Build Tools 37.0.0 对齐并签名，核验证书 SHA-256、APK 签名和对齐后输出 `SDJUPocket-ci-<短哈希>-release.apk`。Gradle、本地正式发布及 Release Notify 均不使用这两项。
 - 两项都为空时兼容未配置的仓库，Actions 显示警告，存档保留 Debug 与未签名 Release。仅填一项、密码错误、签名或指纹不符时任务失败，不上传 APK。配置完成后可手动运行 Android CI 验证。
 - 仅使用同一签名和相同包名的后续版本覆盖安装。更换 CI 密钥须同步更新脚本中的公开证书指纹，旧 CI 包无法直接升级。不要将 CI 测试包改名上传为正式版。
-- 工作流覆盖全部推送分支。仓库 Secrets 应仅对可信写入者开放，变更工作流及脚本时审查密钥使用范围。
+- 分支过滤控制构建触发范围。仓库 Secrets 应仅对可信写入者开放，变更工作流及脚本时审查密钥使用范围。
 
 ### Telegram 通知
 
