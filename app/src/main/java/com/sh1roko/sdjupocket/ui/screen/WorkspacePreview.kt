@@ -51,8 +51,8 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
     val tabs = workspace.availableTabs(modules)
     val start = workspace.safeStart(modules)
     val external = LocalPlugins.current.cards
-    val cards = workspace.cards.filter { it.visible && (modules.resolveCard(it.type) != null || it.type in external) }
-    fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.card?.title ?: card.label
+    val cards = workspace.cards.filter { it.visible && it.available(modules, external.keys) }
+    fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.takeIf { card.supported }?.card?.title ?: card.label
     val actions = workspace.actions.filter { modules.resolveAction(it) != null }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val labels = when (section) {
@@ -98,14 +98,14 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             }
             Box(Modifier.fillMaxWidth().background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp)).padding(14.dp)) {
                 key(card.instance) {
-                    val ext = external[card.type]
+                    val ext = external[card.type]?.takeIf { card.supported }
                     if (ext != null) PluginCardPreview(ext.card)
                     else card.item?.let { OverviewPreview(it, card.options, tomorrow = card.offset == 1) }
                 }
             }
         }
         SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString(" · ", transform = ::workspaceLabel))
-        val missing = workspace.missing(modules) - external.keys
+        val missing = workspace.missing(modules, external.keys)
         if (missing.isNotEmpty()) SettingsRow("暂不可用", subtitle = missing.joinToString("、", transform = ::workspaceLabel))
     }
 }

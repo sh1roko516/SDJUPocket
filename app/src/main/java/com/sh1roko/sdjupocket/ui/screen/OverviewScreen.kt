@@ -160,6 +160,7 @@ internal fun OverviewScreen(
                 val instance = row.first()
                 val card = instance.item
                 if (card == null) {
+                    if (!instance.supported) return@items
                     val binding = LocalPlugins.current.cards[instance.type] ?: return@items
                     ExtensionSummary(binding, modules, clock, academic, onOpen)
                     return@items

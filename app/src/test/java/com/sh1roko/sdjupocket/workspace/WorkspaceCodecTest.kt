@@ -118,6 +118,20 @@ class WorkspaceCodecTest {
         reject { WorkspaceCodec.importTemplate(root.toString()) }
     }
 
+    @Test fun localRepairNeverDowngradesAPluginWithUnknownOptions() {
+        val root = JSONObject(WorkspaceCodec.encode(state))
+        val card = root.getJSONArray("workspaces").getJSONObject(0).card()
+        val type = "example.unknown/item"
+        card.put("type", type).put("configVersion", 7).put("config", JSONObject())
+        val loaded = WorkspaceCodec.decode(WorkspaceCodec.encode(WorkspaceCodec.decode(root.toString())))
+        assertEquals(7, loaded.active.cards.first().configVersion)
+        assertTrue(!loaded.active.cards.first().available(ModuleSnapshot(), setOf(type)))
+        card.getJSONObject("config").put("future", true)
+        reject { WorkspaceCodec.decode(root.toString()) }
+        card.put("config", JSONObject()).put("configVersion", "1")
+        reject { WorkspaceCodec.decode(root.toString()) }
+    }
+
     @Test fun malformedConfigResetsOnlyThatInstanceLocallyAndFailsExternalPreflight() {
         val raw = WorkspaceCodec.encode(state)
         for (bad in listOf("unknown", "teacher", "seconds,seconds", 1, false, JSONObject.NULL)) {

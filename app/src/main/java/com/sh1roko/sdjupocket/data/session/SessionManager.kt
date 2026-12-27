@@ -112,7 +112,7 @@ class SessionManager(
                         Scope.MPORTAL -> {
                             val (user, temporary) = authenticate(username, password)
                             accounts.commit(generation) {
-                                val owner = user.loginName.ifEmpty { username }
+                                val owner = user.loginName.ifBlank { username }
                                 if (owner != sessionStore.loginName) throw AuthExpiredException("请重新登录校园账号")
                                 cookieJar.replaceFrom(temporary)
                                 sessionStore.saveSession(username, owner, user.userName)

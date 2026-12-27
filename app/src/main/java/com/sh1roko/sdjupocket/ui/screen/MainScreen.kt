@@ -144,13 +144,13 @@ internal fun MainScreen(
     val context = LocalContext.current
     AccountContent(
         accounts = store.accounts,
-        isLoggedIn = { store.isLoggedIn },
+        admittedOwner = store::admittedOwner,
         login = { admit -> LoginScreen(onLoggedIn = admit, modifier = modifier) },
         exiting = loggingOut,
-    ) { generation ->
-        val accountKey = remember(generation) { com.sh1roko.sdjupocket.workspace.WorkspaceStore.storageKey(store.loginName) }
+    ) { generation, account ->
+        val accountKey = remember(account) { com.sh1roko.sdjupocket.workspace.WorkspaceStore.storageKey(account) }
         key(accountKey, recovery) {
-            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery) {
+            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery, account, generation) {
                 if (!loggingOut && generation == store.generation) {
                     loggingOut = true
                     scope.launch {
@@ -174,6 +174,8 @@ private fun SignedInScreen(
     entryRequest: EntryTarget?,
     onEntryHandled: () -> Unit,
     recovery: Boolean,
+    account: String,
+    generation: Long,
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -185,8 +187,6 @@ private fun SignedInScreen(
     val moduleStore = ServiceLocator.modules
     val modules = moduleStore.state.collectAsState().value
     val session = ServiceLocator.sessionStore
-    val account = remember { session.loginName }
-    val generation = remember { session.generation }
     val workspaces = ServiceLocator.workspaces
     val workspaceState = androidx.compose.runtime.produceState<WorkspaceState?>(null, account, generation) {
         val snapshots = withContext(Dispatchers.IO) { workspaces.observe(account) }
@@ -475,7 +475,7 @@ private fun HomeScreen(
     val selectedIndex = tabs.indexOf(selectedTab)
     val plugins = LocalPlugins.current
     val visibleCards = remember(workspace, modules, plugins) {
-        workspace.cards.filter { it.visible && (modules.resolveCard(it.type) != null || plugins.cards.containsKey(it.type)) }
+        workspace.cards.filter { it.visible && it.available(modules, plugins.cards.keys) }
     }
     val sources = remember(visibleCards, plugins, modules) {
         buildSet {

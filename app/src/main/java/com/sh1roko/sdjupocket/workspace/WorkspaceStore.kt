@@ -69,6 +69,14 @@ internal class WorkspaceStore(
     }
 
     companion object {
+        internal fun load(exists: () -> Boolean, read: () -> ByteArray): String? = try {
+            read().decodeToString(throwOnInvalidSequence = true)
+        } catch (_: FileNotFoundException) {
+            if (exists()) "" else null
+        } catch (_: IOException) {
+            ""
+        }
+
         internal fun storageKey(owner: String): String {
             require(owner.isNotBlank())
             return MessageDigest.getInstance("SHA-256").digest(owner.toByteArray()).joinToString("") {
@@ -82,15 +90,12 @@ internal class WorkspaceStore(
             return WorkspaceStore(
                 legacy = { SettingsStore.get(context).current.overview },
                 read = { key ->
-                    try {
-                        file(key).openRead().use { input ->
-                            if (input.channel.size() > WorkspaceCodec.MAX_BYTES) ""
-                            else input.readBytes().toString(Charsets.UTF_8)
+                    val target = file(key)
+                    load({ target.baseFile.exists() }) {
+                        target.openRead().use { input ->
+                            if (input.channel.size() > WorkspaceCodec.MAX_BYTES) byteArrayOf()
+                            else input.readBytes()
                         }
-                    } catch (_: FileNotFoundException) {
-                        null
-                    } catch (_: IOException) {
-                        ""
                     }
                 },
                 write = { key, text ->

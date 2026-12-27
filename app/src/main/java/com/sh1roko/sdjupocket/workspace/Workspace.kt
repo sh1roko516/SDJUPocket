@@ -29,7 +29,11 @@ internal data class WorkspaceCard(
     val offset: Int = 0,
     val configVersion: Int = VERSION,
 ) {
+    val supported: Boolean get() = configVersion == VERSION
     val item: OverviewItem? get() = cardTypes[type]
+
+    fun available(modules: ModuleSnapshot, installed: Set<String>): Boolean =
+        supported && (modules.resolveCard(type) != null || type in installed)
 
     fun validate() {
         require(uuid.matches(instance) && validCard(type))
@@ -61,9 +65,9 @@ internal data class Workspace(
     fun safeStart(modules: ModuleSnapshot): String =
         start.takeIf { it in tabs && modules.allowsTab(it) } ?: HOME
 
-    fun missing(modules: ModuleSnapshot): List<String> = buildSet {
+    fun missing(modules: ModuleSnapshot, installed: Set<String> = emptySet()): List<String> = buildSet {
         addAll(tabs.filterNot(modules::allowsTab))
-        cards.filter { modules.resolveCard(it.type) == null }.forEach { add(it.type) }
+        cards.filterNot { it.available(modules, installed) }.forEach { add(it.type) }
         addAll(actions.filter { modules.resolveAction(it) == null })
     }.toList()
 

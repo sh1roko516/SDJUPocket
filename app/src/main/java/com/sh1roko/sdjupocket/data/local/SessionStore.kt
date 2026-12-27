@@ -28,7 +28,11 @@ class SessionStore(context: Context) {
         get() = prefs.getString(KEY_USER_NAME, "").orEmpty()
 
     val isLoggedIn: Boolean
-        get() = loginName.isNotEmpty() && cookieSnapshot.isNotEmpty()
+        get() = loginName.isNotBlank() && cookieSnapshot.isNotBlank()
+
+    @Synchronized
+    internal fun admittedOwner(expected: Long): String? =
+        loginName.takeIf { generation == expected && it.isNotBlank() && cookieSnapshot.isNotBlank() }
 
     val studyLinked: Boolean
         get() = loginName.isNotBlank() && prefs.getString(KEY_STUDY_OWNER, null) == loginName

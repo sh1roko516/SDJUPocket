@@ -58,7 +58,7 @@ class AuthRepository(
                 credentialStore.clear()
                 credentialStore.save(username, password)
                 cookieJar.replaceFrom(temporary)
-                sessionStore.saveSession(username, user.loginName.ifEmpty { username }, user.userName)
+                sessionStore.saveSession(username, user.loginName.ifBlank { username }, user.userName)
             }
         }
         sessionManager.warmUp(generation)
@@ -70,7 +70,7 @@ class AuthRepository(
         val owner = loginName
         sessionManager.run(SessionManager.Scope.MPORTAL, generation) {
             val user = mportalClient.getUser()
-            if (user.loginName.isNotEmpty() && user.loginName != owner) throw AuthExpiredException("需要重新登录")
+            if (user.loginName.isNotBlank() && user.loginName != owner) throw AuthExpiredException("需要重新登录")
             user
         }
     }

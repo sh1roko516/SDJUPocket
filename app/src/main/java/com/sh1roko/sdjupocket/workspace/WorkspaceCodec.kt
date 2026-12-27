@@ -109,10 +109,15 @@ internal object WorkspaceCodec {
             visible = requireNotNull(opt("visible") as? Boolean),
         )
         base.validate()
+        // Only built-ins have repairable local options. Never reinterpret a damaged
+        // or future extension payload as permission to activate today's component.
+        if (base.item == null) {
+            require(opt("config").obj().length() == 0)
+            return base.copy(configVersion = requireNotNull(opt("configVersion") as? Int)).also { it.validate() }
+        }
         return try {
             val config = opt("config").obj()
             when (base.item) {
-                null -> require(config.length() == 0)
                 OverviewItem.Schedule -> config.allowOnly("offset", "options")
                 else -> config.allowOnly("options")
             }

@@ -59,6 +59,9 @@ class WorkspaceTest {
 
     @Test fun referencesKeepTheirPositionsWhenDisabledAndNeverBypassTheCatalog() {
         val placeholder = WorkspaceCard.create(OverviewItem.Clock).copy(type = "example.missing/item", configVersion = 7)
+        val installed = setOf(placeholder.type)
+        assertFalse(placeholder.available(ModuleSnapshot(), installed))
+        assertTrue(placeholder.copy(configVersion = 1).available(ModuleSnapshot(), installed))
         val week = checkNotNull(modules.tabId("Schedule"))
         val plan = initial.active.copy(
             tabs = listOf(Workspace.HOME, week, "example.missing/tab", Workspace.MORE),
