@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.academicRows
@@ -23,7 +25,12 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** Shared only by the current campus session's two screens. Persist only while the same login is active. */
-internal class AcademicRepository(private val web: JwglWeb, private val db: AppDatabase) {
+internal class AcademicRepository(
+    private val web: JwglWeb,
+    private val db: AppDatabase,
+    modules: ModuleStore,
+) {
+    private val activation = modules.admission(Builtin.Academic)
     // Cache reads never wait behind another tab's network request.
     suspend fun <T> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
         web.checkOwner()
@@ -34,7 +41,13 @@ internal class AcademicRepository(private val web: JwglWeb, private val db: AppD
     suspend fun <T> save(section: AcademicSection<T>, value: T, time: Long) = withContext(Dispatchers.IO) {
         val rows = section.encode(value, time)
         currentCoroutineContext().ensureActive()
-        web.commit { db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner) }
+        val owner = activation ?: throw kotlinx.coroutines.CancellationException("教务查询已停用")
+        web.commit {
+            owner.commit {
+                coroutineContext.ensureActive()
+                db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner)
+            }
+        }
     }
 
     private val lock = Mutex()

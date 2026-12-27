@@ -430,6 +430,7 @@ private fun HomeScreen(
                             isBlurEnabled = useGlass,
                         ) {
                             TabTransition(selectedTab) { page ->
+                                if (page !in tabs) return@TabTransition
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
                                     modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
@@ -441,6 +442,7 @@ private fun HomeScreen(
                 } else {
                     BlurredBar(backdrops.takeIf { blurTop }, BarEdge.Top) {
                         TabTransition(selectedTab) { page ->
+                            if (page !in tabs) return@TabTransition
                             SmallTopAppBar(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),

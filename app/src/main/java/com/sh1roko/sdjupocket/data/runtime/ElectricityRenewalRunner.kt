@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.runtime
 
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import android.content.Context
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -20,7 +21,8 @@ internal object ElectricityRenewalRunner {
     private fun renew(context: Context, stopped: () -> Boolean) {
         if (stopped()) return
         val session = ServiceLocator.sessionStore
-        val generation = session.generation
+        val operation = AccountOperation(session.accounts, ServiceLocator.modules, Builtin.Electricity)
+        val generation = operation.generation
         val account = session.loginName
         if (stopped() || !RenewalPolicy.eligible(
                 session.isLoggedIn, ElectricityRuntimeBootstrap.activeApk(context) != null,
@@ -28,7 +30,7 @@ internal object ElectricityRenewalRunner {
             )
         ) return
         runBlocking {
-            ServiceLocator.electricityRenewal.renewToken(account, generation, background = true, stopped = stopped)
+            ServiceLocator.electricityRenewal.renewToken(account, generation, operation, background = true, stopped = stopped)
         }
     }
 }

@@ -48,7 +48,7 @@ class ElectricityRepository internal constructor(
     private val epaySession: EpaySession,
     private val tokenStore: ElecTokenStore,
     private val historyStore: HistorySyncStore,
-    private val renewToken: suspend (String, Long) -> Unit,
+    private val renewToken: suspend (String, Long, AccountOperation) -> Unit,
     private val modules: ModuleStore? = null,
     private val sessionProvider: () -> SessionManager,
 ) {
@@ -149,7 +149,7 @@ class ElectricityRepository internal constructor(
         val canRenew = tokenStore.authorizedAccount == account.studentNo
         if (!localOnly && roomNo.isNotBlank() && canRenew && tokenStatus != ElecTokenStore.TokenStatus.VALID) {
             operation.check(coroutineContext)
-            renewToken(account.studentNo, generation)
+            renewToken(account.studentNo, generation, operation)
             tokenStatus = tokenStore.tokenStatus()
         }
         val tokenExpiresIn = if (tokenStatus == ElecTokenStore.TokenStatus.VALID) {
