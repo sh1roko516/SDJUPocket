@@ -62,11 +62,14 @@ jobs:
       - name: Test parcel page parsing on offline fixtures
         run: node --test tools/station/projection.test.mjs
 
+      - name: Verify Gradle conventions and module boundaries on a temporary project
+        run: python3 tools/foundation/test_build.py "-Dorg.gradle.java.home=$JAVA_HOME"
+
       - name: Run tests, Lint, and builds
         id: build
         run: >
           bash ./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" --no-daemon --console=plain
-          :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+          :build-logic:validatePlugins :foundationCheck :app:assembleDebug :app:assembleRelease
 
       - name: Sign and verify CI Release APK
         id: sign

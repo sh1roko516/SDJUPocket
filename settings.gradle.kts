@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         // 国内镜像优先（repo1.maven.org 在本环境不可用）
         maven("https://maven.aliyun.com/repository/google")

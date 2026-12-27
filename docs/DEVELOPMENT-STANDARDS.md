@@ -60,7 +60,7 @@
 ## 验证与提交
 
 1. 先用最小步骤复现，再为可能回归的业务分支补充测试或记录可重复的设备验证。解析、算法、归属、并发或数据库问题优先用可离线执行的样本覆盖。
-2. 提交前至少运行 `git diff --check`。应用代码改动运行 `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleDebug`、`:app:assembleRelease`，并针对改到的入口完成设备回归。文档改动检查相对链接、命令参数和版本数字。
+2. 提交前至少运行 `git diff --check`。应用代码改动运行 `:foundationCheck`、`:app:assembleDebug`、`:app:assembleRelease`，并针对改到的入口完成设备回归。修改构建约定时另跑 `:build-logic:validatePlugins` 和[临时工程验证](DEVELOPMENT.md#5-验证和构建产物)。文档改动检查相对链接、命令参数和版本数字。
 3. 把代码、必要测试和相应文档放在可独立审阅的提交中，分开处理各有验收标准的功能。提交信息概括改动的目的，PR 给出操作路径、验证结果以及仍待完成的验证。提交和反馈示例见[贡献指南](../CONTRIBUTION.md)。
 
 | 评审时优先找 | 检查方法 |
