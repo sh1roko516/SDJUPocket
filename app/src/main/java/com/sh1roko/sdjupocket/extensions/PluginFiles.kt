@@ -1,5 +1,11 @@
 package com.sh1roko.sdjupocket.extensions
 
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogSnapshot
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -7,25 +13,122 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 
+internal val CatalogEntry.skipKey get() = "$id/$channel/$version"
+
+internal data class CatalogRecord(
+    val index: CatalogSnapshot,
+    val bytes: ByteArray,
+    val importedAt: Long,
+    val channel: String = "stable",
+    val skipped: Set<String> = emptySet(),
+)
+
+/** Host-owned provenance follows the archive through a channel change and rollback. */
+internal data class CatalogOrigin(val channel: String, val sequence: Int, val fingerprint: String) {
+    fun blocks(index: CatalogSnapshot?, pkg: PluginPackage): Boolean {
+        if (index == null || index.source != pkg.source || sequence > index.sequence ||
+            fingerprint != index.fingerprint && fingerprint !in index.retiredKeys) return true
+        val row = index.entries.find { it.id == pkg.id && it.channel == channel } ?: return true
+        return PluginCodec.version(pkg.version) > PluginCodec.version(row.version) ||
+            pkg.version == row.version && pkg.sha256 != row.sha256 || index.blocks(pkg.id, pkg.version)
+    }
+}
+
 internal data class PluginRecord(
     val pkg: PluginPackage,
     val previousDigest: String? = null,
     val enabled: Boolean = false,
     val granted: Boolean = false,
-    val canRollback: Boolean = previousDigest != null,
+    val origin: CatalogOrigin? = null,
+    val previousOrigin: CatalogOrigin? = null,
+    val previousPackage: PluginPackage? = null,
 ) {
-    val installed get() = InstalledPlugin(pkg, enabled, granted, canRollback)
+    fun installed(index: CatalogSnapshot?): InstalledPlugin {
+        val blocked = origin?.blocks(index, pkg) == true
+        val canRollback = previousPackage != null && previousOrigin?.blocks(index, previousPackage) != true
+        return InstalledPlugin(pkg, enabled && !blocked, granted && !blocked, canRollback, origin?.channel, blocked)
+    }
 }
 
 /** Only the small pointer commits a change. No backup pointer can resurrect an old grant. */
 internal class PluginFiles(private val dir: File, private val quotaBytes: Long) {
     private val staging = File(dir, "staging")
     private val pauseMarker = File(dir, "paused")
+    private val catalog = File(dir, "catalog-v1.bin")
 
     val paused: Boolean get() = pauseMarker.exists()
 
     fun setPaused(value: Boolean, publish: PluginCommit) {
         if (value) write(pauseMarker, byteArrayOf(), publish) else publish { Files.deleteIfExists(pauseMarker.toPath()) }
+    }
+
+    val hasCatalog get() = catalog.exists()
+
+    /** A single atomic record binds the signed bytes, account, pin, sequence and preferences. */
+    fun loadCatalog(): CatalogRecord? = readOrNull {
+        val raw = catalogBytes()
+        val payload = raw.copyOf(raw.size - CHECKSUM_SIZE)
+        require(catalogChecksum(payload).contentEquals(raw.copyOfRange(payload.size, raw.size)))
+        DataInputStream(payload.inputStream()).use { input ->
+            val fingerprint = input.readUTF()
+            val sequence = input.readInt()
+            val importedAt = input.readLong()
+            val channel = input.readUTF()
+            require(channel == "stable" || channel == "preview")
+            val length = input.readInt()
+            require(length in 1..CatalogVerifier.MAX_INDEX_BYTES)
+            val bytes = ByteArray(length).also { input.readFully(it) }
+            val index = CatalogVerifier.restore(bytes, fingerprint, sequence)
+            require(index.isFresh(importedAt))
+            val skipped = index.entries.filter { input.readBoolean() }.map { it.skipKey }.toSet()
+            require(input.read() == -1)
+            CatalogRecord(index, bytes, importedAt, channel, skipped)
+        }
+    }
+
+    fun forgetCatalog(publish: PluginCommit) {
+        publish { Files.deleteIfExists(catalog.toPath()) }
+    }
+
+    fun checkCatalog(expected: CatalogRecord?) {
+        val matches = if (expected == null) !hasCatalog else {
+            readOrNull { catalogBytes().contentEquals(encodeCatalog(expected)) } == true
+        }
+        require(matches) { "目录记录已变化或损坏，请重新打开插件管理" }
+    }
+
+    fun saveCatalog(old: CatalogRecord?, next: CatalogRecord, publish: PluginCommit) {
+        checkCatalog(old)
+        write(catalog, encodeCatalog(next), publish)
+    }
+
+    private fun catalogBytes() = catalog.inputStream().use { input ->
+        val size = input.channel.size()
+        require(size in (CHECKSUM_SIZE + 1L)..(CatalogVerifier.MAX_INDEX_BYTES + 512L))
+        ByteArray(size.toInt()).also {
+            DataInputStream(input).readFully(it)
+            require(input.read() == -1)
+        }
+    }
+
+    private fun catalogChecksum(payload: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").run {
+        update("${dir.name} catalog-v1 ".toByteArray())
+        digest(payload)
+    }
+
+    private fun encodeCatalog(record: CatalogRecord): ByteArray {
+        val output = ByteArrayOutputStream()
+        DataOutputStream(output).use {
+            it.writeUTF(record.index.fingerprint)
+            it.writeInt(record.index.sequence)
+            it.writeLong(record.importedAt)
+            it.writeUTF(record.channel)
+            it.writeInt(record.bytes.size)
+            it.write(record.bytes)
+            for (row in record.index.entries) it.writeBoolean(row.skipKey in record.skipped)
+        }
+        val payload = output.toByteArray()
+        return payload + catalogChecksum(payload)
     }
 
     fun load(): MutableMap<String, PluginRecord?> {
@@ -120,7 +223,8 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         val fields = raw.split(' ')
         // Provenance is set by the host, never by manifest.source. A signed catalog must
         // use its own provenance and verified publisher identity. Unknown origins stay isolated.
-        require(fields.size == 5 && fields[0] == LOCAL)
+        val signed = fields[0] == SIGNED
+        require((fields.size == 5 && fields[0] == LOCAL) || (fields.size == 7 && signed))
         val pkg = archive(id, fields[1])
         val previous = fields[2].takeUnless { it == "-" }
         require(previous == null || DIGEST.matches(previous))
@@ -129,18 +233,33 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             previousDigest = previous,
             enabled = fields[3].startsWith("1"),
             granted = fields[3].endsWith("1"),
+            origin = if (signed) origin(fields[4]) else null,
+            previousOrigin = if (signed && previous != null) origin(fields[5]) else null,
         )
         require(raw == encode(record))
         require(!record.granted || pkg.permissions == setOf(PluginCodec.EXAMS_READ))
         require(!record.enabled || pkg.permissions.isEmpty() || record.granted)
-        return if (previous != null && readOrNull { previous(record) } == null) {
-            record.copy(canRollback = false)
+        return if (previous != null) {
+            record.copy(previousPackage = readOrNull { previous(record) })
         } else record
     }
 
+    private fun origin(value: String): CatalogOrigin {
+        val fields = value.split(':')
+        require(fields.size == 3 && (fields[0] == "stable" || fields[0] == "preview"))
+        val sequence = fields[1].toInt()
+        require(sequence > 0 && DIGEST.matches(fields[2]))
+        return CatalogOrigin(fields[0], sequence, fields[2])
+    }
+
+    private fun CatalogOrigin.encode() = "$channel:$sequence:$fingerprint"
+
     private fun encode(record: PluginRecord): String {
         val flags = (if (record.enabled) "1" else "0") + (if (record.granted) "1" else "0")
-        val payload = "$LOCAL ${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
+        val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
+        val payload = if (record.origin == null) "$LOCAL $common" else {
+            "$SIGNED $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"
+        }
         // Corruption check, bound to the account directory and plugin ID.
         val input = "${dir.name} ${record.pkg.id} $payload"
         val checksum = MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).toHexString()
@@ -170,6 +289,8 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
 
     private companion object {
         const val LOCAL = "local-v1"
+        const val SIGNED = "catalog-v1"
+        const val CHECKSUM_SIZE = 32
         const val ID = """([a-z][a-z0-9.]{1,95})"""
         val DIGEST = Regex("[0-9a-f]{64}")
         val POINTER = Regex("""p-$ID\.ptr""")

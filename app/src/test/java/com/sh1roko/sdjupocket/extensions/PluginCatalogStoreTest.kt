@@ -1,0 +1,341 @@
+package com.sh1roko.sdjupocket.extensions
+
+import com.sh1roko.sdjupocket.extensions.PluginChange.Enable
+import com.sh1roko.sdjupocket.extensions.PluginChange.Grant
+import com.sh1roko.sdjupocket.extensions.PluginChange.ImportCatalog
+import com.sh1roko.sdjupocket.extensions.PluginChange.Install
+import com.sh1roko.sdjupocket.extensions.PluginChange.InstallFromCatalog
+import com.sh1roko.sdjupocket.extensions.PluginChange.Remove
+import com.sh1roko.sdjupocket.extensions.PluginChange.Rollback
+import com.sh1roko.sdjupocket.extensions.PluginChange.SelectChannel
+import com.sh1roko.sdjupocket.extensions.PluginChange.SkipVersion
+import java.io.ByteArrayOutputStream
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PluginCatalogStoreTest {
+    @get:Rule val folder = TemporaryFolder()
+    private var now = NOW
+    private val signer = key()
+    private val first = archive(1)
+    private val second = archive(2)
+    private val third = archive(3)
+    private val accountDir get() = folder.root.resolve(hash(ACCOUNT.toByteArray()))
+    private val cache get() = accountDir.resolve("catalog-v1.bin")
+    private fun open() = PluginStore(folder.root, nowMillis = { now })
+    private fun PluginStore.state(owner: String = ACCOUNT) = observe(owner).value
+    private fun PluginStore.plugin() = state().plugins.single { it.pkg.id == ID }
+    private fun PluginStore.entry() = state().catalog!!.entries.single { it.channel == state().channel }
+    private fun PluginStore.apply(action: PluginChange, owner: String = ACCOUNT) = change(owner, state(owner), action)
+    private fun PluginStore.reject(action: PluginChange) {
+        val before = state()
+        assertThrows(IllegalArgumentException::class.java) { apply(action) }
+        assertSame(before, state())
+    }
+
+    private fun PluginStore.installEnabled() {
+        apply(index(1))
+        apply(InstallFromCatalog(first, entry()))
+        apply(Grant(ID, true))
+        apply(Enable(ID, true))
+    }
+
+    @Test fun pinsOneSourcePerAccountAndRetainsRotationAndSequenceAfterRestart() {
+        val store = open()
+        val draft = index(1)
+        store.reject(draft.copy(fingerprint = "0".repeat(64)))
+        store.reject(draft.copy(sequence = 2))
+        store.installEnabled()
+        val next = key()
+        val other = index(2, source = "test.other", publisher = next)
+        store.reject(other)
+        store.reject(index(2, source = "test.other"))
+        store.reject(index(2, publisher = next))
+        store.apply(other, "another")
+        assertEquals("test.other", store.state("another").catalog!!.source)
+        assertTrue(store.state("another").plugins.isEmpty())
+        store.apply(index(2, publisher = next, previous = signer))
+        val restored = open()
+        assertEquals(hash(next.public.encoded), restored.state().catalog!!.fingerprint)
+        assertTrue(restored.plugin().enabled)
+        restored.reject(draft)
+        restored.reject(index(2, publisher = next, previous = signer))
+        restored.reject(index(3))
+        assertEquals(2, open().state().catalog!!.sequence)
+        val foreign = folder.root.resolve(hash("another".toByteArray())).resolve(cache.name)
+        cache.copyTo(foreign, overwrite = true)
+        assertTrue(open().state("another").catalogDamaged)
+        assertFalse(open().state().catalogDamaged)
+    }
+
+    @Test fun rechecksArchiveMetadataPermissionsAndProvenanceWithoutDisturbingCurrentGrants() {
+        val store = open()
+        store.installEnabled()
+        val old = store.plugin()
+        val digest = old.pkg.sha256
+        val stale = store.entry()
+        store.reject(Install(second, digest))
+        store.apply(index(2, row(second, permissions = "[]")))
+        store.reject(InstallFromCatalog(second, store.entry(), digest))
+        store.apply(index(3, row(second, signer = key())))
+        store.reject(InstallFromCatalog(second, store.entry(), digest))
+        store.apply(index(4, row(second)))
+        val row = store.entry()
+        store.reject(InstallFromCatalog(second, row, null))
+        store.reject(InstallFromCatalog(second, stale, digest))
+        store.reject(InstallFromCatalog(second, row.copy(author = "Changed"), digest))
+        store.reject(InstallFromCatalog(second.copyOf().apply { this[0] = 0 }, row, digest))
+        val full = PluginStore(folder.root, first.size.toLong()) { now }
+        full.reject(InstallFromCatalog(second, full.entry(), digest))
+        assertEquals(old, open().plugin())
+        store.apply(Remove(ID))
+        store.apply(Install(first))
+        store.reject(InstallFromCatalog(second, row, digest))
+        assertNull(open().plugin().channel)
+    }
+
+    @Test fun channelAndVersionPreferencesSurviveRestartAndRollbackKeepsOriginalProvenance() {
+        val store = open()
+        store.installEnabled()
+        val old = store.plugin()
+        val rows = row(second) + "," + row(third, channel = "preview")
+        store.apply(index(2, rows))
+        val stable = store.entry()
+        store.apply(SkipVersion(stable, true))
+        assertTrue(open().state().isSkipped(stable))
+        store.apply(SkipVersion(stable, false))
+        assertFalse(store.state().isSkipped(stable))
+        store.apply(SelectChannel("preview"))
+        store.reject(SelectChannel("unknown"))
+        store.reject(SkipVersion(stable, true))
+        store.reject(InstallFromCatalog(second, stable, old.pkg.sha256))
+        store.apply(SkipVersion(store.entry(), true))
+        store.apply(index(3, rows))
+        val next = open()
+        assertEquals("preview", next.state().channel)
+        assertTrue(next.state().isSkipped(next.entry()))
+        assertFalse(next.state().isSkipped(stable))
+        next.apply(InstallFromCatalog(third, next.entry(), old.pkg.sha256))
+        val updated = open()
+        assertEquals("preview", updated.plugin().channel)
+        assertTrue(updated.plugin().canRollback)
+        assertFalse(updated.plugin().enabled || updated.plugin().granted)
+        updated.apply(Rollback(ID))
+        assertEquals(old.copy(enabled = false, granted = false), open().plugin())
+        updated.reject(Install(second, old.pkg.sha256))
+    }
+
+    @Test fun expiredSnapshotStaysReadableAndRevocationsPreventUseAndUnsafeRollback() {
+        val store = open()
+        store.installEnabled()
+        val pkg = store.plugin().pkg
+        store.apply(index(2, row(first, status = "delisted")))
+        assertTrue(store.state().allows(pkg, READ))
+        store.reject(InstallFromCatalog(first, store.entry(), pkg.sha256))
+        store.apply(index(3, row(first, status = "revoked")))
+        assertFalse(store.state().allows(pkg, READ))
+        assertTrue(store.plugin().blocked)
+        assertFalse(store.plugin().enabled || store.plugin().granted)
+        store.reject(Grant(ID, true))
+        store.reject(Enable(ID, true))
+        store.reject(index(4, row(second)))
+        store.apply(index(4, row(second, minimum = "2.0.0")))
+        now = EXPIRES
+        val expired = open()
+        assertEquals(NOW, expired.state().catalogImportedAtMillis)
+        assertFalse(expired.state().catalog!!.isFresh(now))
+        assertTrue(expired.plugin().blocked)
+        expired.reject(InstallFromCatalog(second, expired.entry(), pkg.sha256))
+        expired.reject(index(5, row(second, minimum = "2.0.0")))
+        expired.apply(index(5, row(second, minimum = "2.0.0"), expires = EXPIRES + 1000))
+        expired.apply(InstallFromCatalog(second, expired.entry(), pkg.sha256))
+        val recovered = open()
+        assertFalse(recovered.plugin().blocked || recovered.plugin().canRollback)
+        recovered.reject(Rollback(ID))
+        assertEquals("2.0.0", open().plugin().pkg.version)
+    }
+
+    @Test fun previewWithdrawalAllowsSafeStableRollbackEvenWhenIndexExpires() {
+        val store = open()
+        store.installEnabled()
+        val old = store.plugin()
+        store.apply(index(2, row(first) + "," + row(second, channel = "preview")))
+        store.apply(SelectChannel("preview"))
+        store.apply(InstallFromCatalog(second, store.entry(), old.pkg.sha256))
+        store.apply(index(3, row(first) + "," + row(second, channel = "preview", status = "revoked")))
+        now = EXPIRES
+        val expired = open()
+        assertTrue(expired.plugin().blocked && expired.plugin().canRollback)
+        expired.apply(Rollback(ID))
+        assertEquals(old.copy(enabled = false, granted = false), expired.plugin())
+        expired.apply(Grant(ID, true))
+        expired.apply(Enable(ID, true))
+        assertTrue(open().state().allows(old.pkg, READ))
+    }
+
+    @Test fun interruptedAccountOrExpiryDuringCommitLeavesSnapshotAndInstallationIntact() {
+        val store = open()
+        store.installEnabled()
+        val old = store.state()
+        val update = index(2, row(second))
+        assertThrows(IllegalStateException::class.java) {
+            store.change(ACCOUNT, old, update) { error("account changed") }
+        }
+        assertSame(old, store.state())
+        assertEquals(1, open().state().catalog!!.sequence)
+        store.apply(update)
+        val before = store.state()
+        val install = InstallFromCatalog(second, store.entry(), store.plugin().pkg.sha256)
+        assertThrows(IllegalStateException::class.java) {
+            store.change(ACCOUNT, before, install) { error("account changed") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.change(ACCOUNT, before, install) { commit ->
+                now = EXPIRES
+                commit()
+            }
+        }
+        assertSame(before, store.state())
+        assertEquals(before.plugins, open().state().plugins)
+        assertEquals(1, accountDir.listFiles()!!.count { it.extension == "sdplugin" })
+        assertFalse(accountDir.resolve("staging").exists())
+    }
+
+    @Test fun forgettingRequiresRemovalAndConfirmsTheExactAccountRevision() {
+        val store = open()
+        store.installEnabled()
+        store.reject(PluginChange.ForgetCatalog)
+        val before = store.state()
+        store.apply(PluginChange.Remove(ID))
+        assertThrows(IllegalArgumentException::class.java) { store.change(ACCOUNT, before, PluginChange.ForgetCatalog) }
+        cache.writeBytes(byteArrayOf(1))
+        val restored = open()
+        assertTrue(restored.state().catalogDamaged)
+        restored.apply(PluginChange.ForgetCatalog)
+        assertFalse(restored.state().catalogDamaged)
+        assertFalse(cache.exists())
+        assertNull(open().state().catalog)
+    }
+
+    @Test fun damagedOrMissingCatalogBlocksOnlyItsOwnInstallationsAndCannotRebindSource() {
+        val store = open()
+        store.installEnabled()
+        store.apply(index(2, row(second)))
+        store.apply(InstallFromCatalog(second, store.entry(), store.plugin().pkg.sha256))
+        store.apply(Grant(ID, true))
+        store.apply(Enable(ID, true))
+        store.apply(Install(archive(1, "test.local")))
+        store.apply(Grant("test.local", true))
+        store.apply(Enable("test.local", true))
+        cache.writeBytes(cache.readBytes().dropLast(1).toByteArray())
+        store.reject(index(3, row(third)))
+        for (missing in listOf(false, true)) {
+            if (missing) assertTrue(cache.delete())
+            val broken = open()
+            assertTrue(broken.state().catalogDamaged)
+            assertNull(broken.state().catalog)
+            assertTrue(broken.plugin().blocked)
+            assertFalse(broken.plugin().canRollback)
+            assertFalse(broken.state().allows(broken.plugin().pkg, READ))
+            broken.reject(Enable(ID, true))
+            broken.reject(Grant(ID, true))
+            broken.reject(Rollback(ID))
+            broken.reject(index(3, row(third)))
+            broken.reject(Install(third, broken.plugin().pkg.sha256))
+            val local = broken.state().plugins.single { it.channel == null }
+            assertTrue(broken.state().allows(local.pkg, READ))
+        }
+        open().apply(Remove(ID))
+        assertEquals("test.local", open().state().plugins.single().pkg.id)
+    }
+
+    private fun key() = KeyPairGenerator.getInstance("EC").apply {
+        initialize(ECGenParameterSpec("secp256r1"))
+    }.generateKeyPair()
+
+    private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+    private fun b64(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
+    private fun signature(key: KeyPair, kind: String, bytes: ByteArray): String {
+        val signature = Signature.getInstance("SHA256withECDSA")
+        signature.initSign(key.private)
+        signature.update("SDJUPocket $kind v1\n".toByteArray())
+        signature.update(bytes)
+        return b64(signature.sign())
+    }
+
+    private fun index(
+        sequence: Int,
+        entries: String = row(first),
+        source: String = "test.source",
+        publisher: KeyPair = signer,
+        previous: KeyPair? = null,
+        expires: Long = EXPIRES,
+    ): ImportCatalog {
+        val old = previous?.let { """"previousKey":"${b64(it.public.encoded)}",""" }.orEmpty()
+        val retired = previous?.let { "\"${hash(it.public.encoded)}\"" }.orEmpty()
+        val body = """
+            {"schema":1,"publicKey":"${b64(publisher.public.encoded)}",$old"retiredKeys":[$retired],
+             "source":"$source","contact":"Test","review":"Test","sequence":$sequence,
+             "issuedAtMillis":"$NOW","expiresAtMillis":"$expires","entries":[$entries]}
+        """.trimIndent().toByteArray()
+        val chunks = b64(body).chunked(512).joinToString(",") { "\"$it\"" }
+        val rotation = previous?.let { ""","rotation":"${signature(it, "catalog rotation", body)}"""" }.orEmpty()
+        val raw = """{"payload":[$chunks],"signature":"${signature(publisher, "catalog", body)}"$rotation}"""
+        return ImportCatalog(raw.toByteArray(), hash(publisher.public.encoded), sequence)
+    }
+
+    private fun row(
+        bytes: ByteArray,
+        signer: KeyPair = this.signer,
+        permissions: String = """["$READ"]""",
+        channel: String = "stable",
+        status: String = "active",
+        minimum: String = "1.0.0",
+    ): String = """
+        {"id":"$ID","name":"$ID","author":"Publisher","version":"${PluginCodec.parse(bytes).version}",
+         "file":"$channel.sdplugin","sha256":"${hash(bytes)}","signature":"${signature(signer, "plugin", bytes)}",
+         "channel":"$channel","minSafeVersion":"$minimum","status":"$status","reason":"Details",
+         "category":"Study","dataUse":"Exams","changes":"Update","apiMin":1,"apiMax":1,
+         "size":${bytes.size},"updatedAtMillis":"$NOW","permissions":$permissions,"revokedVersions":[]}
+    """.trimIndent()
+
+    private fun archive(major: Int, id: String = ID): ByteArray {
+        val manifest = """
+            {"id":"$id","version":"$major.0.0","source":"test.source","kind":"declarative","api":{"min":1,"max":1},
+             "requires":{"academic.exams":">=1.0.0 <2.0.0"},"permissions":["$READ"],"network":[],
+             "cards":[{"id":"one","view":"views/one.json"}]}
+        """.trimIndent()
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            for ((path, text) in listOf("manifest.json" to manifest, "views/one.json" to """{"type":"nextExam"}""")) {
+                zip.putNextEntry(ZipEntry(path).apply { time = 0L })
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
+
+    private companion object {
+        const val NOW = 1_800_000_000_000L
+        const val EXPIRES = NOW + 1000
+        const val ACCOUNT = "account"
+        const val ID = "test.exams"
+        const val READ = PluginCodec.EXAMS_READ
+    }
+}

@@ -106,7 +106,7 @@ internal object PluginCodec {
         return setOf(EXAMS_READ)
     }
 
-    private fun label(text: String, max: Int): String {
+    internal fun label(text: String, max: Int): String {
         require(text.length <= max && text.isNotBlank() && text.indices.none { index ->
             val ch = text[index]
             ch == '<' || ch == '>' || ch.isISOControl() ||
