@@ -43,6 +43,7 @@ import top.yukonga.miuix.kmp.icon.extended.Theme
 @Composable
 internal fun MoreScreen(
     contentPadding: PaddingValues,
+    workspaceName: String,
     onOpen: (Destination) -> Unit,
     scrollUnderTopBar: Boolean = false,
     settingsViewModel: SettingsViewModel = viewModel(),
@@ -77,8 +78,7 @@ internal fun MoreScreen(
                                     ThemeMode.Light -> "浅色"
                                     ThemeMode.Dark -> "深色"
                                 }
-                                Destination.OverviewSettings ->
-                                    "${settings.overview.visible.count { modules.allows(it) }} 张"
+                                Destination.OverviewSettings -> workspaceName.take(12)
                                 Destination.Modules -> "${managedModules.count { modules.enabled(it) }} 项启用"
                                 else -> null
                             }

@@ -61,6 +61,7 @@ object ServiceLocator {
         com.sh1roko.sdjupocket.data.session.DebugTrace.init(appContext)
     }
 
+    internal val workspaces by lazy { com.sh1roko.sdjupocket.workspace.WorkspaceStore.create(appContext) }
     internal val modules by lazy { ModuleStore.get(appContext) }
     internal val studyLogin by lazy { StudyLogin(appContext) }
     val sessionStore: SessionStore by lazy { SessionStore(appContext) }
@@ -90,7 +91,7 @@ object ServiceLocator {
     internal fun backupRepository(settings: SettingsStore) = BackupRepository(
         appContext.contentResolver, sessionStore, settings, appDatabase, electricityRepository,
         LocalWallpaperArchive(settings.wallpaper), LocalScheduleArchive, scheduleRepository::invalidateSchedule,
-        sessionStore.loginName, sessionStore.generation,
+        sessionStore.loginName, sessionStore.generation, workspaces,
     )
 
     internal fun noticeViewModel() = noticeModel(appContext, sessionStore, credentialStore)

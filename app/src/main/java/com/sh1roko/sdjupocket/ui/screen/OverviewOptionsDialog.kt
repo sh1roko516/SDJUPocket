@@ -45,6 +45,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun OverviewOptionsDialog(
     card: OverviewItem,
     options: OverviewOptions,
+    tomorrow: Boolean = false,
     dismiss: () -> Unit,
     save: (OverviewOptions) -> Unit,
 ) {
@@ -58,7 +59,7 @@ internal fun OverviewOptionsDialog(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(card.title + "设置", Modifier.weight(1f), style = MiuixTheme.textStyles.title3)
+                Text((if (tomorrow) "明日课表" else card.title) + "设置", Modifier.weight(1f), style = MiuixTheme.textStyles.title3)
                 TopBarAction("恢复默认", enabled = defaults != draft) { encoded = defaults.encode() }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -72,9 +73,9 @@ internal fun OverviewOptionsDialog(
                         .background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp))
                         .padding(14.dp),
                 ) { preview ->
-                    OverviewPreview(card, preview)
+                    OverviewPreview(card, preview, tomorrow)
                 }
-                OverviewOption.entries.filter { it.card == card }.forEach { option ->
+                OverviewOption.entries.filter { it.card == card && !(tomorrow && it == OverviewOption.Remaining) }.forEach { option ->
                     val visible = when (option) {
                         OverviewOption.EndTime, OverviewOption.Teacher, OverviewOption.Remaining,
                         OverviewOption.LessonNote, OverviewOption.FullPlace -> draft[OverviewOption.Courses]
@@ -118,7 +119,7 @@ internal fun OverviewOptionsDialog(
 
 // Fixed lesson time makes the finished-course switch visible even in the evening.
 @Composable
-private fun OverviewPreview(card: OverviewItem, options: OverviewOptions) {
+internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean = false) {
     val date = remember { LocalDate.now() }
     val now = remember { mutableStateOf(date.atTime(9, 50).atZone(ZoneId.systemDefault()).toInstant()) }
     val sample = remember {
@@ -136,7 +137,7 @@ private fun OverviewPreview(card: OverviewItem, options: OverviewOptions) {
     }
     when (card) {
         OverviewItem.Clock -> ClockFace(true, options, Semester(Semester.startOf(date, 5), 18))
-        OverviewItem.Schedule -> TodayScheduleCard(sample, now, options, null)
+        OverviewItem.Schedule -> TodayScheduleCard(sample.copy(tomorrowCourses = sample.todayCourses), now, options, null, tomorrow)
         OverviewItem.Card -> CampusCardSummary(Modifier, sample, options, null)
         OverviewItem.Electricity -> ElectricitySummary(Modifier, sample, options, null)
         OverviewItem.Station -> StationSummary(options, "2 件待取", "查看身份码与包裹详情", null)

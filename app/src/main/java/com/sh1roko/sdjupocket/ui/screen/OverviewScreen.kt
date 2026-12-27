@@ -38,7 +38,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.local.OverviewLayout
+import com.sh1roko.sdjupocket.workspace.WorkspaceCard
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import androidx.compose.foundation.lazy.LazyRow
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
@@ -72,14 +74,16 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 internal fun OverviewScreen(
-    layout: OverviewLayout,
+    cards: List<WorkspaceCard>,
+    actions: List<String>,
+    sources: List<OverviewItem>,
     modules: ModuleSnapshot,
     onOpen: (Destination) -> Unit,
     modifier: Modifier = Modifier,
     academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
-    onOpenSchedule: () -> Unit = {},
+    onOpenSchedule: (Boolean) -> Unit = {},
     onOpenHomework: () -> Unit = {},
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
@@ -88,8 +92,10 @@ internal fun OverviewScreen(
     studyViewModel: StudyViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
-    val visible = layout.visible
-    val options = layout.options
+    val visible = sources
+    val shortcuts = remember(modules, actions) {
+        actions.mapNotNull { id -> modules.actions.find { it.id == id } }
+    }
     val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
         it == OverviewItem.Schedule || it == OverviewItem.Exams })
     LaunchedEffect(active, visible, viewModel, studyViewModel, academic) {
@@ -101,15 +107,15 @@ internal fun OverviewScreen(
         if (OverviewItem.Schedule in visible) snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
     }
     val scroll = rememberLazyListState()
-    val clockVisible by remember {
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == OverviewItem.Clock.id } }
-    }
-    val stationVisible by remember {
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == OverviewItem.Station.id } }
+    // A single visible instance owns the WebView. All copies observe the same count.
+    val stationLeader by remember(cards, scroll) {
+        val candidates = cards.filter { it.item == OverviewItem.Station && it.options[OverviewOption.ParcelCount] }
+            .map { it.instance }.toSet()
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key in candidates }?.key }
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
-        val rows = remember(visible, wide) { overviewRows(visible, wide) }
+        val rows = remember(cards, wide) { overviewRows(cards, wide) { it.item } }
         val top = contentPadding.calculateTopPadding()
         LazyColumn(
             state = scroll,
@@ -131,24 +137,40 @@ internal fun OverviewScreen(
                     state.error?.let { Text(it, color = MiuixTheme.colorScheme.error) }
                 }
             }
+            if (shortcuts.isNotEmpty()) item("shortcuts") {
+                AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(horizontal = 6.dp)) {
+                    LazyRow {
+                        items(shortcuts, key = { it.id }) { action ->
+                            TopBarAction(action.title, enabled = active) {
+                                modules.resolveAction(action.id)?.let(onOpen)
+                            }
+                        }
+                    }
+                }
+            }
             if (visible.isEmpty()) item {
                 val paused = modules.cards.isEmpty()
-                OverviewCard(if (paused) "模块管理" else "自定义概览页", TabOverviewIcon, {
+                OverviewCard(if (paused) "模块管理" else "自定义工作区", TabOverviewIcon, {
                     onOpen(if (paused) Destination.Modules else Destination.OverviewSettings)
                 }) {
                     OverviewDetail(if (paused) "卡片所属模块均已停用，点此重新启用" else "所有卡片均已隐藏，点此选择要显示的卡片")
                 }
             }
-            items(rows, key = { it.first().id }) { row ->
-                val card = row.first()
+            items(rows, key = { it.first().instance }) { row ->
+                val instance = row.first()
+                val card = instance.item ?: return@items
+                val options = instance.options
+                val inView by remember(instance.instance) {
+                    derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == instance.instance } }
+                }
                 when {
                     row.size == 2 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach {
-                            if (it == OverviewItem.Electricity) ElectricitySummary(Modifier.weight(1f), state, options, onOpenElectricity)
-                            else CampusCardSummary(Modifier.weight(1f), state, options, onOpenCard)
+                            if (it.item == OverviewItem.Electricity) ElectricitySummary(Modifier.weight(1f), state, it.options, onOpenElectricity)
+                            else CampusCardSummary(Modifier.weight(1f), state, it.options, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, onOpenSchedule)
+                    card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, { onOpenSchedule(instance.offset == 1) }, instance.offset == 1)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
                     card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock, options) {
                         onOpen(Destination.ExamsAndGrades)
@@ -161,12 +183,12 @@ internal fun OverviewScreen(
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
                         val open = { onOpen(Destination.Station) }
                         if (options[OverviewOption.ParcelCount]) {
-                            StationCount(active && stationVisible, model = androidx.lifecycle.viewmodel.compose.viewModel(moduleOwner(Builtin.Station))) { count, hint ->
+                            StationCount(active && stationLeader == instance.instance, model = androidx.lifecycle.viewmodel.compose.viewModel(moduleOwner(Builtin.Station))) { count, hint ->
                                 StationSummary(options, count, hint, open)
                             }
                         } else StationSummary(options, null, "查看身份码与包裹详情", open)
                     }
-                    else -> modules.summary(card)?.invoke(active && (card != OverviewItem.Clock || clockVisible), state, options)
+                    else -> modules.summary(card)?.invoke(active && inView, state, options)
                         ?: OverviewDetail("暂时无法展示该卡片")
                 }
             }
@@ -175,13 +197,16 @@ internal fun OverviewScreen(
 }
 
 // Preserve the tablet pair only if the user kept these two summaries adjacent.
-internal fun overviewRows(visible: List<OverviewItem>, wide: Boolean): List<List<OverviewItem>> {
+internal fun overviewRows(visible: List<OverviewItem>, wide: Boolean) = overviewRows(visible, wide) { it }
+
+private fun <T> overviewRows(visible: List<T>, wide: Boolean, kind: (T) -> OverviewItem?): List<List<T>> {
     val compact = setOf(OverviewItem.Electricity, OverviewItem.Card)
     return buildList {
         var i = 0
         while (i < visible.size) {
             val first = visible[i++]
-            if (wide && first in compact && visible.getOrNull(i) in compact) add(listOf(first, visible[i++]))
+            val next = visible.getOrNull(i)?.let(kind)
+            if (wide && kind(first) in compact && next in compact && kind(first) != next) add(listOf(first, visible[i++]))
             else add(listOf(first))
         }
     }
@@ -227,24 +252,33 @@ internal fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options
 }
 
 @Composable
-internal fun TodayScheduleCard(state: OverviewUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
-    OverviewCard("今日课表", TabScheduleIcon, onOpen) {
+internal fun TodayScheduleCard(
+    state: OverviewUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?,
+    tomorrow: Boolean = false,
+) {
+    val entries = if (tomorrow) state.tomorrowCourses else state.todayCourses
+    OverviewCard(if (tomorrow) "明日课表" else "今日课表", TabScheduleIcon, onOpen) {
         if (state.todayTitle.isBlank()) LoadingHint("正在读取课表")
-        else if (state.todayTitle != "今日课表") MetricText(state.todayTitle, style = MiuixTheme.textStyles.title3)
-        if (state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
+        else if (tomorrow && state.scheduleError == null) {
+            val title = entries.firstOrNull()?.let { "首节 ${it.startTime} · ${it.name}" } ?: "明天没课"
+            MetricText(title, style = MiuixTheme.textStyles.title3)
+        }
+        else if (!tomorrow && state.todayTitle != "今日课表") MetricText(state.todayTitle, style = MiuixTheme.textStyles.title3)
+        if (tomorrow && entries.isNotEmpty()) OverviewDetail("共 ${entries.size} 节课")
+        if (!tomorrow && state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
         if (state.scheduleFromCache && state.scheduleUpdatedAt > 0L) {
             OverviewDetail("离线数据 · 更新于 ${ScheduleViewModel.formatUpdatedAt(state.scheduleUpdatedAt)}")
         }
         state.scheduleError?.let {
             Text(it, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.error)
         }
-        if (options[OverviewOption.Courses] && state.todayCourses.isNotEmpty()) {
-            val courses = if (options[OverviewOption.Remaining]) {
+        if (options[OverviewOption.Courses] && entries.isNotEmpty()) {
+            val courses = if (!tomorrow && options[OverviewOption.Remaining]) {
                 val now = clock.value.atZone(java.time.ZoneId.systemDefault()).toLocalTime()
-                state.todayCourses.filter { course ->
+                entries.filter { course ->
                     runCatching { java.time.LocalTime.parse(course.endTime.take(5)) > now }.getOrDefault(true)
                 }
-            } else state.todayCourses
+            } else entries
             if (courses.isNotEmpty()) {
                 Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     courses.forEach { CourseTimelineRow(it, options) }

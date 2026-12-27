@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
                 AppLockGate {
                     ScreenshotHost(this@MainActivity) {
                         MainScreen(
+                            recovery = intent.action == "com.sh1roko.sdjupocket.action.RECOVERY",
                             widgetRequest = widgetRequest.value,
                             onWidgetHandled = { widgetRequest.value = null },
                         )

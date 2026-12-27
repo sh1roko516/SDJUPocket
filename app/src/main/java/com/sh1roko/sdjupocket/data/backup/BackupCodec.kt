@@ -12,6 +12,8 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
+import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
+import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -44,8 +46,13 @@ internal class AccountBackup(
     val academic: List<AcademicRow> = emptyList(),
     val appearance: UserSettings? = null,
     val rules: List<ScheduleRule> = emptyList(),
+    val workspace: WorkspaceState? = null,
 ) {
     val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
+
+    // Older archives only carried the overview. Reuse the stable migration IDs on every import.
+    fun workspaceForRestore(): WorkspaceState? =
+        workspace ?: appearance?.let { WorkspaceState.migrate(it.overview) }
 
     fun checkOwner(current: String) {
         if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
@@ -65,11 +72,14 @@ internal object BackupCodec {
     private val withDada = "SDJUPKT\u0007".toByteArray()
     private val withWidgets = "SDJUPKT\u0008".toByteArray()
     private val withWidgetContent = "SDJUPKT\u0009".toByteArray()
-    private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || contentEquals(withWidgetContent)
+    private val withWorkspace = "SDJUPKT\u000a".toByteArray()
+    private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || contentEquals(withWorkspace)
+    private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
 
-    // Keep v8 for appearance-only preferences. v9 adds a length-prefixed content field.
+    // Retain the earliest compatible format when the workspace is omitted.
     private fun AccountBackup.version(images: Boolean) = when {
+        workspace != null -> withWorkspace
         appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
         appearance != null && appearance.widgets != WidgetAppearance() -> withWidgets
         appearance?.dada != null -> withDada
@@ -167,7 +177,7 @@ internal object BackupCodec {
                     writeUTF(appearance.dada?.encode().orEmpty())
                     writeBoolean(appearance.widgets.monet)
                     writeBoolean(appearance.widgets.showIcons)
-                    if (version.contentEquals(withWidgetContent)) writeUTF(appearance.widgets.encode())
+                    if (version.hasWidgetContent()) writeUTF(appearance.widgets.encode())
                 } else data.appearance?.dada?.let { writeUTF(it.encode()) }
                 if (version.hasRules()) {
                     writeInt(data.rules.size)
@@ -176,6 +186,7 @@ internal object BackupCodec {
                         writeInt(bytes.size)
                         write(bytes)
                     }
+                    data.workspace?.let { field(WorkspaceCodec.encode(it), WorkspaceCodec.MAX_BYTES) }
                     writeBoolean(images != null)
                 }
                 images?.header(this)
@@ -323,7 +334,7 @@ internal object BackupCodec {
                             dada = readUTF().takeIf { it.isNotEmpty() }?.let { DadaStyle.decode(it) },
                             widgets = WidgetAppearance(
                                 monet = readBoolean(), showIcons = readBoolean(),
-                                changes = if (version.contentEquals(withWidgetContent)) WidgetOption.decode(readUTF()) else emptySet(),
+                                changes = if (version.hasWidgetContent()) WidgetOption.decode(readUTF()) else emptySet(),
                             ),
                         )
                         version.contentEquals(withDada) -> requireNotNull(readAppearance()).copy(dada = DadaStyle.decode(readUTF()))
@@ -335,6 +346,9 @@ internal object BackupCodec {
                         require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
                         ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
                     } else emptyList(),
+                    workspace = if (version.contentEquals(withWorkspace)) {
+                        WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES))
+                    } else null,
                 )
                 data.checkOwner(owner)
                 validate(data)
@@ -386,6 +400,7 @@ internal object BackupCodec {
             LocalDate.parse(it.date)
             require(it.balance.isFinite())
         }
+        require(data.workspace == null || data.appearance != null)
         data.appearance?.dada?.let { require(DadaStyle.decode(it.encode()) == it) }
         require(data.rules.distinctBy { it.id }.size == data.rules.size)
         require(data.academic.size <= AcademicRow.MAX_ROWS)

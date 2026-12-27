@@ -13,6 +13,7 @@ import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.workspace.WorkspaceState
 
 internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int)
 
@@ -22,6 +23,7 @@ internal fun AppDatabase.snapshot(
     study: StudyCredentials?,
     appearance: UserSettings? = null,
     schedule: ScheduleArchive = LocalScheduleArchive,
+    workspace: WorkspaceState? = null,
 ): AccountBackup = synchronized(this) {
     val id = findAccount(owner)?.id ?: -1L
     var remaining = BackupCodec.MAX_ROWS
@@ -51,6 +53,7 @@ internal fun AppDatabase.snapshot(
         academic = academicRows(id),
         rules = scheduleRules(id),
         appearance = appearance,
+        workspace = workspace,
         study = study,
     )
 }

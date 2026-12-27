@@ -24,6 +24,10 @@ import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
+import com.sh1roko.sdjupocket.workspace.Workspace
+import com.sh1roko.sdjupocket.workspace.WorkspaceCard
+import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
+import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
 import org.junit.Assert.assertArrayEquals
@@ -31,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -241,6 +246,78 @@ class BackupCodecTest {
         val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
         assertEquals(null, restored.study)
         assertFalse(restored.legacyStudy)
+        assertNull(restored.workspaceForRestore())
+    }
+
+    @Test fun workspacePreservesIdentitiesRevisionsAndAttachmentsInAnEncryptedV10Archive() {
+        val initial = WorkspaceState.migrate()
+        val exam = initial.active.duplicate("考试周 📚").copy(
+            revision = 4,
+            actions = listOf("official.notice/open"),
+            cards = listOf(WorkspaceCard.create(OverviewItem.Schedule), WorkspaceCard.create(OverviewItem.Schedule, 1)),
+        )
+        val workspace = WorkspaceState(exam.id, initial.workspaces + exam)
+        val settings = UserSettings(
+            widgets = WidgetAppearance(changes = setOf(WidgetOption.NextSlot)),
+            dada = DadaStyle(),
+        )
+        val rules = listOf(ScheduleRule(RuleKind.Hide, "示例课程"))
+        val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+            appearance = settings, rules = rules, workspace = workspace)
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        val buffer = ByteArrayOutputStream()
+        BackupCodec.write(data, password, WallpaperFiles(crop, null, 123), {}) { buffer }
+        val bytes = buffer.toByteArray()
+        assertEquals(10, bytes[7].toInt())
+        assertFalse(bytes.decodeToString().contains(exam.id))
+        val destination = temp.newFolder()
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.decode(bytes.inputStream(), password, "other-owner", destination)
+        }
+        assertEquals(0, destination.listFiles()!!.size)
+        val images = mutableListOf<WallpaperFiles>()
+        val parsed = BackupCodec.decode(bytes.inputStream(), password, sample.owner, destination) { images.add(it) }
+        assertEquals(crop.readText(), images.single().crop.readText())
+        assertEquals(settings.widgets, parsed.appearance?.widgets)
+        assertEquals(settings.dada, parsed.appearance?.dada)
+        assertEquals(rules, parsed.rules)
+        assertEquals(workspace, parsed.workspace)
+        val incoming = requireNotNull(parsed.workspaceForRestore())
+        val merged = initial.merge(incoming)
+        assertEquals(workspace, merged)
+        assertEquals(merged, merged.merge(incoming))
+        val newer = merged.copy(workspaces = initial.workspaces + exam.copy(revision = 5, name = "本机"))
+        assertEquals(newer, newer.merge(incoming))
+    }
+
+    @Test fun largeWorkspacesUseBoundedUtf8BeyondTheWriteUtfLimit() {
+        val plans = List(10) { index ->
+            WorkspaceState.migrate().active.duplicate("方案 $index").copy(
+                cards = List(Workspace.MAX_CARDS) { WorkspaceCard.create(OverviewItem.Clock) },
+            )
+        }
+        val state = WorkspaceState(plans.last().id, plans)
+        assertTrue(WorkspaceCodec.encode(state).toByteArray().size in 65_536..WorkspaceCodec.MAX_BYTES)
+        val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), emptyList(),
+            appearance = UserSettings(), workspace = state)
+        val bytes = BackupCodec.encode(data, password)
+        assertEquals(10, bytes[7].toInt())
+        val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+        assertEquals(state, restored.workspace)
+        assertEquals(0, restored.size)
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.decode((bytes + byteArrayOf(0)).inputStream(), password, sample.owner)
+        }
+    }
+
+    @Test fun rejectsInvalidWorkspaceOrWorkspaceWithoutAppearance() {
+        val initial = WorkspaceState.migrate()
+        fun backup(appearance: UserSettings?, workspace: WorkspaceState) =
+            AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), emptyList(),
+                appearance = appearance, workspace = workspace)
+        assertThrows(BackupFailure::class.java) { BackupCodec.encode(backup(null, initial), password) }
+        val invalid = initial.copy(workspaces = initial.workspaces + initial.active)
+        assertThrows(BackupFailure::class.java) { BackupCodec.encode(backup(UserSettings(), invalid), password) }
     }
 
     @Test fun widgetPreferencesCoexistWithWallpaperAndCourseRules() {
@@ -262,6 +339,11 @@ class BackupCodecTest {
         }
         assertEquals(9, buffer.toByteArray()[7].toInt())
         assertEquals(settings.overview, parsed.appearance?.overview)
+        assertNull(parsed.workspace)
+        val migrated = requireNotNull(parsed.workspaceForRestore())
+        assertEquals(WorkspaceState.migrate(settings.overview), WorkspaceState.migrate().merge(migrated))
+        val customized = WorkspaceState.migrate(OverviewLayout.decode("-schedule,clock|seconds"))
+        assertEquals(customized, customized.merge(migrated))
         assertEquals(settings.dada, parsed.appearance?.dada)
         assertEquals(settings.widgets, parsed.appearance?.widgets)
         assertEquals(rules, parsed.rules)
