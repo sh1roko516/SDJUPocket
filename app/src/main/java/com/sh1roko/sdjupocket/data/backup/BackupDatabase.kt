@@ -61,12 +61,15 @@ internal fun AppDatabase.merge(
     name: String,
     data: AccountBackup,
     schedule: ScheduleArchive = LocalScheduleArchive,
+    invalidateSchedule: (String, Set<String>) -> Unit = { _, _ -> },
     checkActive: () -> Unit,
 ): MergeResult {
     data.checkOwner(owner)
     schedule.preflight(data.courses)
     return synchronized(this) {
         checkActive()
+        val changedTerms = mutableSetOf<String>()
+        var rulesModified = false
         writeTransaction { db ->
             val id = upsertAccount(owner, name)
             check(id >= 0)
@@ -104,37 +107,39 @@ internal fun AppDatabase.merge(
                     if (missing.size() > 0) updated += db.update("elec_reading", missing, key, args)
                 }
             }
+            fun mergeNewer(
+                table: String, values: ContentValues, condition: String, key: String, timestamp: Long,
+            ): Boolean {
+                if (add(table, values)) return true
+                val count = db.update(table, values, condition, arrayOf(id.toString(), key, timestamp.toString()))
+                updated += count
+                return count > 0
+            }
             data.courses.forEach { course ->
-                val values = schedule.courseValues(course)
-                if (!add("course_cache", values)) {
-                    updated += db.update(
-                        "course_cache", values, "accountId = ? AND term = ? AND fetchedAt < ?",
-                        arrayOf(id.toString(), course.term, course.fetchedAt.toString()),
-                    )
-                }
+                val changed = mergeNewer(
+                    "course_cache", schedule.courseValues(course), "accountId = ? AND term = ? AND fetchedAt < ?",
+                    course.term, course.fetchedAt,
+                )
+                if (changed) changedTerms.add(course.term)
             }
             data.rules.forEach { rule ->
-                val values = schedule.ruleValues(rule)
-                if (!add("schedule_rule", values)) {
-                    updated += db.update(
-                        "schedule_rule", values, "accountId = ? AND ruleId = ? AND updatedAt < ?",
-                        arrayOf(id.toString(), rule.id, rule.updatedAt.toString()),
-                    )
-                }
+                val changed = mergeNewer(
+                    "schedule_rule", schedule.ruleValues(rule), "accountId = ? AND ruleId = ? AND updatedAt < ?",
+                    rule.id, rule.updatedAt,
+                )
+                if (changed) rulesModified = true
             }
             data.academic.forEach { row ->
-                val values = row.values(id)
-                if (!add("academic_cache", values)) {
-                    updated += db.update(
-                        "academic_cache", values, "accountId = ? AND kind = ? AND fetchedAt < ?",
-                        arrayOf(id.toString(), row.key, row.fetchedAt.toString()),
-                    )
-                }
+                mergeNewer(
+                    "academic_cache", row.values(id), "accountId = ? AND kind = ? AND fetchedAt < ?",
+                    row.key, row.fetchedAt,
+                )
             }
             checkActive()
             MergeResult(inserted, updated, data.size - inserted - updated)
         }.also {
-            if (data.rules.isNotEmpty()) rulesChanged()
+            if (changedTerms.isNotEmpty()) invalidateSchedule(owner, changedTerms)
+            if (rulesModified) rulesChanged()
         }
     }
 }

@@ -23,7 +23,7 @@ internal class BackupRepository(
     private val electricity: ElectricityRepository,
     private val wallpaper: WallpaperArchive,
     private val schedule: ScheduleArchive,
-    private val invalidateSchedule: suspend () -> Unit,
+    private val invalidateSchedule: (String, Set<String>) -> Unit,
     private val owner: String,
     private val generation: Long,
 ) {
@@ -126,7 +126,7 @@ internal class BackupRepository(
             null
         }
         val result = session.accounts.commit(generation) {
-            db.merge(owner, session.userName, data, schedule) {
+            db.merge(owner, session.userName, data, schedule, invalidateSchedule) {
                 context.ensureActive()
                 checkSession()
             }
@@ -161,7 +161,6 @@ internal class BackupRepository(
                 "\n已恢复概览布局与外观设置"
             }
         }
-        if (data.courses.isNotEmpty()) invalidateSchedule()
         return "新增 " + result.inserted + " 条，更新 " + result.updated + " 条，跳过 " + result.skipped + " 条" + appearanceNote + wallpaperNote + note
     }
 }
