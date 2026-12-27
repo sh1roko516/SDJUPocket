@@ -9,7 +9,8 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.sh1roko.sdjupocket.data.session.launchFor
+import com.sh1roko.sdjupocket.modules.Builtin
 
 /**
  * 接收 LSPosed 模块从微信 appbrand 进程发来的电费凭据（M9b）。
@@ -23,10 +24,12 @@ class ElecCredentialReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != ACTION_CREDENTIAL && action != ACTION_MODULE_READY) return
+        val modules = ServiceLocator.modules
+        val admission = modules.admission(Builtin.Electricity) ?: return
         val store = ServiceLocator.elecTokenStore
-        val pending = goAsync()
         val generation = store.generation()
-        scope.launch {
+        val pending = goAsync()
+        scope.launchFor(modules, Builtin.Electricity) {
             try {
                 val credential = ElecCredentialVerifier.parsePayload(
                     intent.getStringExtra(EXTRA_PAYLOAD),
@@ -35,19 +38,18 @@ class ElecCredentialReceiver : BroadcastReceiver() {
                 if (credential == null) {
                     store.lastError = "广播内容为空"
                     DebugTrace.log("ELEC broadcast empty payload action=" + action)
-                    return@launch
+                    return@launchFor
                 }
-                val error = ElecCredentialVerifier.handle(store, credential, generation) { code ->
+                val error = ElecCredentialVerifier.handle(store, credential, generation, admission) { code ->
                     runCatching { ServiceLocator.elecWxClient.exchangeCode(code) }
                 }
-                if (error.isNotEmpty()) DebugTrace.log("ELEC broadcast rejected: " + error)
-            } catch (error: Throwable) {
-                Log.w(TAG, "handle failed: " + error.javaClass.simpleName + " " + error.message)
-                DebugTrace.log("ELEC broadcast error: " + error.message)
-            } finally {
-                runCatching { pending.finish() }
+                if (error.isNotEmpty()) DebugTrace.log("ELEC broadcast rejected")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "handle failed: " + error.javaClass.simpleName)
             }
-        }
+        }.invokeOnCompletion { pending.finish() }
     }
 
     /** 兼容扁平 extras：token / code / ts / sig */

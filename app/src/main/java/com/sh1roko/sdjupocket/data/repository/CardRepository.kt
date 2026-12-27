@@ -7,8 +7,14 @@ import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.data.session.startFor
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import java.time.LocalDate
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,11 +33,12 @@ import kotlinx.coroutines.withContext
  * 每次刷新只取余额和最前面几页流水；更早的流水由 [scheduleHistoryBackfill] 在后台逐页补全并全部留在本地，
  * 「累计」等统计因此以完整历史为准。
  */
-class CardRepository(
+class CardRepository internal constructor(
     private val db: AppDatabase,
     private val dataSource: CardDataSource,
     private val sessionStore: SessionStore,
     private val historyStore: HistorySyncStore,
+    private val modules: ModuleStore? = null,
     private val sessionProvider: () -> SessionManager,
 ) {
 
@@ -86,63 +92,70 @@ class CardRepository(
     private var historyJob: Job? = null
     private var historyOwner: Pair<Long, Long>? = null
 
+    private suspend fun <T> withCard(block: suspend CoroutineScope.(AccountOperation) -> T): T {
+        val operation = AccountOperation(sessionStore.accounts, modules, Builtin.Card)
+        return withContext(Dispatchers.IO) {
+            operation.check(coroutineContext)
+            block(operation).also { operation.check(coroutineContext) }
+        }
+    }
+
     /**
      * Loads card data. With [overview] only availability, balance, update date, today's spend
      * and message are filled; history aggregates and transaction counts stay empty/zero.
      */
-    suspend fun load(forceRefresh: Boolean = false, overview: Boolean = false): CardData = withContext(Dispatchers.IO) {
-        val generation = sessionStore.generation
-        val account = sessionStore.accounts.commit(generation) { resolveAccount() }
-            ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
+    suspend fun load(forceRefresh: Boolean = false, overview: Boolean = false): CardData = withCard { operation ->
+        val generation = operation.generation
+        val account = operation.commit(coroutineContext) { resolveAccount() }
+            ?: return@withCard CardData(message = "未登录，无法读取校园卡数据")
         var remoteError: String? = null
         val snapshot = db.latestBalanceSnapshot(account.id)
         if (forceRefresh || snapshot == null) {
+            operation.check(coroutineContext)
             // aTrust/epay 会话过期 -> 静默续期（失败则保留本地缓存并给友好提示）
             val result = runCatching {
                 sessionProvider().run(SessionManager.Scope.EPAY, generation) {
+                    operation.check(coroutineContext)
                     if (!isCurrent(account, generation)) throw CancellationException("账号已更改")
                     dataSource.fetch(account)
                 }
             }
+            operation.check(coroutineContext)
             val payload = result.getOrNull()
             if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo) {
-                sessionStore.accounts.commit(generation) {
+                operation.commit(coroutineContext) {
                     db.upsertBalanceSnapshots(
                         account.id,
                         listOf(BalanceSnapshot(payload.updatedAt.take(10), payload.balance)),
                     )
                 }
-                saveRecentTransactions(account, generation, payload.transactions)
+                saveRecentTransactions(account, operation, coroutineContext, payload.transactions)
             } else {
                 remoteError = ErrorMessages.friendly(result.exceptionOrNull())
             }
         }
         if (sessionStore.generation != generation || sessionStore.loginName != account.studentNo) {
-            return@withContext CardData(message = "账号已更改，请刷新")
+            return@withCard CardData(message = "账号已更改，请刷新")
         }
         // 历史还没补齐时，每次读取都让后台任务继续取（会话失效会先静默续期）
-        scheduleHistoryBackfill(account, generation)
+        scheduleHistoryBackfill(account, operation, coroutineContext)
         val local = aggregate(account.id, overview)
-        sessionStore.accounts.check(generation)
         local.copy(message = remoteError ?: local.message)
     }
 
     /** 只读本机已保存的数据，不发请求 */
-    suspend fun localData(): CardData = withContext(Dispatchers.IO) {
-        val generation = sessionStore.generation
+    suspend fun localData(): CardData = withCard {
         val account = db.findAccount(sessionStore.loginName)
-            ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
-        aggregate(account.id).also { sessionStore.accounts.check(generation) }
+            ?: return@withCard CardData(message = "未登录，无法读取校园卡数据")
+        aggregate(account.id)
     }
 
     /** 某个时间范围内的流水（[CardRange.All] 为全部历史）与合计，最多带回 [limit] 条 */
-    suspend fun transactions(range: CardRange, limit: Int): TransactionPage = withContext(Dispatchers.IO) {
-        val generation = sessionStore.generation
+    suspend fun transactions(range: CardRange, limit: Int): TransactionPage = withCard {
         val account = db.findAccount(sessionStore.loginName)
-            ?: return@withContext TransactionPage(range)
+            ?: return@withCard TransactionPage(range)
         val dates = range.resolve(LocalDate.now())
         val page = db.cardPage(account.id, dates?.fromTime.orEmpty(), dates?.toTime ?: "9999-12-31 23:59", limit)
-        sessionStore.accounts.check(generation)
         TransactionPage(
             range = range, rangeTitle = dates?.title.orEmpty(), rows = page.rows, total = page.total,
             totals = CardTotals(page.spend, page.recharge, page.total),
@@ -177,21 +190,24 @@ class CardRepository(
     }
 
     private fun isCurrent(account: Account, generation: Long) =
-        sessionStore.generation == generation && sessionStore.loginName == account.studentNo
+        modules?.current?.enabled(Builtin.Card) != false &&
+            sessionStore.generation == generation && sessionStore.loginName == account.studentNo
 
     @Synchronized
-    private fun saveRecentTransactions(account: Account, generation: Long, rows: List<CardTx>) {
-        if (rows.isEmpty() || !isCurrent(account, generation)) return
-        sessionStore.accounts.commit(generation) {
+    private fun saveRecentTransactions(
+        account: Account, operation: AccountOperation, context: CoroutineContext, rows: List<CardTx>,
+    ) {
+        if (rows.isEmpty() || !isCurrent(account, operation.generation)) return
+        val restart = operation.commit(context) {
             val previous = historyCursor(account)
             val inserted = db.insertCardTx(account.id, rows)
             val next = previous.afterRefresh(rows.size, inserted, dataSource.pageSize)
-            if (next != previous || inserted == rows.size) {
-                historyJob?.cancel()
-                saveProgress(account, next)
-            }
+            val changed = next != previous || inserted == rows.size
+            if (changed) saveProgress(account, next)
             if (inserted > 0) _historyUpdates.value++
+            changed
         }
+        if (restart) historyJob?.cancel()
     }
 
     private fun isHistoryComplete(account: Account): Boolean =
@@ -201,8 +217,10 @@ class CardRepository(
      * 在后台把历史流水逐页补齐。同一时间只跑一个任务；
      * 写入前核对账号和会话世代，换账号后旧任务直接结束，不会串数据。
      */
-    private fun scheduleHistoryBackfill(account: Account, generation: Long) {
+    private fun scheduleHistoryBackfill(account: Account, operation: AccountOperation, context: CoroutineContext) {
+        val generation = operation.generation
         synchronized(this) {
+            operation.check(context)
             if (!isCurrent(account, generation)) return
             val owner = account.id to generation
             if (historyOwner == owner && historyJob?.isActive == true) return
@@ -213,11 +231,12 @@ class CardRepository(
                 _historyState.value = HistoryState(complete = true)
                 return
             }
-            _historyState.value = HistoryState(backfilling = true)
             val job = sessionStore.accounts.scope(generation).launch(start = CoroutineStart.LAZY) {
                 val self = currentCoroutineContext()[Job]
                 try {
-                    backfillHistory(account, generation)
+                    operation.check(coroutineContext)
+                    _historyState.value = HistoryState(backfilling = true)
+                    backfillHistory(account, operation)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -232,16 +251,17 @@ class CardRepository(
                 }
             }
             historyJob = job
-            job.start()
+            job.startFor(modules, Builtin.Card)
         }
     }
 
-    private suspend fun backfillHistory(account: Account, generation: Long) {
+    private suspend fun backfillHistory(account: Account, operation: AccountOperation) {
+        val generation = operation.generation
         val pageSize = dataSource.pageSize
         if (pageSize <= 0) return
         val context = currentCoroutineContext()
         fun checkSession() {
-            context.ensureActive()
+            operation.check(context)
             if (!isCurrent(account, generation)) throw CancellationException("账号已更改")
         }
         val backfill = CardHistoryBackfill<CardTx>(
@@ -250,12 +270,13 @@ class CardRepository(
             saveCursor = { cursor ->
                 synchronized(this) {
                     checkSession()
-                    sessionStore.accounts.commit(generation) { saveProgress(account, cursor) }
+                    operation.commit(context) { saveProgress(account, cursor) }
                 }
             },
             fetchPage = { page ->
                 // 每页之间稍作停顿，不对服务器连续密集请求
                 delay(PAGE_INTERVAL_MILLIS)
+                checkSession()
                 sessionProvider().run(SessionManager.Scope.EPAY, generation) {
                     checkSession()
                     dataSource.fetchPage(page)
@@ -264,17 +285,19 @@ class CardRepository(
             store = { rows ->
                 synchronized(this) {
                     checkSession()
-                    sessionStore.accounts.commit(generation) {
+                    operation.commit(context) {
                         db.insertCardTx(account.id, rows).also { if (it > 0) _historyUpdates.value++ }
                     }
                 }
             },
         )
+        checkSession()
         if (!runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY, generation) }.isSuccess) return
         var fetched = 0
         var retried = false
         while (isCurrent(account, generation) && fetched < MAX_PAGES_PER_JOB) {
             val outcome = backfill.run(maxPages = PAGES_PER_ROUND)
+            checkSession()
             fetched += PAGES_PER_ROUND
             // 取满了这一轮的页数说明还没到头，接着取
             if (outcome == CardHistoryBackfill.Outcome.LIMIT) continue

@@ -19,6 +19,8 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.time.Instant
 import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,12 @@ internal fun widgetPrivacy(locked: Boolean, loggedIn: Boolean, current: Boolean)
     !loggedIn -> "请先登录校园账号"
     !current -> "数据已更改"
     else -> null
+}
+
+/** Schedule widgets consume course data even when the full timetable screen is hidden. */
+internal fun WidgetKind.disabledMessage(snapshot: ModuleSnapshot): String? = when (this) {
+    WidgetKind.Power -> if (snapshot.enabled(Builtin.Electricity)) null else "宿舍用电已停用"
+    else -> if (snapshot.enabled(Builtin.ScheduleData)) null else "课程服务已停用"
 }
 
 class NextLessonWidget : CampusWidget()
@@ -74,6 +82,8 @@ internal object WidgetUpdates {
                 update(context)
             }
         }
+        // Reconcile launcher content if the previous process died after persisting a toggle.
+        scope.launch { update(context) }
     }
 
     fun request(context: Context, result: BroadcastReceiver.PendingResult) {
@@ -105,20 +115,25 @@ internal object WidgetUpdates {
             return
         }
         val settings = SettingsStore.get(context)
+        val modules = ServiceLocator.modules
+        val snapshot = modules.current
+        val active = widgets.keys.filter { it.disabledMessage(snapshot) == null }
         val session = ServiceLocator.sessionStore
         val owner = session.loginName
         val generation = session.generation
-        val rooms = EpaySessionStore(context)
-        val room = rooms.roomNo
+        val rooms = if (WidgetKind.Power in active) EpaySessionStore(context) else null
+        val room = rooms?.roomNo.orEmpty()
         val now = LocalDateTime.now(campusZone)
         fun privacyMessage() = widgetPrivacy(
             settings.isPinEnabled, session.isLoggedIn && owner.isNotBlank(),
-            generation == session.generation && owner == session.loginName && room == rooms.roomNo,
+            generation == session.generation && owner == session.loginName && room == rooms?.roomNo.orEmpty() &&
+                modules.current === snapshot,
         )
         val data = privacyMessage()?.let { WidgetData(hidden = it) } ?: runCatching {
+            if (active.isEmpty()) return@runCatching WidgetData()
             val db = ServiceLocator.appDatabase
             val accountId = db.findAccount(owner)?.id
-            val agenda = if (widgets.keys.any { it != WidgetKind.Power }) runCatching {
+            val agenda = if (active.any { it != WidgetKind.Power } && modules.current === snapshot) runCatching {
                 // A launcher tick must never initialize authentication, start a migration or upsert an account.
                 val term = AcademicTerm.current(now.toLocalDate())
                 val raw = accountId?.let { db.loadCourseCache(it, term.key)?.payloadJson }
@@ -131,7 +146,8 @@ internal object WidgetUpdates {
                     WidgetAgenda.from(it, rules, now)
                 }
             }.getOrNull() else null
-            val power = if (WidgetKind.Power in widgets && accountId != null && room.isNotBlank()) runCatching {
+            val power = if (WidgetKind.Power in active && accountId != null && room.isNotBlank() &&
+                modules.current === snapshot) runCatching {
                 val date = now.toLocalDate()
                 WidgetPower.from(
                     db.latestElecReading(accountId, room, date.toString()),
@@ -148,19 +164,22 @@ internal object WidgetUpdates {
             val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
                 else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
-            val views = kind.build(context, data, height, appearance)
+            val hidden = privacyMessage() ?: kind.disabledMessage(snapshot)
+            val views = kind.build(context, hidden?.let { WidgetData(hidden = it) } ?: data, height, appearance)
             runCatching {
                 synchronized(session) {
-                    val hidden = privacyMessage()
-                    val safe = if (hidden == null) views else
-                        kind.build(context, WidgetData(hidden = hidden), height, appearance)
-                    manager.updateAppWidget(id, safe)
+                    val reason = privacyMessage()
+                    val safe = if (reason == null || reason == hidden) views else
+                        kind.build(context, WidgetData(hidden = reason), height, appearance)
+                    // A switch always queues a fresh render. Never publish from the previous activation.
+                    modules.withSnapshot { if (it === snapshot) manager.updateAppWidget(id, safe) }
                 }
             }
                 .onFailure { Log.w("CampusWidgets", "Render failed: " + it.javaClass.simpleName) }
         }
         val boundary = data.agenda?.nextChange() ?: data.power?.let { now.toLocalDate().plusDays(1).atStartOfDay() }
-        schedule(context, boundary.takeIf { privacyMessage() == null })
+        val next = boundary.takeIf { privacyMessage() == null }
+        modules.withSnapshot { if (it === snapshot) schedule(context, next) }
     }
 
     /** Non-wakeup alarm. A delayed alarm recalculates from the current clock on delivery. */

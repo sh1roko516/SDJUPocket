@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.runtime
 
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
@@ -19,9 +20,13 @@ internal class ElectricityTokenRenewal(
     internal suspend fun renewToken(
         account: String,
         sessionGeneration: Long,
+        operation: AccountOperation,
         background: Boolean = false,
         stopped: () -> Boolean = { false },
     ) {
+        val context = kotlinx.coroutines.currentCoroutineContext()
+        if (operation.generation != sessionGeneration) return
+        operation.check(context)
         val tokenGeneration = tokenStore.generation()
         fun current() = !stopped() && sessionStore.generation == sessionGeneration &&
             sessionStore.loginName == account && tokenStore.generation() == tokenGeneration
@@ -46,12 +51,12 @@ internal class ElectricityTokenRenewal(
                         if (!current()) return@renewIfCurrent false
                         val auth = wxClient.exchangeCode(code)
                         current() && wxClient.accountStudentNo(auth.token) == account && current() &&
-                            sessionStore.accounts.commit(sessionGeneration) {
-                                tokenStore.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                            operation.commit(context) {
+                                current() && tokenStore.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
                             }
                     }
-                    if (background && success) sessionStore.accounts.commit(sessionGeneration) {
-                        tokenStore.markRuntimeRenewed(tokenGeneration)
+                    if (background && success) operation.commit(context) {
+                        if (current()) tokenStore.markRuntimeRenewed(tokenGeneration)
                     }
                 }
             } catch (error: CancellationException) {
