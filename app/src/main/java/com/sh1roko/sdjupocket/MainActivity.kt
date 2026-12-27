@@ -20,9 +20,7 @@ import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -53,11 +51,6 @@ class MainActivity : ComponentActivity() {
         entryRequest.value = when (intent.action) {
             WidgetKind.ACTION_OPEN -> when (val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)) {
                 WidgetKind.Power.name -> EntryTarget.Power
-                WidgetKind.Next.name -> {
-                    val tomorrow = java.time.LocalDate.now(com.sh1roko.sdjupocket.data.model.campusTimeZone).plusDays(1)
-                    if (intent.getStringExtra(WidgetKind.EXTRA_TARGET_DATE) == tomorrow.toString()) EntryTarget.Tomorrow
-                    else EntryTarget.Schedule
-                }
                 else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == name } }
             }
             OPEN_REMINDER -> when (intent.getStringExtra("kind")) {
@@ -77,22 +70,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) receiveEntry(intent)
-        val settings = lifecycleScope.async(Dispatchers.IO) { SettingsStore.get(applicationContext) }
-        val wallpaper = lifecycleScope.async(Dispatchers.IO) {
-            val store = settings.await().wallpaper
+        val wallpaper = lifecycleScope.launch(Dispatchers.IO) {
             try {
-                store.load()
-                store.image.value != null
+                SettingsStore.get(applicationContext).wallpaper.load()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: OutOfMemoryError) {
-                // The optional bitmap may be too large for a low-memory device.
-                false
+                // An optional bitmap may be too large for a low-memory device.
             } catch (_: Exception) {
-                false
+                // A missing or unreadable wallpaper leaves the default theme in place.
             }
         }
+        if (savedInstanceState == null) receiveEntry(intent)
         enableEdgeToEdge()
         val legacySplash = LaunchMotion.install(this)
         // On Android 12+ the system draws the animated icon during first-frame preparation.
@@ -102,19 +91,14 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 legacySplash?.let { withTimeoutOrNull(FIRST_FRAME_WAIT_MS) { it.awaitFirstFrame() } }
-                // Prepare navigation and the lock gate while decoding. Release the cover only
-                // after Compose has applied the wallpaper and its matching accent together.
-                settings.await()
-                val themed = CompletableDeferred<Unit>()
-                showContent { themed.complete(Unit) }
-                withTimeoutOrNull(WALLPAPER_WAIT_MS) {
-                    if (wallpaper.await()) themed.await()
-                }
+                // Compose once with the decoded wallpaper and its seed. A slow decode may
+                // finish after this deadline and update the existing theme through StateFlow.
+                withTimeoutOrNull(WALLPAPER_WAIT_MS) { wallpaper.join() }
             } finally {
                 if (legacySplash == null) decor.viewTreeObserver.removeOnPreDrawListener(hold)
-                else legacySplash.contentReady()
-                decor.postInvalidateOnAnimation()
             }
+            showContent()
+            legacySplash?.contentReady()
         }
     }
 
@@ -123,9 +107,9 @@ class MainActivity : ComponentActivity() {
         const val WALLPAPER_WAIT_MS = 1_200L
     }
 
-    private fun showContent(onWallpaperApplied: () -> Unit) {
+    private fun showContent() {
         setContent {
-            SdjupocketTheme(onWallpaperApplied = onWallpaperApplied) {
+            SdjupocketTheme {
                 val dark = LocalIsDarkTheme.current
                 LaunchedEffect(dark) {
                     // Apply the window background after attachment, as in MiuixPredictiveBack.
