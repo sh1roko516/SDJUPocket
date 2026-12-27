@@ -1,11 +1,9 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,26 +50,25 @@ internal fun MoreScreen(
 ) {
     val settings by settingsViewModel.settings.collectAsState()
     val modules by ModuleStore.get(LocalContext.current).state.collectAsState()
-    val auth = ServiceLocator.authRepository
-    Column(
+    // Render whole sections on demand so cards keep their corners and internal dividers.
+    LazyColumn(
         modifier = Modifier.fillMaxSize()
-            .padding(top = if (scrollUnderTopBar) 0.dp else contentPadding.calculateTopPadding())
-            .verticalScroll(rememberScrollState())
-            .padding(
-                top = if (scrollUnderTopBar) contentPadding.calculateTopPadding() else 0.dp,
-                bottom = contentPadding.calculateBottomPadding() + 24.dp,
-            ),
+            .padding(top = if (scrollUnderTopBar) 0.dp else contentPadding.calculateTopPadding()),
+        contentPadding = PaddingValues(
+            top = if (scrollUnderTopBar) contentPadding.calculateTopPadding() else 0.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+        ),
     ) {
         for ((section, entries) in modules.more) {
             if (entries.isEmpty()) continue
-            key(section) {
+            item(key = section) {
                 SettingsSection(section) {
                     entries.forEachIndexed { index, entry ->
                         key(entry.id) {
                             if (index > 0) SettingsRowDivider(startInset = 64.dp)
                             val target = entry.destination
                             val subtitle = when (target) {
-                                Destination.Account -> auth.userName.ifBlank { auth.loginName }
+                                Destination.Account -> ServiceLocator.sessionStore.run { userName.ifBlank { loginName } }
                                 else -> entry.subtitle
                             }
                             val value = when (target) {
