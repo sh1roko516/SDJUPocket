@@ -47,6 +47,8 @@ class SignCatalog {
         String fingerprint = digest(current.getPublic().getEncoded());
         Set<String> retired = new LinkedHashSet<>(csv("retiredKeys"));
         if (previous != null) retired.add(digest(previous.getPublic().getEncoded()));
+        if (retired.size() > 64 || retired.stream().anyMatch(key -> !key.matches("[0-9a-f]{64}")))
+            throw new IllegalArgumentException("Invalid retired keys");
         if (retired.contains(fingerprint)) throw new IllegalArgumentException("Retired signing key");
         long now = System.currentTimeMillis();
         long expires = now + number("validDays", 31) * 86_400_000L;
@@ -98,6 +100,12 @@ class SignCatalog {
         String hash = digest(bytes);
         if (!hash.equals(get(prefix + "sha256"))) throw new IllegalArgumentException("Review digest mismatch for " + name);
 
+        var channel = config.getProperty(prefix + "channel", "");
+        var status = config.getProperty(prefix + "status", "");
+        if (!List.of("stable", "preview").contains(channel) ||
+                !List.of("active", "delisted", "revoked").contains(status) ||
+                (!"active".equals(status) && !config.containsKey(prefix + "reason")))
+            throw new IllegalArgumentException("Check channel, status and reason for " + name);
         var row = new StringJoiner(",", "{", "}");
         for (var field : List.of("id", "name", "author", "version", "channel", "minSafeVersion", "status",
                                  "category", "dataUse", "changes")) {
@@ -122,6 +130,15 @@ class SignCatalog {
     private String get(String name) {
         String value = (String) config.remove(name);
         if (value == null || value.isBlank()) throw new IllegalArgumentException("Missing field: " + name);
+        int limit = switch (name.substring(name.lastIndexOf('.') + 1)) {
+            case "category" -> 48;
+            case "name", "author" -> 64;
+            case "contact" -> 128;
+            case "review", "reason", "dataUse" -> 256;
+            case "changes" -> 512;
+            default -> 96;
+        };
+        if (value.length() > limit) throw new IllegalArgumentException("Field too long: " + name);
         return value;
     }
 
@@ -134,7 +151,11 @@ class SignCatalog {
     private List<String> csv(String name) {
         String value = (String) config.remove(name);
         if (value == null) throw new IllegalArgumentException("Missing list: " + name);
-        return value.isBlank() ? List.of() : Arrays.stream(value.split(",", -1)).map(String::strip).toList();
+        List<String> items = value.isBlank() ? List.of() : Arrays.stream(value.split(",", -1)).map(String::strip).toList();
+        int limit = name.endsWith("permissions") ? 16 : name.endsWith("revokedVersions") ? 32 : 64;
+        if (items.size() > limit || new LinkedHashSet<>(items).size() != items.size())
+            throw new IllegalArgumentException("Duplicate or excessive list entries: " + name);
+        return items;
     }
 
     private static String array(Collection<String> values) {
@@ -144,7 +165,9 @@ class SignCatalog {
     }
 
     private static String quote(String value) {
-        if (value.isBlank() || value.codePoints().anyMatch(Character::isISOControl))
+        if (value.isBlank() || value.codePoints().anyMatch(cp -> Character.isISOControl(cp) ||
+                cp == '<' || cp == '>' || cp == 0x2028 || cp == 0x2029 ||
+                Character.getType(cp) == Character.FORMAT || Character.getType(cp) == Character.SURROGATE))
             throw new IllegalArgumentException("Expected single-line text");
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }

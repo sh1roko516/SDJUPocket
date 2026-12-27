@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -9,10 +10,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,8 +32,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.sh1roko.sdjupocket.extensions.PluginChange
-import com.sh1roko.sdjupocket.extensions.PluginCodec
-import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.ui.component.ActionDialog
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
@@ -40,29 +42,20 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal class PluginPrompt(val title: String, val message: String, val action: String, val change: PluginChange)
 
-// Only a selected installation ID is saveable. Keep picked bytes out of navigation keys and saved state.
-private class Candidate(val pkg: PluginPackage, val bytes: ByteArray)
-private data class PluginPage(val pkg: PluginPackage, val preview: Boolean)
+private class PluginRead(val document: PluginDocument, val uri: Uri)
 
-private suspend fun readCandidate(resolver: ContentResolver, uri: Uri): Candidate = withContext(Dispatchers.IO) {
-    require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请通过系统文件选择器打开插件包" }
-    val bytes = try {
-        resolver.openInputStream(uri)?.use(PluginCodec::read)
-    } catch (_: IllegalArgumentException) {
-        // A document provider can include its URI or local path in an exception.
-        null
-    } ?: throw IllegalArgumentException("无法读取插件包，请检查文件可用且未超过 4 MiB。")
-    Candidate(PluginCodec.parse(bytes), bytes)
+private object OpenPluginDocument : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>): Intent =
+        super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 }
 
 @Composable
@@ -75,47 +68,76 @@ internal fun PluginScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var candidate by remember { mutableStateOf<Candidate?>(null) }
-    var reading by remember { mutableStateOf(false) }
+    var browsing by rememberSaveable { mutableStateOf(false) }
+    var choice by remember(active, state) { mutableStateOf<PluginDocument?>(null) }
+    var reading by remember(active, state) { mutableStateOf<PluginRead?>(null) }
+    var candidate by remember(active, state) { mutableStateOf<PluginCandidate?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // Discard a confirmation if another window has changed the installed package or its permissions.
-    var pending by remember(active, state) { mutableStateOf<PluginPrompt?>(null) }
-    val available = active && !reading && !saving
+    var error by remember(active) { mutableStateOf<String?>(null) }
+    val available = active && reading == null && choice == null && !saving
     val selected = state.plugins.find { it.pkg.id == selectedId }
-    val target = candidate?.let { PluginPage(it.pkg, true) } ?: selected?.let { PluginPage(it.pkg, false) }
+    val target = candidate?.page ?: selected?.let { PluginPage.Installed(it.pkg.id) }
+    val snapshot = (target as? PluginPage.Import)?.snapshot ?: state.catalog
+    val clock = rememberCampusClock(active && snapshot != null, tickMillis = 1_000L)
+    val fresh by remember(snapshot, clock) {
+        derivedStateOf { snapshot?.isFresh(clock.value.toEpochMilli()) == true }
+    }
+    // Never carry a confirmation across a concurrent package change or catalogue expiry.
+    var pending by remember(active, state, fresh) { mutableStateOf<PluginPrompt?>(null) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null || !available || target != null) return@rememberLauncherForActivityResult
-        reading = true
-        scope.launch {
+    val picker = rememberLauncherForActivityResult(OpenPluginDocument) { uri ->
+        // If a recreation discarded the requested mode, never reinterpret a signed pick as local.
+        val document = choice ?: return@rememberLauncherForActivityResult
+        choice = null
+        if (uri != null && active && !saving && target == null) reading = PluginRead(document, uri)
+    }
+    val pick: (PluginDocument) -> Unit = { document ->
+        if (available && target == null && choice == null) {
+            choice = document
             try {
-                candidate = readCandidate(context.contentResolver, uri)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: IllegalArgumentException) {
-                error = failure.message ?: "无法识别此插件包，请重新选择文件。"
+                picker.launch(arrayOf("*/*"))
             } catch (_: Exception) {
-                error = "无法打开插件包，请检查文件权限后重新选择。"
-            } finally {
-                reading = false
+                choice = null
+                error = "无法启动文件选择器，请检查系统文件应用。"
             }
         }
+    }
+    LaunchedEffect(reading) {
+        val job = reading ?: return@LaunchedEffect
+        try {
+            candidate = readPluginDocument(context.contentResolver, job.uri, job.document, state)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IllegalArgumentException) {
+            error = failure.message ?: "无法识别文件，请重新选择。"
+        } catch (_: Exception) {
+            error = "无法打开文件，请检查文件权限后重新选择。"
+        }
+        reading = null
     }
     val back = {
         when {
             saving -> Toast.makeText(context, "正在保存插件设置，请稍候", Toast.LENGTH_SHORT).show()
+            reading != null -> reading = null
             target != null -> {
                 candidate = null
                 selectedId = null
             }
+            browsing -> browsing = false
             else -> onBack()
         }
     }
     val request: (PluginPrompt) -> Unit = { if (available && pending == null) pending = it }
     AnimatedDetailPage(
         target = target,
-        contentKey = { it?.let { page -> if (page.preview) "preview" else page.pkg.id } },
+        contentKey = {
+            when (it) {
+                null -> null
+                is PluginPage.Installed -> it.id
+                is PluginPage.Import -> "catalogue"
+                is PluginPage.Preview -> "preview"
+            }
+        },
         isDetail = { it != null },
         label = "plugin management",
         active = active && !saving,
@@ -124,44 +146,58 @@ internal fun PluginScreen(
         onBack = back,
     ) { page ->
         val interactive = available && page == target
-        if (page == null) {
-            SubPageScaffold("插件管理", back) {
-                PluginList(
-                    state, reading, interactive,
-                    onPick = {
-                        if (interactive) {
-                            try {
-                                picker.launch(arrayOf("*/*"))
-                            } catch (_: Exception) {
-                                error = "无法启动文件选择器，请检查系统文件应用。"
-                            }
-                        }
-                    },
-                    onSelect = { if (interactive) selectedId = it },
-                    request = request,
-                )
-            }
-        } else if (page.preview) {
-            val current = state.plugins.find { it.pkg.id == page.pkg.id }
-            SubPageScaffold(if (current == null) "安装预览" else "升级预览", back) {
-                PluginInstallPreview(
-                    page.pkg, current?.pkg, page.pkg.id in state.quarantined, interactive,
-                ) { title, message, action ->
-                    candidate?.takeIf { it.pkg === page.pkg }?.let {
-                        request(PluginPrompt(title, message, action, PluginChange.Install(it.bytes, current?.pkg?.sha256)))
+        when (page) {
+            null -> AnimatedDetailPage(
+                target = browsing, isDetail = { it }, previousPage = { false }, retainBase = true,
+                active = interactive, label = "plugin catalogue", onBack = back,
+            ) { catalog ->
+                if (catalog) {
+                    SubPageScaffold("第三方离线目录", back, Modifier.imePadding()) {
+                        CatalogBrowser(state, fresh, reading != null, interactive && browsing, pick, request)
+                    }
+                } else {
+                    SubPageScaffold("插件管理", back) {
+                        PluginList(
+                            state, reading?.document, interactive && !browsing, fresh, pick,
+                            onBrowse = { if (interactive) browsing = true },
+                            onSelect = { if (interactive) selectedId = it },
+                            request = request,
+                        )
                     }
                 }
             }
-        } else {
-            SubPageScaffold("插件详情", back) {
-                state.plugins.find { it.pkg.id == page.pkg.id }?.let {
-                    PluginDetails(it, state.paused, interactive, request)
+            is PluginPage.Import -> SubPageScaffold("导入目录", back) {
+                CatalogImportPreview(page.snapshot, state, fresh, interactive) { title, message, action ->
+                    candidate?.takeIf { it.page === page }?.let {
+                        val change = PluginChange.ImportCatalog(it.bytes, page.snapshot.fingerprint, page.snapshot.sequence)
+                        request(PluginPrompt(title, message, action, change))
+                    }
+                }
+            }
+            is PluginPage.Preview -> {
+                val current = state.plugins.find { it.pkg.id == page.pkg.id }
+                SubPageScaffold(if (current == null) "安装预览" else "升级预览", back) {
+                    PluginInstallPreview(
+                        page.pkg, current, page.pkg.id in state.quarantined, page.entry, fresh, interactive,
+                    ) { title, message, action ->
+                        candidate?.takeIf { it.page === page }?.let {
+                            val digest = current?.pkg?.sha256
+                            val change = if (page.entry == null) PluginChange.Install(it.bytes, digest)
+                            else PluginChange.InstallFromCatalog(it.bytes, page.entry, digest)
+                            request(PluginPrompt(title, message, action, change))
+                        }
+                    }
+                }
+            }
+            is PluginPage.Installed -> SubPageScaffold("插件详情", back) {
+                state.plugins.find { it.pkg.id == page.id }?.let {
+                    PluginDetails(it, state, interactive, request)
                 }
             }
         }
     }
 
-    BackHandler(enabled = active && saving, onBack = back)
+    BackHandler(enabled = active && (saving || reading != null), onBack = back)
     if (!active) return
     error?.let { PluginError(it) { error = null } }
     pending?.let { prompt ->
@@ -169,12 +205,17 @@ internal fun PluginScreen(
             if (saving || pending !== prompt) return@ActionDialog
             pending = null
             saving = true
+            val installId = (target as? PluginPage.Preview)?.pkg?.id
             scope.launch {
                 try {
                     applyChange(prompt.change)
                     when (prompt.change) {
-                        is PluginChange.Install -> {
-                            selectedId = candidate?.pkg?.id
+                        is PluginChange.Install, is PluginChange.InstallFromCatalog -> {
+                            selectedId = installId
+                            candidate = null
+                        }
+                        is PluginChange.ImportCatalog -> {
+                            browsing = true
                             candidate = null
                         }
                         is PluginChange.Remove -> selectedId = null
@@ -197,17 +238,21 @@ internal fun PluginScreen(
 @Composable
 private fun PluginList(
     state: PluginState,
-    reading: Boolean,
+    reading: PluginDocument?,
     interactive: Boolean,
-    onPick: () -> Unit,
+    fresh: Boolean,
+    pick: (PluginDocument) -> Unit,
+    onBrowse: () -> Unit,
     onSelect: (String) -> Unit,
     request: (PluginPrompt) -> Unit,
 ) {
-    SettingsSection("本地插件 · 仅当前账号") {
-        if (reading) {
+    SettingsSection("插件管理 · 仅当前账号") {
+        if (reading == PluginDocument.Local) {
             SettingsRow("正在检查插件包…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else {
-            SettingNavRow("从文件安装", subtitle = "选择 .sdplugin 文件，先预览再安装。仅支持离线卡片。", onClick = onPick)
+            SettingNavRow("从文件安装", subtitle = "手动导入 .sdplugin，发布者身份未经验证。仅支持离线卡片。") {
+                if (interactive) pick(PluginDocument.Local)
+            }
         }
         SettingsRowDivider()
         SettingSwitchRow(
@@ -229,14 +274,19 @@ private fun PluginList(
         state.plugins.forEachIndexed { index, plugin ->
             if (index > 0) SettingsRowDivider()
             val status = when {
+                plugin.blocked && state.catalogDamaged -> "目录损坏"
+                plugin.blocked && state.catalog?.blocks(plugin.pkg.id, plugin.pkg.version) == true -> "安全撤回"
+                plugin.blocked -> "已隔离"
                 !plugin.enabled -> "未启用"
                 state.paused -> "已暂停"
                 plugin.pkg.permissions.isNotEmpty() && !plugin.granted -> "待授权"
                 else -> "已启用"
             }
-            SettingNavRow(plugin.pkg.name, "${plugin.pkg.id} · ${plugin.pkg.version}", status) { onSelect(plugin.pkg.id) }
+            val origin = if (plugin.channel == null) "手动安装" else "第三方目录 · ${channelName(plugin.channel)}"
+            SettingNavRow(plugin.pkg.name, "$origin\n${plugin.pkg.id} · ${plugin.pkg.version}", status) { onSelect(plugin.pkg.id) }
         }
     }
+    CatalogSummary(state, fresh, reading == PluginDocument.Index, interactive, pick, onBrowse, request)
     if (state.quarantined.isNotEmpty()) {
         SettingsSection("已隔离 · 无法验证插件包") {
             state.quarantined.sorted().forEachIndexed { index, id ->

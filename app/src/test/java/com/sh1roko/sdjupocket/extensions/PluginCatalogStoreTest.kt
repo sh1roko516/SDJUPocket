@@ -216,6 +216,19 @@ class PluginCatalogStoreTest {
         assertFalse(accountDir.resolve("staging").exists())
     }
 
+    @Test fun promotionAcrossChannelsCannotSubstituteAnotherPackageWithTheSameVersion() {
+        val store = open()
+        store.apply(index(1, row(first) + "," + row(second, channel = "preview")))
+        val conflict = row(second).replace(hash(second), hash(third))
+        val preview = row(third, channel = "preview")
+        store.reject(index(2, "$conflict,$preview"))
+        store.apply(SelectChannel("preview"))
+        store.apply(InstallFromCatalog(second, store.entry()))
+        store.apply(index(2, row(first) + "," + preview))
+        store.reject(index(3, "$conflict,$preview"))
+        store.apply(index(3, row(second) + "," + preview))
+    }
+
     @Test fun forgettingRequiresRemovalAndConfirmsTheExactAccountRevision() {
         val store = open()
         store.installEnabled()
@@ -242,8 +255,13 @@ class PluginCatalogStoreTest {
         store.apply(Install(archive(1, "test.local")))
         store.apply(Grant("test.local", true))
         store.apply(Enable("test.local", true))
+        val observed = store.observe(ACCOUNT)
+        val prior = observed.value
         cache.writeBytes(cache.readBytes().dropLast(1).toByteArray())
-        store.reject(index(3, row(third)))
+        assertThrows(IllegalArgumentException::class.java) { store.change(ACCOUNT, prior, index(3, row(third))) }
+        assertTrue(observed.value.catalogDamaged)
+        assertTrue(observed.value.plugins.single { it.pkg.id == ID }.blocked)
+        assertFalse(observed.value.allows(store.plugin().pkg, READ))
         for (missing in listOf(false, true)) {
             if (missing) assertTrue(cache.delete())
             val broken = open()

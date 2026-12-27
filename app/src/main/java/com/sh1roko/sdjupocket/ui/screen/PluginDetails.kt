@@ -14,6 +14,8 @@ import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginPackage
+import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
@@ -37,16 +39,34 @@ internal fun removePluginPrompt(id: String) = PluginPrompt(
 @Composable
 internal fun PluginDetails(
     plugin: InstalledPlugin,
-    paused: Boolean,
+    state: PluginState,
     interactive: Boolean,
     request: (PluginPrompt) -> Unit,
 ) {
     val pkg = plugin.pkg
     val id = pkg.id
+    val paused = state.paused
+    val entry = state.catalog?.entries?.find { it.id == id && it.channel == plugin.channel }
     val needsExams = PluginCodec.EXAMS_READ in pkg.permissions
     val ready = !needsExams || plugin.granted
     SettingsSection("当前账号") {
         SettingsRow(pkg.name, subtitle = "$id · ${pkg.version}")
+        when {
+            plugin.blocked -> {
+                val reason = when {
+                    state.catalogDamaged -> "目录记录损坏，来源和历史撤回无法确认。"
+                    state.catalog?.blocks(id, pkg.version) == true -> "当前版本已撤回或低于最低安全版本。"
+                    else -> "无法确认此版本的签名来源。"
+                }
+                val recovery = when {
+                    state.catalogDamaged -> "可在下方移除插件。"
+                    plugin.canRollback -> "请回滚到安全版本，或从目录选择更高的安全版本。"
+                    else -> "没有可回滚的安全版本。请从目录升级到安全版本，或移除插件。"
+                }
+                SettingsRow("已隔离 · 无法运行或读取数据", subtitle = "$reason$recovery")
+            }
+            entry?.status == "delisted" -> SettingsRow("普通下架 · 不影响当前版本使用", subtitle = entry.reason)
+        }
         if (plugin.enabled) SettingsRow("添加到概览", subtitle = "在「更多 → 工作区 → 卡片」中添加插件卡片。")
         SettingsRowDivider()
         if (needsExams) {
@@ -54,7 +74,7 @@ internal fun PluginDetails(
                 title = "允许读取考试安排",
                 subtitle = EXAMS_NOTICE,
                 checked = plugin.granted,
-                enabled = interactive,
+                enabled = interactive && !plugin.blocked,
                 onCheckedChange = { grant ->
                     val action = if (grant) "授权" else "撤销"
                     val message = if (grant) EXAMS_NOTICE else "撤销后会同时停用插件，卡片将停止显示考试数据。"
@@ -69,13 +89,14 @@ internal fun PluginDetails(
         SettingSwitchRow(
             title = "启用插件",
             subtitle = when {
+                plugin.blocked -> "隔离期间无法启用插件或授予权限。"
                 !ready -> "请先允许读取考试安排。"
                 paused -> "全部插件已暂停。恢复后将按此设置显示卡片。"
                 plugin.enabled && needsExams -> "停用时会同时撤销考试权限。"
                 else -> "启用后可在概览查看插件卡片。"
             },
             checked = plugin.enabled,
-            enabled = interactive && (ready || plugin.enabled),
+            enabled = interactive && !plugin.blocked && (ready || plugin.enabled),
             onCheckedChange = { enable ->
                 val action = if (enable) "启用" else "停用"
                 val message = when {
@@ -107,20 +128,25 @@ internal fun PluginDetails(
             TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id)) }
         })
     }
-    PluginManifest(pkg, previous = null, installed = true)
+    PluginManifest(pkg, previous = null, installed = true, channel = plugin.channel)
     PluginCards(pkg, expandFirst = false)
 }
 
 @Composable
 internal fun PluginInstallPreview(
     pkg: PluginPackage,
-    previous: PluginPackage?,
+    current: InstalledPlugin?,
     quarantined: Boolean,
+    entry: CatalogEntry?,
+    fresh: Boolean,
     interactive: Boolean,
     confirm: (title: String, message: String, action: String) -> Unit,
 ) {
+    val previous = current?.pkg
     val blocked = when {
         quarantined -> "同标识的插件已隔离，请先移除后再安装。"
+        entry != null && !fresh -> "目录已失效，请重新导入有效索引后再选择插件包。"
+        current != null && (current.channel == null) != (entry == null) -> "手动安装与第三方目录安装不能互相覆盖。"
         previous == null -> null
         previous.source != pkg.source -> "来源与已安装版本（${previous.source}）不一致，无法升级。"
         PluginCodec.version(pkg.version) <= PluginCodec.version(previous.version) ->
@@ -129,13 +155,34 @@ internal fun PluginInstallPreview(
     }
     val upgrade = previous != null
     val added = previous != null && PluginCodec.EXAMS_READ in (pkg.permissions - previous.permissions)
+    val removed = previous != null && PluginCodec.EXAMS_READ in (previous.permissions - pkg.permissions)
     val action = if (upgrade) "升级" else "安装"
     val notice = when {
         added -> "新版新增读取考试安排的权限。$RESET_NOTICE"
+        removed -> "新版不再读取考试安排。$RESET_NOTICE"
         upgrade -> RESET_NOTICE
         else -> "安装后默认未启用，不会自动获得授权。"
     }
-    PluginManifest(pkg, previous, installed = false)
+    if (upgrade && blocked == null) {
+        SettingsSection("升级影响") {
+            val change = when {
+                added -> "新增数据访问"
+                removed -> "减少数据访问"
+                else -> "权限没有新增"
+            }
+            SettingsRow(change, subtitle = "${notice}插件不能联网或在后台运行。")
+            SettingsRowDivider()
+            SettingsRow("配置与回滚", subtitle = "保留工作区的卡片位置。只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。")
+        }
+    }
+    PluginManifest(pkg, previous, installed = false, channel = entry?.channel)
+    if (entry != null) {
+        SettingsSection("第三方目录 · ${entry.author}") {
+            SettingsRow("变更说明", subtitle = entry.changes)
+            SettingsRowDivider()
+            SettingsRow("作者说明的数据用途", subtitle = entry.dataUse)
+        }
+    }
     PluginCards(pkg, expandFirst = blocked == null)
     SettingsSection("安装检查") {
         if (blocked != null) {
@@ -151,9 +198,11 @@ internal fun PluginInstallPreview(
                 onClick = {
                     val update = if (previous == null) pkg.version else "${previous.version} → ${pkg.version}"
                     val permission = if (PluginCodec.EXAMS_READ in pkg.permissions) EXAMS_NOTICE else "不读取账号数据，不能联网。"
+                    val origin = if (entry == null) "手动安装 · 声明来源 ${pkg.source}，发布者身份未经验证。"
+                    else "第三方目录 ${pkg.source} · ${channelName(entry.channel)}，包签名已验证。"
                     confirm(
                         "${action}插件？",
-                        "${pkg.id} · $update\n声明来源 ${pkg.source}，发布者身份未经验证。\n\n$permission\n\n$notice",
+                        "${pkg.id} · $update\n$origin\n\n$permission\n\n$notice",
                         action,
                     )
                 },
@@ -165,14 +214,21 @@ internal fun PluginInstallPreview(
 }
 
 @Composable
-private fun PluginManifest(pkg: PluginPackage, previous: PluginPackage?, installed: Boolean) {
+private fun PluginManifest(pkg: PluginPackage, previous: PluginPackage?, installed: Boolean, channel: String?) {
     SettingsSection("插件信息") {
         if (!installed) {
             val versions = if (previous == null) pkg.version else "${previous.version} → ${pkg.version}"
             SettingsRow(pkg.name, subtitle = "${pkg.id} · $versions")
             SettingsRowDivider()
         }
-        SettingsRow("声明来源 · ${pkg.source}", subtitle = "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。")
+        if (channel == null) {
+            SettingsRow("手动安装 · 声明来源 ${pkg.source}", subtitle = "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。")
+        } else {
+            SettingsRow(
+                "第三方目录 · ${pkg.source} · ${channelName(channel)}",
+                subtitle = "导入时已验证插件包签名和摘要。作者信息由第三方目录提供。",
+            )
+        }
         if (!installed || pkg.permissions.isEmpty()) {
             SettingsRowDivider()
             SettingsRow(
@@ -181,7 +237,9 @@ private fun PluginManifest(pkg: PluginPackage, previous: PluginPackage?, install
             )
         }
         SettingsRowDivider()
-        SettingValueRow("联网目标", "无")
+        SettingValueRow("宿主 API", "${pkg.apiMin}–${pkg.apiMax}")
+        SettingsRowDivider()
+        SettingValueRow("联网与后台运行", "无")
         SettingsRowDivider()
         SelectionContainer { SettingsRow("文件 SHA-256", subtitle = pkg.sha256) }
     }

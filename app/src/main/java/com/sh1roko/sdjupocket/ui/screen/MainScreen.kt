@@ -256,7 +256,7 @@ private fun SignedInScreen(
     val installed = androidx.compose.runtime.produceState<StateFlow<PluginState>?>(
         null, generation, route == Destination.Plugins,
     ) {
-        if (value == null && (!recovery || route == Destination.Plugins)) {
+        if ((value == null && !recovery) || route == Destination.Plugins) {
             readFailure = false
             try {
                 value = withContext(Dispatchers.IO) { plugins.observe(account) }

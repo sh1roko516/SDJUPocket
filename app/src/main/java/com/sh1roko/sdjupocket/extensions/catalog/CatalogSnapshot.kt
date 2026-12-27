@@ -26,6 +26,12 @@ internal class CatalogSnapshot(
             PluginCodec.version(version) < PluginCodec.version(it.minSafeVersion))
     }
 
+    internal fun requireSameRelease(id: String, version: String, digest: String) {
+        require(entries.none { it.id == id && it.version == version && it.sha256 != digest }) {
+            "同一版本在不同渠道或已安装记录中的内容不一致"
+        }
+    }
+
     internal fun requireSuccessorOf(old: CatalogSnapshot) {
         require(source == old.source) { "来源与已信任的目录不同" }
         require(sequence > old.sequence && issuedAtMillis >= old.issuedAtMillis) { "目录序号或签发时间已回退" }
@@ -34,6 +40,7 @@ internal class CatalogSnapshot(
             require(previousFingerprint == old.fingerprint) { "新签名密钥缺少已信任来源的轮换授权" }
         }
         for (prior in old.entries) {
+            requireSameRelease(prior.id, prior.version, prior.sha256)
             val next = requireNotNull(entries.find { it.id == prior.id && it.channel == prior.channel }) {
                 "目录须保留已发布条目并明确标注下架或撤回"
             }

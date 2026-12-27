@@ -79,7 +79,7 @@ internal class PluginStore(
 
     @Synchronized
     fun observe(owner: String): StateFlow<PluginState> = withStorage {
-        session(owner).flow.asStateFlow()
+        session(owner).apply { recheck() }.flow.asStateFlow()
     }
 
     @Synchronized
@@ -88,7 +88,14 @@ internal class PluginStore(
     ) = withStorage {
         val session = session(owner)
         require(session.flow.value === expected) { "插件状态已变化，请重新确认" }
-        session.applyChange(change, publish)
+        session.recheck()
+        require(session.flow.value === expected) { "目录记录损坏，已隔离相关插件" }
+        try {
+            session.applyChange(change, publish)
+        } catch (failure: Exception) {
+            session.recheck()
+            throw failure
+        }
     }
 
     private inline fun <T> withStorage(block: () -> T): T = try {
@@ -117,6 +124,17 @@ internal class PluginStore(
             channel = catalog?.channel ?: "stable",
             skipped = catalog?.skipped.orEmpty(),
         )
+
+        fun recheck() {
+            if (damaged) return
+            try {
+                files.checkCatalog(catalog)
+            } catch (_: IllegalArgumentException) {
+                damaged = true
+                catalog = null
+                flow.value = snapshot(flow.value.paused)
+            }
+        }
 
         fun applyChange(change: PluginChange, publish: PluginCommit) {
             when (change) {
@@ -201,6 +219,12 @@ internal class PluginStore(
             val old = catalog
             val now = nowMillis()
             val index = CatalogVerifier.verify(bytes, old?.index, now)
+            for (record in records.values.filterNotNull()) {
+                if (record.origin == null) continue
+                for (pkg in listOfNotNull(record.pkg, record.previousPackage)) {
+                    index.requireSameRelease(pkg.id, pkg.version, pkg.sha256)
+                }
+            }
             require(change.fingerprint == index.fingerprint && change.sequence == index.sequence) {
                 "目录签名身份或序号已变化，请重新确认"
             }
