@@ -1,0 +1,184 @@
+package com.sh1roko.sdjupocket.extensions
+
+import com.sh1roko.sdjupocket.platform.api.Version
+import com.sh1roko.sdjupocket.platform.api.VersionRange
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.security.MessageDigest
+
+/** Offline API 1. Decoding makes no account, network or filesystem calls. */
+internal object PluginCodec {
+    const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
+    const val EXAMS_READ = "academic.exams.read"
+    private const val EXAMS = "academic.exams"
+    private const val API = 1
+    private val examVersion = Version(1, 0, 0)
+    private val pluginId = Regex("""[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+""")
+    private val cardId = Regex("[a-z][a-z0-9_-]{0,47}")
+    private val sourceId = Regex("[a-z][a-z0-9._-]{0,95}")
+    private val component = Regex("0|[1-9][0-9]{0,9}")
+
+    /** The caller owns the stream. Probe exactly one byte past the limit, even for unknown lengths. */
+    fun read(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer, 0, minOf(buffer.size, MAX_ARCHIVE_BYTES - output.size() + 1))
+            if (count == -1) return output.toByteArray()
+            require(count > 0 && count <= MAX_ARCHIVE_BYTES - output.size()) { "插件包读取失败或超过 4 MiB" }
+            output.write(buffer, 0, count)
+        }
+    }
+
+    fun version(value: String): Version {
+        val parts = value.split('.', limit = 4)
+        require(parts.size == 3 && parts.all { component.matches(it) && it.toIntOrNull() != null }) {
+            "插件版本号应为三段非负整数"
+        }
+        return Version(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
+    }
+
+    fun parse(bytes: ByteArray): PluginPackage {
+        val files = PluginArchive(bytes).files()
+        val manifest = PluginJson(requireNotNull(files["manifest.json"]) { "插件缺少清单" }).parse()
+        manifest.only("id", "name", "source", "version", "api", "kind", "requires", "permissions",
+            "network", "resources", "cards")
+        val id = manifest.string("id")
+        require(id.length <= 96 && pluginId.matches(id) && !id.startsWith("host.") && !id.startsWith("official.")) {
+            "插件标识无效或属于宿主保留名称"
+        }
+        val name = if ("name" in manifest) label(manifest.string("name"), 64) else id
+        val source = if ("source" in manifest) manifest.string("source") else "local"
+        require(sourceId.matches(source)) { "插件来源标识无效" }
+        val release = manifest.string("version")
+        version(release)
+        require(manifest.string("kind") == "declarative") { "仅支持声明式插件，脚本已关闭" }
+        require(manifest.list("network").isEmpty()) { "离线插件不能声明联网目标" }
+        val api = manifest.obj("api")
+        api.only("min", "max")
+        require(api.int("min") in 1..API && api.int("max") >= API) { "插件与宿主 API 版本不兼容" }
+        val permissions = permissions(manifest)
+
+        val resources = mutableMapOf<String, String>()
+        if ("resources" in manifest) {
+            for (path in manifest.list("resources")) {
+                require(path is String && PluginArchive.resourcePath.matches(path) && path !in resources) {
+                    "插件的文本资源声明无效或重复"
+                }
+                val text = requireNotNull(files[path]) { "插件缺少已声明的文本资源" }
+                resources[path] = label(text.removeSuffix("\n").removeSuffix("\r"), 512)
+            }
+        }
+        val views = Views(resources, EXAMS_READ in permissions)
+        val expected = mutableSetOf("manifest.json").apply { addAll(resources.keys) }
+        val ids = mutableSetOf<String>()
+        val cards = manifest.list("cards")
+        require(cards.size in 1..8) { "插件需提供 1 至 8 张卡片" }
+        val contributions = cards.map { item ->
+            require(item is PluginObject) { "插件卡片声明无效" }
+            item.only("id", "title", "view")
+            val local = item.string("id")
+            require(cardId.matches(local) && ids.add(local)) { "插件卡片标识无效或重复" }
+            val title = if ("title" in item) label(item.string("title"), 64) else name
+            val path = item.string("view")
+            require(PluginArchive.viewPath.matches(path)) { "插件视图路径无效" }
+            expected += path
+            val view = requireNotNull(files[path]) { "插件缺少已声明的视图" }
+            PluginCard("$id/$local", title, views.parse(view))
+        }
+        require(files.keys == expected) { "插件包含未声明的文件" }
+        views.verifyUsage()
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        return PluginPackage(id, name, release, source, permissions, contributions, digest, api.int("min"), api.int("max"))
+    }
+
+    private fun permissions(manifest: PluginObject): Set<String> {
+        val permissions = manifest.list("permissions")
+        val requires = manifest.obj("requires")
+        requires.only(EXAMS)
+        if (permissions.isEmpty() && EXAMS !in requires) return emptySet()
+        require(permissions == listOf(EXAMS_READ) && EXAMS in requires) { "插件依赖与权限声明不匹配或不受支持" }
+        val bounds = requires.string(EXAMS).split(" <", limit = 2)
+        require(bounds.size == 2 && bounds[0].startsWith(">=")) { "考试能力版本范围无效" }
+        val low = version(bounds[0].removePrefix(">="))
+        val high = version(bounds[1])
+        require(low < high && examVersion in VersionRange(low, high)) { "插件与考试能力版本不兼容" }
+        return setOf(EXAMS_READ)
+    }
+
+    private fun label(text: String, max: Int): String {
+        require(text.length <= max && text.isNotBlank() && text.none {
+            it == '<' || it == '>' || it.isISOControl() || it.category == CharCategory.FORMAT ||
+                it == '\u2028' || it == '\u2029'
+        }) { "插件文案应为长度合规的单行纯文本" }
+        require(text.toByteArray().toString(Charsets.UTF_8) == text) { "插件文案编码无效" }
+        return text
+    }
+
+    private class Views(private val resources: Map<String, String>, private val exams: Boolean) {
+        private val usedResources = mutableSetOf<String>()
+        private var usesExams = false
+        private var nodes = 0
+
+        fun parse(raw: String): PluginNode {
+            nodes = 0
+            return node(PluginJson(raw).parse(), 1)
+        }
+
+        fun verifyUsage() {
+            require(usesExams == exams) { "插件请求了未使用的考试权限" }
+            require(usedResources == resources.keys) { "插件包含未使用的文本资源" }
+        }
+
+        private fun text(obj: PluginObject): String {
+            require(("text" in obj) != ("resource" in obj)) { "组件需要且只能使用一个文本来源" }
+            if ("text" in obj) return label(obj.string("text"), 512)
+            val path = obj.string("resource")
+            usedResources += path
+            return requireNotNull(resources[path]) { "组件引用了未声明的资源" }
+        }
+
+        private fun node(obj: PluginObject, depth: Int): PluginNode {
+            require(depth <= 16 && ++nodes <= 64) { "插件视图层级或节点数超出限制" }
+            return when (val type = obj.string("type")) {
+                "group", "list" -> {
+                    obj.only("type", "children")
+                    val children = obj.list("children")
+                    require(children.size in 1..16) { "分组和列表需包含 1 至 16 个子项" }
+                    val items = children.map { child ->
+                        require(child is PluginObject) { "子组件格式无效" }
+                        node(child, depth + 1)
+                    }
+                    if (type == "group") PluginNode.Group(items) else PluginNode.Items(items)
+                }
+                "title", "text", "status" -> {
+                    obj.only("type", "text", "resource")
+                    when (type) {
+                        "title" -> PluginNode.Title(text(obj))
+                        "text" -> PluginNode.Text(text(obj))
+                        else -> PluginNode.Status(text(obj))
+                    }
+                }
+                "progress" -> {
+                    obj.only("type", "text", "resource", "percent")
+                    val percent = obj.int("percent")
+                    require(percent in 0..100) { "进度必须为 0 至 100 的整数" }
+                    PluginNode.Progress(text(obj), percent)
+                }
+                "nextExam", "button" -> {
+                    require(exams) { "组件缺少考试读取权限声明" }
+                    usesExams = true
+                    if (type == "nextExam") {
+                        obj.only("type")
+                        PluginNode.NextExam
+                    } else {
+                        obj.only("type", "text", "resource", "action")
+                        require(obj.string("action") == "openExams") { "仅支持打开宿主考试页" }
+                        PluginNode.Button(text(obj))
+                    }
+                }
+                else -> throw IllegalArgumentException("插件包含不支持的组件")
+            }
+        }
+    }
+}
