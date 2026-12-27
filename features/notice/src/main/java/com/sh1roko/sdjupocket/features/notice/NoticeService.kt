@@ -22,7 +22,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private const val MAX_CACHED_ITEMS = 500
+internal const val MAX_CACHED_ITEMS = 500
 
 internal class NoticeService(
     private val publicSource: PublicNoticeSource,
@@ -89,7 +89,7 @@ internal class NoticeService(
         currentCoroutineContext().ensureActive()
         return try {
             index.write(category, snapshot)
-            true
+            snapshot === fresh
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
