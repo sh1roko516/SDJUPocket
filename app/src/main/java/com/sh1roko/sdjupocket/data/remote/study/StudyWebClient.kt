@@ -41,20 +41,20 @@ internal class StudyWebClient(
         return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
     }
 
-    suspend fun courses(): Map<String, String> {
+    suspend fun courses(): Map<String, String> = withContext(Dispatchers.IO) {
         val page = read(COURSES)
         val json = runCatching { JSONObject(page.body) }.getOrNull() ?: throw StudyPageChangedException()
         if (json.optString("msg") == "请重新登录" || json.optString("errorMsg") == "请重新登录") {
             throw StudySignInRequired()
         }
         val channels = json.optJSONArray("channelList") ?: throw StudyPageChangedException()
-        return buildMap {
+        buildMap {
             for (index in 0 until channels.length()) {
                 val course = channels.optJSONObject(index)?.optJSONObject("content")
                     ?.optJSONObject("course")?.optJSONArray("data")?.optJSONObject(0) ?: continue
                 val id = course.optString("id").trim()
                 val name = course.optString("name").trim()
-                if (id.isNotBlank() && name.isNotBlank()) put(id, name)
+                if (!course.isNull("id") && !course.isNull("name") && id.isNotBlank() && name.isNotBlank()) put(id, name)
             }
         }
     }
@@ -72,9 +72,9 @@ internal class StudyWebClient(
         readExams(MOBILE_EXAMS, courses)
     }
 
-    private suspend fun readExams(url: HttpUrl, courses: Map<String, String>): List<StudyExam> {
+    private suspend fun readExams(url: HttpUrl, courses: Map<String, String>): List<StudyExam> = withContext(Dispatchers.IO) {
         val page = read(url)
-        return StudyWebParser.exams(page.body, page.url, courses)
+        StudyWebParser.exams(page.body, page.url, courses)
     }
 
     private suspend fun read(startUrl: HttpUrl): Page = withContext(Dispatchers.IO) {

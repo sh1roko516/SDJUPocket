@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
 import com.sh1roko.sdjupocket.data.remote.jwgl.PlanCourse
 import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
+import com.sh1roko.sdjupocket.data.remote.jwgl.byExamStatus
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -159,7 +160,7 @@ internal class AcademicSection<T>(
                     list(group.notes) { writeUTF(it) }
                 }
             })
-        }, { index, _ -> index.read { exams() } })
+        }, { index, _ -> index.read { exams() }.byExamStatus() })
 
         val Plan = AcademicSection<TrainingPlan>("plan", { plan, now ->
             listOf(row("plan", now) {

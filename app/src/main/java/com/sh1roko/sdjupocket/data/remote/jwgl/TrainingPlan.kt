@@ -11,9 +11,8 @@ internal class Credits(
     val taking: String,
     val details: Fields,
 ) {
-    val fraction: Float? get() {
-        val total = required.toFloatOrNull()?.takeIf { it > 0f } ?: return null
-        return passed.toFloatOrNull()?.let { (it / total).coerceIn(0f, 1f) }
+    val fraction = required.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }?.let { total ->
+        passed.toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it / total).coerceIn(0f, 1f) }
     }
 }
 
@@ -128,9 +127,17 @@ internal object PlanParser {
             false -> "选修"
             null -> ""
         }
-        val codes = node.items("terms").map { it.value("\$name") }.ifEmpty {
+        val termsArray = node.optJSONArray("terms")
+        val codes = List(termsArray?.length() ?: 0) { index ->
+            when (val term = termsArray?.opt(index)) {
+                is JSONObject -> term.value("\$name")
+                is String -> term.trim()
+                else -> ""
+            }
+        }.filter(String::isNotBlank).ifEmpty {
             node.value("termsContent").split(',', '、').map { it.trim() }
-        }.filter(String::isNotBlank)
+                .filter(String::isNotBlank)
+        }
         val term = if (codes.isNotEmpty() && codes.all(termCode::matches)) {
             "第 " + codes.joinToString("、") { it.removePrefix("TERM_") } + " 学期"
         } else codes.joinToString("、") { terms[it] ?: it }
