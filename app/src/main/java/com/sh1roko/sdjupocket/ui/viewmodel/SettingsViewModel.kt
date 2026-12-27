@@ -50,6 +50,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val settings: StateFlow<UserSettings> = store.settings
     val pinEnabled: StateFlow<Boolean> = store.pinEnabled
+    val screenshotProtection get() = store.screenshotProtection
+
+    fun setScreenshotProtection(enabled: Boolean) = store.setScreenshotProtection(enabled)
+
     val wallpaper: StateFlow<WallpaperImage?> = store.wallpaper.image
     /** 正在进行的壁纸裁剪；非空时外观页显示裁剪界面 */
     val wallpaperCrop = store.wallpaper.crop

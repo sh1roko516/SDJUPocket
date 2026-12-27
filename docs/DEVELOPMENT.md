@@ -135,7 +135,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 - 「更多 → 生活服务 → 菜鸟驿站」和「更多 → 登录信息 → 淘宝账号」通过同一个 `TaobaoAccountScreen` 管理会话。参考 HandyCode 的 [网页入口](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/java/com/fairycrane/handycode/UrlPolicy.java) 和 [身份码及包裹的读取方式](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/assets/taobao.html)。本项目自行解析字段，由 Compose 和 Miuix 显示身份码、列表、运单号输入框与查询结果。
 - `StationProfiles` 使用 AndroidX WebKit 的 [多配置接口](https://developer.android.com/reference/androidx/webkit/WebViewCompat) 隔离淘宝与学习通。缺少 `MULTI_PROFILE` 时提示升级系统 WebView。新登录创建随机的 `pickup-` 配置，淘宝会话由 WebView 管理。登录页面不注入脚本。登录回跳或手动验证后，只有成功读取身份码才能关联。校园会话保存配置名和关联状态，取消、退出、失效或切换校园账号时解除关联并清理该配置；退出校园账号清除全部 `pickup-` 配置。WebView 仍持有的旧配置会延后重试，并在后续加载时再次尝试删除。
-- 页面显示期间使用 `FLAG_SECURE`。身份码和列表保存在页面内存，退出或切到后台后重新获取。系统备份规则排除 `app_webview` 和会话偏好，手动导出也不包含淘宝会话和包裹数据。调试时请使用虚构数据，避免记录网页、运单、条码或登录凭据。
+- 隐私页面通过 `SecureWindow()` 声明保护范围。`ScreenshotHost` 统一管理当前窗口，默认在最后一个受保护页面退出后才释放由应用添加的 `FLAG_SECURE`。关闭保护后仅在 Android 14 及以上、隐私页可见时监听系统截屏事件。系统不会把图片交给回调，ADB 截图不能用于验证提醒。身份码和列表保存在页面内存，退出或切到后台后重新获取。系统备份规则排除 `app_webview` 和会话偏好，手动导出也不包含淘宝会话和包裹数据。调试时请使用虚构数据，避免记录网页、运单、条码或登录凭据。
 - `StationPage` 校验 HTTPS 来源和路径。`StationDocument` 在短生命周期 WebView 中加载对应页面，通过 [station.js](../app/src/main/assets/station.js) 读取指定字段。结束后销毁 WebView。登录跳转和可见登录框按会话失效处理，超时、未知结构与明确空列表分开处理。采样和超时只在页面处于前台（`RESUMED`）时推进，退到后台暂停并在返回后从原阶段继续；待取页内嵌框架跨域跳转到登录页时由宿主页面标记，同样按会话失效处理。
 
 | 页面 | 解析与刷新 |

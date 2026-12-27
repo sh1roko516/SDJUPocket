@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.security
 
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -32,7 +33,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 安全页：4 位 PIN 设置 / 修改 / 关闭 + 生物识别解锁开关。
+ * 安全页，管理应用锁和隐私页面截屏保护。
  *
  * PIN 用 PBKDF2WithHmacSHA256 + 随机盐保存在本机 SharedPreferences（见 SettingsStore），
  * 生物识别用系统 BiometricPrompt（见 BiometricHelper）。
@@ -90,6 +91,20 @@ fun SecurityScreen(
         }
 
         SubPageScaffold(title = "安全", onBack = onBack, modifier = Modifier) {
+            val protectionEnabled by viewModel.screenshotProtection.collectAsState()
+            SettingsSection(title = "隐私") {
+                SettingSwitchRow(
+                    title = "截屏保护",
+                    subtitle = when {
+                        protectionEnabled -> "阻止截取微信登录二维码、学习通账号、淘宝账号和菜鸟驿站页面。"
+                        Build.VERSION.SDK_INT >= 34 -> "允许截屏和录屏。在隐私页面检测到截屏时轻提示，请勿分享敏感信息。"
+                        else -> "允许截屏和录屏。当前系统不支持截屏提醒，请注意保护敏感信息。"
+                    },
+                    checked = protectionEnabled,
+                    onCheckedChange = viewModel::setScreenshotProtection,
+                )
+            }
+
             SettingsSection(title = "应用锁") {
                 SettingSwitchRow(
                     title = "PIN 锁屏",

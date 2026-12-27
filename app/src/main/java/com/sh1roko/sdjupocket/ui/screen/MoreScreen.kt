@@ -143,7 +143,7 @@ internal fun MoreScreen(
             SettingsRowDivider(startInset = 64.dp)
             SettingNavRow(
                 "安全",
-                subtitle = "PIN 锁屏与生物识别",
+                subtitle = "PIN 锁屏、生物识别与截屏保护",
                 leading = { FeatureIcon(MiuixIcons.Lock) },
             ) { onOpen(Destination.Security) }
             SettingsRowDivider(startInset = 64.dp)

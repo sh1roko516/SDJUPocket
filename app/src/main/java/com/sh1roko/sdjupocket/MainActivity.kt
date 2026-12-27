@@ -12,6 +12,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
+import com.sh1roko.sdjupocket.ui.component.ScreenshotHost
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
@@ -89,10 +90,12 @@ class MainActivity : ComponentActivity() {
                 }
                 // 启动解锁：开启 PIN / 生物识别后先验证再进主界面
                 AppLockGate {
-                    MainScreen(
-                        widgetRequest = widgetRequest.value,
-                        onWidgetHandled = { widgetRequest.value = null },
-                    )
+                    ScreenshotHost(this@MainActivity) {
+                        MainScreen(
+                            widgetRequest = widgetRequest.value,
+                            onWidgetHandled = { widgetRequest.value = null },
+                        )
+                    }
                 }
             }
         }

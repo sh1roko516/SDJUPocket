@@ -82,6 +82,18 @@ class SettingsStore private constructor(context: Context) {
     private val _pinEnabled = MutableStateFlow(prefs.contains(KEY_PIN_HASH))
     val pinEnabled: StateFlow<Boolean> = _pinEnabled.asStateFlow()
 
+    // A decision to allow screenshots is device-local, independent of appearance imports and the PIN.
+    private val privacyPrefs by lazy {
+        context.applicationContext.getSharedPreferences("sdjupocket_privacy", Context.MODE_PRIVATE)
+    }
+    private val protection by lazy { MutableStateFlow(privacyPrefs.getBoolean(KEY_SCREEN_PROTECTION, true)) }
+    val screenshotProtection: StateFlow<Boolean> by lazy { protection.asStateFlow() }
+
+    fun setScreenshotProtection(enabled: Boolean) {
+        privacyPrefs.edit { putBoolean(KEY_SCREEN_PROTECTION, enabled) }
+        protection.value = enabled
+    }
+
     /** 当前设置的同步快照（非 Composable 场景用）。 */
     val current: UserSettings get() = _settings.value
 
@@ -335,6 +347,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_SWIPE_BACK = "swipe_back"
         private const val KEY_FLOATING_TOP = "floating_top_bar"
         private const val KEY_LIQUID_GLASS = "liquid_glass"
+        private const val KEY_SCREEN_PROTECTION = "screenshot_protection"
         private const val KEY_BIOMETRIC = "biometric_unlock"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"
