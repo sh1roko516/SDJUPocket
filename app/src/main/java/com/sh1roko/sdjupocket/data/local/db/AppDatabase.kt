@@ -372,17 +372,26 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun cardTransactions(
         accountId: Long, fromTime: String, toTime: String, limit: Int = Int.MAX_VALUE,
-    ): List<CardTx> {
-        if (accountId < 0L) return emptyList()
+    ): List<CardTx> = readCardRows(accountId, fromTime, toTime, limit, null).first
+
+    private fun readCardRows(
+        accountId: Long, fromTime: String, toTime: String, limit: Int, after: CardCursor?,
+    ): Pair<List<CardTx>, Long> {
+        if (accountId < 0L || limit <= 0) return emptyList<CardTx>() to 0L
+        // Bound the time index first. Within the same minute keep going in descending row-id order.
+        val args = arrayOf(accountId.toString(), fromTime, after?.time ?: toTime)
         return readableDatabase.query(
             "card_tx",
-            arrayOf("txId", "time", "merchant", "amount", "type"),
-            "accountId = ? AND time >= ? AND time <= ?",
-            arrayOf(accountId.toString(), fromTime, toTime),
-            null, null, "time DESC, id DESC", limit.coerceAtLeast(0).toString(),
+            arrayOf("txId", "time", "merchant", "amount", "type", "id"),
+            "accountId = ? AND time >= ? AND time <= ?" +
+                if (after == null) "" else " AND (time < ? OR id < ?)",
+            if (after == null) args else args + arrayOf(after.time, after.rowId.toString()),
+            null, null, "time DESC, id DESC", limit.toString(),
         ).use { cursor ->
             val result = ArrayList<CardTx>(cursor.count)
+            var lastId = 0L
             while (cursor.moveToNext()) {
+                lastId = cursor.getLong(5)
                 result.add(
                     CardTx(
                         txId = cursor.getString(0),
@@ -393,17 +402,43 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                     ),
                 )
             }
-            result
+            result to lastId
         }
+    }
+
+    /** Only valid for the original account, date window and immutable set of transactions. */
+    class CardCursor internal constructor(
+        internal val accountId: Long, internal val from: String, internal val to: String,
+        internal val revision: Long, internal val time: String, internal val rowId: Long,
+        internal val shown: Int, internal val total: Int, internal val spend: Double, internal val recharge: Double,
+    ) {
+        internal fun matches(account: Long, start: String, end: String, version: Long, limit: Int) =
+            accountId == account && from == start && to == end && revision == version && shown < limit
     }
 
     internal data class CardPage(
         val rows: List<CardTx>, val total: Int, val spend: Double, val recharge: Double,
+        val append: Boolean, val next: CardCursor?,
     )
 
     @Synchronized
-    internal fun cardPage(accountId: Long, from: String, to: String, limit: Int): CardPage {
-        val rows = cardTransactions(accountId, from, to, limit)
+    internal fun cardPage(accountId: Long, from: String, to: String, limit: Int, previous: CardCursor? = null): CardPage {
+        // Inserts (including backup merges) are the only mutations of card_tx. MAX(id) uses the rowid index.
+        val revision = readableDatabase.rawQuery("SELECT MAX(id) FROM card_tx", null).use {
+            check(it.moveToFirst())
+            it.getLong(0)
+        }
+        val after = previous?.takeIf { it.matches(accountId, from, to, revision, limit) }
+        val shown = after?.shown ?: 0
+        val (rows, lastId) = readCardRows(accountId, from, to, limit - shown, after)
+        fun page(total: Int, spend: Double, recharge: Double): CardPage {
+            val count = shown + rows.size
+            val next = if (count >= total || rows.isEmpty()) null else CardCursor(
+                accountId, from, to, revision, rows.last().time, lastId, count, total, spend, recharge,
+            )
+            return CardPage(rows, total, spend, recharge, after != null, next)
+        }
+        if (after != null) return page(after.total, after.spend, after.recharge)
         return readableDatabase.rawQuery(
             """
             SELECT COUNT(*), TOTAL(CASE WHEN $SPEND THEN amount END),
@@ -413,7 +448,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             arrayOf(accountId.toString(), from, to),
         ).use {
             check(it.moveToFirst())
-            CardPage(rows, it.getInt(0), it.getDouble(1), it.getDouble(2))
+            page(it.getInt(0), it.getDouble(1), it.getDouble(2))
         }
     }
 
@@ -458,6 +493,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
                     month = it.getDouble(3), hasAny = it.getInt(0) != 0)
             }
         }
+        val tomorrow = day.plusDays(1).toString()
         val merchants = db.rawQuery(
             """
             SELECT merchant, SUM(amount) AS spent FROM card_tx WHERE accountId = ? AND $SPEND
@@ -471,15 +507,15 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             """
             SELECT COUNT(*), MIN(time),
                    TOTAL(CASE WHEN $SPEND AND time >= ? AND time < ? THEN amount END),
-                   TOTAL(CASE WHEN $SPEND AND time >= ? THEN amount END),
-                   TOTAL(CASE WHEN $SPEND AND time >= ? THEN amount END),
-                   TOTAL(CASE WHEN $SPEND AND time >= ? THEN amount END),
-                   TOTAL(CASE WHEN $SPEND AND time >= '2000-01-01' THEN amount END)
+                   TOTAL(CASE WHEN $SPEND AND time >= ? AND time < ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND AND time >= ? AND time < ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND AND time >= ? AND time < ? THEN amount END),
+                   TOTAL(CASE WHEN $SPEND THEN amount END)
             FROM card_tx WHERE accountId = ?
             """.trimIndent(),
             arrayOf(
-                day.toString(), day.plusDays(1).toString(), day.with(DayOfWeek.MONDAY).toString(),
-                day.withDayOfMonth(1).toString(), day.withDayOfYear(1).toString(), id,
+                day.toString(), tomorrow, day.with(DayOfWeek.MONDAY).toString(), tomorrow,
+                day.withDayOfMonth(1).toString(), tomorrow, day.withDayOfYear(1).toString(), tomorrow, id,
             ),
         ).use {
             check(it.moveToFirst())

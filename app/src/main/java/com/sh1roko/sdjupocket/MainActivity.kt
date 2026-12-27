@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import java.time.LocalDate
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.component.ScreenshotHost
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
@@ -50,10 +52,11 @@ class MainActivity : ComponentActivity() {
     private fun receiveEntry(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         entryRequest.value = when (intent.action) {
-            WidgetKind.ACTION_OPEN -> when (val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)) {
-                WidgetKind.Power.name -> EntryTarget.Power
-                else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == name } }
-            }
+            WidgetKind.ACTION_OPEN -> widgetEntryTarget(
+                intent.getStringExtra(WidgetKind.EXTRA_KIND),
+                intent.getStringExtra(WidgetKind.EXTRA_TARGET_DATE),
+                LocalDate.now(campusTimeZone),
+            )
             OPEN_REMINDER -> when (intent.getStringExtra("kind")) {
                 ReminderKind.COURSE.name -> {
                     val zone = com.sh1roko.sdjupocket.automation.ReminderEngine.DEFAULT_ZONE
@@ -71,10 +74,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) receiveEntry(intent)
-        val wallpaper = lifecycleScope.async(Dispatchers.IO) {
-            SettingsStore.get(applicationContext).wallpaper.load()
+        val settings = lifecycleScope.async(Dispatchers.IO) { SettingsStore.get(applicationContext) }
+        val wallpaper = lifecycleScope.launch(Dispatchers.IO) {
+            val store = settings.await()
+            try {
+                store.wallpaper.load()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: OutOfMemoryError) {
+                // An optional bitmap may be too large for a low-memory device.
+            } catch (_: Exception) {
+                // A missing or unreadable wallpaper leaves the default theme in place.
+            }
         }
+        if (savedInstanceState == null) receiveEntry(intent)
         enableEdgeToEdge()
         val legacySplash = LaunchMotion.install(this)
         // On Android 12+ the system draws the animated icon during first-frame preparation.
@@ -84,12 +97,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 legacySplash?.let { withTimeoutOrNull(FIRST_FRAME_WAIT_MS) { it.awaitFirstFrame() } }
-                // A slow or failed wallpaper decode must never delay or skip the UI.
-                withTimeoutOrNull(WALLPAPER_WAIT_MS) { wallpaper.await() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // Fall through to show the app without the optional wallpaper.
+                // Settings (including the lock policy) are required. Never force the first
+                // composition to wait on the singleton's initialization lock on the UI thread.
+                settings.await()
+                // Compose once with the decoded wallpaper and its seed. A slow decode may
+                // finish after this deadline and update the existing theme through StateFlow.
+                withTimeoutOrNull(WALLPAPER_WAIT_MS) { wallpaper.join() }
             } finally {
                 if (legacySplash == null) decor.viewTreeObserver.removeOnPreDrawListener(hold)
             }
@@ -131,3 +144,10 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class EntryTarget { Schedule, Tomorrow, Homework, Power }
+
+/** Re-evaluate stale desktop shortcuts against today's campus date when opened. */
+internal fun widgetEntryTarget(kind: String?, date: String?, today: LocalDate): EntryTarget? = when (kind) {
+    WidgetKind.Power.name -> EntryTarget.Power
+    WidgetKind.Next.name -> if (date == today.plusDays(1).toString()) EntryTarget.Tomorrow else EntryTarget.Schedule
+    else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == kind } }
+}

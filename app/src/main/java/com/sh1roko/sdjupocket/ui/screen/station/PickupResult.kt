@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.screen.station
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import org.json.JSONObject
 
 internal data class Parcel(val station: String, val title: String, val detail: String)
@@ -15,9 +16,12 @@ internal sealed interface PickupResult {
     data object LoginRequired : PickupResult
 }
 
-private fun JSONObject.parcel() = Parcel(
-    optString("station").take(160), optString("title").take(160), optString("detail").take(160),
-)
+private fun JSONObject.parcel(): Parcel {
+    fun field(name: String) = (opt(name) as? String).orEmpty().trim().take(160)
+    val parcel = Parcel(field("station"), field("title"), field("detail"))
+    require(parcel.title.isNotEmpty() || parcel.detail.isNotEmpty())
+    return parcel
+}
 
 private fun decodeBarcode(image: String): Bitmap? {
     if (image.length !in 1..350000) return null
@@ -31,16 +35,26 @@ private fun decodeBarcode(image: String): Bitmap? {
 internal val loadError = PickupResult.Error("淘宝服务加载失败，请检查网络后重试")
 internal val parseError = PickupResult.Error("未能识别淘宝返回的内容，请稍后重试")
 
-internal fun decodePickup(fields: JSONObject): PickupResult = runCatching {
+/** Once the page acknowledged the click, a login prompt or unreadable reply cannot prove that it failed. */
+internal fun PickupResult.afterSubmission(submitted: Boolean): PickupResult =
+    if (submitted && (this == PickupResult.LoginRequired || this == parseError)) PickupResult.Unconfirmed else this
+
+internal fun decodePickup(page: StationPage, fields: JSONObject): PickupResult = runCatching {
     when (fields.optString("kind")) {
         "login" -> PickupResult.LoginRequired
-        "barcode" -> decodeBarcode(fields.optString("image"))?.let { PickupResult.Identity(it) } ?: parseError
-        "parcels" -> {
-            val rows = fields.getJSONArray("rows")
-            PickupResult.Packages(List(rows.length()) { rows.getJSONObject(it).parcel() }, fields.optBoolean("limited"))
+        "barcode" -> {
+            require(page == StationPage.Identity)
+            decodeBarcode(fields.optString("image"))?.let { PickupResult.Identity(it) } ?: parseError
         }
-        "result" -> PickupResult.Search(fields.parcel())
-        "notFound" -> PickupResult.Error("没有查到待取包裹，请核对运单号和到站状态")
+        "parcels" -> {
+            require(page == StationPage.Pending)
+            val rows = fields.getJSONArray("rows")
+            val limited = fields.optBoolean("limited")
+            require(rows.length() <= 100 && (!limited || rows.length() == 100))
+            PickupResult.Packages(List(rows.length()) { rows.getJSONObject(it).parcel() }, limited)
+        }
+        "result" -> if (page == StationPage.Add) PickupResult.Search(fields.parcel()) else parseError
+        "notFound" -> if (page == StationPage.Add) PickupResult.Error("没有查到待取包裹，请核对运单号和到站状态") else parseError
         else -> parseError
     }
 }.getOrDefault(parseError)

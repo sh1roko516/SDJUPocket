@@ -154,7 +154,7 @@
 
     if (!path.endsWith("/school-search-ssr") || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{5,49}$/.test(waybill)) return null;
     const root = one(document, '[class*="school-search--"]');
-    if (!root) return null;
+    if (!root) return phase === "filled" ? {kind:"waitingForSubmit"} : null;
     if (phase === "start") {
         const input = one(root, 'input#J-search, #J-search input, input[placeholder*="输入运单号"]');
         if (!visible(input) || input.disabled) return null;
@@ -165,7 +165,7 @@
     if (phase === "filled") {
         const submit = one(root, '[class*="loading--"]');
         if (!visible(submit) || !text(submit).includes("搜索并添加") ||
-            field(submit, "loading-light") !== waybill) return null;
+            field(submit, "loading-light") !== waybill) return {kind:"waitingForSubmit"};
         if (!submit.dataset.pickupRequested) {
             submit.dataset.pickupRequested = "true";
             submit.click();

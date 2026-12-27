@@ -5,13 +5,25 @@ import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleCalendarTest {
+    @Test fun openingAWeekBeyondTheOfficialCalendarWaitsForLocalRules() {
+        val extra = ScheduleRule(RuleKind.Add, weekday = 1, slot = 1, weeks = setOf(19), name = "实训")
+        val state = ScheduleUiState(loaded = true, rulesReady = true, rules = ScheduleRules(listOf(extra)))
+        val day = state.semester.mondayOf(19)
+        assertNull(state.copy(rulesReady = false).weekToOpen(day))
+        assertNull(state.copy(loaded = false).weekToOpen(day))
+        assertEquals(19, state.weekToOpen(day))
+        assertEquals(1, state.weekToOpen(day.plusWeeks(1)))
+    }
+
     @Test fun monthCountsMatchTimetableEntriesWithOverlapsAndDisplayRules() {
         val first = Semester.Legacy.firstMonday.toString()
         val schedule = ScheduleIndex.Builder().apply {

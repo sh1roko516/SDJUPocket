@@ -245,9 +245,9 @@ fun ElectricityScreen(
                         )
                     } else {
                         BarChart(
-                            points = state.trend.points.map {
+                            points = remember(state.trend) { state.trend.points.map {
                                 ChartPoint(it.label, it.value, partial = it.partial, detail = it.detail)
-                            },
+                            } },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(150.dp),
@@ -339,7 +339,8 @@ fun ElectricityScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     if (state.balance.size < 2) {
                         Text(
-                            text = "这段时间暂无余额记录",
+                            text = state.balance.singleOrNull()?.let { it.date + " 剩余 " + format1(it.balance) + " 度" }
+                                ?: "这段时间暂无余额记录",
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )

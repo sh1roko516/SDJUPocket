@@ -6,6 +6,26 @@ import org.junit.Test
 
 class CampusMapCoordinatesTest {
     @Test
+    fun closedBuildingRingsDoNotSkewLabelAndAllShapesContributeToBounds() {
+        val bytes = """{"type":"FeatureCollection","features":[
+          {"properties":{"building":"library","name":"图书馆"},"geometry":{"type":"Polygon","coordinates":[[
+            [121.88,30.888],[121.882,30.888],[121.882,30.89],[121.88,30.89],[121.88,30.888]
+          ]]}},
+          {"properties":{"highway":"road"},"geometry":{"type":"LineString","coordinates":[
+            [121.88,30.89],[121.883,30.891]
+          ]}}
+        ]}""".toByteArray()
+        val campus = Campus.Lingang
+        val map = parseCampusMap(campus, bytes)
+        val center = campus.project(121.881, 30.889)
+        assertEquals(center.x, map.labels.single().position.x, 0.01f)
+        assertEquals(center.y, map.labels.single().position.y, 0.01f)
+        val corner = campus.project(121.883, 30.891)
+        assertEquals(corner.x, map.bounds.right, 0.01f)
+        assertEquals(corner.y, map.bounds.top, 0.01f)
+    }
+
+    @Test
     fun projectionKeepsNorthUpAndUsesLocalMeters() {
         Campus.entries.forEach { campus ->
             assertEquals(MapPoint(0f, 0f), campus.project(campus.longitude, campus.latitude))

@@ -74,6 +74,19 @@ fun List<CardTx>.groupByDay(): List<CardDay> {
     return byDate.map { (date, rows) -> CardDay(date, rows) }
 }
 
+/** Preserve completed days when a transaction page splits a calendar day in two. */
+internal fun List<CardDay>.appendTransactions(rows: List<CardTx>): List<CardDay> {
+    if (rows.isEmpty()) return this
+    val added = rows.groupByDay()
+    val boundary = lastOrNull() ?: return added
+    if (boundary.date != added.first().date) return this + added
+    return buildList(size + added.size - 1) {
+        addAll(this@appendTransactions.subList(0, this@appendTransactions.lastIndex))
+        add(CardDay(boundary.date, boundary.rows + added.first().rows))
+        addAll(added.subList(1, added.size))
+    }
+}
+
 /** nextPage 之前的整页已经核对过，数据库总行数可能包含尚未接上的旧流水。 */
 data class CardHistoryCursor(val errors: Int = 0, val done: Boolean = false, val nextPage: Int = 1) {
     val isComplete: Boolean get() = done && errors < CardHistoryBackfill.ERROR_LIMIT

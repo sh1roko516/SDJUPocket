@@ -3,6 +3,8 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -38,6 +40,8 @@ data class OverviewUiState(
     val todayTitle: String = "",
     val todayDetail: String = "",
     val semester: Semester? = null,
+    val adjacentTerm: Boolean = false,
+    val adjacentUpdatedAt: Long? = null,
     val tomorrowCourses: List<ScheduleEntry> = emptyList(),
     val todayCourses: List<ScheduleEntry> = emptyList(),
     val scheduleError: String? = null,
@@ -81,6 +85,9 @@ class OverviewViewModel : ViewModel() {
             snapshot.activation(Builtin.Card) === next.activation(Builtin.Card)
     }
 
+    private var scheduleTerm = AcademicTerm.current()
+    private var clockTerm = scheduleTerm
+    private var adjacentJob: Job? = null
     private var schedule = ScheduleIndex.Empty
     private var allRules = emptyList<ScheduleRule>()
     private var rules = ScheduleRules.Empty
@@ -168,7 +175,10 @@ class OverviewViewModel : ViewModel() {
         val previous = visible
         visible = items.filter(modules.current::allows)
         val added = visible - previous.toSet()
-        if (OverviewItem.Schedule in visible) scheduleObserver = observeRules()
+        if (OverviewItem.Schedule in visible) {
+            scheduleObserver = observeRules()
+            if (OverviewItem.Schedule !in added) onClockTick()
+        }
         if (OverviewItem.Electricity in visible) {
             // Admission has already migrated and warmed this preference on IO.
             val room = ServiceLocator.electricityRoom
@@ -209,10 +219,14 @@ class OverviewViewModel : ViewModel() {
                     if (OverviewItem.Schedule in items) launchFor(modules, Builtin.ScheduleData) { loadSchedule(force) }
                     else if (OverviewItem.Clock in items) launchFor(modules, Builtin.ScheduleData) {
                         // The clock can reuse an offline calendar without triggering a course refresh.
-                        val calendar = runCatching { readOnIo(ServiceLocator::scheduleRepository) { loadCached()?.schedule?.semester } }
+                        val term = AcademicTerm.current()
+                        clockTerm = term
+                        val calendar = runCatching { readOnIo(ServiceLocator::scheduleRepository) { loadCached(term)?.schedule?.semester } }
                             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                             .getOrNull()
-                        if (calendar != null && current()) _uiState.update { it.copy(semester = calendar) }
+                        if (current() && clockTerm == term && OverviewItem.Schedule !in visible) {
+                            _uiState.update { it.copy(semester = calendar) }
+                        }
                     }
                     if (OverviewItem.Electricity in items) launchFor(modules, Builtin.Electricity) { loadElectricity(force) }
                     if (OverviewItem.Card in items) launchFor(modules, Builtin.Card) { loadCard(force) }
@@ -225,18 +239,31 @@ class OverviewViewModel : ViewModel() {
     }
 
     private suspend fun loadSchedule(force: Boolean) {
+        val term = AcademicTerm.current()
+        if (term != scheduleTerm) {
+            adjacentJob?.cancel()
+            scheduleTerm = term
+            cachedDay = null
+            schedule = ScheduleIndex.Empty
+            _uiState.update {
+                it.copy(semester = null, todayCourses = emptyList(), tomorrowCourses = emptyList(),
+                    todayTitle = "", todayDetail = "", adjacentTerm = false, adjacentUpdatedAt = null,
+                    scheduleUpdatedAt = 0, scheduleError = null, scheduleFromCache = false)
+            }
+        }
         // 先渲染本地缓存（SQLite，秒开/离线可用），再后台刷新
         if (!force) {
-            runCatching { readOnIo(ServiceLocator::scheduleRepository) { loadCached() } }
+            runCatching { readOnIo(ServiceLocator::scheduleRepository) { loadCached(term) } }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .getOrNull()
-                ?.let { applySchedule(it) }
+                ?.let { if (term == scheduleTerm) applySchedule(it) }
         }
-        runCatching { readOnIo(ServiceLocator::scheduleRepository) { refresh() } }
-            .onSuccess { result -> applySchedule(result) }
+        runCatching { readOnIo(ServiceLocator::scheduleRepository) { refresh(term) } }
+            .onSuccess { result -> if (term == scheduleTerm) applySchedule(result) }
             .onFailure { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (schedule.size > 0) {
+                if (term != scheduleTerm || !current()) return@onFailure
+                if (schedule !== ScheduleIndex.Empty) {
                     // 有缓存时保持展示，只在卡片里给小字提示
                     _uiState.update { it.copy(scheduleError = null, scheduleFromCache = true) }
                 } else {
@@ -253,6 +280,7 @@ class OverviewViewModel : ViewModel() {
 
     private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
         if (!current()) return
+        clockTerm = scheduleTerm
         schedule = result.schedule
         rules = ScheduleRules(allRules, schedule.semester)
         cachedDay = null
@@ -371,18 +399,48 @@ class OverviewViewModel : ViewModel() {
     }
 
     fun onClockTick() {
-        if (OverviewItem.Schedule in visible && schedule.size > 0) updateToday()
+        if (!current() || !modules.current.enabled(Builtin.ScheduleData)) return
+        if (OverviewItem.Schedule !in visible) {
+            if (OverviewItem.Clock in visible && clockTerm != AcademicTerm.current()) {
+                loadAll(listOf(OverviewItem.Clock), force = false)
+            }
+            return
+        }
+        if (AcademicTerm.current() != scheduleTerm) {
+            loadAll(listOf(OverviewItem.Schedule), force = false)
+        } else updateToday()
     }
 
     private fun updateToday() {
-        val now = LocalDateTime.now()
+        val now = LocalDateTime.now(campusTimeZone)
         val todayKey = now.toLocalDate().toString()
         if (cachedDay != todayKey) {
-            dayEntries = rules.entriesOn(schedule, now.toLocalDate())
-            val tomorrow = rules.entriesOn(schedule, now.toLocalDate().plusDays(1))
-            _uiState.update { it.copy(tomorrowCourses = tomorrow) }
             cachedDay = todayKey
+            dayEntries = if (schedule === ScheduleIndex.Empty) emptyList()
+                else rules.entriesOn(schedule, now.toLocalDate()).sortedBy { it.startTime }
+            val tomorrow = now.toLocalDate().plusDays(1)
+            val nextTerm = AcademicTerm.current(tomorrow)
+            adjacentJob?.cancel()
+            if (nextTerm == scheduleTerm) {
+                val entries = if (schedule === ScheduleIndex.Empty) emptyList()
+                    else rules.entriesOn(schedule, tomorrow).sortedBy { it.startTime }
+                _uiState.update { it.copy(tomorrowCourses = entries, adjacentTerm = false, adjacentUpdatedAt = null) }
+            } else {
+                // At a term boundary absence of a cached calendar does not mean a free day.
+                _uiState.update { it.copy(tomorrowCourses = emptyList(), adjacentTerm = true, adjacentUpdatedAt = null) }
+                adjacentJob = viewModelScope.launchFor(modules, Builtin.ScheduleData) {
+                    val cached = runCatching {
+                        readOnIo(ServiceLocator::scheduleRepository) { loadCached(nextTerm) }
+                    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull() ?: return@launchFor
+                    if (cachedDay != todayKey || !current()) return@launchFor
+                    val next = cached.schedule
+                    val entries = ScheduleRules(allRules, next.semester).entriesOn(next, tomorrow).sortedBy { it.startTime }
+                    _uiState.update { it.copy(tomorrowCourses = entries, adjacentUpdatedAt = cached.updatedAt) }
+                }
+            }
         }
+        if (schedule === ScheduleIndex.Empty) return
         val todays = dayEntries
         if (todays.isEmpty()) {
             _uiState.update {

@@ -90,10 +90,14 @@ object ElectricityCharts {
             YearMonth.from(today).minusMonths(offset.coerceAtLeast(0).toLong()),
             ElectricityHistory.firstMonth,
         )
-        val prefix = month.toString() + "-"
-        val values = usageByDate
-            .filterKeys { it.startsWith(prefix) }
-            .mapKeys { it.key.takeLast(2).toInt() }
+        val last = minOf(month.atEndOfMonth(), today)
+        val values = buildMap {
+            if (last >= month.atDay(1)) {
+                for (day in 1..last.dayOfMonth) {
+                    usageByDate[month.atDay(day).toString()]?.let { put(day, it) }
+                }
+            }
+        }
         return HeatmapWindow(
             year = month.year,
             month = month.monthValue,
@@ -105,8 +109,13 @@ object ElectricityCharts {
 
     fun balance(series: List<BalanceSnapshot>, range: BalanceRange, today: LocalDate): List<BalanceSnapshot> {
         val start = range.days?.let { today.minusDays(it - 1L) } ?: ElectricityHistory.firstDate
-        val dates = maxOf(start, ElectricityHistory.firstDate).toString()..today.toString()
-        return series.filter { it.date in dates }
+        if (today < ElectricityHistory.firstDate || series.isEmpty()) return emptyList()
+        // A room has one reading per date, ordered by the database.
+        fun lowerBound(date: LocalDate): Int {
+            val index = series.binarySearchBy(date.toString()) { it.date }
+            return if (index >= 0) index else -index - 1
+        }
+        return series.subList(lowerBound(maxOf(start, ElectricityHistory.firstDate)), lowerBound(today.plusDays(1)))
     }
 
     private fun days(usage: Map<String, Double>, end: LocalDate, today: LocalDate, earliest: String): TrendWindow {

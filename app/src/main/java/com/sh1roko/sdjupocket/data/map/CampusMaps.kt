@@ -25,11 +25,12 @@ internal enum class Campus(val title: String, val mapId: Int, val longitude: Dou
     Minhang("闵行校区", 2, 121.3950508, 31.0060441),
     ;
 
+    private val longitudeScale = 111_195.0 * cos(Math.toRadians(latitude))
+
     fun project(longitude: Double, latitude: Double): MapPoint {
-        val metersPerDegree = 111_195.0
         return MapPoint(
-            ((longitude - this.longitude) * metersPerDegree * cos(Math.toRadians(this.latitude))).toFloat(),
-            ((this.latitude - latitude) * metersPerDegree).toFloat(),
+            ((longitude - this.longitude) * longitudeScale).toFloat(),
+            ((this.latitude - latitude) * 111_195.0).toFloat(),
         )
     }
 }
@@ -173,7 +174,7 @@ private fun JSONArray.arraysOfPlaces(campus: Campus): List<CampusPlace> = (0 unt
     CampusPlace(name, campus.project(lon, lat), kind)
 }
 
-private fun parseCampusMap(campus: Campus, bytes: ByteArray): CampusMap {
+internal fun parseCampusMap(campus: Campus, bytes: ByteArray): CampusMap {
     val root = JSONObject(bytes.toString(Charsets.UTF_8))
     if (root.optString("type") != "FeatureCollection") throw IOException("地图数据格式不受支持")
     val features = root.getJSONArray("features")
@@ -202,7 +203,7 @@ private fun parseCampusMap(campus: Campus, bytes: ByteArray): CampusMap {
                         val important = properties.optString("building") in setOf("canteen", "gymnasium", "library", "administration", "part_entrance")
                         labels += CampusLabel(
                             label,
-                            MapPoint(outline.map { it.x }.average().toFloat(), outline.map { it.y }.average().toFloat()),
+                            outline.labelCenter(),
                             important,
                         )
                     }
@@ -230,13 +231,34 @@ private fun parseCampusMap(campus: Campus, bytes: ByteArray): CampusMap {
             }
         }
     }
-    val points = shapes.asSequence().flatMap { it.lines.asSequence().flatten() }.toList()
-    if (points.isEmpty() || shapes.none { it.layer == MapLayer.Building }) throw IOException("地图缺少校园建筑")
-    val bounds = CampusBounds(points.minOf { it.x }, points.minOf { it.y }, points.maxOf { it.x }, points.maxOf { it.y })
+    if (shapes.none { it.layer == MapLayer.Building }) throw IOException("地图缺少校园建筑")
+    var left = Float.POSITIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    for (shape in shapes) for (line in shape.lines) for (point in line) {
+        left = minOf(left, point.x)
+        top = minOf(top, point.y)
+        right = maxOf(right, point.x)
+        bottom = maxOf(bottom, point.y)
+    }
+    val bounds = CampusBounds(left, top, right, bottom)
     if (bounds.width < 50 || bounds.height < 50 || bounds.distanceTo(MapPoint(0f, 0f)) > 1000f) {
         throw IOException("地图范围不匹配")
     }
     return CampusMap(bounds, shapes, labels.sortedByDescending { it.important }.distinctBy { it.title }, trees)
+}
+
+private fun List<MapPoint>.labelCenter(): MapPoint {
+    // GeoJSON repeats the first vertex at the end of a ring. Count it only once.
+    val count = if (first() == last()) size - 1 else size
+    var x = 0.0
+    var y = 0.0
+    for (i in 0 until count) {
+        x += this[i].x
+        y += this[i].y
+    }
+    return MapPoint((x / count).toFloat(), (y / count).toFloat())
 }
 
 private fun areaLayer(properties: JSONObject): MapLayer? = when {
@@ -255,7 +277,9 @@ private fun areaLayer(properties: JSONObject): MapLayer? = when {
 
 private fun JSONArray.arrays(): List<JSONArray> = (0 until length()).mapNotNull(::optJSONArray)
 
-private fun JSONArray.points(campus: Campus): List<MapPoint> = arrays().mapNotNull { it.point(campus) }
+private fun JSONArray.points(campus: Campus): List<MapPoint> = buildList(length()) {
+    for (i in 0 until length()) optJSONArray(i)?.point(campus)?.let { add(it) }
+}
 
 private fun JSONArray.point(campus: Campus): MapPoint? {
     val longitude = optDouble(0)

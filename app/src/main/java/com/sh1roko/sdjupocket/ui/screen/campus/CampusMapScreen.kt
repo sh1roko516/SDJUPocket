@@ -100,8 +100,10 @@ internal class CampusMapViewModel(application: Application) : AndroidViewModel(a
         if (previous == null) mutableStates.update { it + (campus to CampusMapState.Loading) }
         viewModelScope.launch {
             try {
-                val result = store.load(campus)
-                mutableStates.update { it + (campus to CampusMapState.Ready(result, previous?.places)) }
+                val result = previous?.result?.takeIf { it.savedOffline } ?: store.load(campus).also { loaded ->
+                    mutableStates.update { it + (campus to CampusMapState.Ready(loaded, previous?.places)) }
+                }
+                if (previous?.places?.savedOffline == true) return@launch
                 val places = store.loadPlaces(campus) ?: return@launch
                 mutableStates.update { it + (campus to CampusMapState.Ready(result, places)) }
             } catch (_: IOException) {

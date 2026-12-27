@@ -14,6 +14,25 @@ class AssignmentRowsTest {
     private val first = StudyAssignment("报告", "B", null, now.plusSeconds(60), false)
     private val second = StudyAssignment("练习", "A", null, now.plusSeconds(120), false)
 
+    @Test fun deadlineWindowsHandleClockRollbackTiesAndJumpsInBothOrders() {
+        for (order in AssignmentOrder.entries) {
+            val clock = mutableStateOf(now)
+            val rows = assignmentRows(listOf(second, first, first), order, clock)
+            val initial = rows.value
+            clock.value = second.deadline
+            assertEquals(emptyList<AssignmentRow>(), rows.value)
+            clock.value = first.deadline
+            val pending = rows.value
+            assertEquals(second, pending.single().value)
+            clock.value = second.deadline.minusNanos(1)
+            assertSame(pending, rows.value)
+            clock.value = first.deadline.minusNanos(1)
+            assertEquals(initial, rows.value)
+            clock.value = now.minusSeconds(1)
+            assertEquals(initial, rows.value)
+        }
+    }
+
     @Test fun ticksKeepTheListUntilADeadlineAndLeaveTheOtherKeysAlone() {
         val clock = mutableStateOf(now)
         val source = listOf(first, second, second)

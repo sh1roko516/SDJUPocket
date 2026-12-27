@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +94,25 @@ internal fun CampusMapCanvas(
     val placeStyle = labelStyle.copy(fontSize = 12.sp)
     val measure = rememberTextMeasurer(cacheSize = 160)
     val treeIndex = remember(map) { CampusTreeIndex(map.trees) }
+    // Paths are in world coordinates, independent of the viewport, theme and location.
+    val paths = remember(map) {
+        val layers = MapLayer.entries.associateWith { ArrayList<Pair<Path, Rect>>() }
+        for (shape in map.shapes) {
+            val path = Path().apply {
+                fillType = PathFillType.EvenOdd
+                for (line in shape.lines) {
+                    moveTo(line.first().x, line.first().y)
+                    for (i in 1 until line.size) lineTo(line[i].x, line[i].y)
+                    if (shape.layer.filled) close()
+                }
+            }
+            layers.getValue(shape.layer).add(path to path.getBounds())
+        }
+        layers
+    }
     var camera by remember(map) { mutableStateOf(Camera(map.bounds.center, 1f)) }
+    val canZoomIn by remember(map) { derivedStateOf { camera.zoom < MAX_ZOOM } }
+    val canZoomOut by remember(map) { derivedStateOf { camera.zoom > 1f } }
     var followedFirstFix by remember(map) { mutableStateOf(false) }
     val livePosition by rememberUpdatedState(position)
     val liveAccuracy by rememberUpdatedState(accuracy)
@@ -121,18 +140,8 @@ internal fun CampusMapCanvas(
                     }
                 }
                 .drawWithCache {
-                    val paths = MapLayer.entries.associateWith { layer ->
-                        map.shapes.asSequence().filter { it.layer == layer }.map { shape ->
-                            Path().apply {
-                                fillType = PathFillType.EvenOdd
-                                shape.lines.forEach { line ->
-                                    moveTo(line.first().x, line.first().y)
-                                    for (i in 1 until line.size) lineTo(line[i].x, line[i].y)
-                                    if (layer.filled) close()
-                                }
-                            }.let { it to it.getBounds() }
-                        }.toList()
-                    }
+                    val visiblePaths = ArrayList<Path>()
+                    val occupied = ArrayList<Rect>()
                     val labels = map.labels.map { label -> label to measure.measure(label.title, style = labelStyle) }
                     val placeLabels = places.asSequence()
                         .filter { map.bounds.distanceTo(it.position) <= 15f }
@@ -155,11 +164,13 @@ internal fun CampusMapCanvas(
                         }) {
                             MapLayer.entries.forEach { layer ->
                                 if (current.zoom < 1.65f && (layer == MapLayer.Steps || layer == MapLayer.ParkingStall)) return@forEach
-                                val visiblePaths = paths.getValue(layer).asSequence()
-                                    .filter { (_, bounds) -> groundView.overlaps(bounds) }
-                                    .map { (path, _) -> path }
-                                    .toList()
-                                drawGroundLayer(layer, visiblePaths, palette.getValue(layer), scale, dark)
+                                visiblePaths.clear()
+                                for ((path, bounds) in paths.getValue(layer)) {
+                                    if (groundView.overlaps(bounds)) visiblePaths.add(path)
+                                }
+                                if (visiblePaths.isNotEmpty()) {
+                                    drawGroundLayer(layer, visiblePaths, palette.getValue(layer), scale, dark)
+                                }
                             }
                         }
 
@@ -170,7 +181,7 @@ internal fun CampusMapCanvas(
                                 .forEach { drawTree(screen(it), radius, dark) }
                         }
 
-                        val occupied = ArrayList<Rect>()
+                        occupied.clear()
                         val fix = livePosition?.let(::screen)
                         if (fix != null && viewport.contains(fix)) {
                             occupied += Rect(fix, 19.dp.toPx())
@@ -225,13 +236,13 @@ internal fun CampusMapCanvas(
             Button(
                 modifier = Modifier.size(50.dp).semantics { contentDescription = "放大地图" },
                 insideMargin = PaddingValues(0.dp),
-                enabled = camera.zoom < MAX_ZOOM,
+                enabled = canZoomIn,
                 onClick = { camera = camera.copy(zoom = (camera.zoom * 1.5f).coerceAtMost(MAX_ZOOM)) },
             ) { Text("+", color = colors.onSurface) }
             Button(
                 modifier = Modifier.size(50.dp).semantics { contentDescription = "缩小地图" },
                 insideMargin = PaddingValues(0.dp),
-                enabled = camera.zoom > 1f,
+                enabled = canZoomOut,
                 onClick = { camera = camera.copy(zoom = (camera.zoom / 1.5f).coerceAtLeast(1f)) },
             ) { Text("−", color = colors.onSurface) }
             val canRecenter = position != null || onSwitchToLocatedCampus != null
@@ -308,14 +319,16 @@ private fun DrawScope.drawGroundLayer(layer: MapLayer, paths: List<Path>, color:
         }
         MapLayer.Building -> {
             val shadow = if (dark) Color(0xFF27232A) else Color(0xFFC4B6B8)
+            val border = Stroke(0.7.dp.toPx() / scale)
             translate(2.4f, 3.6f) { paths.forEach { drawPath(it, shadow) } }
             paths.forEach { drawPath(it, color) }
-            paths.forEach { drawPath(it, edging.copy(alpha = .75f), style = Stroke(0.7.dp.toPx() / scale)) }
+            paths.forEach { drawPath(it, edging.copy(alpha = .75f), style = border) }
         }
         MapLayer.Field, MapLayer.Track, MapLayer.ParkingStall, MapLayer.Water -> {
+            val border = Stroke(0.65.dp.toPx() / scale)
             paths.forEach {
                 drawPath(it, color)
-                drawPath(it, edging.copy(alpha = .82f), style = Stroke(0.65.dp.toPx() / scale))
+                drawPath(it, edging.copy(alpha = .82f), style = border)
             }
         }
         else -> paths.forEach { drawPath(it, color) }

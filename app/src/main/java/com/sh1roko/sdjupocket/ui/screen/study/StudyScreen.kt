@@ -265,6 +265,36 @@ private fun StudyMetric(label: String, count: Int?, icon: ImageVector, modifier:
 
 internal class AssignmentRow(val key: Long, val value: StudyAssignment)
 
+/** Membership is constant between consecutive deadlines, including for course-sorted rows.
+ * Keep both ends so a clock correction can also bring expired assignments back. */
+private class PendingRows(private val sorted: List<AssignmentRow>) {
+    private var from: Instant? = null
+    private var until: Instant? = null
+    private var rows: List<AssignmentRow>? = null
+
+    @Synchronized
+    fun at(now: Instant): List<AssignmentRow> {
+        rows?.let {
+            if (from?.isAfter(now) != true && until?.isAfter(now) != false) return it
+        }
+        var previous: Instant? = null
+        var next: Instant? = null
+        val pending = buildList {
+            for (row in sorted) {
+                val deadline = row.value.deadline
+                if (row.value.isDue(now)) {
+                    add(row)
+                    if (next?.isAfter(deadline) != false) next = deadline
+                } else if (previous?.isBefore(deadline) != false) previous = deadline
+            }
+        }
+        from = previous
+        until = next
+        rows = pending
+        return pending
+    }
+}
+
 internal fun assignmentRows(
     assignments: List<StudyAssignment>,
     order: AssignmentOrder,
@@ -281,14 +311,15 @@ internal fun assignmentRows(
     }
     val byUrgency = compareBy<StudyAssignment> { it.deadline }
     val collator by lazy(LazyThreadSafetyMode.NONE) { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
-    val byCourse = Comparator<StudyAssignment> { first, second -> collator.compare(first.course, second.course) }
+    val byCourse = Comparator<StudyAssignment> { first, second ->
+        if (first.course == second.course) 0 else collator.compare(first.course, second.course)
+    }
     val comparator = if (order == AssignmentOrder.Course) byCourse.then(byUrgency).thenBy { it.title }
         else byUrgency.then(byCourse).thenBy { it.title }
-    val sorted = rows.sortedWith { a, b -> comparator.compare(a.value, b.value) }
+    val pending = PendingRows(rows.sortedWith { a, b -> comparator.compare(a.value, b.value) })
     // A tick updates the visible countdowns. Only a deadline crossing changes list membership.
     return derivedStateOf(structuralEqualityPolicy()) {
-        val now = clock.value
-        sorted.filter { it.value.isDue(now) }
+        pending.at(clock.value)
     }
 }
 

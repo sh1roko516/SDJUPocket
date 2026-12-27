@@ -1,15 +1,45 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcademicRecordsTest {
+    @Test fun repeatedExamTablesShareOneSectionOnlineAndInLegacyCache() {
+        fun table(course: String) = """
+            <table class="exam-table">
+            <tr><td>课程名称</td><td>考试时间</td></tr>
+            <tr><td>$course</td><td>周三</td></tr>
+            <tr><td colspan=2>携带证件</td></tr></table>
+        """
+        val first = table("数学")
+        val second = table("英语")
+        val online = AcademicRecords.exams(Jsoup.parse(first + second)).single()
+        assertEquals(listOf("数学", "英语"), online.entries.map { it.title })
+        assertEquals(listOf("携带证件"), online.notes)
+        val groups = listOf(first, second).map { AcademicRecords.exams(Jsoup.parse(it)).single() }
+        val cache = AcademicSection.Exams
+        val restored = cache.restore(cache.encode(groups, 1L))!!.data.single()
+        assertEquals(online.entries.map { it.title }, restored.entries.map { it.title })
+        assertEquals(online.notes, restored.notes)
+    }
+
+    @Test fun planAcceptsMixedTermRepresentationsAndRejectsNonFiniteCreditRatios() {
+        val doc = Jsoup.parse("""<script>var model = {'moduleList':[{'courseList':[
+            {'terms':['TERM_2',{'@name':'TERM_4'}]}, {'terms':[null,{}],'termsContent':'TERM_3'}
+        ]}]};</script>""".replace("@name", "\$name"))
+        assertEquals(listOf("第 2、4 学期", "第 3 学期"), PlanParser.parse(doc).modules.single().courses.map { it.terms })
+        assertNull(Credits("20", "NaN", "", "", emptyMap()).fraction)
+        assertNull(Credits("Infinity", "10", "", "", emptyMap()).fraction)
+    }
+
     @Test fun readsBothExamGroupsAndRetainsAdditionalColumnsAndNotes() {
         val head = "<tr><td>序号</td><td>考试类型</td><td>课程名称</td><td>考试时间</td>" +
             "<td>考试地点</td><td>座位号</td><td>备注</td><td>形式</td></tr>"
@@ -136,6 +166,7 @@ class AcademicRecordsTest {
         val grade = Grade("示例课", "合格", true, "1", "", emptyMap())
         val previous = GradeTerm("秋", listOf(grade), "5")
         val failed = GradeTerm("秋", emptyList(), "5", "失败")
+        assertSame(previous.gpa, failed.keepingPrevious(previous).gpa)
         assertEquals(grade, failed.keepingPrevious(previous).entries.single())
         assertTrue(GradeTerm("春", emptyList(), "6", "失败").keepingPrevious(previous).entries.isEmpty())
         assertTrue(GradeTerm("秋", emptyList(), "5").keepingPrevious(previous).entries.isEmpty())

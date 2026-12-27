@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.EpayTransaction
 import com.sh1roko.sdjupocket.data.remote.elec.CodeNotice
 import com.sh1roko.sdjupocket.data.repository.CardReceiptMonitor
@@ -37,6 +38,9 @@ internal data class DadaUiState(
     val secondsLeft: Int = DadaViewModel.REFRESH_SECONDS,
 ) {
     val hasDialog get() = pendingConfirmation || payment != null || receipts.isNotEmpty()
+
+    fun withCachedBalance(cache: BalanceSnapshot): DadaUiState =
+        if (balance != null) this else copy(balance = cache.balance, cachedDate = cache.date, staleBalance = true)
 }
 
 class DadaViewModel internal constructor(private val source: () -> DadaSource) : ViewModel() {
@@ -47,6 +51,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
     private var active: DadaSource? = null
     private var cycle: Job? = null
     private var balanceJob: Job? = null
+    private var cacheJob: Job? = null
     private var renewalJob: Job? = null
     private var monitor: CardReceiptMonitor? = null
     private var receiptsEnabled = false
@@ -56,6 +61,10 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
         val repo = source()
         active = repo
         receiptsEnabled = receipts
+        cacheJob = viewModelScope.launch {
+            val cache = optional { repo.cachedBalance() } ?: return@launch
+            _uiState.update { it.withCachedBalance(cache) }
+        }
         // An expired mini program login renews in parallel. Never delay the portal code for it.
         renewalJob = viewModelScope.launch { optional { repo.renewIfNeeded() } }
         refresh()
@@ -65,6 +74,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
         active = null
         cycle?.cancel()
         balanceJob?.cancel()
+        cacheJob?.cancel()
         renewalJob?.cancel()
         monitor = null
         _uiState.value = DadaUiState()
@@ -77,9 +87,8 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
             if (amount != null) {
                 _uiState.update { it.copy(balance = amount, cachedDate = null, staleBalance = false) }
             } else {
-                val cache = if (_uiState.value.balance == null) optional { repo.cachedBalance() } else null
-                _uiState.update { it.copy(balance = it.balance ?: cache?.balance,
-                    cachedDate = cache?.date ?: it.cachedDate, staleBalance = true) }
+                // The independent initial read may still complete. Never issue a duplicate cache query.
+                _uiState.update { it.copy(staleBalance = true) }
             }
         }
     }
@@ -96,6 +105,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
         if (state.loading || state.processing || state.hasDialog) return
         cycle?.cancel()
         cycle = viewModelScope.launch {
+            var retryBalanceAt = 0L
             while (isActive) {
                 _uiState.update { it.copy(loading = true, qrContent = null, processing = false,
                     error = null, receiptUnavailable = false) }
@@ -106,7 +116,12 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
                     _uiState.update { it.copy(loading = false, error = ErrorMessages.friendly(e) ?: "达达码获取失败") }
-                    if (_uiState.value.balance == null && balanceJob?.isActive != true) refreshBalance(repo)
+                    if ((_uiState.value.balance == null || _uiState.value.staleBalance) &&
+                        balanceJob?.isActive != true && SystemClock.elapsedRealtime() >= retryBalanceAt) {
+                        // Keep code retries responsive, but retry a failed balance once per code lifetime.
+                        retryBalanceAt = SystemClock.elapsedRealtime() + REFRESH_SECONDS * 1000L
+                        refreshBalance(repo)
+                    }
                     delay(5_000L)
                     continue
                 }

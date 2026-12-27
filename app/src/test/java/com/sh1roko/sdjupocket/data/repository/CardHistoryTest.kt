@@ -1,12 +1,37 @@
 package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.model.CardTx
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CardHistoryTest {
+    @Test
+    fun continuationRequiresTheSameStatementAndAnIncreasedLimit() {
+        val cursor = AppDatabase.CardCursor(1L, "a", "b", 42L, "2026-12-10 09:00", 4L, 200, 250, 15.0, 0.0)
+        assertTrue(cursor.matches(1L, "a", "b", 42L, 400))
+        assertFalse(cursor.matches(2L, "a", "b", 42L, 400))
+        assertFalse(cursor.matches(1L, "a", "c", 42L, 400))
+        assertFalse(cursor.matches(1L, "a", "b", 43L, 400))
+        assertFalse(cursor.matches(1L, "a", "b", 42L, 200))
+    }
+
+    @Test
+    fun appendingAPageKeepsEarlierDaysAndMergesASplitMinuteInOrder() {
+        val first = listOf(tx("2026-12-05 10:00", 1.0), tx("2026-12-04 12:30", 2.0))
+        val next = listOf(tx("2026-12-04 12:30", -10.0, "充值"), tx("2026-12-03 11:30", 3.0))
+        val groups = first.groupByDay()
+        val combined = groups.appendTransactions(next)
+        assertEquals((first + next).groupByDay(), combined)
+        assertSame(groups.first(), combined.first())
+        assertEquals(2.0, combined[1].spend, 0.0)
+    }
+
 
     private fun tx(time: String, amount: Double, type: String = "消费", merchant: String = "一食堂") =
         CardTx(txId = time + amount, time = time, merchant = merchant, amount = amount, type = type)

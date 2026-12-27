@@ -121,7 +121,5 @@ internal data class ReminderResult(
 
 internal fun reminderDigest(vararg parts: String): String {
     val framed = parts.joinToString("") { "${it.length}:$it" }
-    return MessageDigest.getInstance("SHA-256").digest(framed.toByteArray()).joinToString("") {
-        (it.toInt() and 255).toString(16).padStart(2, '0')
-    }
+    return MessageDigest.getInstance("SHA-256").digest(framed.toByteArray()).toHexString()
 }

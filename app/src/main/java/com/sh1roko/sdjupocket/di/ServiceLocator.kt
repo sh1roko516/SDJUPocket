@@ -65,7 +65,11 @@ object ServiceLocator {
     internal val workspaces by lazy { com.sh1roko.sdjupocket.workspace.WorkspaceStore.create(appContext) }
     internal val modules by lazy { ModuleStore.get(appContext) }
     internal val studyLogin by lazy { StudyLogin(appContext) }
-    val sessionStore: SessionStore by lazy { SessionStore(appContext) }
+    val sessionStore: SessionStore by lazy {
+        SessionStore(appContext).also {
+            it.onIdentityChanged { com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser.clearCachedIndexes() }
+        }
+    }
 
     /** 账号密码加密存储（Android Keystore），供会话过期时静默续期 */
     private val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }

@@ -119,7 +119,7 @@ internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Seme
     val seconds = options[OverviewOption.Seconds]
     val instant by rememberCampusClock(active, if (seconds) 1_000L else 60_000L)
     val now = instant.atZone(ZoneId.systemDefault())
-    val week = semester?.let { it.weekOf(now.toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
+    val week = semester?.let { it.weekOf(instant.atZone(com.sh1roko.sdjupocket.data.model.campusTimeZone).toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val dialSize = if (maxWidth < 260.dp) 56.dp else 76.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

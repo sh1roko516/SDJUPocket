@@ -16,7 +16,7 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
 
-internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int)
+internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int, val unreadableTerms: Int = 0)
 
 internal fun AppDatabase.snapshot(
     owner: String,
@@ -71,7 +71,7 @@ internal fun AppDatabase.merge(
     checkActive: () -> Unit,
 ): MergeResult {
     data.checkOwner(owner)
-    schedule.preflight(data.courses)
+    val courses = schedule.preflight(data.courses)
     return synchronized(this) {
         checkActive()
         val changedTerms = mutableSetOf<String>()
@@ -121,7 +121,7 @@ internal fun AppDatabase.merge(
                 updated += count
                 return count > 0
             }
-            data.courses.forEach { course ->
+            courses.forEach { course ->
                 val changed = mergeNewer(
                     "course_cache", schedule.courseValues(course), "accountId = ? AND term = ? AND fetchedAt < ?",
                     course.term, course.fetchedAt,
@@ -142,7 +142,7 @@ internal fun AppDatabase.merge(
                 )
             }
             checkActive()
-            MergeResult(inserted, updated, data.size - inserted - updated)
+            MergeResult(inserted, updated, data.size - inserted - updated, data.courses.size - courses.size)
         }.also {
             if (changedTerms.isNotEmpty()) invalidateSchedule(owner, changedTerms)
             if (rulesModified) rulesChanged()

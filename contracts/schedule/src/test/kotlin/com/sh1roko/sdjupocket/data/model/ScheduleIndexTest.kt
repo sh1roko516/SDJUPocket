@@ -2,10 +2,29 @@ package com.sh1roko.sdjupocket.data.model
 
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleIndexTest {
+    @Test fun catalogAndDetailWeeksIgnoreMismatchedDatesAndAreScopedToOneBuild() {
+        val monday = Semester.Legacy.firstMonday
+        val builder = ScheduleIndex.Builder().apply {
+            add(monday.toString(), 1, "B", "", "08:10", "09:40")
+            add(monday.toString(), 2, "错误周", "", "08:10", "09:40")
+            add(monday.plusWeeks(1).toString(), 2, "B", "", "10:00", "11:30")
+            add(monday.plusWeeks(2).toString(), 3, "B", "新教室", "08:10", "09:40")
+        }
+        val first = builder.build()
+        assertEquals(listOf("B"), first.courseNames())
+        assertSame(first.courseNames(), first.courseNames())
+        assertEquals(setOf(1, 3), first.weeksOf("B", 1, 1))
+        assertEquals(setOf(2), first.weeksOf("B", 1, 2))
+        builder.add(monday.toString(), 1, "A", "", "12:30", "14:00")
+        assertEquals(listOf("A", "B"), builder.build().courseNames())
+        assertEquals(listOf("B"), first.courseNames())
+    }
+
     @Test fun legacyCalendarAndSlotFallbackRemainCompatible() {
         val legacy = Semester.Legacy
         assertEquals(Semester(LocalDate.of(2026, 9, 14), 18), legacy)

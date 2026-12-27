@@ -34,13 +34,12 @@ internal class NoticeService(
     private class Feed {
         val lock = Mutex()
         var latest: NoticeList? = null
+    }
 
-        fun publish(list: NoticeList): NoticeList {
-            // Never retain a provider-owned mutable list or accept caller-supplied pages.
-            val snapshot = list.copy(items = Collections.unmodifiableList(list.items.distinctBy { it.url }))
-            latest = snapshot
-            return snapshot
-        }
+    // append already copies and deduplicates the merged rows. Freeze either path before saving.
+    private fun NoticeList.snapshotAfter(previous: NoticeList? = null): NoticeList {
+        val merged = previous?.append(this) ?: copy(items = items.distinctBy { it.url })
+        return merged.copy(items = Collections.unmodifiableList(merged.items))
     }
 
     private val feeds = NoticeCategory.entries.associateWith { Feed() }
@@ -71,10 +70,14 @@ internal class NoticeService(
     override suspend fun snapshot(category: NoticeCategory): NoticeList? = request {
         val feed = feeds.getValue(category)
         feed.lock.withLock {
+            // Reuse in-budget pages even after a write failure. A longer live result only
+            // belongs to the current view. Reopening must resume at the last complete
+            // saved page, never at a cursor past omitted items.
+            feed.latest?.takeIf { it.items.size <= MAX_CACHED_ITEMS }?.let { return@withLock it }
             try {
                 val cached = index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }
                 currentCoroutineContext().ensureActive()
-                cached?.let(feed::publish)
+                cached?.snapshotAfter()?.also { feed.latest = it }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -94,10 +97,11 @@ internal class NoticeService(
             }
             val page = provider.list(category, previous?.next)
             currentCoroutineContext().ensureActive()
-            val fresh = previous?.append(page) ?: page.copy(items = page.items.distinctBy { it.url })
+            val fresh = page.snapshotAfter(previous)
             val saved = save(category, fresh, previous)
             currentCoroutineContext().ensureActive()
-            NoticeRefresh(feed.publish(fresh), saved = saved)
+            feed.latest = fresh
+            NoticeRefresh(fresh, saved = saved)
         }
     }
 

@@ -86,7 +86,7 @@ internal class TeachingMonth(val month: YearMonth, schedule: ScheduleIndex, rule
         var lessons = 0
         weeks = month.teachingWeeks(totalWeeks, semester).map { week ->
             CalendarWeek(week, semester.datesOf(week).map { date ->
-                val count = rules.entriesOn(schedule, date).count { it.weekIndex == week }
+                val count = rules.lessonCount(schedule, date)
                 // Adjacent months share a complete week, but never share its totals.
                 if (count > 0 && YearMonth.from(date) == month) {
                     days++

@@ -69,7 +69,7 @@ test('the explicit add action submits once and only for the confirmed number', (
   const root = { querySelector: () => submit }
   const body = { innerText: '' }
   const { query } = fixture('/school-search-ssr', { body, querySelector: () => root })
-  assert.equal(query('filled', '654321'), null)
+  assert.equal(query('filled', '654321').kind, 'waitingForSubmit')
   assert.equal(taps, 0)
   assert.equal(query('filled', '123456').kind, 'submitted')
   query('filled', '123456')

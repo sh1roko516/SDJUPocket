@@ -96,7 +96,7 @@ internal fun courseReminders(
         val cache = load(term) ?: return@mapNotNull null
         if (cache.accountId != accountId || cache.term != term.key || cache.fetchedAt !in 1L..now ||
             now - cache.fetchedAt >= 7 * DAY_MS) return@mapNotNull null
-        val index = readLocal { ScheduleParser.parse(cache.payloadJson, term) } ?: return@mapNotNull null
+        val index = readLocal { ScheduleParser.cachedIndex(accountId, cache.payloadJson, term) } ?: return@mapNotNull null
         val projection = ScheduleRules(rules, index.semester)
         dates.flatMap { date ->
             projection.entriesOn(index, date).mapNotNull lesson@{ entry ->

@@ -60,26 +60,72 @@ data class ScheduleRule(
 
 /** Built only when rules change. Keep the original schedule and its per-day lazy expansion intact. */
 class ScheduleRules(rules: List<ScheduleRule>, private val semester: Semester = Semester.Legacy) {
-    val items = rules.filter { it.term == semester.firstMonday.toString() }
-    private val enabled = items.filter { it.enabled }
-    private val changes = enabled.filter { it.kind != RuleKind.Add }.groupBy { it.target }
-    private val additions = enabled.filter { it.kind == RuleKind.Add }.groupBy { it.weekday }
-    val lastWeek = additions.values.flatten().maxOfOrNull { it.weeks.max() } ?: 0
+    private class Day {
+        val additions = mutableListOf<ScheduleRule>()
+        val changes = mutableMapOf<Int, MutableMap<String, ScheduleRule>>()
+    }
+
+    val items = buildList {
+        val term = semester.firstMonday.toString()
+        for (rule in rules) if (rule.term == term) add(rule.copy(weeks = buildSet { addAll(rule.weeks) }))
+    }
+    private val whole = mutableMapOf<String, ScheduleRule>()
+    private val days = mutableMapOf<LocalDate, Day>()
+    val lastWeek: Int
+
+    init {
+        var last = 0
+        for (rule in items) {
+            if (!rule.enabled) continue
+            if (rule.wholeCourse) {
+                whole.record(rule)
+                continue
+            }
+            for (week in rule.weeks) {
+                val date = semester.mondayOf(week).plusDays(rule.weekday - 1L)
+                val day = days.getOrPut(date) { Day() }
+                if (rule.kind == RuleKind.Add) {
+                    day.additions.add(rule)
+                    last = maxOf(last, week)
+                } else day.changes.getOrPut(rule.slot) { mutableMapOf() }.record(rule)
+            }
+        }
+        lastWeek = last
+    }
+
+    // The first edit wins within each scope, but a hide always takes precedence.
+    private fun MutableMap<String, ScheduleRule>.record(rule: ScheduleRule) {
+        if (rule.kind == RuleKind.Hide || rule.target !in this) put(rule.target, rule)
+    }
+
+    /** The calendar only needs membership. Edits never change a lesson's slot or week. */
+    fun lessonCount(index: ScheduleIndex, date: LocalDate): Int {
+        val week = index.semester.weekOf(date)
+        val key = date.toString()
+        if (index.semester.firstMonday != semester.firstMonday || week !in 1..maxOf(index.totalWeeks, lastWeek)) {
+            return index.countOn(key, week)
+        }
+        val day = days[date]
+        val added = day?.additions?.size ?: 0
+        if (whole.isEmpty() && day?.changes.isNullOrEmpty()) return added + index.countOn(key, week)
+        return added + index.countOn(key, week) { name, slot ->
+            whole[name]?.kind == RuleKind.Hide || day?.changes?.get(slot)?.get(name)?.kind == RuleKind.Hide
+        }
+    }
 
     fun entriesOn(index: ScheduleIndex, date: LocalDate): List<ScheduleEntry> {
-        val raw = index.entriesOn(date.toString())
+        val key = date.toString()
+        val raw = index.entriesOn(key)
+        val day = days[date]
+        if (index.semester.firstMonday != semester.firstMonday || (day == null && whole.isEmpty())) return raw
         val week = semester.weekOf(date)
-        if (index.semester.firstMonday != semester.firstMonday || enabled.isEmpty() || week !in 1..maxOf(index.totalWeeks, lastWeek)) return raw
-        val day = date.dayOfWeek.value
+        if (week !in 1..maxOf(index.totalWeeks, lastWeek)) return raw
         val result = raw.mapNotNullTo(mutableListOf()) { entry ->
-            val candidates = changes[entry.name] ?: return@mapNotNullTo entry
-            val applies = candidates.filter { it.wholeCourse ||
-                (it.weekday == day && it.slot == entry.slot && week in it.weeks) }
-            if (applies.any { it.kind == RuleKind.Hide }) return@mapNotNullTo null
-            if (applies.isEmpty()) return@mapNotNullTo entry
+            val once = day?.changes?.get(entry.slot)?.get(entry.name)
+            val all = whole[entry.name]
+            if (once == null && all == null) return@mapNotNullTo entry
+            if (once?.kind == RuleKind.Hide || all?.kind == RuleKind.Hide) return@mapNotNullTo null
             // A one-off room change should not undo a semester-wide rename or teacher.
-            val once = applies.firstOrNull { !it.wholeCourse }
-            val all = applies.firstOrNull { it.wholeCourse }
             entry.copy(
                 name = once?.name.orEmpty().ifBlank { all?.name.orEmpty().ifBlank { entry.name } },
                 place = once?.place ?: all?.place ?: entry.place,
@@ -87,16 +133,17 @@ class ScheduleRules(rules: List<ScheduleRule>, private val semester: Semester = 
                 note = once?.note.orEmpty().ifBlank { all?.note.orEmpty() },
             )
         }
-        for (rule in additions[day].orEmpty()) {
-            if (week !in rule.weeks) continue
+        if (day?.additions.isNullOrEmpty()) return result
+        for (rule in day.additions) {
             val slots = ScheduleEntry.TIME_SLOTS
             result += ScheduleEntry(
-                date.toString(), rule.name, rule.place.orEmpty(), slots[rule.slot - 1].first,
+                key, rule.name, rule.place.orEmpty(), slots[rule.slot - 1].first,
                 slots[rule.slot + rule.span - 2].second, week, rule.slot, rule.span,
                 teacher = rule.teacher, note = rule.note, customId = rule.customId,
             )
         }
-        return result.sortedWith(compareBy({ it.slot }, { it.startTime }))
+        result.sortWith(compareBy({ it.slot }, { it.startTime }))
+        return result
     }
 
     companion object {
