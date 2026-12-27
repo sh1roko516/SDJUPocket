@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 public final class FoundationPlugin implements Plugin<Project> {
     @Override public void apply(Project root) {
@@ -58,9 +59,27 @@ public final class FoundationPlugin implements Plugin<Project> {
         return false;
     }
 
-    private record Edge(String from, String configuration, String to) {
+    // A shared api edge preserves its incoming build type. Do not let a shared intermediate
+    // module connect a debug dependency to a release-only export (or vice versa).
+    private enum Scope {
+        SHARED, DEBUG, RELEASE;
+
+        // Covers debugApi, releaseImplementation, testDebugImplementation and flavorReleaseApi.
+        private static final Pattern DEBUG_NAME = Pattern.compile("(^debug|Debug)(?=[A-Z]|$)");
+        private static final Pattern RELEASE_NAME = Pattern.compile("(^release|Release)(?=[A-Z]|$)");
+
+        static Scope of(String configuration) {
+            if (DEBUG_NAME.matcher(configuration).find()) return DEBUG;
+            if (RELEASE_NAME.matcher(configuration).find()) return RELEASE;
+            return SHARED;
+        }
+    }
+
+    private record Edge(String from, String configuration, String to, Scope scope) {
         String step() { return " --" + configuration + "--> " + to; }
     }
+
+    private record Visit(String module, Scope scope) {}
 
     private static Set<String> violations(Project root) {
         var errors = new TreeSet<String>();
@@ -77,7 +96,7 @@ public final class FoundationPlugin implements Plugin<Project> {
                 for (var dep : config.getDependencies().withType(ProjectDependency.class)) {
                     // AGP 将当前变体作为测试 classpath 的被测对象。这不是跨模块依赖。
                     if (module.getPath().equals(dep.getPath()) && config.getName().endsWith("Classpath")) continue;
-                    var edge = new Edge(module.getPath(), config.getName(), dep.getPath());
+                    var edge = new Edge(module.getPath(), config.getName(), dep.getPath(), Scope.of(config.getName()));
                     edges.add(edge);
                     if (config.getName().equals("api") || config.getName().endsWith("Api")) {
                         exported.computeIfAbsent(module.getPath(), key -> new ArrayList<>()).add(edge);
@@ -86,18 +105,20 @@ public final class FoundationPlugin implements Plugin<Project> {
             }
         }
         for (Edge edge : edges) {
-            inspect(edge.from(), edge, edge.from(), exported, new HashSet<>(), errors);
+            inspect(edge.from(), edge, edge.from(), Scope.SHARED, exported, new HashSet<>(), errors);
         }
         return errors;
     }
 
-    private static void inspect(String consumer, Edge edge, String path, Map<String, List<Edge>> exported,
-                                Set<String> visited, Set<String> errors) {
-        if (!visited.add(edge.to())) return;
+    private static void inspect(String consumer, Edge edge, String path, Scope incoming,
+                                Map<String, List<Edge>> exported, Set<Visit> visited, Set<String> errors) {
+        Scope active = edge.scope() == Scope.SHARED ? incoming : edge.scope();
+        if (incoming != Scope.SHARED && incoming != active) return;
+        if (!visited.add(new Visit(edge.to(), active))) return;
         String next = path + edge.step();
         if (!allowed(consumer, edge.to())) errors.add(next);
         for (Edge child : exported.getOrDefault(edge.to(), List.of())) {
-            inspect(consumer, child, next, exported, visited, errors);
+            inspect(consumer, child, next, active, exported, visited, errors);
         }
     }
 }
