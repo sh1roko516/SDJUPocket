@@ -47,6 +47,11 @@ internal class JwglWeb(private val session: SessionStore, private val credential
             }
         }).build()
 
+    fun <T> commit(write: () -> T): T = session.accounts.commit(generation) {
+        checkOwner()
+        write()
+    }
+
     fun checkOwner() {
         if (owner.isBlank() || owner != session.loginName || generation != session.generation) {
             throw CancellationException("校园账号已切换")

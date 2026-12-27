@@ -2,11 +2,12 @@ package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
 import androidx.core.content.edit
+import com.sh1roko.sdjupocket.data.session.AccountLifetime
 
 /** 校园账号与当前会话。学习通密码和独立会话仅保存设备密钥加密后的密文。 */
 class SessionStore(context: Context) {
-    private val logoutGeneration = java.util.concurrent.atomic.AtomicLong()
-    val generation: Long get() = logoutGeneration.get()
+    internal val accounts = AccountLifetime(this)
+    val generation: Long get() = accounts.generation
 
     private val prefs = context.applicationContext
         .getSharedPreferences("sdjupocket_session", Context.MODE_PRIVATE)
@@ -43,13 +44,19 @@ class SessionStore(context: Context) {
         return true
     }
 
-    /** Saves the session and returns an old account's station profile that should be cleared. */
+    // Process-lifetime cache invalidators only. Never capture screens or do I/O here.
+    private val invalidators = mutableListOf<() -> Unit>()
+
     @Synchronized
-    fun saveSession(username: String, loginName: String, userName: String): String? {
-        var staleStation: String? = null
+    internal fun onIdentityChanged(clear: () -> Unit) {
+        invalidators += clear
+    }
+
+    /** Called only when publishing a verified identity, under the account lifetime lock. */
+    @Synchronized
+    internal fun saveSession(username: String, loginName: String, userName: String) {
         prefs.edit {
             if (loginName != this@SessionStore.loginName) {
-                staleStation = prefs.getString(KEY_STATION_PROFILE, null)
                 remove(KEY_STUDY_OWNER)
                 remove(KEY_IMPORTED_STUDY)
                 remove(KEY_STUDY_PASSWORD)
@@ -63,13 +70,12 @@ class SessionStore(context: Context) {
             putLong(KEY_SAVED_AT, System.currentTimeMillis())
         }
         CampusDataChanges.notifyChanged()
-        return staleStation
     }
 
     @Synchronized
-    fun clear() {
-        logoutGeneration.incrementAndGet()
+    internal fun clearIdentity() {
         prefs.edit { clear() }
+        invalidators.forEach { it() }
         CampusDataChanges.notifyChanged()
     }
 

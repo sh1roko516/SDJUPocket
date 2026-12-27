@@ -124,16 +124,18 @@ internal class BackupRepository(
         } else {
             null
         }
-        val result = db.merge(owner, session.userName, data) {
-            context.ensureActive()
-            checkSession()
+        val result = session.accounts.commit(generation) {
+            db.merge(owner, session.userName, data) {
+                context.ensureActive()
+                checkSession()
+            }
         }
         val wallpaperNote = when {
             directory == null -> ""
             files == null || prepared == null -> "\n文件中没有壁纸图片，已保留本机壁纸"
             else -> {
                 checkSession()
-                settings.wallpaper.installImport(files, prepared)
+                session.accounts.commit(generation) { settings.wallpaper.installImport(files, prepared) }
                 if (files.original == null) "\n已恢复壁纸图片" else "\n已恢复壁纸和可重新裁剪的原图"
             }
         }
@@ -154,7 +156,7 @@ internal class BackupRepository(
             data.appearance == null -> "\n文件中没有个性化设置，已保留本机配置"
             else -> withContext(Dispatchers.Main.immediate) {
                 checkSession()
-                settings.restoreAppearance(data.appearance)
+                session.accounts.commit(generation) { settings.restoreAppearance(data.appearance) }
                 "\n已恢复概览布局与外观设置"
             }
         }

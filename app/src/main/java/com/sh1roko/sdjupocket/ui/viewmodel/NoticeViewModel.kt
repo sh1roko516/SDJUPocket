@@ -3,7 +3,6 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.NoticeCache
 import com.sh1roko.sdjupocket.data.remote.notices.*
 import com.sh1roko.sdjupocket.di.ServiceLocator
@@ -24,7 +23,7 @@ internal data class NoticeState(
 )
 
 internal class NoticeViewModel(app: Application) : AndroidViewModel(app) {
-    val web = NoticeWeb(ServiceLocator.sessionStore, CredentialStore(app))
+    val web = ServiceLocator.noticeWeb()
     private val cache = NoticeCache(app, web.owner)
     private val state = MutableStateFlow(NoticeState())
     val ui = state.asStateFlow()
@@ -40,6 +39,7 @@ internal class NoticeViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (previous == null) {
                     val cached = withContext(Dispatchers.IO) { cache.read(category) }
+                    web.checkOwner()
                     state.value = state.value.copy(list = cached)
                 }
                 val fresh = withContext(Dispatchers.IO) {
@@ -50,8 +50,11 @@ internal class NoticeViewModel(app: Application) : AndroidViewModel(app) {
                     web.checkOwner()
                     list
                 }
+                web.checkOwner()
                 state.value = NoticeState(category, fresh)
-                val saved = withContext(Dispatchers.IO) { runCatching { cache.write(category, fresh) }.isSuccess }
+                val saved = withContext(Dispatchers.IO) {
+                    web.commit { runCatching { cache.write(category, fresh) }.isSuccess }
+                }
                 if (!saved) state.value = state.value.copy(warning = "本次列表未能保存到本机")
             } catch (e: CancellationException) {
                 throw e

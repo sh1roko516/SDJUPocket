@@ -16,7 +16,7 @@ internal object ElectricityRenewalRunner {
             )
         ) return
         runBlocking {
-            ServiceLocator.electricityRepository.renewToken(account, generation, background = true, stopped = stopped)
+            ServiceLocator.electricityRenewal.renewToken(account, generation, background = true, stopped = stopped)
         }
     }
 }

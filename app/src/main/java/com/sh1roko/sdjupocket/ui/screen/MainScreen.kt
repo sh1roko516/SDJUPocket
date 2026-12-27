@@ -128,16 +128,21 @@ internal fun MainScreen(
     widgetRequest: WidgetKind? = null,
     onWidgetHandled: () -> Unit = {},
 ) {
-    val auth = ServiceLocator.authRepository
-    var loggedIn by remember { mutableStateOf(auth.isLoggedIn()) }
+    var loggedIn by remember { mutableStateOf(ServiceLocator.sessionStore.isLoggedIn) }
+    var loggingOut by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (loggingOut) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("正在退出登录…")
+        }
+        return
+    }
     if (!loggedIn) {
         LoginScreen(onLoggedIn = { loggedIn = true }, modifier = modifier)
         return
     }
 
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var loggingOut by remember { mutableStateOf(false) }
     val application = context.applicationContext as Application
     val factory = (LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory)
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
@@ -159,9 +164,9 @@ internal fun MainScreen(
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
-    LaunchedEffect(widgetRequest, backup.busy, loggingOut, sessionOwner) {
+    LaunchedEffect(widgetRequest, backup.busy, sessionOwner) {
         val request = widgetRequest ?: return@LaunchedEffect
-        if (loggingOut || backup.busy) return@LaunchedEffect
+        if (backup.busy) return@LaunchedEffect
         if (request == WidgetKind.Power) {
             destination = Destination.Electricity
         } else {
@@ -178,7 +183,7 @@ internal fun MainScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
-            active = !backup.busy && !loggingOut,
+            active = !backup.busy,
             retainBase = true,
             previousPage = { null },
             onBack = back,
@@ -269,14 +274,14 @@ internal fun MainScreen(
                                         loggingOut = true
                                         scope.launch {
                                             try {
-                                                val cleared = auth.logout()
-                                                loggedIn = false
+                                                val cleared = ServiceLocator.authRepository.logout()
                                                 if (!cleared) {
                                                     Toast.makeText(
-                                                        context, "用电会话清除失败，下次打开用电设置时将重新检查", Toast.LENGTH_LONG,
+                                                        context, "已退出登录，部分本地会话清理失败", Toast.LENGTH_LONG,
                                                     ).show()
                                                 }
                                             } finally {
+                                                loggedIn = false
                                                 loggingOut = false
                                             }
                                         }

@@ -45,6 +45,11 @@ internal class NoticeWeb(private val session: SessionStore, private val credenti
     private val cas = CasClient(privateHttp)
     private val gateway = ATrustClient(privateHttp.newBuilder().followRedirects(true).build(), privateHttp, cas)
 
+    fun <T> commit(write: () -> T): T = session.accounts.commit(generation) {
+        checkOwner()
+        write()
+    }
+
     fun checkOwner() {
         if (owner.isBlank() || session.loginName != owner || session.generation != generation) {
             throw CancellationException("校园账号已变更")

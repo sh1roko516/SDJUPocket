@@ -10,11 +10,9 @@ import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +35,6 @@ class CardRepository(
     private val historyStore: HistorySyncStore,
     private val sessionProvider: () -> SessionManager,
 ) {
-    private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class MerchantSpend(val merchant: String, val amount: Double)
 
@@ -95,24 +92,26 @@ class CardRepository(
      */
     suspend fun load(forceRefresh: Boolean = false, overview: Boolean = false): CardData = withContext(Dispatchers.IO) {
         val generation = sessionStore.generation
-        val account = resolveAccount()
+        val account = sessionStore.accounts.commit(generation) { resolveAccount() }
             ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
         var remoteError: String? = null
         val snapshot = db.latestBalanceSnapshot(account.id)
         if (forceRefresh || snapshot == null) {
             // aTrust/epay 会话过期 -> 静默续期（失败则保留本地缓存并给友好提示）
             val result = runCatching {
-                sessionProvider().run(SessionManager.Scope.EPAY) {
+                sessionProvider().run(SessionManager.Scope.EPAY, generation) {
                     if (!isCurrent(account, generation)) throw CancellationException("账号已更改")
                     dataSource.fetch(account)
                 }
             }
             val payload = result.getOrNull()
             if (payload != null && sessionStore.generation == generation && sessionStore.loginName == account.studentNo) {
-                db.upsertBalanceSnapshots(
-                    account.id,
-                    listOf(BalanceSnapshot(payload.updatedAt.take(10), payload.balance)),
-                )
+                sessionStore.accounts.commit(generation) {
+                    db.upsertBalanceSnapshots(
+                        account.id,
+                        listOf(BalanceSnapshot(payload.updatedAt.take(10), payload.balance)),
+                    )
+                }
                 saveRecentTransactions(account, generation, payload.transactions)
             } else {
                 remoteError = ErrorMessages.friendly(result.exceptionOrNull())
@@ -124,22 +123,26 @@ class CardRepository(
         // 历史还没补齐时，每次读取都让后台任务继续取（会话失效会先静默续期）
         scheduleHistoryBackfill(account, generation)
         val local = aggregate(account.id, overview)
+        sessionStore.accounts.check(generation)
         local.copy(message = remoteError ?: local.message)
     }
 
     /** 只读本机已保存的数据，不发请求 */
     suspend fun localData(): CardData = withContext(Dispatchers.IO) {
-        val account = resolveAccount()
+        val generation = sessionStore.generation
+        val account = db.findAccount(sessionStore.loginName)
             ?: return@withContext CardData(message = "未登录，无法读取校园卡数据")
-        aggregate(account.id)
+        aggregate(account.id).also { sessionStore.accounts.check(generation) }
     }
 
     /** 某个时间范围内的流水（[CardRange.All] 为全部历史）与合计，最多带回 [limit] 条 */
     suspend fun transactions(range: CardRange, limit: Int): TransactionPage = withContext(Dispatchers.IO) {
-        val account = resolveAccount()
+        val generation = sessionStore.generation
+        val account = db.findAccount(sessionStore.loginName)
             ?: return@withContext TransactionPage(range)
         val dates = range.resolve(LocalDate.now())
         val page = db.cardPage(account.id, dates?.fromTime.orEmpty(), dates?.toTime ?: "9999-12-31 23:59", limit)
+        sessionStore.accounts.check(generation)
         TransactionPage(
             range = range, rangeTitle = dates?.title.orEmpty(), rows = page.rows, total = page.total,
             totals = CardTotals(page.spend, page.recharge, page.total),
@@ -179,14 +182,16 @@ class CardRepository(
     @Synchronized
     private fun saveRecentTransactions(account: Account, generation: Long, rows: List<CardTx>) {
         if (rows.isEmpty() || !isCurrent(account, generation)) return
-        val previous = historyCursor(account)
-        val inserted = db.insertCardTx(account.id, rows)
-        val next = previous.afterRefresh(rows.size, inserted, dataSource.pageSize)
-        if (next != previous || inserted == rows.size) {
-            historyJob?.cancel()
-            saveProgress(account, next)
+        sessionStore.accounts.commit(generation) {
+            val previous = historyCursor(account)
+            val inserted = db.insertCardTx(account.id, rows)
+            val next = previous.afterRefresh(rows.size, inserted, dataSource.pageSize)
+            if (next != previous || inserted == rows.size) {
+                historyJob?.cancel()
+                saveProgress(account, next)
+            }
+            if (inserted > 0) _historyUpdates.value++
         }
-        if (inserted > 0) _historyUpdates.value++
     }
 
     private fun isHistoryComplete(account: Account): Boolean =
@@ -209,7 +214,7 @@ class CardRepository(
                 return
             }
             _historyState.value = HistoryState(backfilling = true)
-            val job = historyScope.launch(start = CoroutineStart.LAZY) {
+            val job = sessionStore.accounts.scope(generation).launch(start = CoroutineStart.LAZY) {
                 val self = currentCoroutineContext()[Job]
                 try {
                     backfillHistory(account, generation)
@@ -221,7 +226,7 @@ class CardRepository(
                     synchronized(this@CardRepository) {
                         if (historyJob === self) {
                             historyJob = null
-                            _historyState.value = HistoryState(complete = isHistoryComplete(account))
+                            _historyState.value = HistoryState(complete = isCurrent(account, generation) && isHistoryComplete(account))
                         }
                     }
                 }
@@ -245,13 +250,13 @@ class CardRepository(
             saveCursor = { cursor ->
                 synchronized(this) {
                     checkSession()
-                    saveProgress(account, cursor)
+                    sessionStore.accounts.commit(generation) { saveProgress(account, cursor) }
                 }
             },
             fetchPage = { page ->
                 // 每页之间稍作停顿，不对服务器连续密集请求
                 delay(PAGE_INTERVAL_MILLIS)
-                sessionProvider().run(SessionManager.Scope.EPAY) {
+                sessionProvider().run(SessionManager.Scope.EPAY, generation) {
                     checkSession()
                     dataSource.fetchPage(page)
                 }
@@ -259,11 +264,13 @@ class CardRepository(
             store = { rows ->
                 synchronized(this) {
                     checkSession()
-                    db.insertCardTx(account.id, rows).also { if (it > 0) _historyUpdates.value++ }
+                    sessionStore.accounts.commit(generation) {
+                        db.insertCardTx(account.id, rows).also { if (it > 0) _historyUpdates.value++ }
+                    }
                 }
             },
         )
-        if (!runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }.isSuccess) return
+        if (!runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY, generation) }.isSuccess) return
         var fetched = 0
         var retried = false
         while (isCurrent(account, generation) && fetched < MAX_PAGES_PER_JOB) {
@@ -273,7 +280,7 @@ class CardRepository(
             if (outcome == CardHistoryBackfill.Outcome.LIMIT) continue
             // 会话中途失效：续期一次再试，其它失败留到下次
             if (outcome == CardHistoryBackfill.Outcome.FAILED && !retried &&
-                runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY) }.isSuccess
+                runCatching { sessionProvider().ensure(SessionManager.Scope.EPAY, generation) }.isSuccess
             ) {
                 retried = true
                 continue

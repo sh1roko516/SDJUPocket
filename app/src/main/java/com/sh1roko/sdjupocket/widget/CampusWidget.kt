@@ -12,11 +12,14 @@ import android.content.res.Configuration
 import android.util.Log
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
+import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import java.time.Instant
 import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal fun widgetPrivacy(locked: Boolean, loggedIn: Boolean, current: Boolean): String? = when {
+    locked -> "应用已加锁"
+    !loggedIn -> "请先登录校园账号"
+    !current -> "数据已更改"
+    else -> null
+}
 
 class NextLessonWidget : CampusWidget()
 class TodayWidget : CampusWidget()
@@ -101,18 +111,22 @@ internal object WidgetUpdates {
         val rooms = EpaySessionStore(context)
         val room = rooms.roomNo
         val now = LocalDateTime.now(campusZone)
-        fun privacyMessage() = when {
-            settings.isPinEnabled -> "应用已加锁"
-            !session.isLoggedIn || owner.isBlank() -> "请先登录校园账号"
-            generation != session.generation || owner != session.loginName || room != rooms.roomNo -> "数据已更改"
-            else -> null
-        }
+        fun privacyMessage() = widgetPrivacy(
+            settings.isPinEnabled, session.isLoggedIn && owner.isNotBlank(),
+            generation == session.generation && owner == session.loginName && room == rooms.roomNo,
+        )
         val data = privacyMessage()?.let { WidgetData(hidden = it) } ?: runCatching {
             val db = ServiceLocator.appDatabase
             val accountId = db.findAccount(owner)?.id
             val agenda = if (widgets.keys.any { it != WidgetKind.Power }) runCatching {
-                val index = ServiceLocator.scheduleRepository.loadCached(AcademicTerm.current(now.toLocalDate()))?.schedule
-                index?.let {
+                // A launcher tick must never initialize authentication, start a migration or upsert an account.
+                val term = AcademicTerm.current(now.toLocalDate())
+                val raw = accountId?.let { db.loadCourseCache(it, term.key)?.payloadJson }
+                    ?: JwglCacheStore(context).run {
+                        val cachedTerm = AcademicTerm.current(Instant.ofEpochMilli(scheduleSavedAt).atZone(campusZone).toLocalDate())
+                        scheduleRaw.takeIf { scheduleAccount == owner && cachedTerm == term && it.isNotBlank() }
+                    }
+                raw?.let { ScheduleParser.parse(it, term) }?.let {
                     val rules = ScheduleRules(accountId?.let { id -> db.scheduleRules(id) }.orEmpty(), it.semester)
                     WidgetAgenda.from(it, rules, now)
                 }
@@ -134,12 +148,19 @@ internal object WidgetUpdates {
             val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
                 else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
-            val safe = privacyMessage()?.let { WidgetData(hidden = it) } ?: data
-            runCatching { manager.updateAppWidget(id, kind.build(context, safe, height, appearance)) }
+            val views = kind.build(context, data, height, appearance)
+            runCatching {
+                synchronized(session) {
+                    val hidden = privacyMessage()
+                    val safe = if (hidden == null) views else
+                        kind.build(context, WidgetData(hidden = hidden), height, appearance)
+                    manager.updateAppWidget(id, safe)
+                }
+            }
                 .onFailure { Log.w("CampusWidgets", "Render failed: " + it.javaClass.simpleName) }
         }
         val boundary = data.agenda?.nextChange() ?: data.power?.let { now.toLocalDate().plusDays(1).atStartOfDay() }
-        schedule(context, boundary)
+        schedule(context, boundary.takeIf { privacyMessage() == null })
     }
 
     /** Non-wakeup alarm. A delayed alarm recalculates from the current clock on delivery. */

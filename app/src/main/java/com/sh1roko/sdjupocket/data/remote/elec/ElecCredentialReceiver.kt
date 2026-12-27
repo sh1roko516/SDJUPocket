@@ -23,10 +23,11 @@ class ElecCredentialReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != ACTION_CREDENTIAL && action != ACTION_MODULE_READY) return
+        val store = ServiceLocator.elecTokenStore
         val pending = goAsync()
+        val generation = store.generation()
         scope.launch {
             try {
-                val store = ServiceLocator.elecTokenStore
                 val credential = ElecCredentialVerifier.parsePayload(
                     intent.getStringExtra(EXTRA_PAYLOAD),
                     intent.getStringExtra(EXTRA_SIG),
@@ -36,7 +37,7 @@ class ElecCredentialReceiver : BroadcastReceiver() {
                     DebugTrace.log("ELEC broadcast empty payload action=" + action)
                     return@launch
                 }
-                val error = ElecCredentialVerifier.handle(store, credential) { code ->
+                val error = ElecCredentialVerifier.handle(store, credential, generation) { code ->
                     runCatching { ServiceLocator.elecWxClient.exchangeCode(code) }
                 }
                 if (error.isNotEmpty()) DebugTrace.log("ELEC broadcast rejected: " + error)
