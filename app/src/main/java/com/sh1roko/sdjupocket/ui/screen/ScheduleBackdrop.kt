@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.ui.component.CardFinish
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.ui.component.cardBackdrop
 import com.sh1roko.sdjupocket.ui.component.frostedFinish
@@ -61,7 +61,7 @@ internal fun BoxScope.ScheduleBackdrop(content: @Composable () -> Unit) {
 internal fun BoxScope.CourseBlur(days: List<ScheduleDay>) {
     val backdrop = LocalScheduleBackdrop.current ?: return
     val style = LocalCardStyle.current
-    if (style.effect == CardEffect.Liquid) return
+    if (style.effect == CardFinish.Liquid) return
     if (days.all { day -> day.cells.all { it.entry == null } }) return
     val density = LocalDensity.current
     val mask = remember(days, density) {
@@ -90,8 +90,8 @@ internal fun BoxScope.CourseBlur(days: List<ScheduleDay>) {
         Modifier.matchParentSize().drawBackdrop(
             backdrop = backdrop,
             shape = { mask },
-            effects = { if (style.effect == CardEffect.Frosted) vibrancy() },
-            onDrawSurface = { if (style.effect == CardEffect.Frosted) frostedFinish(style.strength) },
+            effects = { if (style.effect == CardFinish.Frosted) vibrancy() },
+            onDrawSurface = { if (style.effect == CardFinish.Frosted) frostedFinish(style.strength) },
         ),
     )
 }

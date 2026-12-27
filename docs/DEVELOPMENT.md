@@ -53,12 +53,13 @@ Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../
 | `PocketMotorApp`、`di/ServiceLocator` | 主应用初始化，组装数据库、网络客户端、数据仓库与会话管理 |
 | `MainActivity`、`ui/theme/Theme` | 边到边布局、配色、壁纸与系统栏外观 |
 | `ui/screen/MainScreen` | 登录入口、五个底栏标签、二级页面和登录周期的 ViewModel 作用域 |
-| `ui/screen/`、`ui/component/` | Compose 页面、公共卡片、设置行、图表、导航栏与无障碍交互 |
+| `ui/screen/`、`ui/component/` | 业务页面、图表、导航栏与无障碍交互 |
 | `ui/viewmodel/` | 把用户事件转换成异步操作，合并数据与加载、离线、失败状态，通过 `StateFlow` 发布 |
 | `data/repository/` | 缓存读写、来源选择、并发合并与数据聚合 |
 | `data/remote/`、`data/session/` | 服务访问、解析、会话恢复和错误分类。各服务保有独立的授权数据 |
 | `data/local/`、`data/local/db/` | 本地凭据、偏好、壁纸、SQLite 表与迁移 |
 | `data/mapping/` | 教务缓存行与展示模型、资讯标题 JSON 与列表之间的双向转换 |
+| [`:core:designsystem`](../core/designsystem/build.gradle.kts) | Miuix 主题、卡片、设置行、模糊栏、返回动效与加载反馈，不读取账号和外观偏好 |
 | [`:core:network`](../core/network/build.gradle.kts) | 纯 JVM 模块。提供逐跳请求策略及可取消、限制响应大小的传输实现 |
 | [`:core:storage`](../core/storage/build.gradle.kts) | Android 库。提供 SQLite 事务、原子文件替换及设备密钥加解密 |
 | `data/runtime/`、`xposed/` | 实验性用电运行时桥接和旧版可选的微信桥接 |
@@ -107,6 +108,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - `LoginViewModel` 通过 `AuthRepository.login` 发起登录。`SessionManager.authenticate` 用独立的 Cookie 容器完成 CAS 换票与用户查询，登录尝试限时 60 秒。只有仍属于本次尝试的成功结果才能替换正式会话。`SessionStore` 保存门户会话和身份，`CredentialStore` 使用 Android Keystore 保护供续期使用的凭据。
 - 登录提交后，`SessionManager` 在账号任务作用域内预热教务及 epay。`Renewals` 按登录代次和 `MPORTAL`、`JWGL`、`EPAY` 三个域分别共享进行中的续期。请求遇到认证失效时根据发起时的续期序号决定是否再次续期，业务请求最多重试一次。`JwglSession` 管理课表的 idToken，考试与成绩、培养方案仍使用 `JwglWeb` 独立的网页会话。未标记账号的旧教务和 epay 票据需重新获取。
 - `AuthRepository.logout` 先标记小程序会话待清理，撤销账号代次、取消旧任务，再逐项清除各域凭据、默认 WebView Cookie、菜鸟隔离资料及导入运行时会话。退出期间移除登录页面树并释放对应 ViewModel。单项清理失败时保留其余步骤，账号绑定的业务缓存留在本机。
+- `SdjupocketTheme` 解析明暗模式、壁纸与卡片偏好，向 `PocketTheme` 传入位图、主题色、`CardStyle`、`BarStyle` 和手势选项。共享组件仍在 `ui.component`、`ui.theme` 和 `ui.util` 包中。独立页面可直接使用 `PocketTheme(isDark = false)`，不需要初始化应用。桌面小组件继续独立配色。
 - `AppLockGate`、`SettingsStore`、`ui/component/lock/` 和 `ui/screen/security/` 负责 PIN 和生物识别。应用锁保护本机界面，校园和学习通的会话有各自独立的生命周期。
 
 #### 账号写入与进程归属

@@ -18,7 +18,7 @@ import com.sh1roko.sdjupocket.ui.theme.rememberWallpaperBackground
 
 /** Covers scrolling content with the page background, from [solidDepth] to [depth] from the edge. */
 @Composable
-internal fun Modifier.wallpaperEdgeFade(
+fun Modifier.wallpaperEdgeFade(
     edge: BarEdge,
     depth: Dp,
     solidDepth: Dp = 0.dp,

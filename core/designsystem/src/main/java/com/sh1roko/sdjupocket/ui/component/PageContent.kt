@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 
 /** Match PageContent on screens with their own scrolling list or grid. */
-internal fun Modifier.pageWidth() = fillMaxWidth()
+fun Modifier.pageWidth() = fillMaxWidth()
     .wrapContentWidth(Alignment.CenterHorizontally)
     .widthIn(max = 680.dp)
     .fillMaxWidth()

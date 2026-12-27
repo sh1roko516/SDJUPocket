@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.component
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxScope
@@ -20,7 +21,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.ui.component.liquid.lens
 import com.sh1roko.sdjupocket.ui.component.liquid.vibrancy
 import com.sh1roko.sdjupocket.ui.theme.WallpaperSurface
@@ -35,17 +35,20 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal val supportsCardBlur: Boolean
+@get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
+val supportsCardBlur: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-internal data class CardStyle(
-    val effect: CardEffect = CardEffect.None,
+enum class CardFinish { None, Translucent, Gaussian, Frosted, Liquid }
+
+data class CardStyle(
+    val effect: CardFinish = CardFinish.None,
     val opacity: Float = 1f,
     val blurRadius: Dp? = null,
     val strength: Float = 0f,
 )
 
-internal val LocalCardStyle = compositionLocalOf { CardStyle() }
+val LocalCardStyle = compositionLocalOf { CardStyle() }
 private val LocalCardBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 private val LocalInsideCard = compositionLocalOf { false }
 
@@ -83,7 +86,7 @@ internal fun BoxScope.CardBackground(
 }
 
 @Composable
-internal fun AppCard(
+fun AppCard(
     modifier: Modifier = Modifier,
     insideMargin: PaddingValues = CardDefaults.InsideMargin,
     content: @Composable ColumnScope.() -> Unit,
@@ -96,7 +99,7 @@ internal fun AppCard(
     Card(
         modifier = if (sample) {
             val radius = CardDefaults.CornerRadius
-            val shape = if (style.effect == CardEffect.Liquid) RoundedCornerShape(radius) else RectangleShape
+            val shape = if (style.effect == CardFinish.Liquid) RoundedCornerShape(radius) else RectangleShape
             modifier.squircleClip(cornerRadius = radius).cardBackdrop(requireNotNull(backdrop), shape, style, fill)
         } else modifier,
         insideMargin = insideMargin,
@@ -111,11 +114,11 @@ internal fun AppCard(
 
 /** A control inside a card needs only a track tint. Sampling the wallpaper again would erase the card. */
 @Composable
-internal fun Modifier.cardControlSurface(): Modifier {
+fun Modifier.cardControlSurface(): Modifier {
     val style = LocalCardStyle.current
     val colors = MiuixTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
-    if (style.effect == CardEffect.None) return background(colors.surface, shape)
+    if (style.effect == CardFinish.None) return background(colors.surface, shape)
     if (LocalInsideCard.current) return background(colors.onSurface.copy(alpha = 0.06f), shape)
     val fill = colors.surfaceContainer.copy(alpha = style.opacity)
     val backdrop = LocalCardBackdrop.current
@@ -135,13 +138,13 @@ private object FrostedGlass {
     """))
 }
 
-internal fun DrawScope.frostedFinish(strength: Float) {
+fun DrawScope.frostedFinish(strength: Float) {
     if (Build.VERSION.SDK_INT >= 33 && strength > 0f) {
         drawRect(FrostedGlass.grain, alpha = 0.13f * strength)
     }
 }
 
-internal fun Modifier.cardBackdrop(
+fun Modifier.cardBackdrop(
     backdrop: LayerBackdrop,
     shape: Shape,
     style: CardStyle,
@@ -151,8 +154,8 @@ internal fun Modifier.cardBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = {
-        val liquid = style.effect == CardEffect.Liquid
-        if (liquid || style.effect == CardEffect.Frosted) vibrancy()
+        val liquid = style.effect == CardFinish.Liquid
+        if (liquid || style.effect == CardFinish.Frosted) vibrancy()
         if (!preBlurred) {
             val radius = requireNotNull(style.blurRadius).toPx()
             blur(radius, radius)
@@ -162,11 +165,11 @@ internal fun Modifier.cardBackdrop(
             lens(refractionHeight = edge, refractionAmount = edge * style.strength)
         }
     },
-    highlight = if (style.effect == CardEffect.Liquid) {
+    highlight = if (style.effect == CardFinish.Liquid) {
         { iosIndicatorSpecular.copy(alpha = 0.75f) }
     } else null,
     onDrawSurface = {
         drawRect(fill)
-        if (style.effect == CardEffect.Frosted) frostedFinish(style.strength)
+        if (style.effect == CardFinish.Frosted) frostedFinish(style.strength)
     },
 )

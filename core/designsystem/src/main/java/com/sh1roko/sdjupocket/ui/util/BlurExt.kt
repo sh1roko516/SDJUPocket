@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,9 +12,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.ui.theme.LocalBarStyle
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.WallpaperBackground
 import com.sh1roko.sdjupocket.ui.theme.drawWallpaperBackground
@@ -240,7 +237,7 @@ fun BlurredBar(
     val wallpaper = ink?.inkWallpaper
     val inkContent = ink?.inkContent
     val blurred = wallpaper != null && inkContent != null
-    val settings by SettingsStore.get(LocalContext.current).settings.collectAsState()
+    val settings = LocalBarStyle.current
     val range = (if (edge == BarEdge.Top) settings.topBarBlurRange else settings.bottomBarBlurRange) / 100f
     val strength = (if (edge == BarEdge.Top) settings.topBarBlurStrength else settings.bottomBarBlurStrength) / 100f
     Box(modifier) {
