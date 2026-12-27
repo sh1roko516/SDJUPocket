@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.widget
 
+import com.sh1roko.sdjupocket.EntryTarget
+import com.sh1roko.sdjupocket.widgetEntryTarget
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.local.WidgetOption
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -19,6 +21,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetDataTest {
+    @Test fun tomorrowShortcutFollowsTheCampusDateAtTapTime() {
+        val today = LocalDate.of(2026, 12, 31)
+        val date = "2027-01-01"
+        assertEquals(EntryTarget.Tomorrow, widgetEntryTarget(WidgetKind.Next.name, date, today))
+        assertEquals(EntryTarget.Schedule, widgetEntryTarget(WidgetKind.Next.name, date, today.plusDays(1)))
+        assertEquals(EntryTarget.Schedule, widgetEntryTarget(WidgetKind.Next.name, null, today))
+        assertEquals(EntryTarget.Power, widgetEntryTarget(WidgetKind.Power.name, date, today))
+        assertNull(widgetEntryTarget("unknown", date, today))
+    }
+
     @Test fun everyWidgetHasIndependentReversibleSettings() {
         val groups = WidgetKind.entries.map { it.options }
         assertTrue(groups.all { it.size >= 3 })

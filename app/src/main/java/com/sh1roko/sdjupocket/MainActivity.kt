@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import java.time.LocalDate
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.component.ScreenshotHost
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
@@ -49,10 +51,11 @@ class MainActivity : ComponentActivity() {
     private fun receiveEntry(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         entryRequest.value = when (intent.action) {
-            WidgetKind.ACTION_OPEN -> when (val name = intent.getStringExtra(WidgetKind.EXTRA_KIND)) {
-                WidgetKind.Power.name -> EntryTarget.Power
-                else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == name } }
-            }
+            WidgetKind.ACTION_OPEN -> widgetEntryTarget(
+                intent.getStringExtra(WidgetKind.EXTRA_KIND),
+                intent.getStringExtra(WidgetKind.EXTRA_TARGET_DATE),
+                LocalDate.now(campusTimeZone),
+            )
             OPEN_REMINDER -> when (intent.getStringExtra("kind")) {
                 ReminderKind.COURSE.name -> {
                     val zone = com.sh1roko.sdjupocket.automation.ReminderEngine.DEFAULT_ZONE
@@ -135,3 +138,10 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class EntryTarget { Schedule, Tomorrow, Homework, Power }
+
+/** Re-evaluate stale desktop shortcuts against today's campus date when opened. */
+internal fun widgetEntryTarget(kind: String?, date: String?, today: LocalDate): EntryTarget? = when (kind) {
+    WidgetKind.Power.name -> EntryTarget.Power
+    WidgetKind.Next.name -> if (date == today.plusDays(1).toString()) EntryTarget.Tomorrow else EntryTarget.Schedule
+    else -> EntryTarget.Schedule.takeIf { WidgetKind.entries.any { it.name == kind } }
+}
