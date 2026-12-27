@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.sh1roko.sdjupocket.data.local.CardEffect
+import com.sh1roko.sdjupocket.ui.component.CardFinish
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -386,7 +386,7 @@ private fun WeekGrid(
                 Box {
                     CourseBlur(days)
                     val style = LocalCardStyle.current
-                    val liquid = style.effect == CardEffect.Liquid && style.blurRadius != null
+                    val liquid = style.effect == CardFinish.Liquid && style.blurRadius != null
                     Row {
                         for (day in days) {
                             val isToday = day.date == today

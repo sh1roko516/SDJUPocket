@@ -65,7 +65,7 @@ import top.yukonga.miuix.kmp.nav.gesture.navSwipeDismiss
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 
 // Offscreen timetable pages can wait until the bottom tab has finished entering.
-internal val LocalTabSettled = compositionLocalOf { true }
+val LocalTabSettled = compositionLocalOf { true }
 
 // Long enough for the 380 ms exit animation; only fires if target never changed.
 private const val STUCK_PREVIEW_TIMEOUT_MS = 2_000L
@@ -79,7 +79,7 @@ private const val ENTERING_PAGE_Z = 1f
 private val LocalChildDetail = compositionLocalOf<MutableState<Boolean>?> { null }
 
 @Composable
-internal fun <T> AnimatedDetailPage(
+fun <T> AnimatedDetailPage(
     target: T,
     isDetail: (T) -> Boolean,
     label: String,
@@ -443,7 +443,7 @@ private fun <T> Transition<T>.TabLayers(
     }
 }
 
-internal fun AnimatedContentTransitionScope<*>.slideBetweenTabs(forward: Boolean): ContentTransform {
+fun AnimatedContentTransitionScope<*>.slideBetweenTabs(forward: Boolean): ContentTransform {
     val direction = if (forward) SlideDirection.Start else SlideDirection.End
     val motion = tween<IntOffset>(durationMillis = 280, easing = FastOutSlowInEasing)
     return slideIntoContainer(direction, motion) togetherWith slideOutOfContainer(direction, motion)
@@ -457,7 +457,7 @@ private fun AnimatedContentTransitionScope<*>.slideDetail(forward: Boolean): Con
     return (enter togetherWith exit).apply { targetContentZIndex = if (forward) ENTERING_PAGE_Z else 0f }
 }
 
-internal fun Modifier.pageInteraction(active: Boolean): Modifier = if (active) this else {
+fun Modifier.pageInteraction(active: Boolean): Modifier = if (active) this else {
     clearAndSetSemantics { hideFromAccessibility() }.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {

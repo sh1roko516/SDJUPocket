@@ -76,7 +76,7 @@ fun SettingsSection(
 
 /** Sub-options move with their parent setting. Retiring controls must not intercept taps. */
 @Composable
-internal fun SettingsReveal(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsReveal(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(235), expandFrom = Alignment.Top) + fadeIn(tween(155, 45)),

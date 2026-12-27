@@ -1,4 +1,4 @@
-package com.sh1roko.sdjupocket.ui.screen.security
+package com.sh1roko.sdjupocket.ui.component.lock
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -20,31 +21,65 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/**
- * 4 位数字 PIN 键盘（设置 / 校验 / 启动解锁共用一个组件）。
- * 输满 4 位自动回调 [onPinEntered]，然后清空等待下一次输入。
- */
+/** Only the digit count is Compose state. Never save partial input in a Bundle. */
+internal class PinInput(length: Int) {
+    init { require(length > 0) }
+
+    private val digits = CharArray(length)
+    var filled by mutableIntStateOf(0)
+        private set
+
+    fun append(digit: Char, onFilled: (String) -> Unit) {
+        if (digit !in '0'..'9') return
+        digits[filled] = digit
+        if (filled == digits.lastIndex) {
+            val pin = digits.concatToString()
+            clear()
+            onFilled(pin)
+        } else {
+            filled++
+        }
+    }
+
+    fun delete() {
+        if (filled == 0) return
+        filled--
+        digits[filled] = '\u0000'
+    }
+
+    fun clear() {
+        digits.fill('\u0000')
+        filled = 0
+    }
+}
+
+/** PIN 验证和存储由调用方负责，键盘只处理临时输入与反馈。 */
 @Composable
-fun PinPad(
+internal fun PinPad(
     title: String,
+    pinLength: Int,
     onPinEntered: (String) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
@@ -53,16 +88,11 @@ fun PinPad(
     onCancel: (() -> Unit)? = null,
     footer: @Composable (() -> Unit)? = null,
 ) {
-    var input by remember { mutableStateOf("") }
+    val input = remember(pinLength) { PinInput(pinLength) }
+    DisposableEffect(input) { onDispose { input.clear() } }
 
     fun append(digit: Char) {
-        if (busy || input.length >= 4) return
-        val next = input + digit
-        input = next
-        if (next.length == 4) {
-            onPinEntered(next)
-            input = ""
-        }
+        if (!busy) input.append(digit, onPinEntered)
     }
 
     Box(modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
@@ -87,11 +117,13 @@ fun PinPad(
             }
             Spacer(modifier = Modifier.height(28.dp))
 
-            // 4 个圆点显示输入进度
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                repeat(4) { index ->
+            Row(
+                modifier = Modifier.semantics { contentDescription = "已输入 ${input.filled} 位，共 $pinLength 位" },
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                repeat(pinLength) { index ->
                     val fill = animateFloatAsState(
-                        if (index < input.length) 1f else 0f, tween(145), label = "PIN dot",
+                        if (index < input.filled) 1f else 0f, tween(145), label = "PIN dot",
                     )
                     val palette = MiuixTheme.colorScheme
                     Box(
@@ -110,7 +142,7 @@ fun PinPad(
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = error.orEmpty(),
-                modifier = Modifier.resultEntrance(error),
+                modifier = Modifier.resultEntrance(error).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
@@ -141,11 +173,14 @@ fun PinPad(
                 if (onCancel == null) {
                     Spacer(Modifier.weight(1f))
                 } else {
-                    KeyButton(text = "取消", modifier = Modifier.weight(1f), isAction = true, enabled = !busy, onClick = onCancel)
+                    KeyButton(text = "取消", modifier = Modifier.weight(1f), isAction = true, enabled = !busy) {
+                        input.clear()
+                        onCancel()
+                    }
                 }
                 KeyButton(text = "0", modifier = Modifier.weight(1f), enabled = !busy) { append('0') }
                 KeyButton(text = "删除", modifier = Modifier.weight(1f), isAction = true, enabled = !busy) {
-                    if (input.isNotEmpty()) input = input.dropLast(1)
+                    input.delete()
                 }
             }
             if (footer != null) {
@@ -173,7 +208,7 @@ private fun KeyButton(
 ) {
     Box(
         modifier = modifier
-            .height(56.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(
                 if (isAction) {
@@ -188,6 +223,7 @@ private fun KeyButton(
         Text(
             text = text,
             style = MiuixTheme.textStyles.title3,
+            textAlign = TextAlign.Center,
             color = if (isAction) {
                 MiuixTheme.colorScheme.onSurfaceVariantSummary
             } else {

@@ -20,8 +20,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
-internal data class BackGestures(val predictive: Boolean = true, val swipe: Boolean = false)
-internal val LocalBackGestures = compositionLocalOf { BackGestures() }
+data class BackGestures(val predictive: Boolean = true, val swipe: Boolean = false)
+val LocalBackGestures = compositionLocalOf { BackGestures() }
 
 private val finishEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 

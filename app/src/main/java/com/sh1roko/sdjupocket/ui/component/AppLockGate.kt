@@ -14,20 +14,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.local.SettingsStore
-import com.sh1roko.sdjupocket.ui.screen.security.BiometricHelper
-import com.sh1roko.sdjupocket.ui.screen.security.PinPad
+import com.sh1roko.sdjupocket.ui.component.lock.BiometricHelper
+import com.sh1roko.sdjupocket.ui.component.lock.PinPad
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 
-/**
- * 启动解锁门：开启 PIN / 生物识别后，进入主界面前先验证。
- *
- * 接线（由 lead 在 MainActivity 完成，1 行）：
- *   SdjupocketTheme { AppLockGate { MainScreen() } }
- */
+/** 应用锁开启时，验证成功后再组合主界面。 */
 @Composable
 fun AppLockGate(
     modifier: Modifier = Modifier,
@@ -40,14 +35,17 @@ fun AppLockGate(
     val activity = remember(context) { BiometricHelper.findActivity(context) }
     val scope = rememberCoroutineScope()
 
-    // 本次进程内是否已解锁；未设置 PIN 时直接放行
+    // 解锁标记只在当前组合中有效，不写入可恢复状态。
     var unlocked by remember { mutableStateOf(!store.isPinEnabled) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     fun tryBiometric() {
-        if (activity == null) return
-        if (!settings.biometricUnlock || !BiometricHelper.isAvailable(context)) return
+        if (busy || activity == null || !settings.biometricUnlock) return
+        if (!BiometricHelper.isAvailable(context)) {
+            error = "生物识别不可用，请使用 PIN 解锁"
+            return
+        }
         BiometricHelper.authenticate(
             activity = activity,
             subtitle = "验证生物识别以解锁应用",
@@ -66,7 +64,8 @@ fun AppLockGate(
     } else {
         PinPad(
             title = "应用已锁定",
-            subtitle = "请输入 4 位 PIN 解锁",
+            pinLength = SettingsStore.PIN_LENGTH,
+            subtitle = "请输入 ${SettingsStore.PIN_LENGTH} 位 PIN 解锁",
             error = error,
             busy = busy,
             onPinEntered = { pin ->
@@ -85,7 +84,7 @@ fun AppLockGate(
             modifier = modifier,
             footer = if (settings.biometricUnlock && activity != null) {
                 {
-                    Button(onClick = { tryBiometric() }) {
+                    Button(onClick = { tryBiometric() }, enabled = !busy) {
                         Text("使用生物识别解锁")
                     }
                     Spacer(modifier = Modifier.height(4.dp))

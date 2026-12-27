@@ -12,16 +12,13 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.data.local.SettingsStore
+import com.sh1roko.sdjupocket.ui.theme.LocalBarStyle
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.BarEdge
 import com.sh1roko.sdjupocket.ui.util.BlurredBar
@@ -36,7 +33,7 @@ import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
 /** [water] is drawn behind the page and into the clear-water sample, never into the ink layer. */
 @Composable
-internal fun InkScaffold(
+fun InkScaffold(
     title: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -44,18 +41,14 @@ internal fun InkScaffold(
     water: (DrawScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val settings by SettingsStore.get(LocalContext.current).settings.collectAsState()
+    val settings = LocalBarStyle.current
     val systemInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val density = LocalDensity.current
     val topInset = with(density) { systemInsets.getTop(this).toDp() }
     val bottomInset = with(density) { systemInsets.getBottom(this).toDp() }
     val hasBottomInset = bottomInset > 0.dp
-    val canBlur = supportsInkBars
-    // Detail bars stay docked; floating modes still take precedence over their paired blur toggles.
-    val blurTop = canBlur && settings.blurTopBar && !settings.floatingTopBar &&
-        settings.topBarBlurStrength > 0
-    val blurBottom = canBlur && settings.blurBottomBar && !settings.floatingBottomBar &&
-        settings.bottomBarBlurStrength > 0 && hasBottomInset
+    val blurTop = settings.dockedTopBlur(supportsInkBars)
+    val blurBottom = settings.dockedBottomBlur(supportsInkBars, hasBottomInset)
     val fadeBottom = hasBottomInset && !blurBottom
     val bottomHeight = if (fadeBottom) maxOf(bottomInset, 40.dp) else bottomInset
     val backdrops = rememberBarBackdrops(ink = blurTop || blurBottom, glass = false, water = water)

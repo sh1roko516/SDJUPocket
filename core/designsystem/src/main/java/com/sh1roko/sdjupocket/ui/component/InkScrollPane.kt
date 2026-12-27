@@ -17,7 +17,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 /** Measure the controls before laying out the list. Keep the wallpaper mask in window coordinates. */
 @Composable
-internal fun InkScrollPane(
+fun InkScrollPane(
     insets: PaddingValues,
     modifier: Modifier = Modifier,
     header: @Composable () -> Unit = {},

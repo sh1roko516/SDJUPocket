@@ -41,7 +41,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.ui.component.miuix.animation.DampedDragAnimation
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
@@ -117,7 +116,7 @@ fun SegmentedTextSwitch(
 ) {
     if (options.isEmpty()) return
     val count = options.size
-    val liquid = LocalCardStyle.current.effect == CardEffect.Liquid && count > 1
+    val liquid = LocalCardStyle.current.effect == CardFinish.Liquid && count > 1
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     val motion = if (liquid) rememberSegmentMotion(count, selectedIndex, direction, onSelect) else null
     val position = if (!liquid) animateFloatAsState(selectedIndex.toFloat(), slide, label = "segment") else null
