@@ -1,0 +1,219 @@
+"""The checked-in schema defines the supported fields. Cross-file checks live here."""
+
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = json.loads((ROOT / "schema.json").read_text(encoding="utf-8"))
+DEFS = SCHEMA["$defs"]
+PROTOCOL = SCHEMA["x-protocol"]
+LIMITS = PROTOCOL["limits"]
+MANIFEST = "manifest.json"
+EXAMS = "academic.exams"
+EXAM_API = next(c for c in PROTOCOL["capabilities"] if c["id"] == EXAMS)
+READ = EXAM_API["permission"]
+
+
+class Invalid(ValueError):
+    """Only report known fields and reasons. Never copy the failed value into a log."""
+
+    def __init__(self, file, path, reason, code="FIELD"):
+        self.code = code
+        self.file = file
+        self.path = path
+        super().__init__(f"{file} {path} [{code}] {reason}。建议{PROTOCOL['errors'][code][1]}")
+
+
+def units(value):
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def label(text, maximum, file, path):
+    if (not text.strip() or units(text) > maximum or any(
+        ch in "<>\u2028\u2029" or
+        unicodedata.category(ch) in ("Cc", "Cf", "Cs")
+        for ch in text
+    )):
+        raise Invalid(file, path, f"应为非空单行纯文本，最多 {maximum} 个 UTF-16 码元")
+
+
+def document(raw, file):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise Invalid(file, "$", "JSON 字段名重复", "JSON")
+            result[key] = value
+        return result
+
+    def unsigned(value):
+        if not value.isascii() or not value.isdigit() or len(value) > 10 or int(value) > LIMITS["integer"]:
+            raise Invalid(file, "$", "只允许 0 至 2147483647 的十进制整数", "JSON")
+        return int(value)
+
+    try:
+        root = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
+                          parse_int=unsigned, parse_constant=unsigned, parse_float=unsigned)
+    except UnicodeDecodeError as error:
+        raise Invalid(file, "$", f"第 {error.start + 1} 个字节处 UTF-8 编码无效", "JSON") from None
+    except json.JSONDecodeError as error:
+        raise Invalid(file, "$", f"JSON 第 {error.lineno} 行第 {error.colno} 列格式错误", "JSON") from None
+    except RecursionError:
+        raise Invalid(file, "$", "JSON 嵌套层数超限", "LIMIT") from None
+
+    remaining = LIMITS["jsonValues"]
+
+    def visit(value, depth):
+        nonlocal remaining
+        remaining -= 1
+        if depth > LIMITS["jsonDepth"] or remaining < 0:
+            raise Invalid(file, "$", "JSON 嵌套或值数量超限", "LIMIT")
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if units(key) > LIMITS["stringUnits"]:
+                    raise Invalid(file, "$", "字段名过长", "LIMIT")
+                visit(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item, depth + 1)
+        elif isinstance(value, str):
+            if units(value) > LIMITS["stringUnits"]:
+                raise Invalid(file, "$", "字符串过长", "LIMIT")
+        elif type(value) is not int:
+            raise Invalid(file, "$", "不支持布尔值和 null", "JSON")
+
+    visit(root, 1)
+    return root
+
+
+def resolve(schema):
+    return DEFS[schema["$ref"].split("/")[-1]] if "$ref" in schema else schema
+
+
+def validate(value, schema, file, path="$"):
+    """Validate the closed subset of JSON Schema used by schema.json, including View unions."""
+    schema = resolve(schema)
+    if "type" not in schema:
+        if isinstance(value, dict):
+            for branch in schema["oneOf"]:
+                if value.get("type") in resolve(branch)["properties"]["type"]["enum"]:
+                    return validate(value, branch, file, path)
+        raise Invalid(file, path + ".type", "不支持此组件，视图必须是内联树，不能引用其他视图")
+    kind = schema["type"]
+    if type(value) is not {"integer": int, "array": list, "object": dict, "string": str}[kind]:
+        raise Invalid(file, path, f"字段类型应为 {kind}")
+    if ("const" in schema and value != schema["const"]) or ("enum" in schema and value not in schema["enum"]):
+        raise Invalid(file, path, schema["description"] + "取值不受支持")
+    if kind == "object":
+        fields = schema["properties"]
+        for name in schema["required"]:
+            if name not in value:
+                raise Invalid(file, f"{path}.{name}", "缺少必需字段")
+        for name, item in value.items():
+            if name not in fields:
+                field = name if re.fullmatch("[a-zA-Z][a-zA-Z0-9_.-]{0,47}", name) else "?"
+                raise Invalid(file, f"{path}.{field}", "未知字段，API 1 拒绝额外字段")
+            validate(item, fields[name], file, f"{path}.{name}")
+        if "oneOf" in schema and sum(set(b["required"]) <= value.keys() for b in schema["oneOf"]) != 1:
+            raise Invalid(file, path, "text 与 resource 必须且只能填写一个")
+    elif kind == "array":
+        low, high = schema.get("minItems", 0), schema["maxItems"]
+        if not low <= len(value) <= high:
+            raise Invalid(file, path, f"条目数量应为 {low} 至 {high}", "LIMIT")
+        for index, item in enumerate(value):
+            validate(item, schema["items"], file, f"{path}[{index}]")
+        if schema.get("uniqueItems") and len(set(value)) != len(value):
+            raise Invalid(file, path, "列表含有重复项")
+    elif kind == "string":
+        if schema.get("x-plain"):
+            label(value, schema["maxLength"], file, path)
+        elif units(value) > schema.get("maxLength", LIMITS["stringUnits"]) or not re.fullmatch(
+            schema.get("pattern", r"(?s).*"), value
+        ):
+            raise Invalid(file, path, schema["description"])
+    elif not schema["minimum"] <= value <= schema["maximum"]:
+        raise Invalid(file, path, f"整数范围应为 {schema['minimum']} 至 {schema['maximum']}",
+                      "INCOMPATIBLE" if path.startswith("$.api.") else "FIELD")
+
+
+def version(value, path):
+    pattern = DEFS["Manifest"]["properties"]["version"]["pattern"]
+    if not re.fullmatch(pattern, value):
+        raise Invalid(MANIFEST, path, "版本必须是三段非负整数")
+    parts = tuple(map(int, value.split(".")))
+    if max(parts) > LIMITS["integer"]:
+        raise Invalid(MANIFEST, path, "版本号每段不能超过 2147483647")
+    return parts
+
+
+def unpack(files):
+    """Validate a byte snapshot once. Do not follow paths from plugin data on disk."""
+    def required(name, path):
+        if name not in files:
+            raise Invalid(MANIFEST, path, "找不到声明的文件", "REFERENCE")
+        return files[name]
+
+    manifest = document(required(MANIFEST, "$"), MANIFEST)
+    validate(manifest, DEFS["Manifest"], MANIFEST)
+    version(manifest["version"], "$.version")
+    exams = EXAMS in manifest["requires"]
+    if manifest["permissions"] != ([READ] if exams else []):
+        raise Invalid(MANIFEST, "$.permissions", "权限和依赖须同时声明或省略对应项", "DEPENDENCY")
+    if exams:
+        path = "$.requires." + EXAMS
+        low, high = manifest["requires"][EXAMS][2:].split(" <")
+        if not version(low, path) <= version(EXAM_API["version"], path) < version(high, path):
+            raise Invalid(MANIFEST, path, "考试能力范围必须覆盖 1.0.0", "INCOMPATIBLE")
+
+    resources = {}
+    for index, name in enumerate(manifest.get("resources", [])):
+        try:
+            text = required(name, f"$.resources[{index}]").decode("utf-8").removesuffix("\n").removesuffix("\r")
+        except UnicodeDecodeError:
+            raise Invalid(name, "$", "文本资源必须使用 UTF-8") from None
+        label(text, LIMITS["stringUnits"], name, "$")
+        resources[name] = text
+
+    referenced = set()
+    uses_exams = False
+    views = {}
+
+    def walk(node, depth, path):
+        nonlocal count, uses_exams
+        count += 1
+        if count > LIMITS["nodes"] or depth > LIMITS["viewDepth"]:
+            raise Invalid(file, path, "单棵视图超过 64 个节点或 16 层", "LIMIT")
+        if node["type"] in ("nextExam", "button"):
+            if not exams:
+                raise Invalid(file, path + ".type", "组件需要声明考试读取权限", "DEPENDENCY")
+            uses_exams = True
+        if "resource" in node:
+            name = node["resource"]
+            if name not in resources:
+                raise Invalid(file, path + ".resource", "文本资源未在清单中声明", "REFERENCE")
+            referenced.add(name)
+        for j, child in enumerate(node.get("children", [])):
+            walk(child, depth + 1, f"{path}.children[{j}]")
+
+    ids = set()
+    for i, card in enumerate(manifest["cards"]):
+        if card["id"] in ids:
+            raise Invalid(MANIFEST, f"$.cards[{i}].id", "卡片 ID 重复")
+        ids.add(card["id"])
+        file = card["view"]
+        if file not in views:
+            node = document(required(file, f"$.cards[{i}].view"), file)
+            validate(node, DEFS["View"], file)
+            count = 0
+            walk(node, 1, "$")
+            views[file] = node
+    extra = files.keys() - {MANIFEST} - resources.keys() - views.keys()
+    if extra:
+        raise Invalid(sorted(extra)[0], "$", "文件未在清单声明", "REFERENCE")
+    if referenced != resources.keys():
+        raise Invalid(MANIFEST, "$.resources", "存在未使用的资源", "REFERENCE")
+    if uses_exams != exams:
+        raise Invalid(MANIFEST, "$.permissions", "申请了未使用的考试权限", "DEPENDENCY")
+    return manifest, views, resources

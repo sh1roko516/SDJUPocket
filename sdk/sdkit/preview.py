@@ -1,0 +1,123 @@
+"""Replay local synthetic states as an inert, standalone HTML document."""
+
+from datetime import datetime, timedelta, timezone
+from html import escape
+
+from .contract import DEFS, PROTOCOL, Invalid, validate
+
+ZONE = timezone(timedelta(hours=8))
+DEFAULT_TIME = "2027-01-04T08:00:00+08:00"
+FIXTURES = DEFS["Preview"]["properties"]["fixture"]["enum"]
+THEMES = {"light": "浅色", "dark": "深色", "large": "大字体"}
+EMPTY = "暂无待参加的考试"
+
+
+def clock(value):
+    try:
+        parsed = datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else ""))
+        if parsed.tzinfo is None:
+            raise ValueError
+        return parsed.astimezone(ZONE)
+    except (ValueError, OverflowError):
+        raise Invalid("dev", "--at", "请使用带时区的 ISO 8601 时间") from None
+
+
+def countdown(start, now):
+    minutes = max(1, 1 + (start - now - timedelta(microseconds=1)) // timedelta(minutes=1))
+    if minutes >= 1440:
+        days, hrs = divmod((minutes + 59) // 60, 24)
+        return f"还有 {days} 天 {hrs} 小时"
+    hours, mins = divmod(minutes, 60)
+    if hours:
+        return f"还有 {hours} 小时 {mins} 分钟"
+    return f"还有 {minutes} 分钟"
+
+
+def frame(fixture, now, needs_exams):
+    if fixture not in FIXTURES:
+        raise Invalid("dev", "--fixture", "未知合成场景，请见 dev --help")
+    state = {"fixture": fixture, "at": now.isoformat(), "result": "ok",
+             "authorization": "granted" if needs_exams else "none"}
+    if needs_exams:
+        if fixture == "revoked":
+            state.update(authorization="denied", result="denied")
+        elif fixture in ("offline", "source-unavailable"):
+            state["result"] = "offline" if fixture == "offline" else "unavailable"
+        else:
+            start = clock("2027-03-01T13:00:00+08:00" if fixture == "cross-term" else "2027-01-06T09:30:00+08:00")
+            if fixture == "exams-empty" or start <= now:
+                state["result"] = "empty"
+            else:
+                name = {"cross-term": "新学期模拟考试", "long-title": "跨学科综合能力与实践应用课程期末考核" * 8}.get(
+                    fixture, "示例数学")
+                state["exam"] = f"{name[:80]} · {start.month}月{start.day}日 {start:%H:%M} · {countdown(start, now)}"
+    validate(state, DEFS["Preview"], "dev")
+    return state
+
+
+def render(node, resources, state):
+    kind = node["type"]
+    if kind in ("group", "list"):
+        items = [render(child, resources, state) for child in node["children"]]
+        if kind == "group":
+            return "<div>" + "".join(items) + "</div>"
+        return "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
+    if kind == "nextExam":
+        fallback = "暂时无法更新考试安排" if state["result"] in ("offline", "unavailable") else EMPTY
+        return f'<p class="accent">{escape(state.get("exam", fallback))}</p>'
+    text = escape(node["text"] if "text" in node else resources[node["resource"]])
+    if kind == "progress":
+        return f'<label>{text} · {node["percent"]}%<progress value="{node["percent"]}" max="100"></progress></label>'
+    if kind == "button":
+        note = f"<small>{text}</small>" if text != "查看考试安排" else ""
+        return f'{note}<button disabled>查看考试安排</button><small>打开宿主考试页（模拟器禁用）</small>'
+    tag = {"title": "h4", "status": "strong", "text": "p"}[kind]
+    return f"<{tag}>{text}</{tag}>"
+
+
+STYLE = """
+body{max-width:1120px;margin:2rem auto;padding:1rem;background:#f2f4f9;color:#16233b;font:16px/1.5 system-ui,sans-serif}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:1rem}
+article{--accent:#274ac4;padding:1rem;border-radius:1rem;background:white;overflow-wrap:anywhere}
+h3,h4,p,ul,li,label,button,strong{margin:.6em 0;display:block}
+h4{font-size:1.2em}
+.dark{--accent:#b5caff;background:#1c2230;color:#fff}
+.large{font-size:150%}
+.accent,strong{color:var(--accent)}
+button{color:inherit;font:inherit;border:1px solid;padding:.45em 1em;border-radius:2em;background:transparent}
+progress{display:block;width:100%;accent-color:var(--accent)}
+ul{padding:0}
+li+li{border-top:1px solid #9ea8b5}
+"""
+
+
+def preview(project, fixtures, now):
+    manifest, views, resources = project
+    if not 1 <= len(fixtures) <= 16:
+        raise Invalid("dev", "--replay", "重放帧数应为 1 至 16", "LIMIT")
+    name = manifest.get("name", manifest["id"])
+    output = [
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>离线预览 · {escape(name)}</title><style>{STYLE}</style><body>",
+        "<h1>插件离线预览</h1><p>合成数据 · +08:00 · 每帧独立，按钮禁用。字体、截断、无障碍及宿主状态以 Android 实机为准。</p>",
+    ]
+    frames = []
+    for i, fixture in enumerate(fixtures, 1):
+        state = frame(fixture, now, bool(manifest["permissions"]))
+        frames.append(state)
+        output.append(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {state["result"]}</p>')
+        if state["result"] in ("offline", "unavailable"):
+            output.append(f'<p>{PROTOCOL["errors"][state["result"]][1]}。此场景无缓存。</p>')
+        if state["authorization"] == "denied":
+            output.append("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")
+            continue
+        for card in manifest["cards"]:
+            content = render(views[card["view"]], resources, state)
+            output.append("<section>")
+            for theme, title in THEMES.items():
+                output.append(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
+                              f'<h3>{escape(card.get("title", name))}</h3>{content}</article>')
+            output.append("</section>")
+    return "\n".join(output + ["</body></html>\n"]).encode("utf-8"), frames
