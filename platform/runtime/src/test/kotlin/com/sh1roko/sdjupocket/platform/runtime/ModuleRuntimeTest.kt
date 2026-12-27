@@ -7,6 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModuleRuntimeTest {
+    private class Fatal : VirtualMachineError()
+
     private fun checkRuntime(
         vararg modules: PocketModule,
         startMs: Long = 3000,
@@ -160,6 +162,39 @@ class ModuleRuntimeTest {
         }
     }
 
+    @Test fun lateStarterRollsBackExactlyOnceAfterAppCloseReturns() {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val stops = AtomicInteger()
+        val a = module("test.a") {
+            session({ stops.incrementAndGet() }) {
+                entered.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { gate.await() }
+                }
+            }
+        }
+        checkRuntime(a, stopMs = 250) {
+            coroutineScope {
+                val request = async { runCatching { app.start("test.a") } }
+                try {
+                    entered.await()
+                    val closing = async { app.close() }
+                    withTimeout(2000) { closing.await() }
+                    assertEquals(0, stops.get())
+                } finally {
+                    gate.complete(Unit)
+                }
+                assertTrue(request.await().isFailure)
+                assertEquals(1, stops.get())
+            }
+            app.close()
+            assertEquals(1, stops.get())
+        }
+    }
+
     @Test fun scopeIdentityPreventsSharingAcrossAccountsOrInstances() {
         var count = 0
         val a = module("test.a", listOf(title), scope = Scope.ACCOUNT) {
@@ -220,6 +255,88 @@ class ModuleRuntimeTest {
             assertTrue(runCatching { page.start("test.a") }.isFailure)
             page.close()
             assertEquals("ok", app.child().child().service("test.a", title))
+        }
+    }
+
+    @Test fun cleanupAssertionDoesNotStrandConsumersOrPoisonTheNextPlan() {
+        val events = mutableListOf<String>()
+        val a = module("test.a", listOf(title)) {
+            session({ events += "-a" }) { bind(title, "ok") }
+        }
+        val b = module("test.b", requires = listOf(title.need())) {
+            session({ events += "-b"; throw AssertionError("cleanup failed") }) {}
+        }
+        val other = module("test.other") { session({ events += "-other" }) {} }
+        checkRuntime(a, b, other) {
+            app.start("test.b")
+            app.start("test.other")
+            setEnabled("test.a", false)
+            assertEquals(listOf("-b", "-a"), events)
+            assertEquals(ModuleState.QUARANTINED, app.state("test.b"))
+            assertEquals(ModuleState.IDLE, app.state("test.a"))
+            app.close()
+            assertEquals(listOf("-b", "-a", "-other"), events)
+        }
+    }
+
+    @Test fun rollbackAssertionPreservesTheStartupFailure() {
+        val a = module("test.a") { session({ throw AssertionError("cleanup failed") }) { error("startup failed") } }
+        checkRuntime(a) {
+            val error = runCatching { app.start("test.a") }.exceptionOrNull()
+            assertEquals("startup failed", error?.message)
+            assertEquals(ModuleState.QUARANTINED, app.state("test.a"))
+        }
+    }
+
+    @Test fun optionalDependencyCanDegradeAfterAssertionButCannotHideFatalErrors() {
+        val consumer = module("test.b", listOf(reader), optional = listOf(title.need())) {
+            val value = it.optional(title.need())
+            session { bind(reader, value ?: "fallback") }
+        }
+        val broken = module("test.a", listOf(title)) { session { throw AssertionError("startup failed") } }
+        checkRuntime(broken, consumer) {
+            assertEquals("fallback", app.service("test.b", reader))
+            assertEquals(ModuleState.FAILED, app.state("test.a"))
+        }
+        val fatal = module("test.a", listOf(title)) { session { throw Fatal() } }
+        checkRuntime(fatal, consumer) {
+            assertTrue(runCatching { app.service("test.b", reader) }.exceptionOrNull() is Fatal)
+        }
+    }
+
+    @Test fun fatalStopStillRetiresEveryOldAddressBeforePublishingTheNewPlan() {
+        val events = mutableListOf<String>()
+        val source = module("test.a", listOf(title)) {
+            session({ events += "-a" }) { bind(title, "ok") }
+        }
+        val broken = module("test.b", requires = listOf(title.need())) {
+            session({ events += "-b"; throw Fatal() }) {}
+        }
+        val other = module("test.other") { session({ events += "-other" }) {} }
+        checkRuntime(source, broken, other) {
+            app.start("test.b")
+            app.start("test.other")
+            assertTrue(runCatching { setEnabled("test.a", false) }.exceptionOrNull() is Fatal)
+            assertEquals(listOf("-b", "-a"), events)
+            assertEquals(listOf("test.other"), order)
+            assertEquals(ModuleState.QUARANTINED, app.state("test.b"))
+            assertEquals(ModuleState.IDLE, app.state("test.a"))
+            app.close()
+            assertEquals(listOf("-b", "-a", "-other"), events)
+        }
+    }
+
+    @Test fun fatalRollbackQuarantinesInsteadOfLeavingAStartingSlot() {
+        val stops = AtomicInteger()
+        val broken = module("test.a") {
+            session({ stops.incrementAndGet(); throw Fatal() }) { error("startup failed") }
+        }
+        checkRuntime(broken) {
+            assertTrue(runCatching { app.start("test.a") }.exceptionOrNull() is Fatal)
+            assertEquals(ModuleState.QUARANTINED, app.state("test.a"))
+            assertTrue(runCatching { app.start("test.a") }.exceptionOrNull() is IllegalStateException)
+            app.close()
+            assertEquals(1, stops.get())
         }
     }
 
