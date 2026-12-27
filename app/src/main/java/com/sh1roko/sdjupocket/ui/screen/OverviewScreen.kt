@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.OverviewOption
@@ -71,9 +73,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun OverviewScreen(
     layout: OverviewLayout,
+    modules: ModuleSnapshot,
     onOpen: (Destination) -> Unit,
     modifier: Modifier = Modifier,
-    academic: AcademicViewModel = viewModel(),
+    academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: () -> Unit = {},
@@ -81,7 +84,7 @@ internal fun OverviewScreen(
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
     scrollUnderTopBar: Boolean = false,
-    viewModel: OverviewViewModel = viewModel(),
+    viewModel: OverviewViewModel = viewModel(LocalOverviewStore.current),
     studyViewModel: StudyViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -129,8 +132,11 @@ internal fun OverviewScreen(
                 }
             }
             if (visible.isEmpty()) item {
-                OverviewCard("自定义概览页", TabOverviewIcon, { onOpen(Destination.OverviewSettings) }) {
-                    OverviewDetail("所有卡片均已隐藏，点此选择要显示的卡片")
+                val paused = modules.cards.isEmpty()
+                OverviewCard(if (paused) "模块管理" else "自定义概览页", TabOverviewIcon, {
+                    onOpen(if (paused) Destination.Modules else Destination.OverviewSettings)
+                }) {
+                    OverviewDetail(if (paused) "卡片所属模块均已停用，点此重新启用" else "所有卡片均已隐藏，点此选择要显示的卡片")
                 }
             }
             items(rows, key = { it.first().id }) { row ->
@@ -142,7 +148,6 @@ internal fun OverviewScreen(
                             else CampusCardSummary(Modifier.weight(1f), state, options, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Clock -> ClockSummary(active && clockVisible, state.semester, options)
                     card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, onOpenSchedule)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
                     card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock, options) {
@@ -156,11 +161,13 @@ internal fun OverviewScreen(
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
                         val open = { onOpen(Destination.Station) }
                         if (options[OverviewOption.ParcelCount]) {
-                            StationCount(active && stationVisible) { count, hint ->
+                            StationCount(active && stationVisible, model = androidx.lifecycle.viewmodel.compose.viewModel(moduleOwner(Builtin.Station))) { count, hint ->
                                 StationSummary(options, count, hint, open)
                             }
                         } else StationSummary(options, null, "查看身份码与包裹详情", open)
                     }
+                    else -> modules.summary(card)?.invoke(active && (card != OverviewItem.Clock || clockVisible), state, options)
+                        ?: OverviewDetail("暂时无法展示该卡片")
                 }
             }
         }

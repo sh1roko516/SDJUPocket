@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.elec
 
+import kotlinx.coroutines.ensureActive
 import android.util.Log
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.session.DebugTrace
@@ -49,78 +50,84 @@ object ElecCredentialVerifier {
     }
 
     /** 处理一条凭据/心跳；返回空串表示成功，否则是错误描述 */
-    suspend fun handle(
+    internal suspend fun handle(
         store: ElecTokenStore,
         credential: Credential,
         generation: Long,
+        admission: com.sh1roko.sdjupocket.modules.ModuleStore.Admission,
         exchange: suspend (String) -> Result<ElecAuthToken>,
     ): String {
-        if (generation != store.generation()) return "stale"
-        if (credential.token.isEmpty() && credential.code.isEmpty() && credential.ts <= 0L) {
-            store.lastError = "广播内容为空"
-            DebugTrace.log("ELEC broadcast empty payload")
-            return "empty"
-        }
-        val now = System.currentTimeMillis()
-        if (kotlin.math.abs(now - credential.ts) > MAX_TS_SKEW_MILLIS) {
-            store.lastError = "广播已过期（时间戳偏差过大）"
-            DebugTrace.log("ELEC broadcast stale ts=" + credential.ts)
-            return "stale"
-        }
-        val lastTs = store.lastBroadcastTs
-        if (credential.ts < lastTs) {
-            store.lastError = "广播时间戳过旧（可能被重放）"
-            DebugTrace.log("ELEC broadcast stale/replay ts=" + credential.ts + " last=" + lastTs)
-            return "replay"
-        }
-        if (credential.ts == lastTs) {
-            // 同一 ts：只有完全相同的签名才视为「双通道重复投递」，幂等忽略
-            if (credential.signature.equals(store.lastBroadcastSig, ignoreCase = true)) {
-                DebugTrace.log("ELEC duplicate delivery ignored ts=" + credential.ts)
-                return ""
+        val earlyResult = admission.commit {
+            if (generation != store.generation()) return@commit "stale"
+            if (credential.token.isEmpty() && credential.code.isEmpty() && credential.ts <= 0L) {
+                store.lastError = "广播内容为空"
+                DebugTrace.log("ELEC broadcast empty payload")
+                return@commit "empty"
             }
-            store.lastError = "广播时间戳重复（可能被重放）"
-            DebugTrace.log("ELEC broadcast replay ts=" + credential.ts + " last=" + lastTs)
-            return "replay"
-        }
-        if (!verifySignature(credential)) {
-            store.lastError = "签名校验失败（模块与 App 的签名格式不一致）"
-            DebugTrace.log("ELEC broadcast bad signature")
-            return "bad-signature"
-        }
-        store.lastBroadcastTs = credential.ts
-        store.lastBroadcastSig = credential.signature
-        store.lastModuleSeenAt = now
-
-        if (credential.token.isNotEmpty()) {
-            val jwtExpire = jwtExpiresAt(credential.token)
-            val expire = when {
-                jwtExpire > 0L -> jwtExpire
-                credential.expiresAt > 0L -> credential.expiresAt
-                else -> now + DEFAULT_TTL_MILLIS
+            val now = System.currentTimeMillis()
+            if (kotlin.math.abs(now - credential.ts) > MAX_TS_SKEW_MILLIS) {
+                store.lastError = "广播已过期（时间戳偏差过大）"
+                DebugTrace.log("ELEC broadcast stale ts=" + credential.ts)
+                return@commit "stale"
             }
-            if (!store.saveToken(credential.token, expire, generation)) return "stale"
-            DebugTrace.log("ELEC token received expiresAt=" + expire)
-            ElecCredentialBus.notifyUpdated()
-            return ""
-        }
-        if (credential.code.isNotEmpty()) {
-            val result = exchange(credential.code)
-            if (generation != store.generation()) return "stale"
-            result.onSuccess { auth ->
-                if (store.saveToken(auth.token, auth.expiresAtMillis, generation)) {
-                    DebugTrace.log("ELEC exchanged code -> token expiresAt=" + auth.expiresAtMillis)
-                    ElecCredentialBus.notifyUpdated()
+            val lastTs = store.lastBroadcastTs
+            if (credential.ts < lastTs) {
+                store.lastError = "广播时间戳过旧（可能被重放）"
+                DebugTrace.log("ELEC broadcast stale/replay ts=" + credential.ts + " last=" + lastTs)
+                return@commit "replay"
+            }
+            if (credential.ts == lastTs) {
+                // 同一 ts：只有完全相同的签名才视为「双通道重复投递」，幂等忽略
+                if (credential.signature.equals(store.lastBroadcastSig, ignoreCase = true)) {
+                    DebugTrace.log("ELEC duplicate delivery ignored ts=" + credential.ts)
+                    return@commit ""
                 }
-            }.onFailure { error ->
-                store.lastError = "换取令牌失败：" + (error.message ?: error.javaClass.simpleName)
-                DebugTrace.log("ELEC exchange failed: " + error.message)
+                store.lastError = "广播时间戳重复（可能被重放）"
+                DebugTrace.log("ELEC broadcast replay ts=" + credential.ts + " last=" + lastTs)
+                return@commit "replay"
             }
-            return result.exceptionOrNull()?.message.orEmpty()
+            if (!verifySignature(credential)) {
+                store.lastError = "签名校验失败（模块与 App 的签名格式不一致）"
+                DebugTrace.log("ELEC broadcast bad signature")
+                return@commit "bad-signature"
+            }
+            store.lastBroadcastTs = credential.ts
+            store.lastBroadcastSig = credential.signature
+            store.lastModuleSeenAt = now
+
+            if (credential.token.isNotEmpty()) {
+                val jwtExpire = jwtExpiresAt(credential.token)
+                val expire = when {
+                    jwtExpire > 0L -> jwtExpire
+                    credential.expiresAt > 0L -> credential.expiresAt
+                    else -> now + DEFAULT_TTL_MILLIS
+                }
+                if (!store.saveToken(credential.token, expire, generation)) return@commit "stale"
+                DebugTrace.log("ELEC token received expiresAt=" + expire)
+                ElecCredentialBus.notifyUpdated()
+                return@commit ""
+            }
+            null
         }
-        DebugTrace.log("ELEC module heartbeat")
-        ElecCredentialBus.notifyUpdated()
-        return ""
+        if (earlyResult != null) return earlyResult
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (credential.code.isEmpty()) return admission.commit {
+            ElecCredentialBus.notifyUpdated()
+            ""
+        }
+        val result = exchange(credential.code)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        return admission.commit {
+            if (generation != store.generation()) return@commit "stale"
+            val auth = result.getOrNull()
+            if (auth == null) {
+                store.lastError = "换取令牌失败，请重试"
+                return@commit "exchange"
+            }
+            if (!store.saveToken(auth.token, auth.expiresAtMillis, generation)) return@commit "stale"
+            ElecCredentialBus.notifyUpdated()
+            ""
+        }
     }
 
     /** 兼容多种 canonical 形式（模块约定第一种；其余为过渡期兜底） */

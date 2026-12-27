@@ -9,7 +9,8 @@ import android.net.Network
 import android.net.NetworkRequest
 import android.util.Log
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import java.util.concurrent.atomic.AtomicLong
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 
 /**
  * Installs the periodic renewal work that keeps the imported runtime session alive.
@@ -23,18 +24,13 @@ import java.util.concurrent.atomic.AtomicLong
 object ElectricityRenewalScheduler {
     private const val TAG = "ElecRenew"
 
-    @Volatile
-    private var networkRegistered = false
-
-    private val lastNetworkTrigger = AtomicLong(0L)
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkTrigger = 0L
 
     /** Called once from the main process; schedules work and listens for reconnects. */
     fun install(context: Context) {
         val app = context.applicationContext
-        Thread({
-            refresh(app)
-            registerNetworkCallback(app)
-        }, "electricity-renewal-install").start()
+        Thread({ refresh(app) }, "electricity-renewal-install").start()
     }
 
     /** Re-evaluates whether renewal should run and (re)schedules or cancels the jobs. */
@@ -43,10 +39,16 @@ object ElectricityRenewalScheduler {
         val app = context.applicationContext
         val jobScheduler = app.getSystemService(JobScheduler::class.java) ?: return
         if (!eligible(app)) {
+            networkCallback?.let { callback ->
+                networkCallback = null
+                lastNetworkTrigger = 0L
+                runCatching { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+            }
             jobScheduler.cancel(RenewalPolicy.PERIODIC_JOB_ID)
             jobScheduler.cancel(RenewalPolicy.ON_DEMAND_JOB_ID)
             return
         }
+        registerNetworkCallback(app)
         // Startup may itself have been triggered by this job. Replacing it cancels the running pass.
         if (jobScheduler.getPendingJob(RenewalPolicy.PERIODIC_JOB_ID) != null) return
         val result = schedulePeriodic(app)
@@ -54,6 +56,7 @@ object ElectricityRenewalScheduler {
     }
 
     private fun eligible(context: Context): Boolean {
+        if (!ModuleStore.get(context).current.enabled(Builtin.Electricity)) return false
         val session = ServiceLocator.sessionStore
         if (!session.isLoggedIn || ElectricityRuntimeBootstrap.activeApk(context) == null) return false
         val tokens = ServiceLocator.elecTokenStore
@@ -75,28 +78,23 @@ object ElectricityRenewalScheduler {
     }
 
     private fun registerNetworkCallback(context: Context) {
-        if (networkRegistered) return
-        synchronized(this) {
-            if (networkRegistered) return
-            val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
-            val request = NetworkRequest.Builder()
-                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            networkRegistered = runCatching {
-                connectivity.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) = triggerRenewal(context)
-                })
-            }.isSuccess
+        if (networkCallback != null) return
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = triggerRenewal(context, this)
         }
+        if (runCatching { connectivity.registerNetworkCallback(request, callback) }.isSuccess) networkCallback = callback
     }
 
     @Synchronized
-    private fun triggerRenewal(context: Context) {
+    private fun triggerRenewal(context: Context, source: ConnectivityManager.NetworkCallback) {
+        if (networkCallback !== source) return
         val now = System.currentTimeMillis()
-        val previous = lastNetworkTrigger.get()
-        if (now - previous < RenewalPolicy.NETWORK_DEBOUNCE_MS) return
-        if (!lastNetworkTrigger.compareAndSet(previous, now)) return
-        if (!eligible(context)) return
+        if (now - lastNetworkTrigger < RenewalPolicy.NETWORK_DEBOUNCE_MS || !eligible(context)) return
+        lastNetworkTrigger = now
         val jobScheduler = context.getSystemService(JobScheduler::class.java) ?: return
         val component = ComponentName(context, ElectricityRenewalJobService::class.java)
         if (jobScheduler.getPendingJob(RenewalPolicy.ON_DEMAND_JOB_ID) != null) return

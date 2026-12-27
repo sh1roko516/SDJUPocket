@@ -47,6 +47,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.widget.supportsWidgetMonet
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.widget.disabledMessage
 import com.sh1roko.sdjupocket.widget.WidgetAgenda
 import com.sh1roko.sdjupocket.widget.WidgetData
 import com.sh1roko.sdjupocket.widget.WidgetKind
@@ -205,7 +206,9 @@ private fun WidgetPreview(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(kind.cells, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            TopBarAction("添加") { add(kind) }
+            val modules by com.sh1roko.sdjupocket.di.ServiceLocator.modules.state.collectAsState()
+            val paused = kind.disabledMessage(modules) != null
+            TopBarAction(if (paused) "模块已停用" else "添加", enabled = !paused) { add(kind) }
         }
     }
 }

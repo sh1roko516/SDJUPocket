@@ -69,11 +69,13 @@ import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel = viewModel()) {
+internal fun OverviewSettingsScreen(onBack: () -> Unit, onManage: () -> Unit, model: SettingsViewModel = viewModel()) {
     val settings by model.settings.collectAsState()
+    val modules by com.sh1roko.sdjupocket.di.ServiceLocator.modules.state.collectAsState()
     val layout = settings.overview
     var editing by rememberSaveable { mutableStateOf<OverviewItem?>(null) }
-    editing?.let { card ->
+    LaunchedEffect(modules) { if (editing?.let(modules::allows) == false) editing = null }
+    editing?.takeIf(modules::allows)?.let { card ->
         OverviewOptionsDialog(
             card, layout.options,
             dismiss = { editing = null },
@@ -120,7 +122,7 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
     ) { insets ->
         InkScrollPane(insets, Modifier.pageWidth().padding(horizontal = 16.dp), header = {
             Text(
-                "已显示 ${layout.visible.size} / ${layout.order.size} 张卡片 · 拖动右侧手柄排序",
+                "已显示 ${layout.visible.count(modules::allows)} / ${layout.order.size} 张卡片 · 拖动右侧手柄排序",
                 style = MiuixTheme.textStyles.footnote1, color = colors.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
             )
@@ -142,6 +144,9 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                 }
             }
             Column(Modifier.verticalScroll(scroll).padding(padding).padding(bottom = 24.dp)) {
+                if (layout.order.any { !modules.allows(it) }) {
+                    TopBarAction("管理已停用的模块", onClick = onManage)
+                }
                 layout.order.forEachIndexed { index, card ->
                     key(card) {
                         val checked = card !in layout.hidden
@@ -173,7 +178,7 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                             ) {
                                 Row(
                                     Modifier.weight(1f).toggleable(
-                                        checked, enabled = dragged == null, role = Role.Switch,
+                                        checked, enabled = dragged == null && modules.allows(card), role = Role.Switch,
                                         onValueChange = { model.setOverview(layout.show(card, it)) },
                                     ).padding(vertical = 14.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -184,8 +189,8 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                                         if (checked) colors.onSurface else colors.onSurfaceVariantSummary,
                                         tween(170), label = "overview visibility",
                                     )
-                                    Text(card.title, Modifier.weight(1f), color = titleColor)
-                                    Switch(checked = checked, onCheckedChange = null)
+                                    Text(if (modules.allows(card)) card.title else "${card.title} · 模块已停用", Modifier.weight(1f), color = titleColor)
+                                    Switch(checked = checked, enabled = modules.allows(card), onCheckedChange = null)
                                 }
                                 val customized = layout.options.customized(card)
                                 val tint by animateColorAsState(
@@ -194,7 +199,7 @@ internal fun OverviewSettingsScreen(onBack: () -> Unit, model: SettingsViewModel
                                 )
                                 Box(
                                     Modifier.size(48.dp).clip(CircleShape)
-                                        .clickable(enabled = dragged == null, role = Role.Button) { editing = card },
+                                        .clickable(enabled = dragged == null && modules.allows(card), role = Role.Button) { editing = card },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(MiuixIcons.Settings, "设置" + card.title + "卡片", Modifier.size(21.dp), tint = tint)

@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
 import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import android.content.Context
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
@@ -58,6 +59,7 @@ object ServiceLocator {
         com.sh1roko.sdjupocket.data.session.DebugTrace.init(appContext)
     }
 
+    internal val modules by lazy { ModuleStore.get(appContext) }
     internal val studyLogin by lazy { StudyLogin(appContext) }
     val sessionStore: SessionStore by lazy { SessionStore(appContext) }
 
@@ -191,6 +193,7 @@ object ServiceLocator {
 
     val electricityRepository: ElectricityRepository by lazy {
         ElectricityRepository(
+            modules = modules,
             db = appDatabase,
             elecApiDataSource = elecApiDataSource,
             epayDataSource = electricityDataSource,
@@ -198,11 +201,14 @@ object ServiceLocator {
             epaySession = epaySession,
             tokenStore = elecTokenStore,
             historyStore = historySyncStore,
-            renewToken = { owner, generation -> electricityRenewal.renewToken(owner, generation) },
+            renewToken = { owner, generation ->
+                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                electricityRenewal.renewToken(owner, generation, stopped = { job?.isActive == false })
+            },
         ) { sessionManager }
     }
 
     val cardRepository: CardRepository by lazy {
-        CardRepository(appDatabase, cardDataSource, sessionStore, historySyncStore) { sessionManager }
+        CardRepository(appDatabase, cardDataSource, sessionStore, historySyncStore, modules = modules) { sessionManager }
     }
 }

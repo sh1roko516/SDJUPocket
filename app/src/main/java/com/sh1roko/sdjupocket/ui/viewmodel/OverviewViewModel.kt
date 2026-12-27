@@ -11,7 +11,9 @@ import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.estimateElectricityDays
+import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -66,9 +68,16 @@ data class OverviewUiState(
 class OverviewViewModel : ViewModel() {
 
     private val authRepository = ServiceLocator.authRepository
-    private val scheduleRepository = ServiceLocator.scheduleRepository
-    private val cardRepository = ServiceLocator.cardRepository
-    private val electricityRepository = ServiceLocator.electricityRepository
+    private val modules = ServiceLocator.modules
+    private val snapshot = modules.current
+    private fun current() = modules.current.let { next ->
+        snapshot.activation(Builtin.ScheduleData) === next.activation(Builtin.ScheduleData) &&
+            snapshot.activation(Builtin.Electricity) === next.activation(Builtin.Electricity) &&
+            snapshot.activation(Builtin.Card) === next.activation(Builtin.Card)
+    }
+    private val scheduleRepository get() = ServiceLocator.scheduleRepository
+    private val cardRepository get() = ServiceLocator.cardRepository
+    private val electricityRepository get() = ServiceLocator.electricityRepository
 
     private var schedule = ScheduleIndex.Empty
     private var allRules = emptyList<ScheduleRule>()
@@ -81,19 +90,24 @@ class OverviewViewModel : ViewModel() {
         OverviewUiState(
             userName = authRepository.userName,
             loginName = authRepository.loginName,
-            roomNo = electricityRepository.roomNo,
+            roomNo = if (snapshot.enabled(Builtin.Electricity)) electricityRepository.roomNo else "",
         ),
     )
     val uiState: StateFlow<OverviewUiState> = _uiState.asStateFlow()
 
     init {
-        val ruleSession = scheduleRepository.RuleSession()
-        viewModelScope.launch {
-            ruleSession.rules.collect {
-                allRules = it
-                rules = ScheduleRules(it, schedule.semester)
-                cachedDay = null
-                updateToday()
+        viewModelScope.launchFor(modules, Builtin.ScheduleData) {
+            try {
+                scheduleRepository.RuleSession().rules.collect {
+                    allRules = it
+                    rules = ScheduleRules(it, schedule.semester)
+                    cachedDay = null
+                    updateToday()
+                }
+            } finally {
+                if (!modules.current.enabled(Builtin.ScheduleData)) {
+                    _uiState.update { it.copy(semester = null, todayCourses = emptyList()) }
+                }
             }
         }
         observeElecCredentials()
@@ -102,7 +116,7 @@ class OverviewViewModel : ViewModel() {
 
     /** LSPosed 模块推送电费 token 后，概览的「宿舍电量」卡自动刷新 */
     private fun observeElecCredentials() {
-        viewModelScope.launch {
+        viewModelScope.launchFor(modules, Builtin.Electricity) {
             com.sh1roko.sdjupocket.data.remote.elec.ElecCredentialBus.events.collect {
                 if (OverviewItem.Electricity in visible) loadElectricity(force = false)
             }
@@ -110,7 +124,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     private fun observeElectricityHistory() {
-        viewModelScope.launch {
+        viewModelScope.launchFor(modules, Builtin.Electricity) {
             electricityRepository.historyUpdates.drop(1).collect {
                 if (OverviewItem.Electricity !in visible) return@collect
                 val generation = electricityGeneration
@@ -138,9 +152,11 @@ class OverviewViewModel : ViewModel() {
 
     /** Load newly visible cards and reconcile room changes made on the detail screen. */
     fun onScreenShown(items: List<OverviewItem>) {
-        val added = items - visible.toSet()
-        visible = items
-        if (OverviewItem.Electricity in items) {
+        if (!current()) return
+        val previous = visible
+        visible = items.filter(modules.current::allows)
+        val added = visible - previous.toSet()
+        if (OverviewItem.Electricity in visible) {
             val room = electricityRepository.roomNo
             if (room != _uiState.value.roomNo) {
                 electricityGeneration++
@@ -153,7 +169,9 @@ class OverviewViewModel : ViewModel() {
                         electricityError = null,
                     )
                 }
-                if (OverviewItem.Electricity !in added) viewModelScope.launch { loadElectricity(force = false) }
+                if (OverviewItem.Electricity !in added) {
+                    viewModelScope.launchFor(modules, Builtin.Electricity) { loadElectricity(force = false) }
+                }
             }
         }
         if (added.isNotEmpty()) loadAll(added, force = false)
@@ -161,7 +179,7 @@ class OverviewViewModel : ViewModel() {
 
     /** 右上角刷新：课表 + 电费 + 校园卡 + 用户信息 并行刷新 */
     fun refresh(items: List<OverviewItem>) {
-        loadAll(items, force = true, refreshUser = true)
+        if (current()) loadAll(items.filter(modules.current::allows), force = true, refreshUser = true)
     }
 
     private fun loadAll(items: List<OverviewItem>, force: Boolean, refreshUser: Boolean = false) {
@@ -170,16 +188,16 @@ class OverviewViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 coroutineScope {
-                    if (OverviewItem.Schedule in items) launch { loadSchedule(force) }
-                    else if (OverviewItem.Clock in items) launch {
+                    if (OverviewItem.Schedule in items) launchFor(modules, Builtin.ScheduleData) { loadSchedule(force) }
+                    else if (OverviewItem.Clock in items) launchFor(modules, Builtin.ScheduleData) {
                         // The clock can reuse an offline calendar without triggering a course refresh.
                         val calendar = runCatching { scheduleRepository.loadCached()?.schedule?.semester }
                             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                             .getOrNull()
-                        if (calendar != null) _uiState.update { it.copy(semester = calendar) }
+                        if (calendar != null && current()) _uiState.update { it.copy(semester = calendar) }
                     }
-                    if (OverviewItem.Electricity in items) launch { loadElectricity(force) }
-                    if (OverviewItem.Card in items) launch { loadCard(force) }
+                    if (OverviewItem.Electricity in items) launchFor(modules, Builtin.Electricity) { loadElectricity(force) }
+                    if (OverviewItem.Card in items) launchFor(modules, Builtin.Card) { loadCard(force) }
                     if (refreshUser) launch { refreshUser() }
                 }
             } finally {
@@ -216,6 +234,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     private fun applySchedule(result: com.sh1roko.sdjupocket.data.model.ScheduleLoadResult) {
+        if (!current()) return
         schedule = result.schedule
         rules = ScheduleRules(allRules, schedule.semester)
         cachedDay = null

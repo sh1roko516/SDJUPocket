@@ -10,7 +10,8 @@ import com.sh1roko.sdjupocket.data.session.DebugTrace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.sh1roko.sdjupocket.data.session.launchFor
+import com.sh1roko.sdjupocket.modules.Builtin
 import okhttp3.OkHttpClient
 
 /**
@@ -54,13 +55,19 @@ class ElecCredentialProvider : ContentProvider() {
         }
         // Provider 可能早于 Application.onCreate，通过同一实例协调清除与在途请求。
         ServiceLocator.init(appContext)
+        val modules = ServiceLocator.modules
+        val admission = modules.admission(Builtin.Electricity) ?: run {
+            result.putBoolean(KEY_ACCEPTED, false)
+            result.putString(KEY_MESSAGE, "disabled")
+            return result
+        }
         val store = ServiceLocator.elecTokenStore
         val generation = store.generation()
-        scope.launch {
-            val error = ElecCredentialVerifier.handle(store, credential, generation) { code ->
+        scope.launchFor(modules, Builtin.Electricity) {
+            val error = ElecCredentialVerifier.handle(store, credential, generation, admission) { code ->
                 runCatching { ElecWxClient(sharedHttp).exchangeCode(code) }
             }
-            if (error.isNotEmpty()) DebugTrace.log("ELEC provider rejected: " + error)
+            if (error.isNotEmpty()) DebugTrace.log("ELEC provider rejected")
         }
         result.putBoolean(KEY_ACCEPTED, true)
         return result

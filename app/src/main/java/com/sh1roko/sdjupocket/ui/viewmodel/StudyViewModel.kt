@@ -11,7 +11,9 @@ import com.sh1roko.sdjupocket.data.remote.study.StudyInteractionRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyPageChangedException
 import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
 import java.time.Instant
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
@@ -44,8 +46,10 @@ data class StudyUiState(
 }
 
 class StudyViewModel : ViewModel() {
+    private val modules = ServiceLocator.modules
+    private val activation = modules.current.activation(Builtin.Study)
     private val session = ServiceLocator.sessionStore
-    private val client = StudyWebClient(session)
+    private val client by lazy { StudyWebClient(session) }
     private val owner = session.loginName
     private val generation = session.generation
     private val mutableState = MutableStateFlow(accountState())
@@ -69,22 +73,23 @@ class StudyViewModel : ViewModel() {
     fun refresh() = sync(allowRenewal = true)
 
     private fun sync(allowRenewal: Boolean) {
+        if (modules.current.activation(Builtin.Study) !== activation || !modules.current.enabled(Builtin.Study)) return
         if (!isCurrentOwner() || !mutableState.value.connected || mutableState.value.accountBusy ||
             refreshJob?.isActive == true) return
         mutableState.value = mutableState.value.copy(refreshing = true)
-        refreshJob = viewModelScope.launch {
+        refreshJob = viewModelScope.launchFor(modules, Builtin.Study) {
             val batch = loadStudyBatch(
                 linked = session.studyLinked,
                 canRenew = allowRenewal && session.canRenewStudy,
                 fetch = ::fetch,
                 renew = ::renew,
-            ) ?: return@launch
-            if (!isCurrentOwner()) return@launch
+            ) ?: return@launchFor
+            if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) return@launchFor
             loaded = true
             if (batch.bothListsExpired) {
                 session.expireStudy(owner, generation, pause = true)
                 mutableState.value = accountState("学习通登录已过期，请在账号页重新登录")
-                return@launch
+                return@launchFor
             }
             // A single unavailable service must not hide the other list or trigger repeated logins.
             if (batch.expired && session.canRenewStudy) {
@@ -109,7 +114,7 @@ class StudyViewModel : ViewModel() {
         val examRequest = async { attempt { client.exams(courses) } }
         val homework = homeworkRequest.await()
         // Overview should not wait for the exam endpoint or its mobile fallback.
-        if (isCurrentOwner()) {
+        if (isCurrentOwner() && modules.current.activation(Builtin.Study) === activation) {
             val previous = mutableState.value
             mutableState.value = previous.copy(
                 assignments = (homework.getOrNull() ?: previous.assignments)?.map { assignment ->
@@ -125,7 +130,7 @@ class StudyViewModel : ViewModel() {
     }
 
     private suspend fun renew(): Boolean {
-        if (!isCurrentOwner() || !session.canRenewStudy) return false
+        if (modules.current.activation(Builtin.Study) !== activation || !isCurrentOwner() || !session.canRenewStudy) return false
         mutableState.value = mutableState.value.copy(accountBusy = true, accountMessage = "正在自动登录学习通…")
         val result = attempt {
             val credentials = withContext(Dispatchers.IO) {
@@ -138,7 +143,7 @@ class StudyViewModel : ViewModel() {
             }
             login(credentials)
         }
-        if (!isCurrentOwner()) return false
+        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) return false
         val error = result.exceptionOrNull()
         if (error == null) {
             mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = null)

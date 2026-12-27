@@ -38,6 +38,8 @@ internal class NoticeWeb(
     private val credentials: CredentialStore,
     private val generation: Long,
     allowCampus: Boolean,
+    private val checkModule: () -> Unit = {},
+    private val publish: (() -> Unit) -> Unit = { it() },
 ) {
     val owner = session.loginName
     private val public = publicNotices()
@@ -59,19 +61,23 @@ internal class NoticeWeb(
         },
     )
 
-    fun <T> commit(write: () -> T): T = session.accounts.commit(generation) {
-        checkOwner()
-        write()
+    fun commit(write: () -> Unit) = session.accounts.commit(generation) {
+        publish {
+            checkOwner()
+            write()
+        }
     }
 
     fun checkOwner() {
+        checkModule()
         if (owner.isBlank() || session.loginName != owner || session.generation != generation) {
             throw CancellationException("校园账号已变更")
         }
     }
 
     // Read the credentials under the same gate used to publish a new login. Network I/O stays outside it.
-    private fun account(): Pair<String, String> = commit {
+    private fun account(): Pair<String, String> = session.accounts.commit(generation) {
+        checkOwner()
         credentials.load()?.takeIf { it.first == session.username }
             ?: throw NoticeError("请重新登录校园账号后查看校内通知")
     }

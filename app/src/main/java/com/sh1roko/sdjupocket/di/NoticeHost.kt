@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.di
 
 import android.content.Context
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.contracts.notice.*
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.NoticeCache
@@ -29,22 +31,44 @@ internal fun noticeModel(
 ): NoticeViewModel {
     val accounts = session.accounts
     val generation = session.generation
-    val web by lazy { NoticeWeb(session, credentials, generation, campusEnabled) }
+    val modules = ModuleStore.get(context)
+    val active = AtomicBoolean(true)
+    fun checkAccess() {
+        accounts.check(generation)
+        if (!active.get() || !modules.current.enabled(Builtin.Notice)) {
+            throw CancellationException("资讯通知已停用")
+        }
+    }
+    val web by lazy {
+        NoticeWeb(session, credentials, generation, campusEnabled, ::checkAccess) { commit ->
+            modules.withSnapshot { commit() }
+        }
+    }
     val host = NoticeHost(
         publicSource = { PublicNotices(web) },
         campusSource = if (campusEnabled) ({ CampusNotices(web) }) else null,
         index = { NoticeIndexAdapter(NoticeCache(context, web.owner), web) },
-        checkOwner = { accounts.check(generation) },
+        checkOwner = ::checkAccess,
     )
-    val subscription = try {
-        accounts.scope(generation).coroutineContext.job.invokeOnCompletion { host.close() }
-    } catch (_: CancellationException) {
+    fun revoke() {
+        active.set(false)
         host.close()
+    }
+    val registration = modules.watch(Builtin.Notice, ::revoke)
+    val subscription = try {
+        accounts.scope(generation).coroutineContext.job.invokeOnCompletion {
+            registration.close()
+            revoke()
+        }
+    } catch (_: CancellationException) {
+        registration.close()
+        revoke()
         null
     }
     return NoticeViewModel(host) {
         subscription?.dispose()
-        host.close()
+        registration.close()
+        revoke()
     }
 }
 

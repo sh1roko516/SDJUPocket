@@ -50,6 +50,8 @@ import androidx.lifecycle.ViewModelProvider
 import android.app.Application
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.LocalBarGravity
 import com.sh1roko.sdjupocket.ui.component.rememberQuantizedGravityAngle
@@ -61,16 +63,11 @@ import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.pageInteraction
 import com.sh1roko.sdjupocket.ui.screen.about.AboutScreen
-import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
-import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
 import com.sh1roko.sdjupocket.ui.screen.account.AccountInfoScreen
-import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.appearance.AppearanceScreen
 import com.sh1roko.sdjupocket.ui.screen.security.SecurityScreen
-import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.WeChatAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyAccountScreen
-import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
 import com.sh1roko.sdjupocket.ui.screen.station.TaobaoAccountScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyTab
@@ -108,12 +105,12 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
 
-private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
+internal enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     Overview(R.string.tab_overview, TabOverviewIcon),
     Study(R.string.tab_study, TabStudyIcon),
     Payment(R.string.tab_dada_code, TabDadaCodeIcon),
@@ -172,38 +169,72 @@ private fun SignedInScreen(
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
     val backup = remember { BackupState() }
     var dataRevision by rememberSaveable { mutableIntStateOf(0) }
-    val sessionOwner = remember(factory, dataRevision) {
-        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
-            override val viewModelStore = ViewModelStore()
-            override val defaultViewModelProviderFactory = factory
-        }
+    val moduleStore = ServiceLocator.modules
+    val modules = moduleStore.state.collectAsState().value
+    val tabs = remember(modules) {
+        modules.tabs.map { MainTab.valueOf(checkNotNull(it.legacy)) }
     }
-    DisposableEffect(sessionOwner) {
-        onDispose { sessionOwner.viewModelStore.clear() }
+    // Owners survive unrelated changes. Only a changed module or an account restore retires its models.
+    val stores = Builtin.entries.associateWith { owner ->
+        rememberStore(factory, dataRevision, modules.activation(owner))
     }
+    val overviewStore = rememberStore(
+        factory, dataRevision, modules.activation(Builtin.ScheduleData),
+        modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
+    )
+    val sessionOwner = stores.getValue(Builtin.Host)
+    val scheduleOwner = stores.getValue(Builtin.ScheduleView)
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Overview) }
-    val selectTab: (MainTab) -> Unit = { selectedTab = it }
     var studyTab by rememberSaveable { mutableStateOf(StudyTab.Homework) }
     var destination by rememberSaveable { mutableStateOf<Destination?>(null) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
-    LaunchedEffect(widgetRequest, backup.busy, sessionOwner) {
+    val effectiveTab = selectedTab.takeIf { it in tabs } ?: MainTab.Overview
+    val route = destination?.takeIf(modules::allows)
+    fun explainDisabled() {
+        Toast.makeText(context, "对应模块已停用，可在模块管理中启用", Toast.LENGTH_SHORT).show()
+        destination = Destination.Modules
+    }
+    fun selectTab(tab: MainTab) {
+        if (moduleStore.current !== modules) return
+        if (tab in tabs) selectedTab = tab else explainDisabled()
+    }
+    fun open(page: Destination) {
+        if (moduleStore.current !== modules) return
+        if (!modules.allows(page)) return explainDisabled()
+        if (page == Destination.ScheduleRules) cellKey = null
+        destination = page
+    }
+    LaunchedEffect(modules) {
+        if (selectedTab !in tabs) selectedTab = MainTab.Overview
+        if (destination?.let { !modules.allows(it) } == true) {
+            cellKey = null
+            back()
+        }
+    }
+    LaunchedEffect(widgetRequest, backup.busy, sessionOwner, modules) {
         val request = widgetRequest ?: return@LaunchedEffect
-        if (backup.busy) return@LaunchedEffect
+        if (backup.busy || moduleStore.current !== modules) return@LaunchedEffect
         if (request == WidgetKind.Power) {
-            destination = Destination.Electricity
+            open(Destination.Electricity)
+        } else if (MainTab.Schedule in tabs) {
+            back()
+            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday()
+            selectTab(MainTab.Schedule)
         } else {
-            destination = null
-            ViewModelProvider(sessionOwner)[ScheduleViewModel::class.java].showToday()
-            selectedTab = MainTab.Schedule
+            explainDisabled()
         }
         onWidgetHandled()
     }
-    CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
-        val studyViewModel: StudyViewModel = viewModel()
+    CompositionLocalProvider(
+        LocalViewModelStoreOwner provides sessionOwner,
+        LocalModuleStores provides stores,
+        LocalOverviewStore provides overviewStore,
+    ) {
+        val studyViewModel: StudyViewModel = viewModel(stores.getValue(Builtin.Study))
         AnimatedDetailPage(
-            target = destination,
+            target = route,
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
@@ -212,89 +243,90 @@ private fun SignedInScreen(
             previousPage = { null },
             onBack = back,
         ) { page ->
-            val active = page == destination
-            when (page) {
-                null -> key(dataRevision) {
-                    HomeScreen(
-                        selectedTab = selectedTab,
-                        onSelect = selectTab,
-                        onOpen = {
-                            if (it == Destination.ScheduleRules) cellKey = null
-                            destination = it
-                        },
-                        onOpenCell = {
-                            cellKey = it
-                            destination = Destination.ScheduleRules
-                        },
-                        onOpenCalendar = { destination = Destination.ScheduleCalendar },
-                        active = active,
-                        studyViewModel = studyViewModel,
-                        studyTab = studyTab,
-                        onSelectStudyTab = { studyTab = it },
-                        onOpenHomework = {
-                            studyTab = StudyTab.Homework
-                            selectTab(MainTab.Study)
-                        },
-                    )
-                }
-                Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
-                Destination.ScheduleCalendar -> {
-                    val schedule: ScheduleViewModel = viewModel()
-                    val state by schedule.uiState.collectAsState()
-                    ScheduleCalendarScreen(
-                        state = state,
-                        selectedWeek = state.requestedWeek ?: schedule.visibleWeek,
-                        onSelectTerm = schedule::selectTerm,
-                        retry = { schedule.load(true) },
-                        onBack = back,
-                        onSelectWeek = { week ->
-                            schedule.requestWeek(week)
-                            back()
-                        },
-                    )
-                }
-                Destination.ExamsAndGrades -> AcademicScreen(plan = false, onBack = back)
-                Destination.DadaStyle -> DadaStyleScreen(back)
-                Destination.Notices -> NoticeRoute(active, back)
-                Destination.Seats -> SeatScreen(active, back)
-                Destination.TrainingPlan -> AcademicScreen(plan = true, onBack = back)
-                Destination.Electricity -> ElectricityScreen(onBack = back, active = active)
-                Destination.Card -> CardScreen(onBack = back)
-                Destination.CampusMap -> CampusMapScreen(onBack = back, active = active)
-                Destination.Station -> StationScreen(onBack = back, active = active)
-                Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
-                Destination.OverviewSettings -> OverviewSettingsScreen(onBack = back)
-                Destination.Appearance -> AppearanceScreen(onBack = back)
-                Destination.Backup -> BackupScreen(back, backup) {
-                    dataRevision++
-                }
-                Destination.Security -> SecurityScreen(onBack = back, active = active)
-                Destination.About -> AboutScreen(onBack = back)
-                Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)
-                Destination.Account -> {
-                    var account by rememberSaveable { mutableStateOf<LinkedAccount?>(null) }
-                    val closeAccount = { account = null }
-                    AnimatedDetailPage(
-                        target = account,
-                        isDetail = { it != null },
-                        label = "linked account",
-                        previousPage = { null },
-                        active = active,
-                        onBack = closeAccount,
-                    ) { linked ->
-                        val visible = active && linked == account
-                        when (linked) {
-                            LinkedAccount.Study -> StudyAccountScreen(onBack = closeAccount, viewModel = studyViewModel, active = visible)
-                            LinkedAccount.WeChat -> WeChatAccountScreen(closeAccount, active = visible)
-                            LinkedAccount.Taobao -> TaobaoAccountScreen(closeAccount, active = visible)
-                            null -> AccountInfoScreen(
-                                onBack = back,
-                                onStudy = { account = LinkedAccount.Study },
-                                onWeChat = { account = LinkedAccount.WeChat },
-                                onTaobao = { account = LinkedAccount.Taobao },
-                                onLogout = onLogout,
-                            )
+            // Outgoing animations must not retain a stopped reader or a sensitive tab.
+            if (page != null && !modules.allows(page)) return@AnimatedDetailPage
+            val active = page == route
+            val owner = if (page == null) sessionOwner else stores.getValue(modules.owner(page))
+            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                when (page) {
+                    null -> key(dataRevision) {
+                        HomeScreen(
+                            selectedTab = effectiveTab,
+                            tabs = tabs,
+                            modules = modules,
+                            onSelect = ::selectTab,
+                            onOpen = ::open,
+                            onOpenCell = {
+                                open(Destination.ScheduleRules)
+                                if (destination == Destination.ScheduleRules) cellKey = it
+                            },
+                            onOpenCalendar = { open(Destination.ScheduleCalendar) },
+                            active = active,
+                            studyViewModel = studyViewModel,
+                            studyTab = studyTab,
+                            onSelectStudyTab = { studyTab = it },
+                            onOpenHomework = {
+                                studyTab = StudyTab.Homework
+                                selectTab(MainTab.Study)
+                            },
+                        )
+                    }
+                    Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
+                    Destination.ScheduleCalendar -> {
+                        val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
+                        val state by schedule.uiState.collectAsState()
+                        ScheduleCalendarScreen(
+                            state = state,
+                            selectedWeek = state.requestedWeek ?: schedule.visibleWeek,
+                            onSelectTerm = schedule::selectTerm,
+                            retry = { schedule.load(true) },
+                            onBack = back,
+                            onSelectWeek = { week ->
+                                schedule.requestWeek(week)
+                                back()
+                            },
+                        )
+                    }
+                    Destination.DadaStyle -> DadaStyleScreen(back)
+                    Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
+                    Destination.OverviewSettings -> OverviewSettingsScreen(onBack = back, onManage = { open(Destination.Modules) })
+                    Destination.Appearance -> AppearanceScreen(onBack = back)
+                    Destination.Backup -> BackupScreen(back, backup) {
+                        dataRevision++
+                    }
+                    Destination.Modules -> ModuleScreen(onBack = back, active = active)
+                    Destination.Security -> SecurityScreen(onBack = back, active = active)
+                    Destination.About -> AboutScreen(onBack = back)
+                    Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyViewModel, active = active)
+                    Destination.Account -> {
+                        var account by rememberSaveable { mutableStateOf<LinkedAccount?>(null) }
+                        val closeAccount = { account = null }
+                        AnimatedDetailPage(
+                            target = account,
+                            isDetail = { it != null },
+                            label = "linked account",
+                            previousPage = { null },
+                            active = active,
+                            onBack = closeAccount,
+                        ) { linked ->
+                            val visible = active && linked == account
+                            when (linked) {
+                                LinkedAccount.Study -> StudyAccountScreen(onBack = closeAccount, viewModel = studyViewModel, active = visible)
+                                LinkedAccount.WeChat -> WeChatAccountScreen(closeAccount, active = visible)
+                                LinkedAccount.Taobao -> TaobaoAccountScreen(closeAccount, active = visible)
+                                null -> AccountInfoScreen(
+                                    onBack = back,
+                                    onStudy = { account = LinkedAccount.Study },
+                                    onWeChat = { account = LinkedAccount.WeChat },
+                                    onTaobao = { account = LinkedAccount.Taobao },
+                                    onLogout = onLogout,
+                                )
+                            }
                         }
+                    }
+                    else -> {
+                        val render = modules.detail(page)
+                        if (render != null) render(active, back) else LaunchedEffect(page) { back() }
                     }
                 }
             }
@@ -302,9 +334,29 @@ private fun SignedInScreen(
     }
 }
 
+private val LocalModuleStores = androidx.compose.runtime.compositionLocalOf<Map<Builtin, ViewModelStoreOwner>> { emptyMap() }
+internal val LocalOverviewStore = androidx.compose.runtime.compositionLocalOf<ViewModelStoreOwner> { error("Overview owner missing") }
+
+@Composable
+internal fun moduleOwner(module: Builtin) = LocalModuleStores.current[module] ?: checkNotNull(LocalViewModelStoreOwner.current)
+
+@Composable
+private fun rememberStore(factory: ViewModelProvider.Factory, revision: Int, vararg tokens: Any): ViewModelStoreOwner {
+    val owner = remember(factory, revision, *tokens) {
+        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+            override val viewModelStore = ViewModelStore()
+            override val defaultViewModelProviderFactory = factory
+        }
+    }
+    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+    return owner
+}
+
 @Composable
 private fun HomeScreen(
     selectedTab: MainTab,
+    tabs: List<MainTab>,
+    modules: ModuleSnapshot,
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenCalendar: () -> Unit,
@@ -316,10 +368,14 @@ private fun HomeScreen(
     onOpenHomework: () -> Unit,
 ) {
     val tabStates = rememberSaveableStateHolder()
-    val sessionOwner = checkNotNull(LocalViewModelStoreOwner.current)
+    val scheduleOwner = moduleOwner(Builtin.ScheduleView)
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
-    val selectedIndex = selectedTab.ordinal
+    val selectedIndex = tabs.indexOf(selectedTab)
+    val layout = remember(settings.overview, modules) {
+        val saved = settings.overview
+        saved.copy(hidden = saved.hidden + saved.order.filterNot(modules::allows))
+    }
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
     val floatingTop = settings.floatingTopBar
@@ -376,8 +432,8 @@ private fun HomeScreen(
                             TabTransition(selectedTab) { page ->
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
-                                    modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
-                                    actions = { TopBarActions(page, studyViewModel, onOpen, settings.overview.visible) },
+                                    modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
+                                    actions = { TopBarActions(page, studyViewModel, onOpen, layout.visible) },
                                 )
                             }
                         }
@@ -387,9 +443,9 @@ private fun HomeScreen(
                         TabTransition(selectedTab) { page ->
                             SmallTopAppBar(
                                 title = stringResource(page.labelRes),
-                                modifier = Modifier.fillMaxWidth().pageInteraction(active && page.ordinal == selectedIndex),
+                                modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
                                 color = Color.Transparent,
-                                actions = { TopBarActions(page, studyViewModel, onOpen, settings.overview.visible) },
+                                actions = { TopBarActions(page, studyViewModel, onOpen, layout.visible) },
                             )
                         }
                     }
@@ -397,9 +453,10 @@ private fun HomeScreen(
             },
             bottomBar = {
                 BottomBar(
+                    tabs = tabs,
                     settings = settings,
                     selectedIndex = selectedIndex,
-                    onSelected = { onSelect(MainTab.entries[it]) },
+                    onSelected = { index -> tabs.getOrNull(index)?.let(onSelect) },
                     ink = backdrops.takeIf { blurBottom },
                     glass = backdrops?.glass,
                     blurBottom = blurBottom,
@@ -419,59 +476,60 @@ private fun HomeScreen(
                         isDetail = { it != MainTab.Overview },
                         label = "bottom tab content",
                         active = active,
-                        tabs = MainTab.entries,
+                        tabs = tabs,
                         retainTab = { it != MainTab.Payment },
                         previousPage = { MainTab.Overview },
                         onBack = { onSelect(MainTab.Overview) },
                     ) { page ->
+                        if (page !in tabs) return@AnimatedDetailPage
                         val pageActive = active && page == selectedTab
                         Box(Modifier.fillMaxSize().pageInteraction(pageActive), contentAlignment = Alignment.TopCenter) {
                             // 课表的壁纸采样层需要完整视口，网格宽度由课表页限制。
                             val width = if (page == MainTab.Schedule) Modifier else Modifier.widthIn(max = 720.dp)
                             Box(width.fillMaxSize()) {
-                                tabStates.SaveableStateProvider(page.name) {
-                                    when (page) {
-                                        MainTab.Overview -> OverviewScreen(
-                                            active = pageActive,
-                                            contentPadding = padding,
-                                            scrollUnderTopBar = scrollUnderTopBar,
-                                            layout = settings.overview,
-                                            onOpen = onOpen,
-                                            onOpenSchedule = {
-                                                // Only create the schedule VM when the shortcut is actually tapped.
-                                                ViewModelProvider(sessionOwner)[ScheduleViewModel::class.java].showToday()
-                                                onSelect(MainTab.Schedule)
-                                            },
-                                            onOpenHomework = onOpenHomework,
-                                            onOpenElectricity = { onOpen(Destination.Electricity) },
-                                            onOpenCard = { onOpen(Destination.Card) },
-                                            studyViewModel = studyViewModel,
-                                        )
-                                        MainTab.Study -> StudyScreen(
-                                            active = pageActive,
-                                            contentPadding = padding,
-                                            viewModel = studyViewModel,
-                                            tab = studyTab,
-                                            onSelectTab = onSelectStudyTab,
-                                            onOpenAccount = { onOpen(Destination.StudyAccount) },
-                                        )
-                                        MainTab.Payment -> DadaCodeScreen(
-                                            custom = settings.dada,
-                                            contentPadding = padding,
-                                            scrollUnderBottomBar = floatingBottom,
-                                            active = pageActive,
-                                        )
-                                        MainTab.Schedule -> ScheduleScreen(
-                                            active = pageActive,
-                                            contentPadding = padding,
-                                            onOpenCalendar = onOpenCalendar,
-                                            onOpenCell = onOpenCell,
-                                        )
-                                        MainTab.More -> MoreScreen(
-                                            contentPadding = padding,
-                                            scrollUnderTopBar = scrollUnderTopBar,
-                                            onOpen = onOpen,
-                                        )
+                                CompositionLocalProvider(LocalViewModelStoreOwner provides moduleOwner(modules.tabOwner(page.name))) {
+                                    tabStates.SaveableStateProvider(page.name) {
+                                        when (page) {
+                                            MainTab.Overview -> OverviewScreen(
+                                                active = pageActive,
+                                                contentPadding = padding,
+                                                scrollUnderTopBar = scrollUnderTopBar,
+                                                layout = layout,
+                                                modules = modules,
+                                                onOpen = onOpen,
+                                                onOpenSchedule = {
+                                                    // Only create the schedule VM when the shortcut is actually tapped.
+                                                    if (MainTab.Schedule in tabs && ServiceLocator.modules.current === modules) {
+                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday()
+                                                    }
+                                                    onSelect(MainTab.Schedule)
+                                                },
+                                                onOpenHomework = onOpenHomework,
+                                                onOpenElectricity = { onOpen(Destination.Electricity) },
+                                                onOpenCard = { onOpen(Destination.Card) },
+                                                studyViewModel = studyViewModel,
+                                            )
+                                            MainTab.Study -> StudyScreen(
+                                                active = pageActive,
+                                                contentPadding = padding,
+                                                viewModel = studyViewModel,
+                                                tab = studyTab,
+                                                onSelectTab = onSelectStudyTab,
+                                                onOpenAccount = { onOpen(Destination.StudyAccount) },
+                                            )
+                                            MainTab.Payment -> DadaCodeScreen(
+                                                custom = settings.dada,
+                                                contentPadding = padding,
+                                                scrollUnderBottomBar = floatingBottom,
+                                                active = pageActive,
+                                            )
+                                            MainTab.More -> MoreScreen(
+                                                contentPadding = padding,
+                                                scrollUnderTopBar = scrollUnderTopBar,
+                                                onOpen = onOpen,
+                                            )
+                                            else -> modules.tabContent(page.name)?.invoke(pageActive, padding, onOpenCalendar, onOpenCell)
+                                        }
                                     }
                                 }
                             }
@@ -502,13 +560,13 @@ private fun RowScope.TopBarActions(
 ) {
     when (page) {
         MainTab.Overview -> {
-            val overview: OverviewViewModel = viewModel()
+            val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
             val state by overview.uiState.collectAsState()
             val studyState by studyViewModel.state.collectAsState()
-            val academic: AcademicViewModel = viewModel()
+            val academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic))
             val exams by academic.exams.collectAsState()
             val plan by academic.plan.collectAsState()
-            val station: StationCountModel = viewModel()
+            val station: StationCountModel = viewModel(moduleOwner(Builtin.Station))
             val refreshing = state.loading ||
                 (OverviewItem.Homework in cards && studyState.refreshing) ||
                 (OverviewItem.Exams in cards && exams.loading) || (OverviewItem.Plan in cards && plan.loading)
@@ -522,7 +580,7 @@ private fun RowScope.TopBarActions(
         }
         MainTab.Payment -> TopBarAction("自定义") { onOpen(Destination.DadaStyle) }
         MainTab.Schedule -> {
-            val schedule: ScheduleViewModel = viewModel()
+            val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
             val state by schedule.uiState.collectAsState()
             RefreshAction(refreshing = state.loading || state.refreshing) { schedule.load(true) }
             TopBarAction("规则", enabled = state.loaded && state.rulesReady) { onOpen(Destination.ScheduleRules) }
@@ -543,6 +601,7 @@ private fun RowScope.TopBarActions(
 /** 底栏：普通 NavigationBar（可毛玻璃）或 KernelSU 同款悬浮液态玻璃栏。 */
 @Composable
 private fun BottomBar(
+    tabs: List<MainTab>,
     settings: com.sh1roko.sdjupocket.data.local.UserSettings,
     selectedIndex: Int,
     onSelected: (Int) -> Unit,
@@ -565,10 +624,10 @@ private fun BottomBar(
                     selectedIndex = selectedIndex,
                     onSelected = onSelected,
                     backdrop = glass,
-                    tabsCount = MainTab.entries.size,
+                    tabsCount = tabs.size,
                     isBlurEnabled = useGlass,
                 ) { activateTab ->
-                    MainTab.entries.forEachIndexed { index, tab ->
+                    tabs.forEachIndexed { index, tab ->
                         FloatingBottomBarItem(
                             selected = selectedIndex == index,
                             onClick = { activateTab(index) },
@@ -590,7 +649,7 @@ private fun BottomBar(
 
         blurBottom -> BlurredBar(ink, BarEdge.Bottom) {
             NavigationBar(color = Color.Transparent, showDivider = false) {
-                MainTab.entries.forEachIndexed { index, tab ->
+                tabs.forEachIndexed { index, tab ->
                     NavigationBarItem(
                         selected = selectedIndex == index,
                         onClick = { onSelected(index) },
@@ -602,7 +661,7 @@ private fun BottomBar(
         }
 
         else -> NavigationBar {
-            MainTab.entries.forEachIndexed { index, tab ->
+            tabs.forEachIndexed { index, tab ->
                 NavigationBarItem(
                     selected = selectedIndex == index,
                     onClick = { onSelected(index) },

@@ -1,0 +1,306 @@
+package com.sh1roko.sdjupocket.modules
+
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.PaddingValues
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.ui.screen.Destination
+import com.sh1roko.sdjupocket.ui.screen.ClockSummary
+import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
+import com.sh1roko.sdjupocket.ui.screen.SeatScreen
+import com.sh1roko.sdjupocket.ui.screen.NoticeRoute
+import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
+import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
+import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
+import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
+import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
+import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
+
+// Typed native adapters are registered alongside metadata. They receive the current screen
+// inputs only when composed, never during startup, enumeration or dependency checks.
+internal typealias DetailContent = @Composable (active: Boolean, back: () -> Unit) -> Unit
+internal typealias TabContent = @Composable (Boolean, PaddingValues, () -> Unit, (String) -> Unit) -> Unit
+internal typealias SummaryContent = @Composable (Boolean, OverviewUiState, OverviewOptions) -> Unit
+
+/** Metadata only. Inspecting the catalog must not start a service, create a screen or read an account. */
+internal enum class Builtin(val id: String, val title: String, val summary: String) {
+    Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口"),
+    Clock("official.clock", "时钟", "概览时间、日期与表盘"),
+    Notice("official.notice", "资讯通知", "校务公告、一周安排与校内通知"),
+    ScheduleData("official.schedule", "课程数据", "共享课表、课程规则、今日课程与桌面课表数据"),
+    ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑"),
+    Study("official.study", "学习通", "作业、考试和待交作业摘要"),
+    Academic("official.academic", "教务查询", "考试安排、学科成绩与培养方案"),
+    Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期"),
+    Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口"),
+    Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要"),
+    Map("official.map", "校园地图", "校区切换、定位与离线底图"),
+    Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录");
+
+    val requires: List<Builtin> get() = if (this == ScheduleView) listOf(ScheduleData) else emptyList()
+    val pages get() = catalog.pages.filter { it.owner == this }
+    val cards get() = catalog.cards.filter { it.owner == this }
+    val settings get() = catalog.settings.filter { it.owner == this }
+    val actions get() = catalog.actions.filter { it.owner == this }
+    val tasks get() = catalog.tasks.filter { it.owner == this }
+    val services get() = catalog.services.filter { it.owner == this }
+    val widgets: List<String> get() = when (this) {
+        ScheduleData -> listOf("下一节课", "今日课表", "本周课表")
+        Electricity -> listOf("宿舍电量")
+        else -> emptyList()
+    }
+}
+
+internal data class Contribution(
+    val owner: Builtin,
+    val id: String,
+    val title: String,
+    val legacy: String? = null,
+)
+
+internal data class MoreEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val destination: Destination,
+)
+
+private enum class Section(val label: String) {
+    School("学校事务"), Life("生活服务"), Personal("个性化"), App("账号与应用")
+}
+
+private data class Row(val section: Section, val order: Int, val entry: MoreEntry)
+
+/** Both names are indexed for old navigation and backup records. An alias may not mask another ID. */
+internal fun contributionIndex(values: List<Contribution>): Map<String, Contribution> = buildMap {
+    for (value in values) {
+        require(value.id.isNotBlank() && put(value.id, value) == null) { "Duplicate ID: ${value.id}" }
+        value.legacy?.let {
+            require(it.isNotBlank() && put(it, value) == null) { "Duplicate alias: $it" }
+        }
+    }
+}
+
+private class Catalog {
+    val tabs = mutableListOf<Contribution>()
+    val pages = mutableListOf<Contribution>()
+    val cards = mutableListOf<Contribution>()
+    val settings = mutableListOf<Contribution>()
+    val actions = mutableListOf<Contribution>()
+    val tasks = mutableListOf<Contribution>()
+    val services = mutableListOf<Contribution>()
+    val rows = mutableListOf<Row>()
+    val details = mutableMapOf<Destination, DetailContent>()
+    val summaries = mutableMapOf<OverviewItem, SummaryContent>()
+    val tabContent = mutableMapOf<String, TabContent>()
+    val destinations = mutableMapOf<Destination, Contribution>()
+    val overview = mutableMapOf<OverviewItem, Contribution>()
+    private val positions = mutableMapOf<String, Int>()
+
+    fun Builtin.tab(id: String, title: String, legacy: String, position: Int, content: TabContent? = null) {
+        if (content != null) tabContent[legacy] = content
+        val tab = Contribution(this, id, title, legacy)
+        tabs += tab
+        this@Catalog.pages += tab
+        positions[id] = position
+    }
+
+    fun Builtin.page(
+        key: String,
+        destination: Destination,
+        title: String,
+        group: Section? = null,
+        position: Int = 0,
+        subtitle: String = "",
+        action: String? = null,
+        content: DetailContent? = null,
+    ) {
+        if (content != null) details[destination] = content
+        val page = Contribution(this, "$id/$key", title, destination.name)
+        require(destinations.put(destination, page) == null)
+        this@Catalog.pages += page
+        if (group != null) {
+            val setting = Contribution(this, "$id/entry.$key", title, destination.name)
+            this@Catalog.settings += setting
+            rows += Row(group, position, MoreEntry(setting.id, title, subtitle, destination))
+        }
+        // Actions only open a known destination. Editing credentials and making payments stay with the host.
+        if (action != null) this@Catalog.actions += Contribution(this, "$id/$action", title, destination.name)
+    }
+
+    fun Builtin.card(key: String, item: OverviewItem, content: SummaryContent? = null) {
+        if (content != null) summaries[item] = content
+        val card = Contribution(this, "$id/$key", item.title, item.id)
+        require(overview.put(item, card) == null)
+        this@Catalog.cards += card
+        this@Catalog.settings += Contribution(this, "$id/config.$key", "${item.title}卡片设置", item.id)
+        positions[card.id] = item.ordinal
+    }
+
+    fun checkAndSort() {
+        require(Builtin.entries.map { it.id }.distinct().size == Builtin.entries.size)
+        require(destinations.keys == Destination.entries.toSet())
+        require(overview.keys == OverviewItem.entries.toSet())
+        val all = pages + cards + settings + actions + tasks + services
+        require(all.distinctBy { it.id }.size == all.size)
+        val order = compareBy<Contribution>({ positions.getValue(it.id) }, { it.id })
+        tabs.sortWith(order)
+        cards.sortWith(order)
+        rows.sortWith(compareBy({ it.section }, { it.order }, { it.entry.id }))
+    }
+}
+
+private val catalog: Catalog = Catalog().apply {
+    with(Builtin.Host) {
+        tab("host.home", "概览", "Overview", 10)
+        tab("host.more", "更多", "More", 50)
+        page("appearance", Destination.Appearance, "外观设置", Section.Personal, 10, "配色、全局壁纸与导航栏")
+        page("overview", Destination.OverviewSettings, "自定义概览页", Section.Personal, 20, "卡片内容、显隐与排序")
+        page("modules", Destination.Modules, "模块管理", Section.Personal, 30, "启用或暂停内置功能")
+        page("widgets", Destination.Widgets, "桌面小组件", Section.Personal, 40, "课表与宿舍电量")
+        page("account", Destination.Account, "登录信息", Section.App, 10)
+        page("backup", Destination.Backup, "备份与导出", Section.App, 20, "加密备份与同账号合并")
+        page("security", Destination.Security, "安全", Section.App, 30, "PIN 锁屏、生物识别与截屏保护")
+        page("about", Destination.About, "关于", Section.App, 40)
+        page("study-account", Destination.StudyAccount, "学习通账号")
+    }
+    Builtin.Clock.card("time", OverviewItem.Clock) { active, state, options ->
+        ClockSummary(active, state.semester, options)
+    }
+    with(Builtin.Notice) {
+        page("inbox", Destination.Notices, title, Section.School, 30, summary, "open") {
+            active, back -> NoticeRoute(active, back)
+        }
+        this@apply.services += Contribution(this, "campus.notice.read", "资讯列表与正文")
+    }
+    with(Builtin.ScheduleData) {
+        card("day", OverviewItem.Schedule)
+        this@apply.services += Contribution(this, "campus.schedule.read", "课程数据与规则投影")
+    }
+    with(Builtin.ScheduleView) {
+        tab("$id/week", "课表", "Schedule", 40) { active, padding, calendar, cell ->
+            ScheduleScreen(calendar, cell, contentPadding = padding, active = active)
+        }
+        page("calendar", Destination.ScheduleCalendar, "教学日历", action = "open-calendar")
+        page("rules", Destination.ScheduleRules, "课程规则")
+    }
+    with(Builtin.Study) {
+        tab("$id/home", "学习", "Study", 20)
+        card("homework", OverviewItem.Homework)
+        this@apply.services += Contribution(this, "campus.study.read", "作业与考试查询")
+    }
+    with(Builtin.Academic) {
+        page("results", Destination.ExamsAndGrades, "考试与成绩", Section.School, 10, "教务考试安排与已公布成绩", "open-results") {
+            _, back -> AcademicScreen(plan = false, onBack = back)
+        }
+        page("plan", Destination.TrainingPlan, "培养方案", Section.School, 20, "学分进度与课程完成情况", "open-plan") {
+            _, back -> AcademicScreen(plan = true, onBack = back)
+        }
+        card("exams", OverviewItem.Exams)
+        card("progress", OverviewItem.Plan)
+        this@apply.services += Contribution(this, "campus.academic.read", "教务考试、成绩与培养方案")
+    }
+    with(Builtin.Electricity) {
+        page("usage", Destination.Electricity, title, Section.Life, 10, "剩余电量与用电趋势", "open") {
+            active, back -> ElectricityScreen(onBack = back, active = active)
+        }
+        card("balance", OverviewItem.Electricity)
+        this@apply.services += Contribution(this, "campus.electricity.read", "房间电量查询")
+        this@apply.tasks += Contribution(this, "$id/renew", "用电登录定期续期与网络恢复续期")
+    }
+    with(Builtin.Card) {
+        tab("$id/pay", "达达码", "Payment", 30)
+        page("history", Destination.Card, "校园卡", Section.Life, 20, "余额与交易明细", "open") {
+            _, back -> CardScreen(onBack = back)
+        }
+        page("style", Destination.DadaStyle, "自定义达达码")
+        card("balance", OverviewItem.Card)
+    }
+    with(Builtin.Station) {
+        page("parcels", Destination.Station, title, Section.Life, 40, "身份码与待取包裹", "open") {
+            active, back -> StationScreen(onBack = back, active = active)
+        }
+        card("summary", OverviewItem.Station)
+    }
+    Builtin.Map.page("campus", Destination.CampusMap, "校园地图", Section.Life, 30, "校区切换、定位与离线底图", "open") {
+        active, back -> CampusMapScreen(onBack = back, active = active)
+    }
+    Builtin.Seats.page("book", Destination.Seats, "座位预约", Section.School, 40, "图书馆座位、研讨室与预约记录", "open") {
+        active, back -> SeatScreen(active, back)
+    }
+    checkAndSort()
+}
+
+private val tabsById = contributionIndex(catalog.tabs)
+private val cardsById = contributionIndex(catalog.cards)
+private val pagesById = contributionIndex(catalog.destinations.values.toList())
+private val actionsById = contributionIndex(catalog.actions)
+
+/** Disabled IDs express user choices, not transitive effects. Each instance is one activation generation. */
+internal class ModuleSnapshot(disabled: Set<String> = emptySet(), previous: ModuleSnapshot? = null) {
+    val disabled = disabled.toSet() - Builtin.Host.id
+    private val active = Builtin.entries.filterTo(mutableSetOf()) { it.id !in this.disabled }.apply {
+        // Remove blocked consumers to a fixed point. This keeps explicitly disabled children disabled on restore.
+        do {
+            val changed = removeAll { module -> module.requires.any { it !in this } }
+        } while (changed)
+    }
+
+    // Keep only opaque tokens. Holding the previous snapshot here would retain every past configuration.
+    private val activations: Map<Builtin, Any> = Builtin.entries.associateWith { owner ->
+        if (previous != null && previous.enabled(owner) == enabled(owner)) previous.activation(owner) else Any()
+    }
+    fun activation(module: Builtin): Any = activations.getValue(module)
+    fun owner(page: Destination) = catalog.destinations.getValue(page).owner
+    fun tabOwner(name: String) = tabsById.getValue(name).owner
+    fun enabled(module: Builtin): Boolean = module in active
+    fun blockers(module: Builtin): List<Builtin> = module.requires.filterNot(::enabled)
+
+    fun changed(module: Builtin, enabled: Boolean): ModuleSnapshot {
+        val next = disabled.toMutableSet()
+        if (enabled) {
+            val visited = mutableSetOf<Builtin>()
+            fun enable(target: Builtin) {
+                if (!visited.add(target)) return
+                next.remove(target.id)
+                target.requires.forEach(::enable)
+            }
+            enable(module)
+        } else if (module != Builtin.Host) {
+            next += module.id
+        }
+        return ModuleSnapshot(next, this)
+    }
+
+    fun affected(module: Builtin, enabled: Boolean): List<Builtin> {
+        val next = changed(module, enabled)
+        return Builtin.entries.filter { it != module && this.enabled(it) != next.enabled(it) }
+    }
+
+    val tabs = catalog.tabs.filter { enabled(it.owner) }
+    val cards = catalog.cards.filter { enabled(it.owner) }
+    val actions = catalog.actions.filter { enabled(it.owner) }
+    val more = catalog.rows.asSequence().filter { allows(it.entry.destination) }
+        .groupBy({ it.section.label }, { it.entry })
+
+    fun detail(page: Destination) = catalog.details[page]?.takeIf { allows(page) }
+    fun summary(card: OverviewItem) = catalog.summaries[card]?.takeIf { allows(card) }
+    fun tabContent(legacy: String) = catalog.tabContent[legacy]?.takeIf { allowsTab(legacy) }
+
+    fun allows(card: OverviewItem): Boolean = enabled(catalog.overview.getValue(card).owner)
+    fun allows(destination: Destination): Boolean = enabled(catalog.destinations.getValue(destination).owner)
+    fun allowsTab(name: String): Boolean = resolveTab(name) != null
+
+    fun tabId(name: String): String? = tabsById[name]?.id
+    fun destinationId(destination: Destination): String = catalog.destinations.getValue(destination).id
+    fun cardId(card: OverviewItem): String = catalog.overview.getValue(card).id
+
+    fun resolveTab(id: String): String? = tabsById[id]?.takeIf { enabled(it.owner) }?.legacy
+    fun resolveDestination(id: String): Destination? = destination(pagesById[id])
+    fun resolveAction(id: String): Destination? = destination(actionsById[id])
+    fun resolveCard(id: String): OverviewItem? =
+        cardsById[id]?.takeIf { enabled(it.owner) }?.let { card -> OverviewItem.entries.single { it.id == card.legacy } }
+
+    private fun destination(page: Contribution?): Destination? =
+        page?.takeIf { enabled(it.owner) }?.legacy?.let(Destination::valueOf)
+}

@@ -9,7 +9,9 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
 import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.data.remote.jwgl.WebExpired
+import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
@@ -17,7 +19,6 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 
 internal class AcademicState<T>(
     val data: T? = null,
@@ -31,7 +32,9 @@ internal class AcademicState<T>(
 }
 
 internal class AcademicViewModel : ViewModel() {
-    private val repository = ServiceLocator.academicRepository()
+    private val modules = ServiceLocator.modules
+    private val activation = modules.current.activation(Builtin.Academic)
+    private val repository by lazy { ServiceLocator.academicRepository() }
     private val examState = MutableStateFlow(AcademicState<List<ExamGroup>>())
     private val gradeState = MutableStateFlow(AcademicState<List<GradeTerm>>())
     private val planState = MutableStateFlow(AcademicState<TrainingPlan>())
@@ -39,12 +42,12 @@ internal class AcademicViewModel : ViewModel() {
     val grades = gradeState.asStateFlow()
     val plan = planState.asStateFlow()
 
-    fun loadExams() = load(examState, AcademicSection.Exams, repository::exams)
+    fun loadExams() = load(examState, AcademicSection.Exams) { repository.exams() }
     fun loadGrades() = load(gradeState, AcademicSection.Grades) {
         val previous = gradeState.value.data.orEmpty().associateBy { it.semester }
         repository.grades().map { it.keepingPrevious(previous[it.semester]) }
     }
-    fun loadPlan() = load(planState, AcademicSection.Plan, repository::plan)
+    fun loadPlan() = load(planState, AcademicSection.Plan) { repository.plan() }
 
     // A corrupt row or full disk must not prevent the online query or hide its result.
     private suspend fun <T> optionalCache(block: suspend () -> T): T? = try {
@@ -64,16 +67,18 @@ internal class AcademicViewModel : ViewModel() {
         request: suspend () -> T,
     ) {
         val old = state.value
-        if (old.loading) return
+        if (old.loading || modules.current.activation(Builtin.Academic) !== activation || !modules.current.enabled(Builtin.Academic)) return
         state.value = AcademicState(old.data, loading = true, updated = old.updated, fetchedAt = old.fetchedAt)
-        viewModelScope.launch {
+        viewModelScope.launchFor(modules, Builtin.Academic) {
             try {
                 if (old.data == null) {
                     optionalCache { repository.cached(section) }?.let {
                         state.value = AcademicState(it.data, true, updated(it.fetchedAt), fetchedAt = it.fetchedAt)
                     }
                 }
+                if (modules.current.activation(Builtin.Academic) !== activation) return@launchFor
                 val result = request()
+                if (modules.current.activation(Builtin.Academic) !== activation) return@launchFor
                 val now = System.currentTimeMillis()
                 val saved = optionalCache { repository.save(section, result, now) }
                 val warning = if (saved == null) "已更新，但未能保存到本机，请检查存储空间" else null
