@@ -513,7 +513,9 @@ private fun HomeScreen(
     val sources = remember(visibleCards, plugins, modules) {
         buildSet {
             visibleCards.mapNotNullTo(this) { card ->
-                card.item?.takeUnless { it == OverviewItem.Clock && !card.options[OverviewOption.Week] }
+                card.item?.takeUnless {
+                    it == OverviewItem.Clock && (!card.options[OverviewOption.Week] || !modules.enabled(Builtin.ScheduleData))
+                }
             }
             if (visibleCards.any { card -> plugins.cards[card.type]?.let { it.showsExam && plugins.readsExams(it, modules) } == true }) {
                 add(OverviewItem.Exams)

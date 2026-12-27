@@ -399,7 +399,7 @@ class OverviewViewModel : ViewModel() {
     }
 
     fun onClockTick() {
-        if (!current()) return
+        if (!current() || !modules.current.enabled(Builtin.ScheduleData)) return
         if (OverviewItem.Schedule !in visible) {
             if (OverviewItem.Clock in visible && clockTerm != AcademicTerm.current()) {
                 loadAll(listOf(OverviewItem.Clock), force = false)
