@@ -175,7 +175,7 @@
 
 ## 开发与贡献
 
-应用使用 Kotlin、Jetpack Compose、[Miuix](https://github.com/compose-miuix-ui/miuix) 与 SQLite。分支推送后，[Android CI](https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml) 会运行单元测试和 Lint，并构建 Debug 与 Release APK。
+应用使用 Kotlin、Jetpack Compose、[Miuix](https://github.com/compose-miuix-ui/miuix) 与 SQLite。当前开发基线为 `release/v0.2.x`。请从该分支创建独立工作分支，按[分支与合并流程](CONTRIBUTION.md#分支与合并)提交改动。工作分支仅做本地验证。版本分支及 `main` 更新时，[Android CI](https://github.com/sh1roko516/SDJUPocket/actions/workflows/android-ci.yml) 会运行单元测试和 Lint 并构建 APK。版本分支的 Actions 产物保留 3 天。
 
 | 文档 | 内容 |
 | --- | --- |
