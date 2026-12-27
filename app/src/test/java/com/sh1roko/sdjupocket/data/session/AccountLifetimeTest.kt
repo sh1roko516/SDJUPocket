@@ -8,12 +8,32 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
 class AccountLifetimeTest {
+    @Test fun everyWindowObservesRotationEvenIfIdentityReplacementFails() = runBlocking {
+        val accounts = AccountLifetime()
+        fun observe() = async(start = CoroutineStart.UNDISPATCHED) { accounts.generations.take(3).toList() }
+        val first = observe()
+        val second = observe()
+        val initial = accounts.generation
+        val login = accounts.rotate(initial) {}
+        yield()
+        assertThrows(IllegalStateException::class.java) { accounts.rotate(login) { error("partial logout") } }
+        assertThrows(CancellationException::class.java) { accounts.rotate(initial) {} }
+        withTimeout(5000) {
+            val expected = listOf(initial, login, login + 1)
+            assertEquals(expected, first.await())
+            assertEquals(expected, second.await())
+        }
+        assertEquals(login + 1, accounts.generations.value)
+    }
+
     private val jwgl = SessionManager.Scope.JWGL
 
     @Test fun delayedResultsCannotWriteAfterSwitchEvenWhenSameOwnerReturns() = runBlocking {

@@ -42,11 +42,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 fun LoginScreen(
-    onLoggedIn: () -> Unit,
+    onLoggedIn: (Long) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: LoginViewModel = viewModel(),
 ) {
-    val state by viewModel.uiState.collectAsState()
+    // Bind each action to the identity seen when the form was drawn, even before recomposition.
+    val state = viewModel.uiState.collectAsState().value
+    val generation = viewModel.generations.collectAsState().value
+    val signedIn = remember(generation) { viewModel.signedIn() }
     val focus = LocalFocusManager.current
     val canLogin = !state.loading && state.username.isNotBlank() && state.password.isNotBlank()
 
@@ -54,11 +57,14 @@ fun LoginScreen(
     var usernameField by remember { mutableStateOf(TextFieldValue(state.username)) }
     var passwordField by remember { mutableStateOf(TextFieldValue(state.password)) }
 
-    LaunchedEffect(state.success) {
-        if (state.success) {
-            viewModel.consumeSuccess()
-            onLoggedIn()
+    LaunchedEffect(generation, state.completedGeneration) {
+        val completed = state.completedGeneration
+        if (viewModel.inputsChangedOwner(generation) || completed != null) {
+            usernameField = TextFieldValue()
+            passwordField = TextFieldValue()
+            viewModel.resetInputs(generation, completed)
         }
+        if (completed != null) onLoggedIn(completed)
     }
 
     Scaffold(
@@ -72,6 +78,14 @@ fun LoginScreen(
             alignment = Alignment.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (signedIn && !state.loading && state.completedGeneration == null) {
+                Text("校园账号已在其他窗口登录", style = MiuixTheme.textStyles.title3)
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(onClick = { onLoggedIn(generation) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("继续使用当前账号")
+                }
+                return@PageContent
+            }
             Text(
                 text = "统一身份认证",
                 style = MiuixTheme.textStyles.title2,
@@ -116,7 +130,7 @@ fun LoginScreen(
                 keyboardActions = KeyboardActions(onDone = {
                     if (canLogin) {
                         focus.clearFocus()
-                        viewModel.login()
+                        viewModel.login(generation)
                     }
                 }),
             )
@@ -134,7 +148,7 @@ fun LoginScreen(
             Button(
                 onClick = {
                     focus.clearFocus()
-                    viewModel.login()
+                    viewModel.login(generation)
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = canLogin,

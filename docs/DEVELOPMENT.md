@@ -46,6 +46,8 @@ Debug 与 Release 共用应用 ID。设备已有其他签名的安装包时，�
 
 ## 2. 代码结构与数据流
 
+[模块依赖与宿主接线](FOUNDATION.md)列出直接依赖、账号作用域、替换资讯源的示例，以及应用层还保留哪些全局访问。
+
 Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) 和 [`:platform:runtime`](../platform/runtime/build.gradle.kts)。后者对外暴露 [`:platform:api`](../platform/api/build.gradle.kts)。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
 
 | 入口 | 职责 |
@@ -284,7 +286,7 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 
-修改构建约定或依赖边界时，另跑以下两项。临时工程会编译 Kotlin/JVM 和 Android Compose 示例，确认测试报告存在，再主动触发单测失败和违规项目依赖。脚本只有识别到预期失败才通过。使用 JDK 21，设置 `JAVA_HOME` 和 `ANDROID_HOME`，首次运行需要下载示例依赖。
+修改构建约定或依赖边界时，另跑以下两项。脚本先把真实的 `:platform:api` 和 `:platform:runtime` 生产源码复制到独立 JVM 工程，运行[空宿主测试](../tools/foundation/EmptyHostTest.kt)，不引入学校适配器、Android 应用或业务契约。另一个临时工程编译 Kotlin/JVM 和 Android Compose 示例，并注入测试失败和越层依赖。共享 `api` 中继须保留上游的 Debug 或 Release 限制。被跳过的测试与缺失的测试一样会中止验证。脚本只有识别到预期失败才通过。使用 JDK 21，设置 `JAVA_HOME` 和 `ANDROID_HOME`，首次运行需要下载示例依赖。
 
 ```bash
 ./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" :build-logic:validatePlugins
@@ -295,7 +297,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.2.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
-[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.2.x` 的版本分支推送时自动运行。手动补跑请选择主分支或版本分支。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
+[Android CI](../.github/workflows/android-ci.yml) 只在 `main` 和形如 `release/v0.2.x` 的版本分支推送时自动运行。手动补跑也会在签出代码前核对完整分支名，版本分支只接受两段数字和末尾的 `x`。功能分支不执行构建、签名或 Telegram 构建通知。PR 和标签不触发 Android CI。
 
 在 **Artifacts → SDJUPocket-APKs** 下载构建产物。版本分支新上传的产物保留 3 天，`main` 沿用仓库默认期限。此设置不改变既有产物、正式 Release 附件或已发到 Telegram 的文件。
 
@@ -317,7 +319,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 仓库 Secret `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHANNEL_ID` 用于频道，`TELEGRAM_GROUP_ID` 用于正式发布群组。Android CI 开始时向频道发送消息，结束时更新结果和产物链接。成功时回复 Debug 和已签名的 CI Release，未签名的 APK 不发到频道。失败或取消时只更新状态。通知故障不改变构建结果。
 
-[Release Notify](../.github/workflows/release-notify.yml) 在正式版发布时读取 Release 正文和 `SDJUPocket-v*.apk`，发送至频道和群组。跳过预发布版本，已发布版本可在 Actions 手动填写 tag 补发。修改 [通知脚本](../.github/scripts/telegram_notify.py) 后运行 `python -m unittest discover -s .github/scripts -p 'test_*.py'` 进行离线测试。
+[Release Notify](../.github/workflows/release-notify.yml) 在正式版发布时读取 Release 正文和 `SDJUPocket-v*.apk`，发送至频道和群组。跳过预发布版本，已发布版本可在 Actions 手动填写 tag 补发。修改分支筛选、签名或[通知脚本](../.github/scripts/telegram_notify.py) 后，用 Bash（Windows 可使用 Git Bash）和 Python 运行 `python -m unittest discover -s .github/scripts -p 'test_*.py'` 进行离线测试。
 
 | 改动 | 建议覆盖 |
 | --- | --- |

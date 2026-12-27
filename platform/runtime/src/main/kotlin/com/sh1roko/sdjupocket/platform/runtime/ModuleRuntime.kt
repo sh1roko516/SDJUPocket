@@ -25,6 +25,11 @@ enum class ModuleState { IDLE, STARTING, RUNNING, FAILED, STOPPING, QUARANTINED 
 
 private typealias Services = Map<Offer<*>, Any>
 
+// A module may fail with an AssertionError as well as an ordinary exception.
+private fun Throwable.rethrowIfFatal() {
+    if (this is VirtualMachineError || this is ThreadDeath) throw this
+}
+
 /**
  * One registry per host, one handle per scope lifetime. Only the host holds handles.
  * Discard service references when their scope closes or their module stops.
@@ -104,8 +109,11 @@ class ModuleRuntime(
         /** Close this lifetime and its descendants. Ancestors and siblings keep their services. */
         suspend fun close() = transitions.withLock {
             if (isClosed()) return@withLock
-            retire({ it.owner.belongsTo(this) }, before = { closed = true })
-            if (this === app) workers.cancel()
+            try {
+                retire({ it.owner.belongsTo(this) }, before = { closed = true })
+            } finally {
+                if (this === app) workers.cancel()
+            }
         }
     }
 
@@ -165,7 +173,8 @@ class ModuleRuntime(
             for ((need, binding) in bindings) {
                 try {
                     values[need] = acquire(owner, binding.provider).getValue(binding.offer)
-                } catch (error: Exception) {
+                } catch (error: Throwable) {
+                    error.rethrowIfFatal()
                     currentCoroutineContext().ensureActive()
                     if (!binding.optional) throw error
                 }
@@ -190,10 +199,17 @@ class ModuleRuntime(
             return services
         } catch (error: Throwable) {
             withContext(NonCancellable) {
-                val cleaned = release(slot)
-                synchronized(monitor) {
-                    if (!cleaned) quarantine(slot)
-                    else if (slot.state == ModuleState.STARTING) slot.state = ModuleState.FAILED
+                var cleaned = false
+                try {
+                    cleaned = release(slot)
+                } catch (fatal: Throwable) {
+                    if (fatal !== error) fatal.addSuppressed(error)
+                    throw fatal
+                } finally {
+                    synchronized(monitor) {
+                        if (!cleaned) quarantine(slot)
+                        else if (slot.state == ModuleState.STARTING) slot.state = ModuleState.FAILED
+                    }
                 }
             }
             throw error
@@ -212,13 +228,17 @@ class ModuleRuntime(
     private suspend fun release(slot: Slot): Boolean {
         val session = slot.session ?: return true
         slot.session = null
-        val cleanup = workers.async { session.stop() }
+        // A cancelled starter may finish unwinding after app.close() timed out and
+        // cancelled workers. Give its rollback an independent, bounded lifetime.
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         return try {
+            val cleanup = cleanupScope.async { session.stop() }
             withTimeoutOrNull(stopTimeoutMs) { cleanup.await(); true } ?: false
-        } catch (_: Exception) {
+        } catch (error: Throwable) {
+            error.rethrowIfFatal()
             false
         } finally {
-            cleanup.cancel()
+            cleanupScope.cancel()
         }
     }
 
@@ -227,7 +247,7 @@ class ModuleRuntime(
         matches: (Address) -> Boolean,
         before: () -> Unit = {},
         after: () -> Unit = {},
-    ) = withContext(NonCancellable) {
+    ): Unit = withContext(NonCancellable) {
         val pending = synchronized(monitor) {
             before()
             retiring = matches
@@ -236,11 +256,20 @@ class ModuleRuntime(
                 .sortedByDescending { rank.getValue(it.address.id) }
                 .onEach { it.state = ModuleState.STOPPING }
         }
+        var failure: Throwable? = null
         try {
             for (slot in pending) {
-                slot.ready.cancel()
-                val joined = withTimeoutOrNull(stopTimeoutMs) { slot.ready.join(); true } == true
-                val cleaned = joined && release(slot)
+                val cleaned = try {
+                    slot.ready.cancel()
+                    val joined = withTimeoutOrNull(stopTimeoutMs) { slot.ready.join(); true } == true
+                    joined && release(slot)
+                } catch (error: Throwable) {
+                    // Every old address must retire before the new plan can replace its rank.
+                    val first = failure
+                    if (first == null) failure = error
+                    else if (first !== error) first.addSuppressed(error)
+                    false
+                }
                 synchronized(monitor) {
                     if (!cleaned) quarantine(slot) else slots.remove(slot.address)
                 }
@@ -252,5 +281,6 @@ class ModuleRuntime(
                 retiring = { false }
             }
         }
+        if (failure != null) throw failure
     }
 }

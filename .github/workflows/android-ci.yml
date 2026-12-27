@@ -11,13 +11,26 @@ permissions:
   contents: read
 
 jobs:
+  target:
+    # Manual runs bypass push filters. Validate the full branch name without checkout or secrets.
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      allowed: ${{ steps.ref.outputs.allowed }}
+    steps:
+      - id: ref
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/heads/(main|release/v[0-9]+\.[0-9]+\.x)$ ]]; then
+            echo 'allowed=true' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Test and build APKs
-    # Manual dispatch bypasses push filters. Skip other refs before checkout, signing or notification.
-    if: >-
-      github.event.deleted != true &&
-      (github.ref == 'refs/heads/main' ||
-       (startsWith(github.ref, 'refs/heads/release/v') && endsWith(github.ref, '.x')))
+    needs: target
+    if: needs.target.outputs.allowed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
