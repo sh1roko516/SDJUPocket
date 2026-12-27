@@ -59,6 +59,8 @@ Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../
 | `data/remote/`、`data/session/` | 服务访问、解析、会话恢复和错误分类。各服务保有独立的授权数据 |
 | `data/local/`、`data/local/db/` | 本地凭据、偏好、壁纸、SQLite 表与迁移 |
 | `data/mapping/` | 教务缓存行与展示模型、资讯标题 JSON 与列表之间的双向转换 |
+| [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、标题、受限附件和能力契约 |
+| [`:features:notice`](../features/notice/build.gradle.kts) | 独立资讯服务、列表与阅读器，使用账号作用域，校内来源可选 |
 | [`:core:designsystem`](../core/designsystem/build.gradle.kts) | Miuix 主题、卡片、设置行、模糊栏、返回动效与加载反馈，不读取账号和外观偏好 |
 | [`:core:network`](../core/network/build.gradle.kts) | 纯 JVM 模块。提供逐跳请求策略及可取消、限制响应大小的传输实现 |
 | [`:core:storage`](../core/storage/build.gradle.kts) | Android 库。提供 SQLite 事务、原子文件替换及设备密钥加解密 |
@@ -84,6 +86,8 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 ### 网络、存储与备份的边界
 
 - 在应用层选择网络配置。门户客户端使用持久化 Cookie 和登录代次检查，aTrust 使用单独的逐跳 Cookie 拦截器。手动 Cookie 仅对允许的 HTTPS 来源生效，网关可以为指定的业务站点写入会话。新增认证头时检查 `Http.kt` 中跨来源移除的字段，并扩展 `HttpProfileTest`。
+- `NoticeRoute` 在当前账号的 ViewModelStore 中创建 `NoticeViewModel`。`di/NoticeHost.kt` 为本次登录代次装配 `NoticeModule`、公共来源、可选校内来源和加密索引。注册时不读取数据。关闭宿主后先撤销访问，再异步释放运行时。更换来源只改装配，参见 `NoticeHostTest` 和 `NoticeModuleIntegrationTest`。
+- `NoticeParser` 只将登记过的文内引用交给阅读器。图片限 8 MiB，PDF 限 16 MiB。WebView 不启用 JavaScript、不读取文件，只有用户点击已登记的外链才由宿主打开。标题缓存保留原有键和格式，翻页必须传回当前服务在该栏目最后发出的快照。正文恢复仅从本账号栏目列表匹配地址摘要，不在系统恢复状态中保存标题、正文或 URL。
 - `NoticeWeb` 为每个账号会话分别装配公开和认证传输。`NoticeRequests` 逐跳检查来源，公开内容并行读取，首次进入校内站点或公开重定向入口时取得互斥锁，直到整条链结束。等待锁和请求返回后重新检查账号，凭据只在获取时短暂持有账号锁。用 `NoticeRequestsTest` 模拟跳转和过期续期，无需真实账号。
 - 资讯和地图通过 `BoundedTransport` 读取有限大小的正文。对没有长度头的响应也检查实际长度。持久化会话依赖调用线程上的登录代次，不能直接将这些同步调用改成 OkHttp 异步回调。`:core:network:test` 使用本机回环端口验证断流、超时、取消和超限。
 - 数据库仍由 `AppDatabase` 统一打开并升级。`writeTransaction` 复用调用方连接，事务块内不挂起，异常回滚，成功后再通知观察者。`replaceContents` 调用方负责串行化，输出流交给 AtomicFile 结束写入。设备密钥别名、关联数据和偏好键由各存储调用方决定。

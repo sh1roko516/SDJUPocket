@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.features.notice
 
+import android.content.Context
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -45,6 +46,7 @@ internal fun NoticeReader(article: Article, open: (String) -> Unit, padding: Pad
     // Reset immediately on a new article, but don't redownload and rasterize PDF on theme changes.
     key(article) {
         val context = LocalContext.current
+        val position = remember { ReadingPosition() }
         val attachment = article.pdf
         val preview = if (attachment == null) remember { PdfPreview() } else {
             produceState<PdfPreview?>(null, attachment) {
@@ -66,11 +68,11 @@ internal fun NoticeReader(article: Article, open: (String) -> Unit, padding: Pad
                 return@AppCard
             }
             key(style) {
-                val client = remember { ArticleClient(NoticeDocument(article, preview), style) { onOpen(it) } }
+                val client = remember { ArticleClient(NoticeDocument(article, preview), style, position) { onOpen(it) } }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { viewContext ->
-                        WebView(viewContext).apply {
+                        ArticleView(viewContext).apply {
                             // Flyme can crash in GLFunctorDrawable when recorded for bar blur.
                             setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -88,6 +90,7 @@ internal fun NoticeReader(article: Article, open: (String) -> Unit, padding: Pad
                     },
                     onRelease = {
                         client.close()
+                        it.setOnScrollChangeListener(null)
                         it.stopLoading()
                         it.destroy()
                     },
@@ -97,15 +100,36 @@ internal fun NoticeReader(article: Article, open: (String) -> Unit, padding: Pad
     }
 }
 
+private class ArticleView(context: Context) : WebView(context) {
+    private val range get() = computeVerticalScrollRange() - computeVerticalScrollExtent()
+
+    fun restore(position: ReadingPosition) {
+        // If the reader already started scrolling during the load, keep their new position.
+        if (scrollY == 0) scrollTo(0, position.offset(range)) else position.record(scrollY, range)
+        setOnScrollChangeListener { _, _, y, _, _ -> position.record(y, range) }
+    }
+}
+
 /** Intercept even the top-level document. Never fall through to the system's HTTP client. */
 private class ArticleClient(
     private val document: NoticeDocument,
     private val style: ReaderStyle,
+    private val position: ReadingPosition,
     private val open: (String) -> Unit,
 ) : WebViewClient() {
     private val requests = SupervisorJob()
 
     fun close() = requests.cancel()
+
+    override fun onPageFinished(view: WebView, url: String) {
+        if (url != DOCUMENT_URL || view !is ArticleView || !requests.isActive) return
+        // The page load callback can precede the layout of the last image or PDF page.
+        view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (requests.isActive && view.isAttachedToWindow) view.restore(position)
+            }
+        })
+    }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (requests.isActive && request.method == "GET" && !request.isRedirect) {

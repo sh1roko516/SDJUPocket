@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.features.notice
 import com.sh1roko.sdjupocket.contracts.notice.Article
 import com.sh1roko.sdjupocket.contracts.notice.NoticeBytes
 import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -16,6 +17,35 @@ class NoticeDocumentTest {
     private val link = "https://reader.invalid/link/0"
     private val style = ReaderStyle("#000000", "#444444", "#112233", 56, 18)
     private val article = Article("<通知>", "A & B", "<p>正文</p>")
+
+    @Test fun readingPositionRescalesAndIgnoresEmptyFrames() {
+        val position = ReadingPosition()
+        assertEquals(0, position.offset(1200))
+        position.record(300, 400)
+        position.record(0, 0)
+        assertEquals(600, position.offset(800))
+        assertEquals(0, position.offset(-10))
+        position.record(900, 850)
+        assertEquals(100, position.offset(100))
+        position.record(-8, 100)
+        assertEquals(0, position.offset(100))
+    }
+
+    @Test fun onlyRegisteredFailedImagesGetAnInertLocalPlaceholder() = runBlocking {
+        fun page(resource: NoticeResource) = NoticeDocument(article.copy(images = mapOf(image to resource)), PdfPreview())
+        val failed = page { error("internal detail") }
+        assertNull(failed.image("$image?unknown"))
+        val replacement = checkNotNull(failed.image(image))
+        assertEquals("image/svg+xml", replacement.type)
+        val svg = replacement.bytes.decodeToString()
+        assertTrue(svg.contains("图片暂不可用"))
+        assertFalse(svg.contains("internal detail"))
+        assertFalse(svg.contains("<script"))
+        assertFalse(svg.contains("href"))
+        assertNull(page { NoticeBytes(byteArrayOf(1), "image/svg+xml; charset=utf-8") }.image(image))
+        val cancelled = page { throw CancellationException() }
+        assertTrue(runCatching { cancelled.image(image) }.exceptionOrNull() is CancellationException)
+    }
 
     @Test fun onlyRegisteredImagesAreReadAndOnlyForThisDocument() = runBlocking {
         var calls = 0

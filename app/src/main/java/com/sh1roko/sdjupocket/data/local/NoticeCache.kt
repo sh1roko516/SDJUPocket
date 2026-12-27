@@ -13,6 +13,8 @@ internal class NoticeCache(context: Context, private val owner: String) {
         return prefs.getString(key, null)?.let { cipher.open(it, key) }
     }
 
+    // KTX edit(commit = true) discards the boolean needed for the offline-save warning.
+    @android.annotation.SuppressLint("UseKtx")
     fun prepareWrite(category: String, payload: String): () -> Unit {
         val key = "$category/$owner"
         val encrypted = cipher.seal(payload, key)

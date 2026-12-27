@@ -3,11 +3,30 @@ package com.sh1roko.sdjupocket.features.notice
 import com.sh1roko.sdjupocket.contracts.notice.Article
 import com.sh1roko.sdjupocket.contracts.notice.NoticeBytes
 import java.net.URI
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 
 internal const val DOCUMENT_URL = "https://reader.invalid/article"
 private const val PAGE_PREFIX = "https://reader.invalid/pdf/"
 private val imageKey = Regex("""https://reader\.invalid/img/[0-9]+""")
 private val linkKey = Regex("""https://reader\.invalid/link/[0-9]+""")
+
+// Fixed local illustration only. Never interpolate resource URLs, error details or remote SVG.
+private const val UNAVAILABLE_IMAGE = """<svg xmlns="http://www.w3.org/2000/svg" width="288" height="38" viewBox="0 0 288 38">
+    <rect width="288" height="38" rx="9" fill="#888" fill-opacity=".09"/>
+    <text x="144" y="24" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#808080">图片暂不可用，可打开原文查看</text>
+</svg>"""
+
+/** Keep a relative position across WebView replacements. A still-empty layout must not erase it. */
+internal class ReadingPosition {
+    private var fraction = 0f
+
+    fun record(offset: Int, range: Int) {
+        if (range > 0) fraction = offset.coerceIn(0, range).toFloat() / range
+    }
+
+    fun offset(range: Int): Int = (fraction * range.coerceAtLeast(0)).roundToInt()
+}
 
 internal data class ReaderStyle(
     val text: String,
@@ -28,7 +47,14 @@ internal class NoticeDocument(private val article: Article, private val preview:
             return preview.pages.getOrNull(index)?.let { NoticeBytes(it, "image/jpeg") }
         }
         if (!imageKey.matches(url)) return null
-        return article.images[url]?.read()
+        val resource = article.images[url] ?: return null
+        return try {
+            resource.read().takeUnless { it.type.substringBefore(';').trim().equals("image/svg+xml", true) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            NoticeBytes(UNAVAILABLE_IMAGE.toByteArray(), "image/svg+xml")
+        }
     }
 
     fun link(url: String, mainFrame: Boolean, gesture: Boolean): String? {
