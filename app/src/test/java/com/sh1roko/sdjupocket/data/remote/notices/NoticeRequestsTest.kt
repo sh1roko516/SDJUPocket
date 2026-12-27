@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
 import com.sh1roko.sdjupocket.core.network.Reply
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.Transport
 import kotlinx.coroutines.CancellationException
@@ -130,5 +131,18 @@ class NoticeRequestsTest {
         val first = async(start = CoroutineStart.UNDISPATCHED) { chain.get(privateLink, 10) }
         first.cancelAndJoin()
         assertEquals("ok", withTimeout(3000) { chain.get(privateLink, 10).html() })
+    }
+
+    @Test fun publicOnlyAssemblyCannotStartAuthenticationViaRedirects() = runBlocking {
+        for (url in listOf(privateLink, sso(privateLink), gateway)) {
+            val chain = NoticeRequests(
+                guest = Transport { _, _ -> redirect(url) },
+                campus = Transport { _, _ -> error("private request") },
+                checkOwner = {}, renew = { error("login") }, ticket = { error("ticket") },
+                allowCampus = false,
+            )
+            assertTrue(runCatching { chain.get(publicLink, 100) }.exceptionOrNull() is NoticeError)
+            assertTrue(runCatching { chain.get(privateLink, 100) }.exceptionOrNull() is NoticeError)
+        }
     }
 }

@@ -1,0 +1,199 @@
+package com.sh1roko.sdjupocket.features.notice
+
+import com.sh1roko.sdjupocket.contracts.notice.Article
+import com.sh1roko.sdjupocket.contracts.notice.CampusNoticeSource
+import com.sh1roko.sdjupocket.contracts.notice.Headline
+import com.sh1roko.sdjupocket.contracts.notice.NoticeBytes
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory.Campus
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory.School
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory.Week
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
+import com.sh1roko.sdjupocket.contracts.notice.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
+import com.sh1roko.sdjupocket.contracts.notice.PublicNoticeSource
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NoticeServiceTest {
+    private fun headline(i: Int) = Headline("Item $i", "", "https://example.org/$i")
+    private val first = NoticeList(listOf(headline(1)), "second", 100)
+    private val cache = mutableMapOf<NoticeCategory, NoticeList>()
+    private var readFailure: Exception? = null
+    private var writeFailure: Exception? = null
+    private val store = object : NoticeIndexStore {
+        override suspend fun read(category: NoticeCategory): NoticeList? {
+            readFailure?.let { throw it }
+            return cache[category]
+        }
+
+        override suspend fun write(category: NoticeCategory, list: NoticeList) {
+            writeFailure?.let { throw it }
+            cache[category] = list
+        }
+    }
+
+    private inner class FakeSource(private val name: String) : PublicNoticeSource, CampusNoticeSource {
+        val requests = mutableListOf<Pair<NoticeCategory, String?>>()
+        var load: suspend () -> NoticeList = { first }
+        var fileReads = 0
+        override suspend fun list(category: NoticeCategory, cursor: String?): NoticeList {
+            requests += category to cursor
+            return load()
+        }
+
+        override suspend fun article(item: Headline): Article {
+            val file = NoticeResource {
+                fileReads++
+                NoticeBytes(byteArrayOf(1), "image/png")
+            }
+            return Article(name, "", "", file, mapOf("https://reader.invalid/img/0" to file))
+        }
+    }
+
+    private val public = FakeSource("public")
+    private val campus = FakeSource("campus")
+    private val service = NoticeService(public, campus, store)
+
+    @Test fun snapshotsAreLocalAndNetworkFailuresNeverReplaceThem() = runBlocking {
+        cache[Week] = first
+        assertEquals(first, service.snapshot(Week))
+        assertNull(service.snapshot(School))
+        assertTrue(public.requests.isEmpty())
+        public.load = { throw IOException() }
+        assertTrue(runCatching { service.refresh(Week) }.exceptionOrNull() is IOException)
+        assertEquals(first, cache[Week])
+        public.load = { NoticeList(emptyList(), null, 200) }
+        assertTrue(service.refresh(Week).saved)
+        assertEquals(emptyList<Headline>(), service.snapshot(Week)?.items)
+    }
+
+    @Test fun brokenCacheDoesNotBlockRefreshOrHideLiveResults() = runBlocking {
+        readFailure = IOException()
+        writeFailure = IOException()
+        assertNull(service.snapshot(School))
+        val result = service.refresh(School)
+        assertEquals(first, result.list)
+        assertFalse(result.saved)
+        assertTrue(cache.isEmpty())
+    }
+
+    @Test fun cancellationIsNeverReportedAsAnOrdinaryCacheFailure() = runBlocking {
+        readFailure = CancellationException()
+        writeFailure = CancellationException()
+        assertTrue(runCatching { service.snapshot(School) }.exceptionOrNull() is CancellationException)
+        assertTrue(runCatching { service.refresh(School) }.exceptionOrNull() is CancellationException)
+    }
+
+    @Test fun missingCampusSourceDoesNotRedirectToThePublicProvider() = runBlocking {
+        cache[Campus] = first
+        val offline = NoticeService(public, null, store)
+        assertEquals(first, offline.snapshot(Campus))
+        assertTrue(runCatching { offline.refresh(Campus) }.exceptionOrNull() is NoticeError)
+        assertTrue(runCatching { offline.article(Campus, headline(1)) }.exceptionOrNull() is NoticeError)
+        assertEquals(first, offline.refresh(School).list)
+        assertEquals("public", offline.article(Week, headline(1)).heading)
+        assertEquals(listOf(School to null), public.requests)
+    }
+
+    @Test fun paginationUsesTheSameSourceAndStopsAfterTheFinalCursor() = runBlocking {
+        val previous = service.refresh(Campus).list
+        campus.load = { NoticeList(listOf(headline(1), headline(2)), null, 200) }
+        val next = service.refresh(Campus, previous).list
+        assertEquals(NoticeList(listOf(headline(1), headline(2)), null, 100), next)
+        assertEquals(next, service.refresh(Campus, next).list)
+        assertEquals(next, cache[Campus])
+        assertEquals("campus", service.article(Campus, headline(2)).heading)
+        assertEquals(listOf(Campus to null, Campus to "second"), campus.requests)
+        assertTrue(public.requests.isEmpty())
+    }
+
+    @Test fun overflowPreservesTheLastWholePageAndItsCursor() = runBlocking {
+        val whole = NoticeList((1..499).map(::headline), "second", 100)
+        cache[Week] = whole
+        public.load = { NoticeList(listOf(headline(500), headline(501)), "third", 200) }
+        val result = service.refresh(Week, service.snapshot(Week)!!)
+        assertFalse(result.saved)
+        assertEquals(501, result.list.items.size)
+        assertEquals("third", result.list.next)
+        assertEquals(whole, cache[Week])
+    }
+
+    @Test fun duplicateHeadlinesCannotProduceDuplicateListKeys() = runBlocking {
+        val duplicate = first.copy(items = listOf(headline(1), headline(1).copy(title = "Same URL")))
+        cache[School] = duplicate
+        assertEquals(first, service.snapshot(School))
+        public.load = { duplicate }
+        assertEquals(first, service.refresh(School).list)
+        assertEquals(first, cache[School])
+    }
+
+    @Test fun oversizedFirstPageCannotPersistACursorPastOmittedItems() = runBlocking {
+        public.load = { NoticeList((1..501).map(::headline), "second", 100) }
+        assertEquals(501, service.refresh(School).list.items.size)
+        assertEquals(500, cache.getValue(School).items.size)
+        assertNull(cache.getValue(School).next)
+    }
+
+    @Test fun providerReturningAfterCancellationCannotPublish() = runBlocking {
+        public.load = {
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                first
+            }
+        }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { service.refresh(Week) }
+        pending.cancelAndJoin()
+        assertTrue(pending.isCancelled)
+        assertTrue(cache.isEmpty())
+        assertEquals(first, service.refresh(Campus).list)
+    }
+
+    @Test fun closingAccountCancelsPendingCallsAndRevokesExistingResources() = runBlocking {
+        val article = service.article(Campus, headline(1))
+        val image = article.images.values.single()
+        image.read()
+        campus.load = {
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                throw IOException("Connection closed")
+            }
+        }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { service.refresh(Campus) }
+        service.close()
+        service.close()
+        withTimeout(2_000) { pending.join() }
+        assertTrue(pending.isCancelled)
+        assertTrue(runCatching { image.read() }.exceptionOrNull() is CancellationException)
+        assertTrue(runCatching { article.pdf!!.read() }.exceptionOrNull() is CancellationException)
+        assertTrue(runCatching { service.snapshot(Week) }.exceptionOrNull() is CancellationException)
+        assertEquals(1, campus.fileReads)
+    }
+
+    @Test fun onlyTheLatestPageFromThisAccountAndCategoryCanBeAppended() = runBlocking {
+        val old = service.refresh(Week).list
+        val sameDataDifferentSession = NoticeService(public, campus, store).refresh(Week).list
+        val wrongCategory = service.refresh(School).list
+        val fresh = service.refresh(Week).list
+        val requests = public.requests.size
+        for (foreign in listOf(old, sameDataDifferentSession, wrongCategory, fresh.copy())) {
+            assertTrue(runCatching { service.refresh(Week, foreign) }.exceptionOrNull() is NoticeError)
+        }
+        assertEquals(requests, public.requests.size)
+        assertEquals(first, cache[Week])
+    }
+}

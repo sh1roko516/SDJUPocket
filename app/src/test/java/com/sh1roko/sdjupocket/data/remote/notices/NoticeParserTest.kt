@@ -1,5 +1,11 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
+import com.sh1roko.sdjupocket.contracts.notice.Headline
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResourceKind
+import com.sh1roko.sdjupocket.contracts.notice.append
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
@@ -47,14 +53,52 @@ class NoticeParserTest {
               <a href="javascript:bad()">保留文字</a>
             </div><p>其他内容</p>
         """
-        val result = NoticeParser.article(page(html, item.url), item)
+        val resources = mutableMapOf<String, Pair<NoticeResourceKind, NoticeResource>>()
+        val result = NoticeParser.article(page(html, item.url), item) { url, kind ->
+            val handle = NoticeResource { error("Parsing must not load attachments") }
+            resources[url] = kind to handle
+            handle
+        }
         assertEquals("完整标题", result.heading)
         assertEquals("发布时间", result.meta)
-        assertEquals("https://www.sdju.edu.cn/upload/test.pdf", result.pdf)
-        listOf("正文", "https://www.sdju.edu.cn/a.jpg", "<table", "单元格", "https://www.sdju.edu.cn/doc.docx", "保留文字")
+        val pdf = resources.getValue("https://www.sdju.edu.cn/upload/test.pdf")
+        val image = resources.getValue("https://www.sdju.edu.cn/a.jpg")
+        assertEquals(NoticeResourceKind.Pdf, pdf.first)
+        assertSame(pdf.second, result.pdf)
+        assertEquals(NoticeResourceKind.Image, image.first)
+        assertSame(image.second, result.images["https://reader.invalid/img/0"])
+        assertEquals("https://www.sdju.edu.cn/doc.docx", result.links["https://reader.invalid/link/0"])
+        listOf("正文", "https://reader.invalid/img/0", "<table", "单元格", "https://reader.invalid/link/0", "保留文字")
             .forEach { assertTrue(it, result.body.contains(it)) }
-        listOf("javascript:", "onclick", "onerror", "iframe", "alert", "其他内容")
+        listOf("javascript:", "onclick", "onerror", "iframe", "alert", "其他内容", "sdju.edu.cn", "test.pdf")
             .forEach { assertFalse(it, result.body.contains(it)) }
+    }
+
+    @Test fun resourceHandlesAreLocalToTheArticleAndIgnoreUntrustedTargets() {
+        val item = Headline("公告", "", "https://www.sdju.edu.cn/a/page.htm")
+        val html = """
+            <div class="wp_articlecontent">
+              <img data-src="/ok.jpg" src="/blank.png"><img src="/ok.jpg">
+              <img src="https://reader.invalid/img/0"><img src="https://cdn.example.org/other.png">
+              <span pdfsrc="https://www.sdju.edu.cn:8443/file.pdf"></span>
+              <a href="https://u@example.org/file">外部文件</a>
+              <a href="?ticket=example">非法链接</a>
+              <a href="https://reader.invalid/link/0">自造引用</a>
+              <a href="https://example.org/read">正常链接</a>
+            </div>
+        """
+        val registered = mutableListOf<String>()
+        val result = NoticeParser.article(page(html, item.url), item) { url, _ ->
+            registered += url
+            NoticeResource { error("Unexpected read") }
+        }
+        assertEquals(listOf("https://www.sdju.edu.cn/ok.jpg"), registered)
+        assertEquals(1, result.images.size)
+        assertNull(result.pdf)
+        assertEquals(listOf("https://example.org/read"), result.links.values.toList())
+        assertFalse(result.body.contains("ticket"))
+        assertFalse(result.body.contains("ok.jpg"))
+        assertTrue(result.body.contains("非法链接"))
     }
 
     @Test fun portalUsesZeroBasedPagesAndConvertsTimestampsInShanghai() {
@@ -80,5 +124,24 @@ class NoticeParserTest {
         }
         assertFalse("https://u@ehall.sdju.edu.cn/".toHttpUrl().isNoticeUrl())
         assertFalse("http://www.sdju.edu.cn/".toHttpUrl().isNoticeUrl())
+    }
+
+    @Test fun indexAndExternalLinksCannotCarryAuthenticationParameters() {
+        val base = "https://www.sdju.edu.cn/a/page.htm"
+        assertTrue("$base?articleId=1".toHttpUrl().isNoticeIndexUrl())
+        listOf("?ticket=example", "?p=1&ToKeN=example", "#access_token=example", ";jsessionid=example")
+            .forEach { assertFalse((base + it).toHttpUrl().isNoticeIndexUrl()) }
+    }
+
+    @Test fun onlyVerifiedEmptyCampusResponsesCanClearTheList() {
+        val empty = """{"data":{"count":0,"articles":[]}}"""
+        val page = NoticeParser.campus(empty, 0)
+        assertTrue(page.items.isEmpty())
+        assertNull(page.next)
+        for (count in listOf(1, -1)) {
+            assertThrows(NoticeError::class.java) { NoticeParser.campus(empty.replace("0", count.toString()), 0) }
+        }
+        val malformed = """{"data":{"count":0,"articles":[{"title":"x","articleUrl":"invalid"}]}}"""
+        assertThrows(NoticeError::class.java) { NoticeParser.campus(malformed, 0) }
     }
 }

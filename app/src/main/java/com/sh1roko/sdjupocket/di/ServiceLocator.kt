@@ -31,7 +31,6 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
 import com.sh1roko.sdjupocket.data.repository.AcademicRepository
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
@@ -90,7 +89,7 @@ object ServiceLocator {
         sessionStore.loginName, sessionStore.generation,
     )
 
-    internal fun noticeWeb() = NoticeWeb(sessionStore, credentialStore)
+    internal fun noticeViewModel() = noticeModel(appContext, sessionStore, credentialStore)
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 

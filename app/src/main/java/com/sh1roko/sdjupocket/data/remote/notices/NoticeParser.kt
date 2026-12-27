@@ -1,26 +1,39 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.jsoup.Jsoup
-import org.json.JSONObject
+import com.sh1roko.sdjupocket.contracts.notice.Article
+import com.sh1roko.sdjupocket.contracts.notice.Headline
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResourceKind
 import java.time.Instant
 import java.time.ZoneId
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
+import org.jsoup.Jsoup
 import org.jsoup.safety.Safelist
 
-internal enum class NoticeCategory(val label: String, val url: String) {
-    School("校务公告", "https://www.sdju.edu.cn/xwgg/list.htm"),
-    Week("一周安排", "https://www.sdju.edu.cn/yzap/list.htm"),
-    Campus("校内通知", "https://ehall.sdju.edu.cn/_s2/students_zx/main.psp?title=%E6%A0%A1%E5%86%85%E9%80%9A%E7%9F%A5&siteid=2&columnid=50"),
-}
+internal val NoticeCategory.url: String
+    get() = when (this) {
+        NoticeCategory.School -> "https://www.sdju.edu.cn/xwgg/list.htm"
+        NoticeCategory.Week -> "https://www.sdju.edu.cn/yzap/list.htm"
+        NoticeCategory.Campus -> "https://ehall.sdju.edu.cn/_s2/students_zx/main.psp?title=%E6%A0%A1%E5%86%85%E9%80%9A%E7%9F%A5&siteid=2&columnid=50"
+    }
 
-internal data class Headline(val title: String, val date: String, val url: String, val source: String = "")
-internal data class NoticeList(val items: List<Headline>, val next: String?, val updated: Long = System.currentTimeMillis())
-internal data class Article(val heading: String, val meta: String, val body: String, val pdf: String?)
+// The authenticated request chain may carry tickets. Its addresses must never become index or browser links.
+private val authField = Regex(
+    """(?:^|[?&#;])(?:ticket|(?:access_|refresh_|id_)?token|password|authorization|cookie|j?sessionid|samlresponse)=""",
+    RegexOption.IGNORE_CASE,
+)
 
-internal fun NoticeList.append(batch: NoticeList): NoticeList {
-    val merged = (items + batch.items).distinctBy { it.url }
-    return copy(items = merged, next = batch.next.takeIf { merged.size > items.size && it != next })
-}
+internal fun HttpUrl.canPublish(): Boolean =
+    username.isEmpty() && password.isEmpty() && host != "reader.invalid" &&
+        !authField.containsMatchIn(query.orEmpty()) && !authField.containsMatchIn(fragment.orEmpty()) &&
+        pathSegments.none { authField.containsMatchIn(it) }
+
+internal fun HttpUrl.isNoticeIndexUrl(): Boolean = isNoticeUrl() && canPublish()
 
 internal object NoticeParser {
     fun published(page: Page): NoticeList {
@@ -30,15 +43,15 @@ internal object NoticeParser {
         val items = list.select("li.news").mapNotNull { row ->
             val a = row.selectFirst(".news_title a[href]") ?: return@mapNotNull null
             val title = a.attr("title").trim().ifEmpty { a.text() }
-            val url = a.absUrl("href").toHttpUrlOrNull()?.takeIf { it.isNoticeUrl() } ?: return@mapNotNull null
+            val url = a.attr("href").takeIf { it.isNotBlank() }?.let(page.url::resolve)?.takeIf { it.isNoticeIndexUrl() } ?: return@mapNotNull null
             val year = row.selectFirst(".news_year")?.text()
             val date = if (year != null) year + "-" + row.select(".news_day").text().replace('.', '-')
                 else row.select(".news_meta").text()
             if (title.isBlank()) null else Headline(title, date, url.toString())
         }.distinctBy { it.url }
         if (items.isEmpty()) throw NoticeError("暂时无法读取该栏目")
-        val next = doc.selectFirst(".col_news_list .wp_paging a.next[href]")?.absUrl("href")
-            ?.toHttpUrlOrNull()?.takeIf { it.isNoticeUrl() && it.host == PUBLIC && it != page.url }
+        val next = doc.selectFirst(".col_news_list .wp_paging a.next[href]")?.attr("href")
+            ?.takeIf { it.isNotBlank() }?.let(page.url::resolve)?.takeIf { it.isNoticeIndexUrl() && it.host == PUBLIC && it != page.url }
         return NoticeList(items, next?.toString())
     }
 
@@ -63,41 +76,69 @@ internal object NoticeParser {
             val row = rows.getJSONObject(it)
             val title = Jsoup.parseBodyFragment(row.optString("title")).text()
             val url = row.optString("articleUrl").replaceFirst("http://mnews.sdju.edu.cn/", "https://mnews.sdju.edu.cn/")
-                .toHttpUrlOrNull()?.takeIf { it.isNoticeUrl() } ?: return@mapNotNull null
+                .toHttpUrlOrNull()?.takeIf { it.isNoticeIndexUrl() } ?: return@mapNotNull null
             val time = row.optLong("publishTimestamp")
             val day = if (time > 0) Instant.ofEpochMilli(time).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString() else ""
             if (title.isBlank()) null else Headline(title, day, url.toString(), row.optString("publishOrgName"))
         }.distinctBy { it.url }
-        if (items.isEmpty() && total > 0) throw NoticeError("暂时无法解析校内通知")
-        return NoticeList(items, if ((index + 1) * 8 < total) (index + 1).toString() else null)
+        if (total < rows.length() || (items.isEmpty() && total > 0)) {
+            throw NoticeError("暂时无法解析校内通知")
+        }
+        return NoticeList(items, if ((index + 1L) * 8 < total) (index + 1).toString() else null)
     }
 
-    fun article(page: Page, item: Headline): Article {
+    fun article(
+        page: Page,
+        item: Headline,
+        resource: (String, NoticeResourceKind) -> NoticeResource,
+    ): Article {
         val doc = Jsoup.parse(page.html(), page.url.toString())
         val content = doc.selectFirst(".wp_articlecontent") ?: throw NoticeError("此通知暂时无法解析，请查看原文")
         val heading = doc.selectFirst(".arti_title, .arti_title1")?.text().orEmpty().ifBlank { item.title }
         val meta = doc.select(".arti_publisher, .arti_update").eachText().joinToString(" · ")
             .ifBlank { listOf(item.source, item.date).filter(String::isNotEmpty).joinToString(" · ") }
-        val pdf = content.select("[pdfsrc]").asSequence().map { it.absUrl("pdfsrc") }
-            .firstOrNull { it.toHttpUrlOrNull()?.isNoticeUrl() == true }
         content.select("script, style, .sudy-attachment-icon").remove()
+        val pdf = content.select("[pdfsrc]").asSequence().filter { it.attr("pdfsrc").isNotBlank() }
+            .mapNotNull { page.url.resolve(it.attr("pdfsrc"))?.toString() }
+            .firstOrNull { it.toHttpUrlOrNull()?.isNoticeUrl() == true }
+            ?.let { resource(it, NoticeResourceKind.Pdf) }
+        val images = mutableMapOf<String, NoticeResource>()
+        val imageKeys = mutableMapOf<String, String>()
         for (image in content.select("img")) {
-            val url = sequenceOf("data-original", "data-src", "src").map { image.absUrl(it) }
+            val url = sequenceOf("data-original", "data-src", "src")
+                .filter { image.attr(it).isNotBlank() }.mapNotNull { page.url.resolve(image.attr(it))?.toString() }
                 .firstOrNull { it.toHttpUrlOrNull()?.isNoticeUrl() == true }
-            if (url == null) image.remove() else image.attr("src", url)
+            if (url == null) {
+                image.remove()
+                continue
+            }
+            val key = imageKeys.getOrPut(url) {
+                val address = "https://reader.invalid/img/${images.size}"
+                images[address] = resource(url, NoticeResourceKind.Image)
+                address
+            }
+            image.attr("src", key)
         }
+        val links = mutableMapOf<String, String>()
         for (anchor in content.select("a[href]")) {
-            val target = anchor.absUrl("href").toHttpUrlOrNull()
-            if (target == null || target.username.isNotEmpty() || target.password.isNotEmpty()) anchor.unwrap()
-            else anchor.attr("href", target.toString())
+            // Resolve the raw attribute before sanitizing. Jsoup can drop userinfo from absUrl.
+            val target = anchor.attr("href").takeIf { it.isNotBlank() }?.let(page.url::resolve)
+            if (target == null || !target.canPublish()) {
+                anchor.unwrap()
+                continue
+            }
+            val key = "https://reader.invalid/link/${links.size}"
+            links[key] = target.toString()
+            anchor.attr("href", key)
         }
         if (content.text().isBlank() && content.select("img, a[href]").isEmpty() && pdf == null) {
             throw NoticeError("未能读取正文，请查看原文")
         }
-        val html = Jsoup.clean(content.html(), page.url.toString(), Safelist.basicWithImages()
+        val html = Jsoup.clean(content.html(), "https://reader.invalid/", Safelist.basicWithImages()
             .addTags("table", "thead", "tbody", "tfoot", "tr", "th", "td", "div", "h1", "h2", "h3", "h4", "hr", "sup", "sub")
             .addAttributes("th", "colspan", "rowspan").addAttributes("td", "colspan", "rowspan")
+            .removeAttributes("blockquote", "cite").removeAttributes("q", "cite")
             .removeAttributes("img", "width", "height"))
-        return Article(heading, meta, html, pdf)
+        return Article(heading, meta, html, pdf, images.toMap(), links.toMap())
     }
 }

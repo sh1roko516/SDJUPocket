@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.data.mapping
 
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,6 +21,15 @@ class NoticeIndexTest {
         assertEquals(1, index.items.size)
         assertThrows(IllegalArgumentException::class.java) {
             decodeIndex(NoticeCategory.Campus, old.replace("ehall.sdju.edu.cn", "other.test"))
+        }
+    }
+
+    @Test fun repeatedEntriesCollapseAndOldAuthenticationLinksAreRejected() {
+        val index = decodeIndex(NoticeCategory.Campus, old)
+        val twice = index.copy(items = index.items + index.items)
+        assertEquals(index, decodeIndex(NoticeCategory.Campus, encodeIndex(twice)))
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeIndex(NoticeCategory.Campus, old.replace("/a", "/a?ticket=example"))
         }
     }
 }

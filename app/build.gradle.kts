@@ -44,6 +44,7 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:network"))
     implementation(project(":core:storage"))
+    implementation(project(":features:notice"))
     implementation(project(":platform:runtime"))
 
     implementation(libs.jsoup)
