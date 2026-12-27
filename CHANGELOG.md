@@ -4,6 +4,8 @@
 
 ### 开发流程与 CI
 
+- 新增 `build-logic` 共享 Kotlin/JVM、Android 应用、Android 库和可选 Compose 的构建约定，统一 Java 与 Kotlin 17 目标、SDK 基线、脱糖和 JUnit。应用继续管理包名、版本、压缩和签名。
+- 新增 `:foundationCheck` 聚合各模块的单测与 Android Debug Lint，通过 `:checkModuleBoundaries` 检查直接依赖和 API 暴露的传递路径。Android CI 增加插件校验和临时工程正反例，验证子模块单测失败与非法依赖均能阻止构建。分支触发、产物保留及签名策略不变。
 - 新功能和修复从 `release/v0.2.x` 单独开分支，本地验证并推送，维护者确认后再创建 PR 并压缩合并到版本分支。发布时由版本分支向 `main` 发起 PR 并创建合并提交。
 - Android CI 仅在主分支和版本分支推送时自动构建，工作分支跳过构建、签名和 Telegram 构建通知。版本分支的 Actions APK 产物保留 3 天，主分支沿用默认期限。APK 上传关闭重复压缩。正式版发布和通知流程保持不变。
 

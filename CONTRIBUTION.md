@@ -25,7 +25,7 @@
 ```bash
 git fetch origin
 git switch --no-track -c fix/study-deadline origin/release/v0.2.x
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+./gradlew :foundationCheck :app:assembleDebug :app:assembleRelease
 git diff --check
 ```
 

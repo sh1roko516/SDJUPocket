@@ -232,10 +232,21 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 ## 5. 验证和构建产物
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+./gradlew :foundationCheck :app:assembleDebug :app:assembleRelease
 ```
 
-PowerShell 用 `.\gradlew.bat` 运行同样的任务。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
+根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
+
+新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
+
+修改构建约定或依赖边界时，另跑以下两项。临时工程会编译 Kotlin/JVM 和 Android Compose 示例，确认测试报告存在，再主动触发单测失败和违规项目依赖。脚本只有识别到预期失败才通过。使用 JDK 21，设置 `JAVA_HOME` 和 `ANDROID_HOME`，首次运行需要下载示例依赖。
+
+```bash
+./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" :build-logic:validatePlugins
+python3 tools/foundation/test_build.py "-Dorg.gradle.java.home=$JAVA_HOME"
+```
+
+PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` 替换为 `$env:JAVA_HOME`。单测报告在 `app/build/reports/tests/testDebugUnitTest/`，Lint 报告在 `app/build/reports/lint-results-debug.html`。Release 启用 R8 和资源压缩，默认生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式发布仍由发布者在本机用正式密钥对这一原始文件签名并验证。
 
 按[分支与合并流程](../CONTRIBUTION.md#分支与合并)从 `release/v0.2.x` 创建工作分支，逐次本地验证、提交并推送。默认无需查询或等待远程 CI。
 
