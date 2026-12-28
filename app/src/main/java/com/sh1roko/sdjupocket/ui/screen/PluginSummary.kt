@@ -80,7 +80,13 @@ internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) = PluginCar
 @Composable
 internal fun PluginCardPreview(pkg: PluginPackage, display: PluginDisplay) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        PluginDisplayContent(pkg, display, "授权后显示下一场考试和倒计时", null, null)
+        // Mirror the SDK's courses-next fixture without reading account data or asking for grants.
+        PluginDisplayContent(
+            pkg, display,
+            exam = "示例数学 · 1月6日 09:30 · 还有 2 天 2 小时",
+            course = "示例物理 · 1月4日 08:10",
+            onExams = null,
+        )
     }
 }
 
@@ -148,7 +154,7 @@ private fun PluginContent(
             }
         }
         PluginNode.NextCourse -> if (course == null) {
-            OverviewDetail("授权后显示下一节课的名称和开始时间")
+            OverviewDetail("暂无下一节课信息")
         } else Text(course, style = styles.body1, color = colors.primary)
         PluginNode.NextExam -> when {
             exam == null -> OverviewDetail("暂无待参加的考试")
