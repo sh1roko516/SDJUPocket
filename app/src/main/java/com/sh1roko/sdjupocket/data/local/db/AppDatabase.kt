@@ -183,6 +183,27 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         return saved
     }
 
+    /** Compare the revision without copying the full calendar while holding the account commit lock. */
+    @Synchronized
+    internal fun checkCalendarRevision(accountId: Long, key: String, expected: Long) {
+        val revision = readableDatabase.query(
+            "course_cache", arrayOf("fetchedAt"), "accountId = ? AND term = ?",
+            arrayOf(accountId.toString(), key), null, null, null,
+        ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        require(revision == expected) { "课表来源已变更，请重新读取后再操作" }
+    }
+
+    @Synchronized
+    internal fun replaceCalendar(accountId: Long, key: String, expected: Long, payload: String) {
+        checkCalendarRevision(accountId, key, expected)
+        writableDatabase.replaceOrThrow("course_cache", null, ContentValues().apply {
+            put("accountId", accountId)
+            put("term", key)
+            put("fetchedAt", maxOf(System.currentTimeMillis(), Math.addExact(expected, 1L)))
+            put("payloadJson", payload)
+        })
+    }
+
     /** The semester picker needs only the indexed keys, not the schedule payloads. */
     @Synchronized
     fun courseCacheTerms(accountId: Long): List<String> =

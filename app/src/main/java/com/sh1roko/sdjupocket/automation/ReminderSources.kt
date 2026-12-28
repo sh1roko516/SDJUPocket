@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
@@ -76,7 +77,8 @@ internal fun courseReminders(now: Long, window: ScheduleWindow): List<ReminderIt
     val today = campusDate(now)
     val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
         val projection = window[date] ?: return@mapNotNull null
-        if (projection.updatedAt !in 1L..now || now - projection.updatedAt >= 7 * DAY_MS) return@mapNotNull null
+        if (projection.updatedAt !in 1L..now) return@mapNotNull null
+        if (projection.origin == ScheduleOrigin.SCHOOL && now - projection.updatedAt >= 7 * DAY_MS) return@mapNotNull null
         projection.entriesOn(date).mapNotNull lesson@{ entry ->
             val start = try {
                 LocalTime.parse(entry.startTime)

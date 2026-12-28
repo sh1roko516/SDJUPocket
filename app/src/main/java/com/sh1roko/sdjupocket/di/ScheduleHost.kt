@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleRefresh
@@ -17,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
@@ -93,9 +97,27 @@ internal class ScheduleHost(
     }
 
     suspend fun loadCached(term: AcademicTerm) = read { loadCached(term) }
-    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }
+    // A refresh started on a previous visit may publish after a new overview has read its cache.
+    // Keep this independent of sourceChanges, which may itself trigger a foreground refresh.
+    private val writes = MutableStateFlow(0L)
+    val schoolWrites = writes.asStateFlow()
+
+    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }.also {
+        if (it.origin == ScheduleOrigin.SCHOOL && !it.fromCache) writes.update { n -> n + 1 }
+    }
     suspend fun cachedTermKeys() = read { cachedTermKeys() }
-    suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true) = read { localWindow(date, includeTomorrow) }
+    val sourceChanges get() = repository.sourceChanges
+
+    suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true) = read {
+        var seen: Long
+        var window: ScheduleWindow
+        do {
+            checkActive()
+            seen = sourceChanges.value
+            window = localWindow(date, includeTomorrow)
+        } while (sourceChanges.value != seen)
+        window
+    }
 
     private val retries = MutableStateFlow(0L)
     fun retryRules() = retries.update { it + 1 }
@@ -117,8 +139,26 @@ internal class ScheduleHost(
         checkActive()
         source.rememberTerm(term)
     }
-    suspend fun save(rule: ScheduleRule, remove: Boolean) {
+    suspend fun inventory(term: AcademicTerm) = withContext(Dispatchers.IO) {
         checkActive()
-        source.save(rule, remove)
+        source.inventory(term).also { checkActive() }
+    }
+
+    suspend fun resetUnreadable(term: AcademicTerm, revision: Long) = withContext(Dispatchers.IO) {
+        checkActive()
+        source.resetUnreadable(term, revision)
+        checkActive()
+    }
+
+    suspend fun changeSources(term: AcademicTerm, revision: Long, update: (LocalSchedules) -> LocalSchedules) =
+        withContext(Dispatchers.IO) {
+            checkActive()
+            source.changeSources(term, revision, update)
+            checkActive()
+        }
+
+    suspend fun save(term: AcademicTerm, origin: ScheduleOrigin, revision: Long, rule: ScheduleRule, remove: Boolean) {
+        checkActive()
+        source.save(term, origin, revision, rule, remove)
     }
 }

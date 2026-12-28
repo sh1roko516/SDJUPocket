@@ -1,5 +1,10 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
@@ -24,6 +29,19 @@ class ReminderSourcesTest {
     private val now = Instant.parse("2026-09-20T15:55:00Z").toEpochMilli()
     private val day = 86_400_000L
     private val owner = "synthetic-owner"
+
+    @Test fun localSchedulesDoNotExpireAfterSevenDays() {
+        val term = AcademicTerm(2026, 1)
+        val index = ScheduleIndex.Builder().apply {
+            add("2026-09-20", 1, "实验", "", "23:58", "23:59")
+        }.build()
+        fun read(origin: ScheduleOrigin, timestamp: Long) = courseReminders(now, ScheduleWindow(mapOf(
+            term to ScheduleProjection(ScheduleLoadResult(index, timestamp, true, origin = origin), emptyList()),
+        )))
+        assertNull(read(ScheduleOrigin.SCHOOL, now - day * 7))
+        assertNull(read(ScheduleOrigin.ICS, now + 1))
+        assertEquals(1, read(ScheduleOrigin.ICS, now - day * 90)!!.size)
+    }
 
     @Test fun readsOnlyEnabledRulesWithAvailableSources() {
         val all = ModuleSnapshot()

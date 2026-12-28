@@ -1,5 +1,11 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.repository.LocalSchedules
+import com.sh1roko.sdjupocket.data.repository.LocalTimetable
+import com.sh1roko.sdjupocket.features.schedule.IcsImport
+import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -20,7 +26,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +46,8 @@ data class ScheduleUiState(
     val rulesError: String? = null,
     val requestedWeek: Int? = null,
     val term: AcademicTerm = AcademicTerm.current(),
+    val origin: ScheduleOrigin = ScheduleOrigin.SCHOOL,
+    val sourceRevision: Long = 0L,
     val cachedTermKeys: List<String> = emptyList(),
     /** 当前展示内容的缓存时间（毫秒） */
     val updatedAt: Long = 0L,
@@ -64,28 +74,96 @@ class ScheduleViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ScheduleUiState(term = schedule.selectedTerm()))
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
     private var allRules: List<ScheduleRule>? = null
+    private var schoolRuleError: String? = null
     private var request: Job? = null
     var visibleWeek by mutableIntStateOf(1)
 
-    suspend fun saveRule(rule: ScheduleRule, remove: Boolean = false) {
-        val state = _uiState.value
+    suspend fun saveRule(rule: ScheduleRule, remove: Boolean = false, state: ScheduleUiState = _uiState.value) {
         check(state.loaded && state.rulesReady && rule.term == state.semester.firstMonday.toString())
-        schedule.save(rule, remove)
+        check(state.term == _uiState.value.term)
+        schedule.save(state.term, state.origin, state.sourceRevision, rule, remove)
     }
+
+    private fun checkTerm(term: AcademicTerm) {
+        if (!schedule.current()) throw CancellationException()
+        require(term == _uiState.value.term) { "学期已切换，请重新打开课表来源" }
+    }
+
+    internal suspend fun sources(term: AcademicTerm): ScheduleSources {
+        checkTerm(term)
+        val result = schedule.inventory(term).describe(term)
+        checkTerm(term)
+        return result
+    }
+
+    internal suspend fun previewIcs(term: AcademicTerm, uri: android.net.Uri, semester: Semester): IcsPreview {
+        checkTerm(term)
+        require(term.containsStart(semester.firstMonday) && semester.teachingWeeks <= 30)
+        val preview = withContext(Dispatchers.IO) {
+            val text = readCalendarFile { ServiceLocator.openCalendar(uri) }
+            IcsImport.parse(text, semester)
+        }
+        checkTerm(term)
+        return preview
+    }
+
+    private suspend fun updateSources(before: ScheduleSources, update: (LocalSchedules) -> LocalSchedules) {
+        checkTerm(before.term)
+        schedule.changeSources(before.term, before.revision, update)
+    }
+
+    internal suspend fun resetUnreadable(term: AcademicTerm, revision: Long) {
+        checkTerm(term)
+        schedule.resetUnreadable(term, revision)
+    }
+
+    internal suspend fun selectSource(before: ScheduleSources, origin: ScheduleOrigin) =
+        updateSources(before) { it.copy(active = origin) }
+
+    internal suspend fun createManual(before: ScheduleSources, semester: Semester) =
+        updateSources(before) {
+            require(it.manual == null) { "手动课表已存在，请切换来源" }
+            it.copy(active = ScheduleOrigin.MANUAL, manual = LocalTimetable(semester))
+        }
+
+    internal suspend fun importIcs(before: ScheduleSources, semester: Semester, preview: IcsPreview) =
+        updateSources(before) { it.copy(active = ScheduleOrigin.ICS, ics = LocalTimetable(semester, preview.lessons)) }
+
+    internal suspend fun removeSource(before: ScheduleSources, origin: ScheduleOrigin) =
+        updateSources(before) {
+            require(it.active != origin) { "请先切换到其他课表" }
+            when (origin) {
+                ScheduleOrigin.SCHOOL -> throw IllegalArgumentException("不能移除教务课表")
+                ScheduleOrigin.MANUAL -> it.copy(manual = null)
+                ScheduleOrigin.ICS -> it.copy(ics = null)
+            }
+        }
 
     init {
         viewModelScope.launch {
             schedule.rules.collect { rows ->
                 allRules = rows
+                schoolRuleError = if (rows == null) "未能读取课程规则，请重试" else null
                 val state = _uiState.value
+                if (state.origin != ScheduleOrigin.SCHOOL) return@collect
                 if (rows == null) {
                     _uiState.value = state.copy(
-                        rulesReady = false, rules = ScheduleRules.Empty, rulesError = "未能读取课程规则，请重试",
+                        rulesReady = false, rules = ScheduleRules.Empty, rulesError = schoolRuleError,
                     )
                     return@collect
                 }
                 val next = state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true, rulesError = null)
                 _uiState.value = if (state.rulesReady) next else resolveWeek(next)
+            }
+        }
+        var seen = schedule.sourceChanges.value
+        viewModelScope.launch {
+            schedule.sourceChanges.collect { revision ->
+                if (seen == revision) return@collect
+                seen = revision
+                request?.cancel()
+                _uiState.update { it.copy(refreshing = false) }
+                load(sourceChanged = true)
             }
         }
         load()
@@ -152,20 +230,20 @@ class ScheduleViewModel : ViewModel() {
         request?.cancel()
         visibleWeek = 1
         _uiState.value = ScheduleUiState(
-            term = term, rulesReady = allRules != null, rulesError = _uiState.value.rulesError,
+            term = term, rulesReady = allRules != null, rulesError = schoolRuleError,
             cachedTermKeys = _uiState.value.cachedTermKeys,
         )
         load()
     }
 
-    fun load(forceRefresh: Boolean = false) {
+    fun load(forceRefresh: Boolean = false, sourceChanged: Boolean = false) {
         val start = _uiState.value
         if (start.rulesError != null) schedule.retryRules()
         if (start.refreshing) return
         val term = start.term
         request = viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
-            if (!forceRefresh && !start.loaded) {
+            if (sourceChanged || (!forceRefresh && !start.loaded)) {
                 val cached = try {
                     schedule.loadCached(term)
                 } catch (cancelled: CancellationException) {
@@ -173,18 +251,29 @@ class ScheduleViewModel : ViewModel() {
                 } catch (_: Exception) {
                     null
                 }
-                if (cached != null) apply(term, cached, refreshing = true)
+                if (cached != null) {
+                    val school = cached.origin == ScheduleOrigin.SCHOOL
+                    apply(term, cached, refreshing = school)
+                    if (!school) return@launch
+                } else if (sourceChanged) {
+                    _uiState.update {
+                        ScheduleUiState(
+                            term = term, cachedTermKeys = it.cachedTermKeys,
+                            refreshing = true, loading = true, rulesReady = allRules != null, rulesError = schoolRuleError,
+                        )
+                    }
+                }
             }
             try {
                 apply(term, schedule.refresh(term), refreshing = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 _uiState.update { state ->
                     if (state.term != term) state
                     else state.copy(
                         loading = false, refreshing = false, fromCache = state.loaded,
-                        error = if (state.loaded) null else "未能获取${term.label}课表，请检查网络或确认教务已发布",
+                        error = if (error is UnreadableCalendar) error.message else if (state.loaded) null else "未能获取${term.label}课表，请检查网络或确认教务已发布",
                     )
                 }
             }
@@ -195,13 +284,19 @@ class ScheduleViewModel : ViewModel() {
         val state = _uiState.value
         if (state.term != term) return
         val semester = result.schedule.semester
-        val rules = if (state.loaded && semester == state.semester) state.rules else ScheduleRules(allRules.orEmpty(), semester)
-        val reset = !state.loaded || state.semester.firstMonday != semester.firstMonday
+        val school = result.origin == ScheduleOrigin.SCHOOL
+        val rules = when {
+            !school -> ScheduleRules(result.localRules, semester)
+            state.origin == result.origin && state.loaded && semester == state.semester -> state.rules
+            else -> ScheduleRules(allRules.orEmpty(), semester)
+        }
+        val reset = !state.loaded || state.origin != result.origin || state.semester != semester
         if (reset) schedule.rememberTerm(term)
         val next = state.copy(
             loading = false, refreshing = refreshing, loaded = true, error = null,
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
-            rules = rules,
+            rules = rules, origin = result.origin, sourceRevision = result.sourceRevision,
+            rulesReady = !school || allRules != null, rulesError = if (school) schoolRuleError else null,
         )
         _uiState.value = if (reset) resolveWeek(next) else next
     }

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -271,15 +272,17 @@ internal fun TodayScheduleCard(
 ) {
     val entries = if (tomorrow) state.tomorrowCourses else state.todayCourses
     OverviewCard(if (tomorrow) "明日课表" else "今日课表", TabScheduleIcon, onOpen) {
-        if (state.scheduleRulesUnavailable) {
+        val rulesUnavailable = if (tomorrow) state.tomorrowRulesUnavailable else state.scheduleRulesUnavailable
+        if (rulesUnavailable) {
             OverviewDetail("课程规则读取失败，请刷新重试")
             return@OverviewCard
         }
         val adjacent = tomorrow && state.adjacentTerm
         if (adjacent && state.adjacentUpdatedAt == null) {
             OverviewDetail("暂无新学期课表")
-        } else if (!adjacent && state.todayTitle.isBlank()) LoadingHint("正在读取课表")
-        else if (tomorrow && (adjacent || state.scheduleError == null)) {
+        } else if ((tomorrow && state.tomorrowRulesLoading) || (!adjacent && state.todayTitle.isBlank())) {
+            LoadingHint("正在读取课表")
+        } else if (tomorrow && (adjacent || state.scheduleError == null)) {
             val title = entries.firstOrNull()?.let { "首节 ${it.startTime} · ${it.name}" } ?: "明天没课"
             MetricText(title, style = MiuixTheme.textStyles.title3)
         }
@@ -288,7 +291,10 @@ internal fun TodayScheduleCard(
         if (!tomorrow && state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
         val cachedAt = if (adjacent) state.adjacentUpdatedAt
             else state.scheduleUpdatedAt.takeIf { state.scheduleFromCache }
-        if (cachedAt != null && cachedAt > 0L) {
+        val origin = if (tomorrow) state.tomorrowOrigin else state.todayOrigin
+        if (origin != null && origin != ScheduleOrigin.SCHOOL) {
+            OverviewDetail(origin.title)
+        } else if (cachedAt != null && cachedAt > 0L) {
             OverviewDetail("离线数据 · 更新于 ${ScheduleViewModel.formatUpdatedAt(cachedAt)}")
         }
         if (!adjacent) state.scheduleError?.let {
