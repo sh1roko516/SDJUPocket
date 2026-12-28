@@ -108,11 +108,21 @@ fun NoticeScreen(
                                 }
                                 Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier.padding(start = 12.dp, top = 4.dp).busyShine(state.loading && !state.loadingMore))
-                                AnimatedContent(state.warning, label = "notice warning") { warning ->
-                                    if (warning != null) {
-                                        AppCard(Modifier.fillMaxWidth().padding(top = 10.dp),
-                                            insideMargin = PaddingValues(0.dp)) {
-                                            SettingNavRow(warning, "打开学校网页") { openCategory(category) }
+                                val hintAction = state.warning?.let { it to state.offerWebsite }
+                                AnimatedContent(hintAction, label = "notice warning") { message ->
+                                    if (message != null) {
+                                        val (warning, offerWebsite) = message
+                                        if (offerWebsite) {
+                                            AppCard(Modifier.fillMaxWidth().padding(top = 10.dp),
+                                                insideMargin = PaddingValues(0.dp)) {
+                                                SettingNavRow(warning, "打开学校网页") { openCategory(category) }
+                                            }
+                                        } else {
+                                            Text(
+                                                warning, style = MiuixTheme.textStyles.footnote1,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                            )
                                         }
                                     }
                                 }

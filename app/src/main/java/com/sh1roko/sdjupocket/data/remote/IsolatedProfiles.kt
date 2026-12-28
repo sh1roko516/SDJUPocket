@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote
 
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView

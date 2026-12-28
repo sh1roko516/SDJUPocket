@@ -52,6 +52,7 @@ class NoticeFeedTest {
         assertEquals(1, calls)
         assertEquals(list("Week"), feed.ui.value.list)
         assertFalse(feed.ui.value.warning.orEmpty().contains("sensitive"))
+        assertTrue(feed.ui.value.offerWebsite)
         assertFalse(feed.ui.value.loading)
         feed.load(Week)
         yield()
@@ -110,6 +111,7 @@ class NoticeFeedTest {
         assertEquals(list("Week"), feed.ui.value.list)
         assertFalse(feed.ui.value.loadingMore)
         assertNotNull(feed.ui.value.warning)
+        assertFalse(feed.ui.value.offerWebsite)
     }
 
     @Test fun staleFirstRequestCannotOverwriteNewVisitToSameCategory() = runBlocking {

@@ -99,6 +99,7 @@ class NoticeDocumentTest {
         val key = "https://reader.invalid/pdf/0"
         assertTrue(html.contains(key))
         assertTrue(html.contains("更多页面"))
+        assertTrue(html.contains("右上角「原文」"))
         assertFalse(html.contains("base64"))
         assertArrayEquals(bytes, page.image(key)?.bytes)
         assertNull(page.image("${key}0"))

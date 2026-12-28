@@ -83,12 +83,12 @@ internal class NoticeDocument(private val article: Article, private val preview:
             </style></head><body><header>${article.heading.escaped()}</header>
             <aside>${article.meta.escaped()}</aside>""")
         if (article.pdf != null && preview.pages.isEmpty()) {
-            append("<p>PDF 预览不可用，请打开附件或原文查看。</p>")
+            append("<p>PDF 预览不可用，请点右上角「原文」查看。</p>")
         }
         preview.pages.indices.forEach { index ->
             append("""<img alt="第${index + 1}页" src="$PAGE_PREFIX$index">""")
         }
-        if (preview.truncated) append("<p>更多页面请打开 PDF 附件查看。</p>")
+        if (preview.truncated) append("<p>更多页面请点右上角「原文」查看完整 PDF。</p>")
         append(article.body)
         append("</body></html>")
     }

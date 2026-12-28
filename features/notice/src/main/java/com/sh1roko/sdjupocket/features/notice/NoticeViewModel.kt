@@ -30,6 +30,7 @@ internal data class NoticeState(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val warning: String? = null,
+    val offerWebsite: Boolean = false,
 )
 
 /** Driven by one UI scope. A provider may ignore cancellation or return late after switching back. */
@@ -87,6 +88,7 @@ internal class NoticeFeed(private val reader: NoticeReaderService, private val s
                 ensureActive()
                 if (request == revision) state.value = state.value.copy(
                     list = displayed, loading = false, loadingMore = false,
+                    offerWebsite = true,
                     warning = (e as? NoticeError)?.reason ?: "暂时无法更新，请检查网络后重试",
                 )
             }
