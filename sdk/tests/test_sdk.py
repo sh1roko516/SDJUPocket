@@ -49,7 +49,9 @@ class ContractTest(unittest.TestCase):
                         unpack(archive_files(data))
 
     def test_offline_guides_link_only_to_bundled_files(self):
-        guides = [*ROOT.glob("*.md"), *(ROOT / "compat").rglob("*.md")]
+        guides = list(ROOT.glob("*.md"))
+        for directory in ("catalog", "compat"):
+            guides.extend((ROOT / directory).rglob("*.md"))
         for guide in guides:
             for link in re.findall(r"\]\(([^)]+)\)", guide.read_text(encoding="utf-8")):
                 url = urlsplit(link)
