@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -21,25 +20,9 @@ import com.sh1roko.sdjupocket.ui.component.FeatureIcon
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
-import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
-import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
-import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
-import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.icon.extended.Link
-import top.yukonga.miuix.kmp.icon.extended.Backup
-import top.yukonga.miuix.kmp.icon.extended.BankCards
-import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
-import top.yukonga.miuix.kmp.icon.extended.GridView
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Location
-import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.Notes
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Store
-import top.yukonga.miuix.kmp.icon.extended.Theme
 
 @Composable
 internal fun MoreScreen(
@@ -87,7 +70,7 @@ internal fun MoreScreen(
                             }
                             SettingNavRow(
                                 entry.title, subtitle = subtitle, value = value,
-                                leading = { FeatureIcon(target.moreIcon) },
+                                leading = { FeatureIcon(entry.icon()) },
                             ) { onOpen(target) }
                         }
                     }
@@ -112,24 +95,3 @@ internal fun MoreScreen(
         }
     }
 }
-
-private val Destination.moreIcon: ImageVector
-    get() = when (this) {
-        Destination.ExamsAndGrades -> MiuixIcons.Notes
-        Destination.TrainingPlan -> TabStudyIcon
-        Destination.Seats -> TabScheduleIcon
-        Destination.Electricity -> ElectricityIcon
-        Destination.Card -> MiuixIcons.BankCards
-        Destination.CampusMap -> MiuixIcons.Location
-        Destination.Station -> MiuixIcons.Store
-        Destination.Appearance -> MiuixIcons.Theme
-        Destination.OverviewSettings -> TabOverviewIcon
-        Destination.Modules -> MiuixIcons.Settings
-        Destination.Plugins -> MiuixIcons.Link
-        Destination.Reminders -> MiuixIcons.Alarm
-        Destination.Widgets -> MiuixIcons.GridView
-        Destination.Account -> MiuixIcons.ContactsCircle
-        Destination.Backup -> MiuixIcons.Backup
-        Destination.Security -> MiuixIcons.Lock
-        else -> MiuixIcons.Info
-    }

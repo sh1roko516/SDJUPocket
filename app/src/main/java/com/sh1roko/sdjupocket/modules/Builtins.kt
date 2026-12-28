@@ -1,31 +1,52 @@
 package com.sh1roko.sdjupocket.modules
 
-import com.sh1roko.sdjupocket.features.study.StudyCapabilities
-import com.sh1roko.sdjupocket.features.study.StudyModule
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
 import com.sh1roko.sdjupocket.features.academic.AcademicModule
-import com.sh1roko.sdjupocket.data.local.OverviewItem
-import androidx.compose.runtime.Composable
-import androidx.compose.foundation.layout.PaddingValues
-import com.sh1roko.sdjupocket.data.local.OverviewOptions
-import com.sh1roko.sdjupocket.ui.screen.Destination
-import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.features.notice.NoticeModule
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.features.schedule.ScheduleModule
+import com.sh1roko.sdjupocket.features.study.StudyCapabilities
+import com.sh1roko.sdjupocket.features.study.StudyModule
 import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
 import com.sh1roko.sdjupocket.platform.api.Scope
+import com.sh1roko.sdjupocket.ui.screen.ClockSummary
+import com.sh1roko.sdjupocket.ui.screen.Destination
+import com.sh1roko.sdjupocket.ui.screen.NoticeRoute
 import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
-import com.sh1roko.sdjupocket.ui.screen.NoticeRoute
-import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
-import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
+import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
+import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
+import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
+import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
+import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
+import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Alarm
+import top.yukonga.miuix.kmp.icon.extended.Backup
+import top.yukonga.miuix.kmp.icon.extended.BankCards
+import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
+import top.yukonga.miuix.kmp.icon.extended.GridView
+import top.yukonga.miuix.kmp.icon.extended.Info
+import top.yukonga.miuix.kmp.icon.extended.Link
+import top.yukonga.miuix.kmp.icon.extended.Location
+import top.yukonga.miuix.kmp.icon.extended.Lock
+import top.yukonga.miuix.kmp.icon.extended.Notes
+import top.yukonga.miuix.kmp.icon.extended.Recent
+import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.extended.Store
+import top.yukonga.miuix.kmp.icon.extended.Tasks
+import top.yukonga.miuix.kmp.icon.extended.Theme
 
 // Typed native adapters are registered alongside metadata. They receive the current screen
 // inputs only when composed, never during startup, enumeration or dependency checks.
@@ -34,19 +55,25 @@ internal typealias TabContent = @Composable (Boolean, PaddingValues, () -> Unit,
 internal typealias SummaryContent = @Composable (Boolean, OverviewUiState, OverviewOptions) -> Unit
 
 /** Metadata only. Inspecting the catalog must not start a service, create a screen or read an account. */
-internal enum class Builtin(val id: String, val title: String, val summary: String) {
-    Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口"),
-    Clock("official.clock", "时钟", "概览时间、日期与表盘"),
-    Notice(NoticeCapabilities.MODULE_ID, "资讯通知", "校务公告、一周安排与校内通知"),
-    ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据"),
-    ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑"),
-    Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要"),
-    Academic(AcademicCapabilities.MODULE_ID, "教务查询", "考试安排、学科成绩与培养方案"),
-    Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期"),
-    Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口"),
-    Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要"),
-    Map("official.map", "校园地图", "校区切换、定位与离线底图"),
-    Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录");
+internal enum class Builtin(
+    val id: String,
+    val title: String,
+    val summary: String,
+    // A snapshot may be built on a worker. Resolve the vector only while composing its visible row.
+    val icon: () -> ImageVector,
+) {
+    Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口", { MiuixIcons.GridView }),
+    Clock("official.clock", "时钟", "概览时间、日期与表盘", { MiuixIcons.Recent }),
+    Notice(NoticeCapabilities.MODULE_ID, "资讯通知", "校务公告、一周安排与校内通知", { MiuixIcons.Info }),
+    ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据", { TabStudyIcon }),
+    ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑", { TabScheduleIcon }),
+    Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要", { MiuixIcons.Tasks }),
+    Academic(AcademicCapabilities.MODULE_ID, "教务查询", "考试安排、学科成绩与培养方案", { MiuixIcons.Notes }),
+    Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
+    Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
+    Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要", { MiuixIcons.Store }),
+    Map("official.map", "校园地图", "校区切换、定位与离线底图", { MiuixIcons.Location }),
+    Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录", { MiuixIcons.GridView });
 
     val requires: List<Builtin> get() = if (this == ScheduleView) listOf(ScheduleData) else emptyList()
     val pages get() = catalog.pages.filter { it.owner == this }
@@ -74,6 +101,7 @@ internal data class MoreEntry(
     val title: String,
     val subtitle: String,
     val destination: Destination,
+    val icon: () -> ImageVector,
 )
 
 private enum class Section(val label: String) {
@@ -130,6 +158,7 @@ private class Catalog {
         position: Int = 0,
         subtitle: String = "",
         action: String? = null,
+        icon: () -> ImageVector = this.icon,
         content: DetailContent? = null,
     ) {
         if (content != null) details[destination] = content
@@ -139,7 +168,7 @@ private class Catalog {
         if (group != null) {
             val setting = Contribution(this, "$id/entry.$key", title, destination.name)
             this@Catalog.settings += setting
-            rows += Row(group, position, MoreEntry(setting.id, title, subtitle, destination))
+            rows += Row(group, position, MoreEntry(setting.id, title, subtitle, destination, icon))
         }
         // Actions only open a known destination. Editing credentials and making payments stay with the host.
         if (action != null) this@Catalog.actions += Contribution(this, "$id/$action", title, destination.name)
@@ -171,17 +200,17 @@ private val catalog: Catalog = Catalog().apply {
     with(Builtin.Host) {
         tab("host.home", "概览", "Overview", 10)
         tab("host.more", "更多", "More", 50)
-        page("appearance", Destination.Appearance, "外观设置", Section.Personal, 10, "配色、全局壁纸与导航栏")
-        page("overview", Destination.OverviewSettings, "工作区", Section.Personal, 20, "自定义概览、底栏与快捷操作")
-        page("modules", Destination.Modules, "模块管理", Section.Personal, 30, "启用或暂停内置功能")
-        page("plugins", Destination.Plugins, "插件管理", Section.Personal, 35, "体验示例、安装插件和管理授权")
+        page("appearance", Destination.Appearance, "外观设置", Section.Personal, 10, "配色、全局壁纸与导航栏", icon = { MiuixIcons.Theme })
+        page("overview", Destination.OverviewSettings, "工作区", Section.Personal, 20, "自定义概览、底栏与快捷操作", icon = { TabOverviewIcon })
+        page("modules", Destination.Modules, "模块管理", Section.Personal, 30, "启用或暂停内置功能", icon = { MiuixIcons.Settings })
+        page("plugins", Destination.Plugins, "插件管理", Section.Personal, 35, "体验示例、安装插件和管理授权", icon = { MiuixIcons.Link })
         page("plugin-page", Destination.PluginPage, "插件页面")
-        page("reminders", Destination.Reminders, "本地提醒", Section.Personal, 38, "上课、作业截止与宿舍低电量")
+        page("reminders", Destination.Reminders, "本地提醒", Section.Personal, 38, "上课、作业截止与宿舍低电量", icon = { MiuixIcons.Alarm })
         page("widgets", Destination.Widgets, "桌面小组件", Section.Personal, 40, "课表与宿舍电量")
-        page("account", Destination.Account, "登录信息", Section.App, 10)
-        page("backup", Destination.Backup, "备份与导出", Section.App, 20, "加密备份与同账号合并")
-        page("security", Destination.Security, "安全", Section.App, 30, "PIN 锁屏、生物识别与截屏保护")
-        page("about", Destination.About, "关于", Section.App, 40)
+        page("account", Destination.Account, "登录信息", Section.App, 10, icon = { MiuixIcons.ContactsCircle })
+        page("backup", Destination.Backup, "备份与导出", Section.App, 20, "加密备份与同账号合并", icon = { MiuixIcons.Backup })
+        page("security", Destination.Security, "安全", Section.App, 30, "PIN 锁屏、生物识别与截屏保护", icon = { MiuixIcons.Lock })
+        page("about", Destination.About, "关于", Section.App, 40, icon = { MiuixIcons.Info })
         page("study-account", Destination.StudyAccount, "学习通账号")
     }
     Builtin.Clock.card("time", OverviewItem.Clock) { active, state, options ->
@@ -213,7 +242,7 @@ private val catalog: Catalog = Catalog().apply {
         page("results", Destination.ExamsAndGrades, "考试与成绩", Section.School, 10, "教务考试安排与已公布成绩", "open-results") {
             _, back -> AcademicScreen(plan = false, onBack = back)
         }
-        page("plan", Destination.TrainingPlan, "培养方案", Section.School, 20, "学分进度与课程完成情况", "open-plan") {
+        page("plan", Destination.TrainingPlan, "培养方案", Section.School, 20, "学分进度与课程完成情况", "open-plan", icon = { TabStudyIcon }) {
             _, back -> AcademicScreen(plan = true, onBack = back)
         }
         card("exams", OverviewItem.Exams)
@@ -245,7 +274,7 @@ private val catalog: Catalog = Catalog().apply {
     Builtin.Map.page("campus", Destination.CampusMap, "校园地图", Section.Life, 30, "校区切换、定位与离线底图", "open") {
         active, back -> CampusMapScreen(onBack = back, active = active)
     }
-    Builtin.Seats.page("book", Destination.Seats, "座位预约", Section.School, 40, "图书馆座位、研讨室与预约记录", "open") {
+    Builtin.Seats.page("book", Destination.Seats, "座位预约", Section.School, 40, "图书馆座位、研讨室与预约记录", "open", icon = { TabScheduleIcon }) {
         active, back -> SeatScreen(active, back)
     }
     checkAndSort()

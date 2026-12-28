@@ -21,6 +21,7 @@ class NoticeRegistrationTest {
         assertEquals("资讯通知", owner.title)
         assertEquals("校务公告、一周安排与校内通知", owner.summary)
         assertEquals(owner.title, row.title)
+        assertSame(owner.icon, row.icon)
         assertEquals(owner.summary, row.subtitle)
         assertEquals(owner.title, workspaceLabel(action))
         assertEquals(listOf(page), owner.pages.map { it.id })
