@@ -278,7 +278,7 @@ private fun SignedInScreen(
     // Recovery allows explicit management only and never renders third-party cards.
     val managePlugins = route == Destination.Plugins
     val needsPlugins = managePlugins || (!recovery &&
-        (route == Destination.OverviewSettings || remember(workspace) { workspace.usesPluginCards() }))
+        (route == Destination.OverviewSettings || remember(workspace) { workspace.usesPlugins() }))
     var readFailure by remember { mutableStateOf(false) }
     val installed = if (needsPlugins) {
         androidx.compose.runtime.produceState<StateFlow<PluginState>?>(null, generation, managePlugins) {

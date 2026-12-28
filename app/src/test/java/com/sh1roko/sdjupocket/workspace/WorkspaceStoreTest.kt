@@ -13,10 +13,12 @@ class WorkspaceStoreTest {
     @Test fun catalogIsNeededOnlyForVisibleSupportedExtensions() {
         val home = WorkspaceState.migrate().active
         val card = WorkspaceCard("test", "community.demo/count")
-        assertEquals(false, home.usesPluginCards())
-        assertEquals(false, home.copy(cards = listOf(card.copy(visible = false))).usesPluginCards())
-        assertEquals(false, home.copy(cards = listOf(card.copy(configVersion = 99))).usesPluginCards())
-        assertEquals(true, home.copy(cards = home.cards + card).usesPluginCards())
+        assertEquals(false, home.usesPlugins())
+        assertEquals(true, home.copy(actions = listOf("community.demo/page.agenda")).usesPlugins())
+        assertEquals(false, home.copy(actions = listOf("official.notice/open")).usesPlugins())
+        assertEquals(false, home.copy(cards = listOf(card.copy(visible = false))).usesPlugins())
+        assertEquals(false, home.copy(cards = listOf(card.copy(configVersion = 99))).usesPlugins())
+        assertEquals(true, home.copy(cards = home.cards + card).usesPlugins())
     }
 
     private val disk = mutableMapOf<String, String>()

@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
+import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
@@ -99,6 +100,75 @@ class PluginSurfaceTest {
         val permissions = setOf(PluginCodec.COURSE_READ)
         val pkg = PluginPackage("demo.course", "课程", "1.0.0", "demo", permissions, listOf(data, other), "digest", 2, 2)
         return InstalledPlugin(pkg, true, permissions, false)
+    }
+
+    private fun withPage(): InstalledPlugin {
+        val original = coursePlugin()
+        val page = PluginPageSpec("demo.course/page.daily", "今日", original.pkg.cards.map { it.id }.reversed())
+        val launcher = PluginCard("demo.course/start", "入口", PluginNode.OpenPage(page))
+        val exams = PluginCard("demo.course/exams", "考试", PluginNode.NextExam)
+        val grants = original.grants + PluginCodec.EXAMS_READ
+        val pkg = original.pkg.copy(
+            apiMin = 3, apiMax = 3, pages = listOf(page), cards = original.pkg.cards + launcher + exams, permissions = grants,
+        )
+        return original.copy(pkg = pkg, grants = grants)
+    }
+
+    @Test fun pageLinksRecheckCatalogIdentityOwnerAndExactPackage() {
+        val plugin = withPage()
+        val state = PluginState(listOf(plugin))
+        val modules = ModuleSnapshot()
+        var live = true
+        val surface = PluginSurface(state, { modules }) { live }
+        val spec = plugin.pkg.pages.single()
+        val page = surface.pages.getValue(spec.id)
+        val entry = surface.cards.getValue("demo.course/start")
+        assertEquals(spec.cardIds, page.cards.map { it.card.id })
+        assertSame(page, surface.resolvePage(spec.id, "digest"))
+        assertNull(surface.resolvePage(spec.id, "replacement"))
+        assertSame(page, surface.link(entry, spec))
+        assertNull(surface.link(entry, spec.copy()))
+        assertNull(surface.link(page.cards.first(), spec))
+        val newSurface = PluginSurface(state.copy(revision = 2), { modules }) { true }
+        assertFalse(newSurface.canOpen(page))
+        assertNull(newSurface.link(entry, spec))
+        live = false
+        assertFalse(surface.canOpen(page))
+        assertNull(surface.resolvePage(spec.id, "digest"))
+        assertNull(surface.link(entry, spec))
+    }
+
+    @Test fun pageRequiresEveryGrantAndEveryCardInTheSameActiveInstallation() {
+        val plugin = withPage()
+        val state = PluginState(listOf(plugin))
+        val id = plugin.pkg.id
+        val disabled = listOf(
+            plugin.copy(blocked = true), plugin.copy(enabled = false),
+            plugin.copy(grants = setOf(PluginCodec.COURSE_READ)),
+            plugin.copy(pkg = plugin.pkg.copy(cards = plugin.pkg.cards.drop(1))),
+        )
+        for (other in disabled) assertTrue(PluginSurface(PluginState(listOf(other))).pages.isEmpty())
+        assertTrue(PluginSurface(state.copy(paused = true)).pages.isEmpty())
+        assertTrue(PluginSurface(state.copy(quarantined = setOf(id))).pages.isEmpty())
+        assertTrue(PluginSurface().pages.isEmpty())
+        val foreign = coursePlugin().let { it.copy(pkg = it.pkg.copy(id = "other.plugin")) }
+        assertTrue(PluginSurface(PluginState(listOf(plugin, foreign))).pages.isEmpty())
+    }
+
+    @Test fun examGrantIsBoundToTheCurrentCatalogAndAcademicActivation() {
+        var modules = ModuleSnapshot()
+        val previous = modules
+        val plugin = withPage()
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { true }
+        val card = surface.cards.getValue("demo.course/exams")
+        assertTrue(surface.readsExams(card, previous))
+        assertFalse(surface.readsExams(card.copy(), previous))
+        modules = modules.changed(Builtin.Academic, false)
+        assertFalse(surface.readsExams(card, previous))
+        assertFalse(surface.readsExams(card, modules))
+        modules = modules.changed(Builtin.Academic, true)
+        assertFalse(surface.readsExams(card, previous))
+        assertTrue(surface.readsExams(card, modules))
     }
 
     @Test fun courseCardDependsOnlyOnScheduleDataAndRejectsStaleAndDisabledReads() = runBlocking {

@@ -13,6 +13,7 @@ import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
+import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
@@ -27,6 +28,15 @@ import java.time.format.DateTimeFormatter
 internal data class CardBinding(val install: InstalledPlugin, val card: PluginCard) {
     val showsExam = card.root.containsExam()
     val showsCourse = card.root.containsNode(PluginNode.NextCourse)
+}
+
+/** Page and card bindings are owned by exactly one account/catalog snapshot. */
+internal class PluginPageBinding(
+    val install: InstalledPlugin,
+    val spec: PluginPageSpec,
+    val cards: List<CardBinding>,
+) {
+    val label get() = "${spec.title} · ${install.pkg.name}"
 }
 
 internal fun PluginNode.containsExam(): Boolean = containsNode(PluginNode.NextExam)
@@ -51,14 +61,41 @@ internal class PluginSurface(
         }
     }
 
+    val pages = buildMap<String, PluginPageBinding> {
+        if (state == null || state.paused) return@buildMap
+        for (plugin in state.plugins) {
+            // Only already admitted cards may compose a page. An incomplete page is never offered.
+            if (plugin.pkg.apiMin < 3) continue
+            for (spec in plugin.pkg.pages) {
+                val bindings = spec.cardIds.mapNotNull(cards::get)
+                if (bindings.isNotEmpty() && bindings.size == spec.cardIds.size && bindings.all { it.install === plugin }) {
+                    put(spec.id, PluginPageBinding(plugin, spec, bindings))
+                }
+            }
+        }
+    }
+
+    fun canOpen(page: PluginPageBinding): Boolean = current() && pages[page.spec.id] === page
+
+    fun resolvePage(id: String?, digest: String?): PluginPageBinding? = pages[id]?.takeIf {
+        it.install.pkg.sha256 == digest && canOpen(it)
+    }
+
+    fun link(binding: CardBinding, page: PluginPageSpec): PluginPageBinding? = pages[page.id]?.takeIf {
+        it.spec === page && cards[binding.card.id] === binding && it.install === binding.install &&
+            binding.card.root.containsNode(PluginNode.OpenPage(page)) && canOpen(it)
+    }
+
+    private fun permits(binding: CardBinding, modules: ModuleSnapshot, owner: Builtin, permission: String): Boolean =
+        cards[binding.card.id] === binding && modules.enabled(owner) && current() &&
+            currentModules()?.activation(owner) === modules.activation(owner) &&
+            state?.allows(binding.install.pkg, permission) == true
+
     fun readsExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        modules.enabled(Builtin.Academic) && current() &&
-            state?.allows(binding.install.pkg, PluginCodec.EXAMS_READ) == true
+        permits(binding, modules, Builtin.Academic, PluginCodec.EXAMS_READ)
 
     fun readsCourse(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.showsCourse && cards[binding.card.id] === binding && modules.enabled(Builtin.ScheduleData) &&
-            currentModules()?.activation(Builtin.ScheduleData) === modules.activation(Builtin.ScheduleData) &&
-            current() && state?.allows(binding.install.pkg, PluginCodec.COURSE_READ) == true
+        binding.showsCourse && permits(binding, modules, Builtin.ScheduleData, PluginCodec.COURSE_READ)
 
     suspend fun courseText(binding: CardBinding, modules: ModuleSnapshot, now: LocalDateTime): String? {
         if (!readsCourse(binding, modules)) return null

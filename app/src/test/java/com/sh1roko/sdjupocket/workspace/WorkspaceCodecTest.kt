@@ -23,6 +23,21 @@ class WorkspaceCodecTest {
         assertThrows(IllegalArgumentException::class.java) { block() }
     }
 
+    @Test fun pageActionsRoundTripWithoutContentIdentityOrGrants() {
+        val id = "community.agenda/page.my-day"
+        val original = WorkspaceState.migrate()
+        val home = original.active.copy(actions = listOf("official.notice/open", id))
+        val modules = ModuleSnapshot()
+        val template = WorkspaceCodec.exportTemplate(home)
+        val imported = WorkspaceCodec.importTemplate(template)
+        assertEquals(home.actions, imported.actions)
+        assertEquals(listOf(id), imported.missing(modules))
+        assertTrue(imported.missing(modules, pages = setOf(id)).isEmpty())
+        assertTrue(imported.usesPlugins())
+        val saved = original.copy(workspaces = listOf(home))
+        assertEquals(saved, WorkspaceCodec.decode(WorkspaceCodec.encode(saved)))
+    }
+
     @Test fun missingStartIsInertAndTemplateCannotAutoOpenPayment() {
         val home = WorkspaceState.migrate().active
         val absent = "community.missing/view"
