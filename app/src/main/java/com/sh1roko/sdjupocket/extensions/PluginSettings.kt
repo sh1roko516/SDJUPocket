@@ -19,7 +19,10 @@ internal data class SettingValue(val kind: SettingKind, val value: String) {
 internal data class SettingsOrigin(val source: String, val digest: String, val issuer: String = "file:$digest") {
     fun accepts(other: SettingsOrigin): Boolean =
         source == other.source && (issuer == other.issuer ||
-            (issuer.startsWith("file:") && other.issuer.startsWith("file:") && digest == other.digest))
+            // A restored file B may have originally been upgraded from A. After accepting B → C,
+            // the new chain starts at B and can still display values saved in those exact bytes.
+            (issuer.startsWith("file:") && other.issuer.startsWith("file:") &&
+                (digest == other.digest || issuer == "file:${other.digest}")))
 
     fun validate() {
         require(PluginCodec.validSource(source) && sha256.matches(digest))

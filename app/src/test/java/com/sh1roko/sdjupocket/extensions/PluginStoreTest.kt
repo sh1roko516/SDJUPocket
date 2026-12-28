@@ -331,6 +331,11 @@ class PluginStoreTest {
         assertTrue(restored.accepts(upgraded))
         assertFalse(restored.accepts(original))
         assertFalse(restored.accepts(restored.copy(source = "different")))
+        store.apply(Install(third, restored.digest))
+        val afterRestore = open().single().settingsOrigin
+        assertTrue(afterRestore.accepts(upgraded))
+        assertFalse(afterRestore.accepts(original))
+        assertFalse(afterRestore.accepts(upgraded.copy(issuer = "catalog:" + "b".repeat(64))))
         val publisher = restored.copy(issuer = "catalog:" + "a".repeat(64))
         assertFalse(restored.accepts(publisher))
         assertFalse(publisher.accepts(publisher.copy(issuer = "catalog:" + "b".repeat(64))))
