@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import stat
 import struct
 import subprocess
@@ -14,6 +15,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 from examples.gpa_fixture import ROWS, summary, view
 from sdkit.archive import archive_files, bundle, file_mode, project_files
@@ -45,6 +47,17 @@ class ContractTest(unittest.TestCase):
                 else:
                     with self.assertRaises(Invalid):
                         unpack(archive_files(data))
+
+    def test_offline_guides_link_only_to_bundled_files(self):
+        guides = [*ROOT.glob("*.md"), *(ROOT / "compat").rglob("*.md")]
+        for guide in guides:
+            for link in re.findall(r"\]\(([^)]+)\)", guide.read_text(encoding="utf-8")):
+                url = urlsplit(link)
+                if url.scheme or not url.path:
+                    continue
+                with self.subTest(guide=guide.name, link=link):
+                    target = (guide.parent / unquote(url.path)).resolve()
+                    self.assertTrue(target.is_relative_to(ROOT) and target.exists())
 
     def test_generated_files_match_schema(self):
         generate(check=True)
