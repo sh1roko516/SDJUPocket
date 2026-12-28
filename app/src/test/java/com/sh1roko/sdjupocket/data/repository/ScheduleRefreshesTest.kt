@@ -86,6 +86,31 @@ class ScheduleRefreshesTest {
         }
     }
 
+    @Test fun sourceChangeWakesAllReadersBeforeTheOldNetworkCallFinishes() = runBlocking {
+        val requests = ScheduleRefreshes(this)
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        var revisions = ScheduleRevisions.Empty
+        fun waiting() = async(start = CoroutineStart.UNDISPATCHED) {
+            requests.load(entry) {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        withTimeout(5_000) {
+            val readers = listOf(waiting(), waiting())
+            started.await()
+            memory.invalidate("A", setOf("first")) { revisions = revisions.record(setOf("first")) }
+            readers.awaitAll().forEach { assertNull(it) }
+            assertEquals(1L, revisions.version)
+            cancelled.await()
+        }
+    }
+
     @Test fun failureIsSharedAndDoesNotPoisonSubsequentRefreshes() = runBlocking {
         supervisorScope {
             val requests = ScheduleRefreshes(this)

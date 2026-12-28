@@ -42,7 +42,7 @@ internal class ScheduleRepository(
 ) {
     private val memory = ScheduleMemory()
     private val responses = ScheduleResponses { raw, term -> format.decode(term, raw) }
-    private val changes = MutableStateFlow(0L)
+    private val changes = MutableStateFlow(ScheduleRevisions.Empty)
     val sourceChanges = changes.asStateFlow()
     val ruleChanges get() = db.ruleChanges
 
@@ -71,7 +71,7 @@ internal class ScheduleRepository(
         @Volatile private var recent: LocalSnapshot? = null
 
         private fun snapshot(term: AcademicTerm): LocalSnapshot {
-            val version = changes.value
+            val version = changes.value[term]?.version ?: 0L
             recent?.takeIf { it.term == term && it.version == version }?.let { return it }
             val row = db.findAccount(owner)?.let { db.loadCourseCache(it.id, LocalSchedulesCodec.key(term)) }
             val data = if (row == null) LocalSchedules() else try {
@@ -109,8 +109,7 @@ internal class ScheduleRepository(
             operation.commit(currentCoroutineContext()) {
                 val account = checkNotNull(resolveAccountId(owner))
                 db.replaceCalendar(account, LocalSchedulesCodec.key(term), expected, payload)
-                memory.invalidate(owner, setOf(term.key))
-                changes.update { it + 1 }
+                invalidate(owner, setOf(term.key), restored = false)
                 CampusDataChanges.notifyChanged()
             }
         }
@@ -143,7 +142,7 @@ internal class ScheduleRepository(
                     operation.check(currentCoroutineContext())
                     val local = snapshot(term)
                     val selected = local.result ?: cached(owner, term, operation)?.copy(sourceRevision = local.revision)
-                    if (local.version == changes.value) return selected
+                    if (local.version == (changes.value[term]?.version ?: 0L)) return selected
                 }
             }
             // A missing/corrupt term must not mask the other day at a semester boundary.
@@ -156,7 +155,7 @@ internal class ScheduleRepository(
             }
         }
 
-        fun refresher(scope: CoroutineScope, committed: () -> Unit): ScheduleRefresh {
+        fun refresher(scope: CoroutineScope, committed: (AcademicTerm) -> Unit): ScheduleRefresh {
             val requests = ScheduleRefreshes(scope)
             return ScheduleRefresh { term ->
                 // Capture the entry before reading the selection or joining a request. A source
@@ -170,7 +169,7 @@ internal class ScheduleRepository(
             term: AcademicTerm,
             entry: ScheduleMemory.Entry,
             requests: ScheduleRefreshes,
-            committed: () -> Unit,
+            committed: (AcademicTerm) -> Unit,
         ): ScheduleLoadResult {
             val fresh = try {
                 requests.load(entry) {
@@ -188,7 +187,7 @@ internal class ScheduleRepository(
                                 check(db.saveCourseCache(accountId, term.key, document.payload))
                                 responses.publish(accountId, document)
                             }
-                        }?.also { committed() }
+                        }?.also { committed(term) }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -252,8 +251,13 @@ internal class ScheduleRepository(
     /** Runs under the account commit gate. Never wait for a network refresh inside that gate. */
     internal fun invalidateSchedule(owner: String, terms: Set<String>) {
         responses.clear()
-        memory.invalidate(owner, terms.mapTo(mutableSetOf()) { it.removePrefix(LocalSchedulesCodec.PREFIX) })
-        changes.update { it + 1 }
+        invalidate(owner, terms.mapTo(mutableSetOf()) { it.removePrefix(LocalSchedulesCodec.PREFIX) }, restored = true)
+    }
+
+    private fun invalidate(owner: String, keys: Set<String>, restored: Boolean) {
+        memory.invalidate(owner, keys) {
+            changes.update { it.record(keys, restored) }
+        }
     }
 
 }

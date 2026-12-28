@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.di.ScheduleHost
 import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -67,9 +69,9 @@ data class ScheduleUiState(
  * - 随后后台刷新，成功静默替换；失败保留缓存并显示「离线数据 · 更新于 xx」；
  * - 会话过期由 SessionManager 静默续期，用户无感。
  */
-class ScheduleViewModel : ViewModel() {
+class ScheduleViewModel internal constructor(private val schedule: ScheduleHost) : ViewModel() {
+    constructor() : this(ServiceLocator.schedule)
 
-    private val schedule = ServiceLocator.schedule
 
     private val _uiState = MutableStateFlow(ScheduleUiState(term = schedule.selectedTerm()))
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
@@ -159,21 +161,54 @@ class ScheduleViewModel : ViewModel() {
         var seen = schedule.sourceChanges.value
         viewModelScope.launch {
             schedule.sourceChanges.collect { revision ->
-                if (seen == revision) return@collect
+                val term = _uiState.value.term
+                val previous = seen[term]
                 seen = revision
+                val change = revision[term] ?: return@collect
+                if (previous === change || !schedule.current()) return@collect
                 request?.cancel()
                 _uiState.update { it.copy(refreshing = false) }
-                load(sourceChanged = true)
+                load(sourceChanged = true, restored = change.restored)
+            }
+        }
+        var written = schedule.schoolWrites.value
+        viewModelScope.launch {
+            schedule.schoolWrites.collect { revision ->
+                val state = _uiState.value
+                val term = state.term
+                val changed = revision[term] !== written[term]
+                written = revision
+                if (!changed || !state.loaded || state.refreshing || state.origin != ScheduleOrigin.SCHOOL) {
+                    return@collect
+                }
+                // An overview refresh may commit while this ViewModel is retained on another tab.
+                // Do not refresh again, reset the week or replace a different source in the meantime.
+                val latest = try {
+                    schedule.loadCached(term)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                } ?: return@collect
+                val current = _uiState.value
+                if (current.term == term && !current.refreshing && current.loaded &&
+                    current.origin == ScheduleOrigin.SCHOOL && latest.origin == current.origin &&
+                    current.sourceRevision == latest.sourceRevision && revision[term] === schedule.schoolWrites.value[term] &&
+                    (latest.updatedAt != current.updatedAt || latest.schedule !== current.schedule)
+                ) apply(term, latest.copy(fromCache = false), refreshing = false)
             }
         }
         load()
         viewModelScope.launch {
-            val keys = try {
-                schedule.cachedTermKeys()
-            } catch (_: android.database.sqlite.SQLiteException) {
-                emptyList()
+            // A restore may add older semesters without changing the currently visible one.
+            schedule.sourceChanges.collectLatest {
+                val keys = try {
+                    schedule.cachedTermKeys()
+                } catch (_: android.database.sqlite.SQLiteException) {
+                    return@collectLatest
+                }
+                _uiState.update { it.copy(cachedTermKeys = keys) }
             }
-            _uiState.update { it.copy(cachedTermKeys = keys) }
         }
     }
 
@@ -236,7 +271,9 @@ class ScheduleViewModel : ViewModel() {
         load()
     }
 
-    fun load(forceRefresh: Boolean = false, sourceChanged: Boolean = false) {
+    fun load(forceRefresh: Boolean = false) = load(forceRefresh, sourceChanged = false, restored = false)
+
+    private fun load(forceRefresh: Boolean = false, sourceChanged: Boolean, restored: Boolean) {
         val start = _uiState.value
         if (start.rulesError != null) schedule.retryRules()
         if (start.refreshing) return
@@ -252,16 +289,18 @@ class ScheduleViewModel : ViewModel() {
                     null
                 }
                 if (cached != null) {
-                    val school = cached.origin == ScheduleOrigin.SCHOOL
-                    apply(term, cached, refreshing = school)
-                    if (!school) return@launch
+                    val refresh = cached.origin == ScheduleOrigin.SCHOOL && !restored
+                    apply(term, cached, refreshing = refresh)
+                    if (!refresh) return@launch
                 } else if (sourceChanged) {
                     _uiState.update {
                         ScheduleUiState(
                             term = term, cachedTermKeys = it.cachedTermKeys,
-                            refreshing = true, loading = true, rulesReady = allRules != null, rulesError = schoolRuleError,
+                            refreshing = !restored, loading = !restored, rulesReady = allRules != null, rulesError = schoolRuleError,
+                            error = if (restored) "当前来源暂无课表，请刷新重试" else null,
                         )
                     }
+                    if (restored) return@launch
                 }
             }
             try {

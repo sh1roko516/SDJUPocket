@@ -7,6 +7,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
 
 /**
  * One table per account activation. A memory entry identifies both the semester and its current
@@ -34,7 +35,10 @@ internal class ScheduleRefreshes(private val scope: CoroutineScope) {
             running
         }
         return try {
-            flight.work.await()
+            select {
+                entry.onRetired { null }
+                flight.work.onAwait { it }
+            }
         } finally {
             // Cancellation may run a network callback. Do not run it under the registry lock.
             val last = synchronized(active) {

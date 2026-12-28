@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.di.ScheduleHost
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.local.OverviewItem
@@ -83,7 +84,8 @@ data class OverviewUiState(
  * - 校园卡：余额 + 今日消费
  * 刷新时课表 / 电费 / 校园卡 **并行** 拉取，任一失败只影响自己那张卡的错误提示。
  */
-class OverviewViewModel : ViewModel() {
+class OverviewViewModel internal constructor(private val schedules: () -> ScheduleHost) : ViewModel() {
+    constructor() : this(ServiceLocator::schedule)
 
     private val session = ServiceLocator.sessionStore
     private val accountGeneration = session.generation
@@ -98,6 +100,7 @@ class OverviewViewModel : ViewModel() {
     private var scheduleDay = LocalDate.now(campusTimeZone)
     private var scheduleRequest = 0L
     private var refreshingSchedule: Long? = null
+    private var scheduleTerms = emptySet<AcademicTerm>()
     private var scheduleVersion = -1L
     private var snapshots = emptyMap<AcademicTerm, ScheduleLoadResult>()
     private var schoolRules: List<ScheduleRule>? = null
@@ -132,13 +135,13 @@ class OverviewViewModel : ViewModel() {
     private fun observeSchedule(refreshOnEntry: Boolean) =
         viewModelScope.launchFor(modules, Builtin.ScheduleData) {
             try {
-                val host = readOnIo(ServiceLocator::schedule) { this }
+                val host = readOnIo(schedules) { this }
                 if (OverviewItem.Schedule in visible) launch {
                     host.rules.collect { rows ->
                         if (!current()) return@collect
                         schoolRules = rows
                         schoolRulesFailed = rows == null
-                        if (scheduleVersion == host.sourceChanges.value &&
+                        if (scheduleVersion == host.sourceChanges.value.version &&
                             snapshots.values.any { it.origin == ScheduleOrigin.SCHOOL }) {
                             projectSchedule()
                         }
@@ -147,9 +150,9 @@ class OverviewViewModel : ViewModel() {
                 var written = host.schoolWrites.value
                 launch {
                     host.schoolWrites.collect { revision ->
-                        if (revision == written) return@collect
+                        val changed = scheduleTerms.any { written[it] !== revision[it] }
                         written = revision
-                        if (current() && refreshingSchedule != scheduleRequest) loadSchedule(refresh = false)
+                        if (changed && current() && refreshingSchedule != scheduleRequest) loadSchedule(refresh = false)
                     }
                 }
                 var first = true
@@ -291,11 +294,13 @@ class OverviewViewModel : ViewModel() {
         val request = ++scheduleRequest
         val today = scheduleDay
         val term = AcademicTerm.current(today)
-        val host = readOnIo(ServiceLocator::schedule) { this }
+        val host = readOnIo(schedules) { this }
         val version = host.sourceChanges.value
         fun active() = request == scheduleRequest && current() && version == host.sourceChanges.value
         if (!active()) return
         val days = if (OverviewItem.Schedule in visible) listOf(today, today.plusDays(1)) else listOf(today)
+        scheduleTerms = days.flatMap { listOfNotNull(AcademicTerm.current(it), adjacentTerm(it)) }.toSet()
+        val written = host.schoolWrites.value
         val loaded = linkedMapOf<AcademicTerm, ScheduleLoadResult>()
         val attempted = mutableSetOf<AcademicTerm>()
         var failure: String? = null
@@ -322,7 +327,7 @@ class OverviewViewModel : ViewModel() {
         readNeighbours()
         if (!active()) return
         snapshots = loaded.toMap()
-        scheduleVersion = version
+        scheduleVersion = version.version
         scheduleFailure = failure ?: if (refresh) null else "暂无缓存课表，请刷新重试"
         val origin = projectSchedule()
         if (!refresh || !active()) return
@@ -342,6 +347,16 @@ class OverviewViewModel : ViewModel() {
             failure = ErrorMessages.friendly(error) ?: "课表加载失败，请刷新重试"
         } finally {
             if (refreshingSchedule == request) refreshingSchedule = null
+        }
+        if (!active()) return
+        // A neighbouring term can finish while this request is still waiting. Its notification
+        // was suppressed above so the current refresh could finish. Reconcile only those reads.
+        val latest = host.schoolWrites.value
+        for (other in scheduleTerms) {
+            if (other != term && written[other] !== latest[other]) {
+                attempted.remove(other)
+                cached(other)
+            }
         }
         if (!active()) return
         snapshots = loaded

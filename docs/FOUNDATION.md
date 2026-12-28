@@ -53,6 +53,8 @@
 
 [上海电机学院适配器](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt)按第一学期的 11 月或第二学期的次年 5 月调用宿主提供的按月查询。它从日期和教学周反推实际开学日，过滤相邻学期。`JwglClient` 持有固定服务地址、认证请求头和传输策略。刷新、旧快照与备份采用同一学期判定，备份预检在数据库写锁之外进行。更换内置提供方时，须在 `ServiceLocator` 同时接入新来源与匹配的离线格式。当前版本仅装配一所学校，不允许不同学校共用相同的存储键。
 
+[ScheduleRefreshes](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleRefreshes.kt)在同一账号和模块启用周期内共享同一学期的请求。不同学期可并行请求。同一学期切换来源或恢复备份时，旧请求的等待者立即改读当前来源，失效响应不能提交。仅在最后一个等待者离开时取消该请求。会话续期另有独立作用域。教务写入和来源变化分开发出通知，按学期保留最近的变化，避免互相触发网络刷新。概览和课表的测试需覆盖已打开的页面、跨学期的相邻两天以及后台恢复备份。
+
 宿主按账号和学期读取教务、手动或 ICS 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
 
 [LocalSchedulesCodec](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/LocalSchedules.kt) 限制单个学期记录为 1 MiB，每份课表最多 4096 个课次和 4096 条规则。修改时在账号和模块提交锁内核对该行的 `fetchedAt`，整行替换并通知各读取方。备份独立校验本地记录，按学期取较新的完整行，不跨来源合并规则。保留空记录可防止旧备份复活已删除的来源。遇到坏记录必须由用户确认重置，重置仍要校验原版本。
