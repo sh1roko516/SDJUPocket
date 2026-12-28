@@ -20,6 +20,7 @@
                    ├─ implementation ──▶ :features:academic
                    └─ implementation ──▶ :features:schedule
 :adapters:sdju     ── api ─────────────▶ :contracts:academic
+                   └─ api ─────────────▶ :contracts:schedule
 :features:study    ── api ─────────────▶ :contracts:study
                    └─ api ─────────────▶ :platform:api
 :features:academic ── api ─────────────▶ :contracts:academic
@@ -32,9 +33,9 @@
 :contracts:notice  ── api ─────────────▶ :platform:api
 ```
 
-课表、学习通和教务查询各自拆分为契约与业务服务两个 JVM 工程。`:adapters:sdju` 负责上海电机学院的教务网页解析和查询顺序。`:app` 管理账号凭据、已认证的传输、数据库和页面。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。以下注册表只接受随应用编译的 Kotlin 实现。用户导入的声明式插件不能直接解析这些内部接口。
+课表、学习通和教务查询各自拆分为契约与业务服务两个 JVM 工程。`:adapters:sdju` 负责上海电机学院的教务查询、课表月份选择和字段解析。`:app` 管理账号凭据、已认证的传输、数据库和页面。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。以下注册表只接受随应用编译的 Kotlin 实现。用户导入的声明式插件不能直接解析这些内部接口。
 
-依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。教务的能力键在 `:features:academic`，所以 `:adapters:sdju` 可以单独依赖 `:contracts:academic`。提取资讯适配器前须先分开它的注册键和业务数据接口，避免经契约间接引用平台。
+依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。教务和课表的能力键在相应的业务服务中，因此 `:adapters:sdju` 只需要依赖 `:contracts:academic` 和 `:contracts:schedule`。提取资讯适配器前须先分开它的注册键和业务数据接口，避免经契约间接引用平台。
 
 ## 课表的来源、服务和使用者
 
@@ -47,6 +48,10 @@
 | `campus.schedule.read` | `official.schedule` 提供 `ScheduleService` | 周课表与概览读学期快照。小组件、提醒与插件摘要使用相同的离线日历和显示规则 |
 
 [ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt)在首次后台读取时组装服务。每个登录代次和课程模块启用周期共享一个账号作用域。停用、重新启用或切换账号后，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
+
+[学校课表契约](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/SchoolSchedule.kt)把需要认证的在线查询和纯离线解析分开。`SchoolScheduleSource` 只接收目标学期，返回含该学期索引和原始快照的 `SchoolScheduleDocument`。`SchoolScheduleFormat` 负责读缓存和预检备份。两者只提供给随应用编译的实现。
+
+[上海电机学院适配器](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt)按第一学期的 11 月或第二学期的次年 5 月调用宿主提供的按月查询。它从日期和教学周反推实际开学日，过滤相邻学期。`JwglClient` 持有固定服务地址、认证请求头和传输策略。刷新、旧快照与备份采用同一学期判定，备份预检在数据库写锁之外进行。更换内置提供方时，须在 `ServiceLocator` 同时接入新来源与匹配的离线格式。当前版本仅装配一所学校，不允许不同学校共用相同的存储键。
 
 宿主按账号和学期读取教务、手动或 ICS 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
 

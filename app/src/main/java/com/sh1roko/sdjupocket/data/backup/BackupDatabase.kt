@@ -23,7 +23,7 @@ internal fun AppDatabase.snapshot(
     room: String,
     study: StudyCredentials?,
     appearance: UserSettings? = null,
-    schedule: ScheduleArchive = LocalScheduleArchive,
+    schedule: ScheduleArchive,
     workspace: WorkspaceState? = null,
     reminders: ReminderSettings? = null,
 ): AccountBackup = synchronized(this) {
@@ -66,7 +66,7 @@ internal fun AppDatabase.merge(
     owner: String,
     name: String,
     data: AccountBackup,
-    schedule: ScheduleArchive = LocalScheduleArchive,
+    schedule: ScheduleArchive,
     invalidateSchedule: (String, Set<String>) -> Unit = { _, _ -> },
     checkActive: () -> Unit,
 ): MergeResult {

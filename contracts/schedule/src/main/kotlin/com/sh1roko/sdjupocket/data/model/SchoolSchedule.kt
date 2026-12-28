@@ -1,0 +1,28 @@
+package com.sh1roko.sdjupocket.data.model
+
+/** Only for built-in adapters. The host binds the request to one account before handing it over. */
+fun interface SchoolScheduleSource {
+    suspend fun fetch(term: AcademicTerm): SchoolScheduleDocument
+}
+
+/** Keep the original payload for offline use and older backups. Never include it in logs. */
+class SchoolScheduleDocument(
+    val term: AcademicTerm,
+    val payload: String,
+    val index: ScheduleIndex,
+) {
+    init {
+        require(term.containsStart(index.semester.firstMonday))
+    }
+}
+
+/** No authentication or network access during a cache read or a restore. */
+interface SchoolScheduleFormat {
+    fun decode(term: AcademicTerm, payload: String): ScheduleIndex
+
+    /** A null term denotes an opaque legacy key. Skip unreadable semesters before the merge. */
+    fun acceptsBackup(term: AcademicTerm?, payload: String): Boolean
+}
+
+/** A local message, never a server response or a parser diagnostic. */
+class SchoolScheduleError(message: String) : Exception(message)

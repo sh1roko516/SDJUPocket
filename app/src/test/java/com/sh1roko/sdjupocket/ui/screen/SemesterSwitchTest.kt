@@ -1,12 +1,12 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.JwglException
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
@@ -32,8 +32,8 @@ class SemesterSwitchTest {
     """.trimIndent()
 
     @Test fun overlappingResponseKeepsEachTermSeparateIncludingEmptyTeachingWeeks() {
-        val first = ScheduleParser.parse(raw, autumn)
-        val second = ScheduleParser.parse(raw, spring)
+        val first = SdjuScheduleFormat.decode(autumn, raw)
+        val second = SdjuScheduleFormat.decode(spring, raw)
         assertEquals(18, first.totalWeeks)
         assertEquals(21, second.totalWeeks)
         assertEquals(LocalDate.of(2026, 9, 14), first.semester.firstMonday)
@@ -51,8 +51,8 @@ class SemesterSwitchTest {
     }
 
     @Test fun sameNameAndSlotRulesStayInTheChosenTermAfterBackup() {
-        val first = ScheduleParser.parse(raw, autumn)
-        val second = ScheduleParser.parse(raw, spring)
+        val first = SdjuScheduleFormat.decode(autumn, raw)
+        val second = SdjuScheduleFormat.decode(spring, raw)
         val a = ScheduleRule.forCourse(first.entriesOn("2026-09-21").single(), RuleKind.Hide, true)
         val b = ScheduleRule.forCourse(second.entriesOn("2027-02-22").single(), RuleKind.Hide, true)
         assertNotEquals(a.id, b.id)
@@ -65,7 +65,7 @@ class SemesterSwitchTest {
     }
 
     @Test fun aDifferentTermOrEmptyResponseCannotReplaceTheCache() {
-        assertThrows(JwglException::class.java) { ScheduleParser.parse(raw, AcademicTerm(2027, 1)) }
-        assertThrows(JwglException::class.java) { ScheduleParser.parse("{}", spring) }
+        assertThrows(SchoolScheduleError::class.java) { SdjuScheduleFormat.decode(AcademicTerm(2027, 1), raw) }
+        assertThrows(SchoolScheduleError::class.java) { SdjuScheduleFormat.decode(spring, "{}") }
     }
 }

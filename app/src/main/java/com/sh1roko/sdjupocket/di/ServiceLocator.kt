@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
@@ -65,11 +67,7 @@ object ServiceLocator {
     internal val workspaces by lazy { com.sh1roko.sdjupocket.workspace.WorkspaceStore.create(appContext) }
     internal val modules by lazy { ModuleStore.get(appContext) }
     internal val studyLogin by lazy { StudyLogin(appContext) }
-    val sessionStore: SessionStore by lazy {
-        SessionStore(appContext).also {
-            it.onIdentityChanged { com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser.clearCachedIndexes() }
-        }
-    }
+    val sessionStore: SessionStore by lazy { SessionStore(appContext) }
 
     /** 账号密码加密存储（Android Keystore），供会话过期时静默续期 */
     private val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }
@@ -95,7 +93,8 @@ object ServiceLocator {
 
     internal fun backupRepository(settings: SettingsStore) = BackupRepository(
         appContext, sessionStore, settings, appDatabase, electricityRepository,
-        LocalWallpaperArchive(settings.wallpaper), LocalScheduleArchive, scheduleRepository::invalidateSchedule,
+        LocalWallpaperArchive(settings.wallpaper), LocalScheduleArchive(SdjuScheduleFormat),
+        scheduleRepository::invalidateSchedule,
         sessionStore.loginName, sessionStore.generation, workspaces,
     )
 
@@ -118,9 +117,11 @@ object ServiceLocator {
     internal val academic get() = academics.current()
 
     private val scheduleRepository by lazy {
-        ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules) { generation, term ->
-            sessionManager.run(SessionManager.Scope.JWGL, generation) {
-                jwglClient.fetchSchedulesRaw(jwglSession.token(generation), term.queryMonth)
+        ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules, SdjuScheduleFormat) { generation ->
+            SdjuScheduleSource { month ->
+                sessionManager.run(SessionManager.Scope.JWGL, generation) {
+                    jwglClient.fetchSchedulesRaw(jwglSession.token(generation), month)
+                }
             }
         }
     }

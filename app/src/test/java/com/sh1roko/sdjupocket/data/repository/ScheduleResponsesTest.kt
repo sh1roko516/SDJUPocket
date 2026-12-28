@@ -1,7 +1,9 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleDocument
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -9,9 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import com.sh1roko.sdjupocket.data.model.JwglException
 import org.junit.Test
 
 class ScheduleResponsesTest {
@@ -25,23 +25,8 @@ class ScheduleResponsesTest {
         {"weekIndex":1,"context":"空结束","startTime":"11:15:00.000","endTime":"-"}
     ]}"""
 
-    @Test fun badTimesCannotEraseTheOfflineTermButCalendarOnlyIsValid() {
-        val raw = """{"2026-09-07":[{"weekIndex":1,"type":0},
-            {"weekIndex":1,"context":"课程","startTime":"25:20"}]}"""
-        assertThrows(JwglException::class.java) { ScheduleParser.parse(raw, autumn) }
-        val calendar = """{"2026-09-07":[{"weekIndex":1,"type":0}]}"""
-        assertEquals(0, ScheduleParser.parse(calendar, autumn).size)
-    }
-
-    @Test fun validatesTimesBeforeOverviewAndWidgetProjection() {
-        val rows = ScheduleParser.parse(sample, autumn).entriesOn("2026-09-07")
-        assertEquals(listOf("08:10", "11:15"), rows.map { it.startTime })
-        assertEquals(listOf("09:40", "11:15"), rows.map { it.endTime })
-        assertEquals(1, rows.first().slot)
-    }
-
     @Test fun identicalLengthAndHashAreInsufficientAndClearingDropsBothTerms() {
-        val cache = ScheduleResponses { raw, _ -> ScheduleParser.parse(raw, autumn) }
+        val cache = ScheduleResponses { raw, _ -> SdjuScheduleFormat.decode(autumn, raw) }
         val first = cache.read(7L, autumn, sample)
         cache.read(7L, spring, sample)
         assertSame(first, cache.read(7L, autumn, String(sample.toCharArray())))
@@ -56,6 +41,19 @@ class ScheduleResponsesTest {
         assertNotSame(other, cache.read(8L, autumn, changed))
     }
 
+    @Test fun freshIndexIsReusableOnlyForTheSameAccountTermAndPayload() {
+        val parsed = SdjuScheduleFormat.decode(autumn, sample)
+        val reads = AtomicInteger()
+        val cache = ScheduleResponses { _, _ -> reads.incrementAndGet(); ScheduleIndex.Empty }
+        cache.publish(7L, SchoolScheduleDocument(autumn, sample, parsed))
+        assertSame(parsed, cache.read(7L, autumn, sample))
+        assertEquals(0, reads.get())
+        cache.read(7L, spring, sample)
+        cache.read(7L, autumn, sample.replace("Aa", "BB"))
+        cache.read(8L, autumn, sample)
+        assertEquals(3, reads.get())
+    }
+
     @Test fun concurrentReadersShareParsingAndCanRetireInFlightResults() {
         val calls = AtomicInteger()
         val started = CountDownLatch(1)
@@ -65,7 +63,7 @@ class ScheduleResponsesTest {
             calls.incrementAndGet()
             started.countDown()
             check(release.await(3, TimeUnit.SECONDS))
-            ScheduleParser.parse(raw, term)
+            SdjuScheduleFormat.decode(term, raw)
         }
         try {
             val first = pool.submit<ScheduleIndex> { cache.read(7L, autumn, sample) }

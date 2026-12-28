@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.data.model
 
 import java.time.LocalDate
-import java.time.YearMonth
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -39,11 +38,9 @@ class AcademicTermTest {
         assertEquals(autumn, AcademicTerm.restore(autumn, "2027-2028-2"))
     }
 
-    @Test fun monthAndCacheKeyFollowTheSchoolYearAcrossJanuary() {
+    @Test fun cacheKeysFollowTheSchoolYearAcrossJanuary() {
         assertEquals(autumn, AcademicTerm.current(LocalDate.of(2027, 1, 2)))
         assertEquals(spring, AcademicTerm.current(LocalDate.of(2027, 2, 22)))
-        assertEquals(YearMonth.of(2026, 11), autumn.queryMonth)
-        assertEquals(YearMonth.of(2027, 5), spring.queryMonth)
         assertEquals("2026-2027-1", autumn.key)
         assertEquals("2026-2027-2", spring.key)
         assertEquals("2027-2028-1", AcademicTerm.current(LocalDate.of(2027, 9, 1)).key)

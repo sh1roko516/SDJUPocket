@@ -13,7 +13,8 @@ import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleSource
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
@@ -29,21 +30,26 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Android storage and JWGL adapter. Only an explicit foreground refresh resolves authentication. */
+/** Owns storage and source selection. Only an explicit school refresh resolves authentication. */
 internal class ScheduleRepository(
     private val cacheStore: JwglCacheStore,
     private val sessionStore: SessionStore,
     private val db: AppDatabase,
     private val modules: ModuleStore,
-    private val fetch: suspend (Long, AcademicTerm) -> String,
+    format: SchoolScheduleFormat,
+    private val openSchool: (Long) -> SchoolScheduleSource,
 ) {
     private val memory = ScheduleMemory()
+    private val responses = ScheduleResponses { raw, term -> format.decode(term, raw) }
     private val changes = MutableStateFlow(0L)
     val sourceChanges = changes.asStateFlow()
     val ruleChanges get() = db.ruleChanges
 
     init {
-        sessionStore.onIdentityChanged { memory.clear() }
+        sessionStore.onIdentityChanged {
+            memory.clear()
+            responses.clear()
+        }
     }
 
     fun selectedTerm(owner: String): AcademicTerm {
@@ -55,7 +61,7 @@ internal class ScheduleRepository(
     inner class Source(private val owner: String) : ScheduleSource {
         private val mutex = Mutex()
         private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
-        private val generation = operation.generation
+        private val schoolSource by lazy { openSchool(operation.generation) }
 
         fun rememberTerm(term: AcademicTerm) = operation.commit(EmptyCoroutineContext) {
             cacheStore.selectTerm(owner, AcademicTerm.current().key, term.key)
@@ -160,12 +166,15 @@ internal class ScheduleRepository(
                 resolveAccountId(owner) to memory.entry(owner, term.key)
             }
             return try {
-                val raw = fetch(generation, term)
-                val parsed = ScheduleParser.cachedIndex(accountId ?: -1L, raw, term)
-                val result = ScheduleLoadResult(parsed, System.currentTimeMillis(), fromCache = false)
+                val document = schoolSource.fetch(term)
+                require(document.term == term)
+                val result = ScheduleLoadResult(document.index, System.currentTimeMillis(), fromCache = false)
                 val published = operation.commit(currentCoroutineContext()) {
                     entry.publish(result) {
-                        if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
+                        if (accountId != null) {
+                            check(db.saveCourseCache(accountId, term.key, document.payload))
+                            responses.publish(accountId, document)
+                        }
                     }
                 }
                 published ?: cached(owner, term, operation) ?: error("恢复后的课表不可用")
@@ -202,7 +211,7 @@ internal class ScheduleRepository(
             if (cacheStore.scheduleAccount != account || !term.containsStartOfCache(saved)) return null
             CourseCacheRow(-1L, term.key, saved, cacheStore.scheduleRaw)
         }
-        val result = cached.asSchedule(if (row == null) -1L else checkNotNull(id), term) ?: return null
+        val result = cached.asSchedule(if (row == null) -1L else checkNotNull(id), term, responses) ?: return null
         if (snapshot == null) return result
         return operation.commit(currentCoroutineContext()) {
             snapshot.publish(result) {
@@ -224,17 +233,19 @@ internal class ScheduleRepository(
 
     /** Runs under the account commit gate. Never wait for a network refresh inside that gate. */
     internal fun invalidateSchedule(owner: String, terms: Set<String>) {
-        ScheduleParser.clearCachedIndexes()
+        responses.clear()
         memory.invalidate(owner, terms)
         changes.update { it + 1 }
     }
 
 }
 
-internal fun CourseCacheRow.asSchedule(ownerId: Long, semester: AcademicTerm): ScheduleLoadResult? {
+internal fun CourseCacheRow.asSchedule(
+    ownerId: Long, semester: AcademicTerm, responses: ScheduleResponses,
+): ScheduleLoadResult? {
     if (accountId != ownerId || term != semester.key) return null
     return try {
-        ScheduleLoadResult(ScheduleParser.cachedIndex(ownerId, payloadJson, semester), fetchedAt, fromCache = true)
+        ScheduleLoadResult(responses.read(ownerId, semester, payloadJson), fetchedAt, fromCache = true)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

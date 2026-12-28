@@ -1,26 +1,51 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.adapters.sdju.schedule
 
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.JwglException
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleDocument
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleSource
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
+import java.time.YearMonth
 import org.json.JSONObject
 
-/** A response spans seven months. A week number alone cannot identify its semester. */
-object ScheduleParser {
-    private val responses = ScheduleResponses(::parse)
+/** The authenticated host request accepts only a month. It never exposes tokens or an HTTP client. */
+class SdjuScheduleSource(private val readMonth: suspend (YearMonth) -> String) : SchoolScheduleSource {
+    override suspend fun fetch(term: AcademicTerm): SchoolScheduleDocument {
+        // getSchedules returns a seven-month window straddling semester boundaries.
+        val month = if (term.number == 1) YearMonth.of(term.startYear, 11) else YearMonth.of(term.startYear + 1, 5)
+        val raw = readMonth(month)
+        return SchoolScheduleDocument(term, raw, SdjuScheduleFormat.decode(term, raw))
+    }
+}
 
-    internal fun cachedIndex(accountId: Long, raw: String, term: AcademicTerm) =
-        responses.read(accountId, term, raw)
+/** The same school layout is used by the network response, SQLite, legacy preferences and backups. */
+object SdjuScheduleFormat : SchoolScheduleFormat {
+    override fun decode(term: AcademicTerm, payload: String): ScheduleIndex = parse(JSONObject(payload), term)
 
-    internal fun clearCachedIndexes() = responses.clear()
+    override fun acceptsBackup(term: AcademicTerm?, payload: String): Boolean {
+        val json = JSONObject(payload)
+        for (key in json.keys()) {
+            val items = json.optJSONArray(key) ?: continue
+            for (i in 0 until items.length()) {
+                val week = items.optJSONObject(i)?.optInt("weekIndex", 0) ?: continue
+                require(week in 0..60)
+            }
+        }
+        if (term == null) return true
+        return try {
+            parse(json, term)
+            true
+        } catch (_: SchoolScheduleError) {
+            false
+        }
+    }
 
     private data class DatedItem(val firstMonday: LocalDate, val date: String, val item: JSONObject)
 
-    fun parse(raw: String, term: AcademicTerm): ScheduleIndex = parse(JSONObject(raw), term)
-
-    internal fun parse(root: JSONObject, term: AcademicTerm): ScheduleIndex {
+    private fun parse(root: JSONObject, term: AcademicTerm): ScheduleIndex {
         val weeksByMonday = mutableMapOf<LocalDate, MutableSet<Int>>()
         val lessons = mutableListOf<DatedItem>()
         for (key in root.keys()) {
@@ -38,7 +63,7 @@ object ScheduleParser {
             }
         }
         val first = weeksByMonday.maxByOrNull { it.value.size }
-            ?: throw JwglException("教务系统尚未返回该学期的教学日历")
+            ?: throw SchoolScheduleError("教务系统尚未返回该学期的教学日历")
         val result = ScheduleIndex.Builder(Semester(first.key, first.value.max()))
         for ((monday, date, item) in lessons) {
             if (monday == first.key) result.addItem(date, item)
@@ -46,7 +71,7 @@ object ScheduleParser {
         val index = result.build()
         if (index.size == 0 && lessons.any { it.firstMonday == first.key &&
                 it.item.optString("context").let { name -> name.isNotBlank() && name != "null" } }) {
-            throw JwglException("教务系统返回的课程时间无法识别")
+            throw SchoolScheduleError("教务系统返回的课程时间无法识别")
         }
         return index
     }
@@ -77,32 +102,5 @@ object ScheduleParser {
         if (hour.any { it !in '0'..'9' } || hour.toInt() > 23 ||
             time[colon + 1] !in '0'..'5' || time[colon + 2] !in '0'..'9') return null
         return time.take(colon + 3).padStart(5, '0')
-    }
-}
-
-/** Share only immutable parsed indexes. Each consumer reads its own source, verifies
- * ownership and freshness, and projects its current rules independently. */
-internal class ScheduleResponses(private val parse: (String, AcademicTerm) -> ScheduleIndex) {
-    private class Snapshot(val account: Long, val term: AcademicTerm, val payload: String, val index: Lazy<ScheduleIndex>)
-    private var recent = emptyList<Snapshot>()
-
-    fun read(account: Long, term: AcademicTerm, raw: String): ScheduleIndex {
-        if (account < 0 || raw.length > MAX_CHARS) return parse(raw, term)
-        // Compare the full payload. An import may replace a term at the same timestamp.
-        val entry = synchronized(this) {
-            recent.firstOrNull { it.account == account && it.term == term && it.payload == raw }
-                ?: Snapshot(account, term, raw, lazy { parse(raw, term) }).also { next ->
-                    // At a semester boundary the reminder service needs two adjacent terms.
-                    recent = listOfNotNull(next, recent.firstOrNull { it.account == account && it.term != term })
-                }
-        }
-        // Parsing (including a concurrent first read) never blocks logout or invalidation.
-        return entry.index.value
-    }
-
-    @Synchronized fun clear() { recent = emptyList() }
-
-    private companion object {
-        const val MAX_CHARS = 512 * 1024
     }
 }

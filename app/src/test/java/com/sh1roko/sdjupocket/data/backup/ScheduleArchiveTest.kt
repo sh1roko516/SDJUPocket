@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -16,6 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleArchiveTest {
+    private val archive = LocalScheduleArchive(SdjuScheduleFormat)
+
     private fun term(week: Int) = CourseBackup("2026-$week", 1L, """{"courses":[{"weekIndex":$week}]}""")
 
     @Test fun unreadableNewerTermCannotDisplaceAnExistingCalendar() {
@@ -24,15 +27,15 @@ class ScheduleArchiveTest {
             """{"2026-09-07":[{"weekIndex":1,"context":"测试","startTime":"25:20"}]}""")
         val wrongTerm = valid.copy(term = "2026-2027-2")
         val legacy = term(0)
-        assertEquals(listOf(valid, legacy), LocalScheduleArchive.preflight(listOf(valid, bad, wrongTerm, legacy)))
+        assertEquals(listOf(valid, legacy), archive.preflight(listOf(valid, bad, wrongTerm, legacy)))
         assertTrue(RestoreReport(MergeResult(1, 0, 2, 2)).message.contains("已跳过 2 份"))
     }
 
     @Test fun checksAllTermsBeforeMergeAndKeepsLegacyWeekBounds() {
-        LocalScheduleArchive.preflight(listOf(term(0), term(60)))
+        archive.preflight(listOf(term(0), term(60)))
         for (week in listOf(-1, 61)) {
             assertThrows(IllegalArgumentException::class.java) {
-                LocalScheduleArchive.preflight(listOf(term(1), term(week)))
+                archive.preflight(listOf(term(1), term(week)))
             }
         }
     }
@@ -65,7 +68,7 @@ class ScheduleArchiveTest {
             newer.copy(term = LocalSchedulesCodec.PREFIX + "invalid"),
             legacy,
         )
-        assertEquals(listOf(valid, legacy), LocalScheduleArchive.preflight(candidates))
+        assertEquals(listOf(valid, legacy), archive.preflight(candidates))
     }
 
     @Test fun localRevisionsAndInactiveRulesCannotIntroduceFarFutureTimestamps() {
@@ -73,6 +76,6 @@ class ScheduleArchiveTest {
         val candidates = listOf(
             valid, valid.copy(fetchedAt = 0L), valid.copy(fetchedAt = Long.MAX_VALUE), localCourse(Long.MAX_VALUE),
         )
-        assertEquals(listOf(valid), LocalScheduleArchive.preflight(candidates))
+        assertEquals(listOf(valid), archive.preflight(candidates))
     }
 }
