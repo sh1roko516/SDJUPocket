@@ -26,7 +26,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
-import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
@@ -39,12 +38,12 @@ internal fun PluginSummary(
     plugin: InstalledPlugin,
     card: PluginCard,
     exam: String?,
+    course: String?,
     onExams: (() -> Unit)?,
     onManage: () -> Unit,
 ) {
     if (!plugin.enabled || card !in plugin.pkg.cards) return
-    val needsExams = PluginCodec.EXAMS_READ in plugin.pkg.permissions
-    val locked = needsExams && !plugin.granted
+    val locked = !plugin.ready
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -58,13 +57,10 @@ internal fun PluginSummary(
             TopBarAction(if (locked) "管理权限" else "管理插件", onClick = onManage)
         }
         // Drop the entire protected subtree synchronously on revocation. No remembered
-        // exam, exit animation, or plugin-defined callback survives this branch.
+        // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-            when {
-                locked -> OverviewDetail("当前账号尚未授权读取考试安排")
-                needsExams -> PluginContent(card.root, exam, onExams)
-                else -> PluginContent(card.root, null, null)
-            }
+            if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
+            else PluginContent(card.root, exam, course, onExams)
         }
     }
 }
@@ -72,18 +68,18 @@ internal fun PluginSummary(
 @Composable
 internal fun PluginCardPreview(card: PluginCard) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        PluginContent(card.root, exam = null, onExams = null)
+        PluginContent(card.root, exam = null, course = null, onExams = null)
     }
 }
 
 /** The codec bounds depth and node count. Only the host provides data and the single permitted action. */
 @Composable
-private fun PluginContent(node: PluginNode, exam: String?, onExams: (() -> Unit)?) {
+private fun PluginContent(node: PluginNode, exam: String?, course: String?, onExams: (() -> Unit)?) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     when (node) {
         is PluginNode.Group -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            node.children.forEach { PluginContent(it, exam, onExams) }
+            node.children.forEach { PluginContent(it, exam, course, onExams) }
         }
         is PluginNode.Items -> Column(
             Modifier.fillMaxWidth().semantics { collectionInfo = CollectionInfo(node.children.size, 1) },
@@ -92,7 +88,7 @@ private fun PluginContent(node: PluginNode, exam: String?, onExams: (() -> Unit)
             node.children.forEachIndexed { index, child ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = 0.1f)))
                 Box(Modifier.fillMaxWidth().semantics { collectionItemInfo = CollectionItemInfo(index, 1, 0, 1) }) {
-                    PluginContent(child, exam, onExams)
+                    PluginContent(child, exam, course, onExams)
                 }
             }
         }
@@ -122,6 +118,9 @@ private fun PluginContent(node: PluginNode, exam: String?, onExams: (() -> Unit)
                 }
             }
         }
+        PluginNode.NextCourse -> if (course == null) {
+            OverviewDetail("授权后显示下一节课的名称和开始时间")
+        } else Text(course, style = styles.body1, color = colors.primary)
         PluginNode.NextExam -> when {
             onExams == null -> OverviewDetail(exam ?: "授权后显示下一场考试和倒计时")
             exam == null -> OverviewDetail("暂无待参加的考试")

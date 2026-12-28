@@ -51,7 +51,7 @@ class PluginCatalogStoreTest {
     private fun PluginStore.installEnabled() {
         apply(index(1))
         apply(InstallFromCatalog(first, entry()))
-        apply(Grant(ID, true))
+        apply(Grant(ID, READ, true))
         apply(Enable(ID, true))
     }
 
@@ -134,9 +134,9 @@ class PluginCatalogStoreTest {
         val updated = open()
         assertEquals("preview", updated.plugin().channel)
         assertTrue(updated.plugin().canRollback)
-        assertFalse(updated.plugin().enabled || updated.plugin().granted)
+        assertFalse(updated.plugin().enabled || updated.plugin().grants.isNotEmpty())
         updated.apply(Rollback(ID))
-        assertEquals(old.copy(enabled = false, granted = false), open().plugin())
+        assertEquals(old.copy(enabled = false, grants = emptySet()), open().plugin())
         updated.reject(Install(second, old.pkg.sha256))
     }
 
@@ -150,8 +150,8 @@ class PluginCatalogStoreTest {
         store.apply(index(3, row(first, status = "revoked")))
         assertFalse(store.state().allows(pkg, READ))
         assertTrue(store.plugin().blocked)
-        assertFalse(store.plugin().enabled || store.plugin().granted)
-        store.reject(Grant(ID, true))
+        assertFalse(store.plugin().enabled || store.plugin().grants.isNotEmpty())
+        store.reject(Grant(ID, READ, true))
         store.reject(Enable(ID, true))
         store.reject(index(4, row(second)))
         store.apply(index(4, row(second, minimum = "2.0.0")))
@@ -182,8 +182,8 @@ class PluginCatalogStoreTest {
         val expired = open()
         assertTrue(expired.plugin().blocked && expired.plugin().canRollback)
         expired.apply(Rollback(ID))
-        assertEquals(old.copy(enabled = false, granted = false), expired.plugin())
-        expired.apply(Grant(ID, true))
+        assertEquals(old.copy(enabled = false, grants = emptySet()), expired.plugin())
+        expired.apply(Grant(ID, READ, true))
         expired.apply(Enable(ID, true))
         assertTrue(open().state().allows(old.pkg, READ))
     }
@@ -250,10 +250,10 @@ class PluginCatalogStoreTest {
         store.installEnabled()
         store.apply(index(2, row(second)))
         store.apply(InstallFromCatalog(second, store.entry(), store.plugin().pkg.sha256))
-        store.apply(Grant(ID, true))
+        store.apply(Grant(ID, READ, true))
         store.apply(Enable(ID, true))
         store.apply(Install(archive(1, "test.local")))
-        store.apply(Grant("test.local", true))
+        store.apply(Grant("test.local", READ, true))
         store.apply(Enable("test.local", true))
         val observed = store.observe(ACCOUNT)
         val prior = observed.value
@@ -271,7 +271,7 @@ class PluginCatalogStoreTest {
             assertFalse(broken.plugin().canRollback)
             assertFalse(broken.state().allows(broken.plugin().pkg, READ))
             broken.reject(Enable(ID, true))
-            broken.reject(Grant(ID, true))
+            broken.reject(Grant(ID, READ, true))
             broken.reject(Rollback(ID))
             broken.reject(index(3, row(third)))
             broken.reject(Install(third, broken.plugin().pkg.sha256))

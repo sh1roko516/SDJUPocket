@@ -182,7 +182,7 @@ class PreviewTest(unittest.TestCase):
         with patch("socket.socket", side_effect=AssertionError("network")):
             html, frames = preview(self.project, FIXTURES, now)
             self.assertEqual((html, frames), preview(self.project, FIXTURES, now))
-        self.assertEqual(["empty", "ok", "offline", "denied", "ok", "ok", "unavailable"],
+        self.assertEqual(["empty", "ok", "offline", "denied", "ok", "ok", "unavailable", "ok", "ok", "ok"],
                          [item["result"] for item in frames])
         self.assertIn(b"default-src 'none'", html)
         self.assertNotIn(b"<script", html)
@@ -230,13 +230,18 @@ class CommandTest(unittest.TestCase):
         self.work = Path(temp.name)
 
     def test_from_empty_directory(self):
-        for name in ("declarative", "hello-world", "gpa-summary"):
+        for name in ("declarative", "hello-world", "gpa-summary", "next-course"):
             with self.subTest(template=name):
                 target = "exam-card" if name == "declarative" else name
                 self.run_cli("create", target, "--template", name)
                 checked = self.run_cli("check", target)
                 demo = self.run_cli("dev", target, "--fixture", "exams-empty")
                 self.assertTrue((self.work / demo["output"]).is_file())
+                if name == "next-course":
+                    self.assertEqual({"min": 2, "max": 2}, checked["api"])
+                    self.assertEqual("1.0.0", checked["sdkSupport"]["schedule.next"])
+                    self.assertEqual(["schedule.next.read"], checked["permissions"])
+                    self.assertIn("course", demo["frames"][0])
                 built = self.run_cli("build", target)
                 path = self.work / built["output"]
                 first = path.read_bytes()

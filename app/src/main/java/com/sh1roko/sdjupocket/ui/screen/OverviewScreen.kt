@@ -113,6 +113,7 @@ internal fun OverviewScreen(
         }
     }
     val scroll = rememberLazyListState()
+    val course = rememberPluginCourse(active, cards, modules, scroll)
     // A single visible instance owns the WebView. All copies observe the same count.
     val stationLeader by remember(cards, scroll) {
         val candidates = cards.filter { it.item == OverviewItem.Station && it.options[OverviewOption.ParcelCount] }
@@ -168,7 +169,7 @@ internal fun OverviewScreen(
                 if (card == null) {
                     if (!instance.supported) return@items
                     val binding = LocalPlugins.current.cards[instance.type] ?: return@items
-                    ExtensionSummary(binding, modules, clock, academic, onOpen)
+                    ExtensionSummary(binding, modules, clock, course, academic, onOpen)
                     return@items
                 }
                 val options = instance.options

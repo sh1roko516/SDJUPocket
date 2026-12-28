@@ -17,11 +17,13 @@ internal typealias PluginCommit = (() -> Unit) -> Unit
 internal data class InstalledPlugin(
     val pkg: PluginPackage,
     val enabled: Boolean,
-    val granted: Boolean,
+    val grants: Set<String>,
     val canRollback: Boolean,
     val channel: String? = null,
     val blocked: Boolean = false,
-)
+) {
+    val ready get() = grants == pkg.permissions
+}
 
 internal data class PluginState(
     val plugins: List<InstalledPlugin> = emptyList(),
@@ -38,10 +40,10 @@ internal data class PluginState(
 
     /** Check again on delivery, passing the revision captured before the request. */
     fun allows(pkg: PluginPackage, permission: String, expectedRevision: Long = revision): Boolean {
-        if (paused || revision != expectedRevision || permission != PluginCodec.EXAMS_READ) return false
+        if (paused || revision != expectedRevision || pkg.id in quarantined || permission !in pkg.permissions) return false
         return plugins.any {
-            !it.blocked && it.enabled && it.granted && it.pkg.id == pkg.id && it.pkg.sha256 == pkg.sha256 &&
-                permission in it.pkg.permissions
+            !it.blocked && it.enabled && it.ready && it.pkg.id == pkg.id && it.pkg.sha256 == pkg.sha256 &&
+                permission in it.grants
         }
     }
 }
@@ -57,7 +59,7 @@ internal sealed interface PluginChange {
     data object ForgetCatalog : PluginChange
     data class SelectChannel(val channel: String) : PluginChange
     data class Enable(val id: String, val enabled: Boolean) : PluginChange
-    data class Grant(val id: String, val grant: Boolean) : PluginChange
+    data class Grant(val id: String, val permission: String, val grant: Boolean) : PluginChange
     data class Rollback(val id: String) : PluginChange
     data class Remove(val id: String) : PluginChange
     data class Pause(val paused: Boolean) : PluginChange
@@ -186,16 +188,18 @@ internal class PluginStore(
                 is PluginChange.Enable -> {
                     val old = record(change.id)
                     if (change.enabled) checkAllowed(old.pkg, old.origin)
-                    require(!change.enabled || old.pkg.permissions.isEmpty() || old.granted) {
+                    require(!change.enabled || old.grants == old.pkg.permissions) {
                         "请先授予插件需要的权限"
                     }
-                    if (!save(old.copy(enabled = change.enabled, granted = change.enabled && old.granted), publish)) return
+                    val grants = if (change.enabled) old.grants else emptySet()
+                    if (!save(old.copy(enabled = change.enabled, grants = grants), publish)) return
                 }
                 is PluginChange.Grant -> {
                     val old = record(change.id)
                     if (change.grant) checkAllowed(old.pkg, old.origin)
-                    require(old.pkg.permissions == setOf(PluginCodec.EXAMS_READ)) { "插件未声明此权限" }
-                    if (!save(old.copy(granted = change.grant, enabled = change.grant && old.enabled), publish)) return
+                    require(change.permission in old.pkg.permissions) { "插件未声明此权限" }
+                    val grants = if (change.grant) old.grants + change.permission else old.grants - change.permission
+                    if (!save(old.copy(grants = grants, enabled = change.grant && old.enabled), publish)) return
                 }
             }
             flow.value = snapshot(if (change is PluginChange.Pause) change.paused else flow.value.paused)

@@ -6,13 +6,20 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline API 1. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1 and 2. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
     private const val EXAMS = "academic.exams"
-    private const val API = 1
-    private val examVersion = Version(1, 0, 0)
+    const val COURSE_READ = "schedule.next.read"
+    private const val COURSE = "schedule.next"
+    private const val API = 2
+    private val capabilities = mapOf(EXAMS to EXAMS_READ, COURSE to COURSE_READ)
+    private val capabilityVersion = Version(1, 0, 0)
+
+    fun compatible(min: Int, max: Int, permissions: Set<String>): Boolean =
+        min in 1..API && max >= min && permissions.all { it == EXAMS_READ || (min >= 2 && it == COURSE_READ) }
+
     private val pluginId = Regex("""[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+""")
     private val cardId = Regex("[a-z][a-z0-9_-]{0,47}")
     private val sourceId = Regex("[a-z][a-z0-9._-]{0,95}")
@@ -56,8 +63,8 @@ internal object PluginCodec {
         require(manifest.list("network").isEmpty()) { "离线插件不能声明联网目标" }
         val api = manifest.obj("api")
         api.only("min", "max")
-        require(api.int("min") in 1..API && api.int("max") >= API) { "插件与宿主 API 版本不兼容" }
         val permissions = permissions(manifest)
+        require(compatible(api.int("min"), api.int("max"), permissions)) { "插件与宿主 API 版本不兼容" }
 
         val resources = mutableMapOf<String, String>()
         if ("resources" in manifest) {
@@ -69,7 +76,7 @@ internal object PluginCodec {
                 resources[path] = label(text.removeSuffix("\n").removeSuffix("\r"), 512)
             }
         }
-        val views = Views(resources, EXAMS_READ in permissions)
+        val views = Views(resources, permissions)
         val expected = mutableSetOf("manifest.json").apply { addAll(resources.keys) }
         val ids = mutableSetOf<String>()
         val cards = manifest.list("cards")
@@ -95,15 +102,21 @@ internal object PluginCodec {
     private fun permissions(manifest: PluginObject): Set<String> {
         val permissions = manifest.list("permissions")
         val requires = manifest.obj("requires")
-        requires.only(EXAMS)
-        if (permissions.isEmpty() && EXAMS !in requires) return emptySet()
-        require(permissions == listOf(EXAMS_READ) && EXAMS in requires) { "插件依赖与权限声明不匹配或不受支持" }
-        val bounds = requires.string(EXAMS).split(" <", limit = 2)
-        require(bounds.size == 2 && bounds[0].startsWith(">=")) { "考试能力版本范围无效" }
-        val low = version(bounds[0].removePrefix(">="))
-        val high = version(bounds[1])
-        require(low < high && examVersion in VersionRange(low, high)) { "插件与考试能力版本不兼容" }
-        return setOf(EXAMS_READ)
+        requires.only(EXAMS, COURSE)
+        val declared = mutableSetOf<String>()
+        for ((capability, permission) in capabilities) {
+            if (capability !in requires) continue
+            val bounds = requires.string(capability).split(" <", limit = 2)
+            require(bounds.size == 2 && bounds[0].startsWith(">=")) { "插件依赖版本范围无效" }
+            val low = version(bounds[0].removePrefix(">="))
+            val high = version(bounds[1])
+            require(low < high && capabilityVersion in VersionRange(low, high)) { "插件依赖版本不兼容" }
+            declared += permission
+        }
+        require(permissions.size == declared.size && permissions.toSet() == declared) {
+            "插件依赖与权限声明不匹配或不受支持"
+        }
+        return declared
     }
 
     internal fun label(text: String, max: Int): String {
@@ -117,9 +130,9 @@ internal object PluginCodec {
         return text
     }
 
-    private class Views(private val resources: Map<String, String>, private val exams: Boolean) {
+    private class Views(private val resources: Map<String, String>, private val permissions: Set<String>) {
         private val usedResources = mutableSetOf<String>()
-        private var usesExams = false
+        private val usedPermissions = mutableSetOf<String>()
         private var nodes = 0
 
         fun parse(raw: String): PluginNode {
@@ -128,7 +141,7 @@ internal object PluginCodec {
         }
 
         fun verifyUsage() {
-            require(usesExams == exams) { "插件请求了未使用的考试权限" }
+            require(usedPermissions == permissions) { "插件请求了未使用的权限" }
             require(usedResources == resources.keys) { "插件包含未使用的文本资源" }
         }
 
@@ -167,9 +180,15 @@ internal object PluginCodec {
                     require(percent in 0..100) { "进度必须为 0 至 100 的整数" }
                     PluginNode.Progress(text(obj), percent)
                 }
+                "nextCourse" -> {
+                    obj.only("type")
+                    require(COURSE_READ in permissions) { "组件缺少下一节课读取权限声明" }
+                    usedPermissions += COURSE_READ
+                    PluginNode.NextCourse
+                }
                 "nextExam", "button" -> {
-                    require(exams) { "组件缺少考试读取权限声明" }
-                    usesExams = true
+                    require(EXAMS_READ in permissions) { "组件缺少考试读取权限声明" }
+                    usedPermissions += EXAMS_READ
                     if (type == "nextExam") {
                         obj.only("type")
                         PluginNode.NextExam

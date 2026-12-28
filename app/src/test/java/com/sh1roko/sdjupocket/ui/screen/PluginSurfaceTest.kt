@@ -1,9 +1,28 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleSource
+import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
+import com.sh1roko.sdjupocket.extensions.InstalledPlugin
+import com.sh1roko.sdjupocket.extensions.PluginCard
+import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
+import com.sh1roko.sdjupocket.extensions.PluginPackage
+import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.visibleCourseName
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.time.Instant
+import java.time.LocalDateTime
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,5 +46,91 @@ class PluginSurfaceTest {
         val items = PluginNode.Items(listOf(PluginNode.Button("查看"), PluginNode.Text("结果")))
         assertFalse(items.containsExam())
         assertTrue(PluginNode.Group(listOf(items, PluginNode.Items(listOf(PluginNode.NextExam)))).containsExam())
+    }
+
+    private val local = LocalDateTime.parse("2026-01-02T09:00")
+    private val course = ScheduleEntry(
+        "2026-01-02", "  课程\n \t\u2028\u202e名称 ", "秘密地点", "10:00", "11:30", 18, 2,
+        originalName = "原名称", teacher = "老师", note = "备注", customId = "私密标识",
+    )
+
+    @Test fun projectionHasOnlyTheSanitizedCourseNameAndStartWithinTheTwoDayWindow() {
+        assertEquals("课程 名称 · 1月2日 10:00", nextCourseText(course, local))
+        assertEquals("课程 名称 · 1月3日 10:00", nextCourseText(course.copy(date = "2026-01-03"), local))
+        val title = "课".repeat(79)
+        assertEquals("$title · 1月2日 10:00", nextCourseText(course.copy(name = title + "📚大学"), local))
+        assertNull(nextCourseText(course.copy(startTime = "09:00"), local))
+        assertNull(nextCourseText(course.copy(startTime = "无"), local))
+        assertNull(nextCourseText(course.copy(date = "2026-01-04"), local))
+        assertNull(nextCourseText(course.copy(name = "\n \t"), local))
+        assertNull(nextCourseText(course.copy(name = "\u200b\u202e"), local))
+        assertEquals("", visibleCourseName("\u200b\u0000\u2066"))
+        assertEquals(title, visibleCourseName("$title 乙"))
+    }
+
+    @Test fun localWindowAndSdkPreviewAgreeAcrossShanghaiMidnightAndExactStarts() = runBlocking {
+        val cases = requireNotNull(javaClass.getResourceAsStream("/api2/next-course.json"))
+            .bufferedReader().use { JSONObject(it.readText()) }
+        val schedule = ScheduleIndex.Builder().apply {
+            add("2027-01-04", 17, "\u200b", "隐藏", "08:00", "08:05")
+            add("2027-01-04", 17, "示例物理", "隐藏", "08:10", "09:40")
+            add("2027-01-05", 17, "示例英语", "隐藏", "10:00", "11:30")
+        }.build()
+        val source = object : ScheduleSource {
+            override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult {
+                assertTrue(readOnly)
+                return ScheduleLoadResult(schedule, 0L, true)
+            }
+            override suspend fun cachedTermKeys(): List<String> = error("No catalog query")
+            override suspend fun rules() = emptyList<ScheduleRule>()
+        }
+        for (input in cases.keys()) {
+            val now = Instant.parse(input).atZone(campusTimeZone).toLocalDateTime()
+            val window = readScheduleWindow(source, now.toLocalDate(), includeTomorrow = true)
+            val expected = if (cases.isNull(input)) null else cases.getString(input)
+            val entry = window.nextCourse(now) { visibleCourseName(it).isNotEmpty() }
+            assertEquals(input, expected, entry?.let { nextCourseText(it, now) })
+        }
+    }
+
+    private fun coursePlugin(): InstalledPlugin {
+        val data = PluginCard("demo.course/data", "课程", PluginNode.Items(listOf(PluginNode.NextCourse)))
+        val other = PluginCard("demo.course/static", "说明", PluginNode.Text("说明"))
+        val permissions = setOf(PluginCodec.COURSE_READ)
+        val pkg = PluginPackage("demo.course", "课程", "1.0.0", "demo", permissions, listOf(data, other), "digest", 2, 2)
+        return InstalledPlugin(pkg, true, permissions, false)
+    }
+
+    @Test fun courseCardDependsOnlyOnScheduleDataAndRejectsStaleAndDisabledReads() = runBlocking {
+        val plugin = coursePlugin()
+        val state = PluginState(plugins = listOf(plugin))
+        var modules = ModuleSnapshot(setOf(Builtin.Academic.id, Builtin.ScheduleView.id))
+        val original = modules
+        var calls = 0
+        var current = true
+        var duringRead: () -> Unit = {}
+        val surface = PluginSurface(state, { modules }, {
+            calls++
+            duringRead()
+            course
+        }) { current }
+        val binding = surface.cards.getValue("demo.course/data")
+        assertFalse(surface.readsExams(binding, modules))
+        assertNull(surface.courseText(surface.cards.getValue("demo.course/static"), modules, local))
+        assertEquals(0, calls)
+        assertEquals("课程 名称 · 1月2日 10:00", surface.courseText(binding, modules, local))
+        duringRead = { current = false }
+        assertNull(surface.courseText(binding, modules, local)) // account or grant changed mid-read
+        assertNull(surface.courseText(binding, modules, local))
+        assertEquals(2, calls)
+        current = true
+        duringRead = { modules = modules.changed(Builtin.ScheduleData, false).changed(Builtin.ScheduleData, true) }
+        assertNull(surface.courseText(binding, original, local)) // same module re-enabled with a new activation
+        assertNull(surface.courseText(binding, original, local))
+        modules = modules.changed(Builtin.ScheduleData, false)
+        assertNull(surface.courseText(binding, modules, local))
+        assertEquals(3, calls)
+        assertTrue(PluginSurface(state.copy(paused = true)).cards.isEmpty())
+        assertTrue(PluginSurface(state.copy(plugins = listOf(plugin.copy(grants = emptySet())))).cards.isEmpty())
     }
 }

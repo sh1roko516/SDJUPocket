@@ -1,15 +1,17 @@
 """Replay local synthetic states as an inert, standalone HTML document."""
 
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from html import escape
 
-from .contract import DEFS, PROTOCOL, Invalid, validate
+from .contract import COURSES, DEFS, EXAMS, PROTOCOL, Invalid, validate
 
 ZONE = timezone(timedelta(hours=8))
 DEFAULT_TIME = "2027-01-04T08:00:00+08:00"
 FIXTURES = DEFS["Preview"]["properties"]["fixture"]["enum"]
 THEMES = {"light": "浅色", "dark": "深色", "large": "大字体"}
 EMPTY = "暂无待参加的考试"
+COURSE_EMPTY = "今天和明天暂无后续课程或缺少离线课表"
 
 
 def clock(value):
@@ -38,22 +40,48 @@ def exam_title(name):
     return name.encode("utf-16-le")[:160].decode("utf-16-le", errors="ignore")
 
 
+def course_title(name):
+    cleaned = "".join(" " if unicodedata.category(ch) in ("Cc", "Cf") else ch for ch in name)
+    return exam_title(" ".join(cleaned.split())).rstrip()
+
+
+def next_course(fixture, now):
+    if fixture in ("courses-empty", "source-unavailable"):
+        return None
+    title = "示例物理" if fixture != "long-title" else "工程应用基础与综合实践" * 10
+    lessons = [(clock("2027-01-04T08:10:00+08:00"), title),
+               (clock("2027-01-05T10:00:00+08:00"), "示例英语")]
+    if fixture == "courses-tomorrow":
+        lessons = lessons[1:]
+    for start, name in lessons:
+        if start > now and (start.date() - now.date()).days in (0, 1):
+            return f"{course_title(name)} · {start.month}月{start.day}日 {start:%H:%M}"
+    return None
+
+
 def shows_exam(node):
     return node["type"] == "nextExam" or any(shows_exam(item) for item in node.get("children", ()))
 
 
-def frame(fixture, now, needs_exams, *, reads_exams=True):
+def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False):
     if fixture not in FIXTURES:
         raise Invalid("dev", "--fixture", "未知合成场景，请见 dev --help")
     state = {"fixture": fixture, "at": now.isoformat(), "result": "ok",
-             "authorization": "granted" if needs_exams else "none"}
-    if needs_exams:
-        if fixture == "revoked":
-            state.update(authorization="denied", result="denied")
-        elif not reads_exams:
-            # A navigation button needs permission, but does not subscribe to the data.
-            pass
-        elif fixture in ("offline", "source-unavailable"):
+             "authorization": "granted" if needs_exams or reads_courses else "none"}
+    if fixture == "revoked" and (needs_exams or reads_courses):
+        state.update(authorization="denied", result="denied")
+        if reads_courses:
+            state["courseResult"] = "denied"
+    elif reads_courses:
+        course = next_course(fixture, now)
+        state["courseResult"] = "ok" if course else "empty"
+        if course:
+            state["course"] = course
+        if not (needs_exams and reads_exams):
+            state["result"] = state["courseResult"]
+    # A navigation button needs permission, but does not subscribe to the data.
+    if needs_exams and reads_exams and state["authorization"] == "granted":
+        if fixture in ("offline", "source-unavailable"):
             state["result"] = "offline" if fixture == "offline" else "unavailable"
         else:
             start = clock("2027-03-01T13:00:00+08:00" if fixture == "cross-term" else "2027-01-06T09:30:00+08:00")
@@ -77,6 +105,8 @@ def render(node, resources, state):
     if kind == "nextExam":
         fallback = "暂时无法更新考试安排" if state["result"] in ("offline", "unavailable") else EMPTY
         return f'<p class="accent">{escape(state.get("exam", fallback))}</p>'
+    if kind == "nextCourse":
+        return f'<p class="accent">{escape(state.get("course", COURSE_EMPTY))}</p>'
     text = escape(node["text"] if "text" in node else resources[node["resource"]])
     if kind == "progress":
         return f'<label>{text} · {node["percent"]}%<progress value="{node["percent"]}" max="100"></progress></label>'
@@ -118,11 +148,15 @@ def preview(project, fixtures, now):
     frames = []
     reads_exams = any(shows_exam(views[card["view"]]) for card in manifest["cards"])
     for i, fixture in enumerate(fixtures, 1):
-        state = frame(fixture, now, bool(manifest["permissions"]), reads_exams=reads_exams)
+        state = frame(fixture, now, EXAMS in manifest["requires"], reads_exams=reads_exams,
+                      reads_courses=COURSES in manifest["requires"])
         frames.append(state)
-        output.append(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {state["result"]}</p>')
+        result = state["result"]
+        if reads_exams and "courseResult" in state:
+            result = f'考试 {result} · 课程 {state["courseResult"]}'
+        output.append(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {result}</p>')
         if state["result"] in ("offline", "unavailable"):
-            output.append(f'<p>{PROTOCOL["errors"][state["result"]][1]}。此场景无缓存。</p>')
+            output.append(f'<p>{PROTOCOL["errors"][state["result"]][1]}。此场景无考试缓存。</p>')
         if state["authorization"] == "denied":
             output.append("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")
             continue

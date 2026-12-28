@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "口袋电机声明式插件 API 1",
+  "title": "口袋电机声明式插件 API 1 与 API 2",
   "description": "入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。",
   "$ref": "#/$defs/Manifest",
   "x-protocol": {
-    "sdk": "0.1.0",
-    "api": 1,
+    "sdk": "0.2.0",
+    "api": 2,
     "kind": "declarative",
-    "compatibility": "API 1 对所有对象执行封闭字段校验。省略可选字段使用其默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。实验消息仅限模拟器，暂无弃用字段。",
+    "compatibility": "API 1 和 2 均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。api.min 为 1 的包只能使用 API 1 能力，即使 api.max 为 2。实验消息仅限模拟器，暂无弃用字段。",
     "limits": {
       "archiveBytes": 4194304,
       "expandedBytes": 8388608,
@@ -69,6 +69,21 @@
         ]
       },
       {
+        "id": "schedule.next",
+        "version": "1.0.0",
+        "since": "2",
+        "status": "稳定",
+        "permission": "schedule.next.read",
+        "scope": "当前账号与插件授权",
+        "limits": "nextCourse 仅显示本地课表中下一节课的课程名和开始时间，无教师、地点、原始记录、联网或导航。撤权时停用插件并隐藏其卡片",
+        "errors": [
+          "DEPENDENCY",
+          "INCOMPATIBLE",
+          "denied",
+          "empty"
+        ]
+      },
+      {
         "id": "Preview",
         "version": "1",
         "since": "SDK 0.1.0",
@@ -85,7 +100,7 @@
       }
     ],
     "unsupported": [
-      "课程、成绩和实时 GPA 数据",
+      "课表明细、成绩和实时 GPA 数据",
       "自定义表单、实例参数与插件私有存储",
       "运行时能力枚举、外部脚本与联网",
       "通用动作、分页读取与主动刷新"
@@ -133,7 +148,7 @@
       ],
       "empty": [
         false,
-        "暂无待参加的考试，检查宿主考试安排"
+        "暂无符合条件的记录，可在宿主检查课表或考试安排"
       ]
     }
   },
@@ -180,11 +195,14 @@
           "type": "array",
           "items": {
             "type": "string",
-            "description": "只可声明考试读取",
-            "const": "academic.exams.read"
+            "description": "考试读取或下一节课读取，后者要求 api.min 为 2",
+            "enum": [
+              "academic.exams.read",
+              "schedule.next.read"
+            ]
           },
           "minItems": 0,
-          "maxItems": 1,
+          "maxItems": 2,
           "description": "与 requires 和组件使用一一对应。声明不等于授权",
           "uniqueItems": true
         },
@@ -227,12 +245,12 @@
     },
     "Api": {
       "type": "object",
-      "description": "宿主 API 闭区间，须覆盖 1",
+      "description": "宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2",
       "properties": {
         "min": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 1,
+          "maximum": 2,
           "description": "包含下限"
         },
         "max": {
@@ -255,6 +273,11 @@
         "academic.exams": {
           "type": "string",
           "description": "单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0",
+          "pattern": "^>=[0-9.]+ <[0-9.]+$"
+        },
+        "schedule.next": {
+          "type": "string",
+          "description": "仅 API 2，单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0",
           "pattern": "^>=[0-9.]+ <[0-9.]+$"
         }
       },
@@ -308,6 +331,9 @@
         },
         {
           "$ref": "#/$defs/NextExam"
+        },
+        {
+          "$ref": "#/$defs/NextCourse"
         },
         {
           "$ref": "#/$defs/Button"
@@ -446,6 +472,23 @@
       ],
       "additionalProperties": false
     },
+    "NextCourse": {
+      "type": "object",
+      "description": "仅 API 2，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "nextCourse"
+          ],
+          "description": "组件类型"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
     "Button": {
       "type": "object",
       "description": "打开宿主考试页，需要考试读取授权",
@@ -493,7 +536,7 @@
     },
     "Preview": {
       "type": "object",
-      "description": "离线模拟器的单帧消息，不是插件输入。仅在考试就绪时包含 exam",
+      "description": "离线模拟器的单帧消息，仅供开发者查看。考试、课程就绪时分别包含 exam、course",
       "properties": {
         "fixture": {
           "type": "string",
@@ -505,7 +548,10 @@
             "revoked",
             "cross-term",
             "long-title",
-            "source-unavailable"
+            "source-unavailable",
+            "courses-next",
+            "courses-tomorrow",
+            "courses-empty"
           ]
         },
         "at": {
@@ -523,7 +569,7 @@
         },
         "result": {
           "type": "string",
-          "description": "模拟数据结果，静态卡返回 ok",
+          "description": "考试模拟结果，纯课程包为课程结果，静态卡返回 ok",
           "enum": [
             "ok",
             "empty",
@@ -535,6 +581,19 @@
         "exam": {
           "type": "string",
           "description": "合成考试显示文案，缺失时不保留旧文案"
+        },
+        "courseResult": {
+          "type": "string",
+          "description": "仅在包内使用 nextCourse 时提供此项，独立于考试结果",
+          "enum": [
+            "ok",
+            "empty",
+            "denied"
+          ]
+        },
+        "course": {
+          "type": "string",
+          "description": "合成课程显示文案，缺失时不保留旧文案"
         }
       },
       "required": [

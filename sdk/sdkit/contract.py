@@ -12,8 +12,9 @@ PROTOCOL = SCHEMA["x-protocol"]
 LIMITS = PROTOCOL["limits"]
 MANIFEST = "manifest.json"
 EXAMS = "academic.exams"
-EXAM_API = next(c for c in PROTOCOL["capabilities"] if c["id"] == EXAMS)
-READ = EXAM_API["permission"]
+COURSES = "schedule.next"
+NODE_CAPABILITIES = {"nextExam": EXAMS, "button": EXAMS, "nextCourse": COURSES}
+CAPABILITIES = {c["id"]: c for c in PROTOCOL["capabilities"] if c["id"] in NODE_CAPABILITIES.values()}
 
 
 class Invalid(ValueError):
@@ -114,7 +115,7 @@ def validate(value, schema, file, path="$"):
         for name, item in value.items():
             if name not in fields:
                 field = name if re.fullmatch("[a-zA-Z][a-zA-Z0-9_.-]{0,47}", name) else "?"
-                raise Invalid(file, f"{path}.{field}", "未知字段，API 1 拒绝额外字段")
+                raise Invalid(file, f"{path}.{field}", "未知字段，清单和视图拒绝额外字段")
             validate(item, fields[name], file, f"{path}.{name}")
         if "oneOf" in schema and sum(set(b["required"]) <= value.keys() for b in schema["oneOf"]) != 1:
             raise Invalid(file, path, "text 与 resource 必须且只能填写一个")
@@ -158,14 +159,20 @@ def unpack(files):
     manifest = document(required(MANIFEST, "$"), MANIFEST)
     validate(manifest, DEFS["Manifest"], MANIFEST)
     version(manifest["version"], "$.version")
-    exams = EXAMS in manifest["requires"]
-    if manifest["permissions"] != ([READ] if exams else []):
+    api = manifest["api"]
+    if api["min"] > api["max"]:
+        raise Invalid(MANIFEST, "$.api", "API 下限不能超过上限", "INCOMPATIBLE")
+    dependencies = manifest["requires"]
+    if set(manifest["permissions"]) != {CAPABILITIES[key]["permission"] for key in dependencies}:
         raise Invalid(MANIFEST, "$.permissions", "权限和依赖须同时声明或省略对应项", "DEPENDENCY")
-    if exams:
-        path = "$.requires." + EXAMS
-        low, high = manifest["requires"][EXAMS][2:].split(" <")
-        if not version(low, path) <= version(EXAM_API["version"], path) < version(high, path):
-            raise Invalid(MANIFEST, path, "考试能力范围必须覆盖 1.0.0", "INCOMPATIBLE")
+    for key, bounds in dependencies.items():
+        capability = CAPABILITIES[key]
+        path = "$.requires." + key
+        if api["min"] < int(capability["since"]):
+            raise Invalid(MANIFEST, path, f"该能力要求 api.min 至少为 {capability['since']}", "INCOMPATIBLE")
+        low, high = bounds[2:].split(" <")
+        if not version(low, path) <= version(capability["version"], path) < version(high, path):
+            raise Invalid(MANIFEST, path, f"能力范围必须覆盖 {capability['version']}", "INCOMPATIBLE")
 
     resources = {}
     for index, name in enumerate(manifest.get("resources", [])):
@@ -177,18 +184,19 @@ def unpack(files):
         resources[name] = text
 
     referenced = set()
-    uses_exams = False
+    used_capabilities = set()
     views = {}
 
     def walk(node, depth, path):
-        nonlocal count, uses_exams
+        nonlocal count
         count += 1
         if count > LIMITS["nodes"] or depth > LIMITS["viewDepth"]:
             raise Invalid(file, path, "单棵视图超过 64 个节点或 16 层", "LIMIT")
-        if node["type"] in ("nextExam", "button"):
-            if not exams:
-                raise Invalid(file, path + ".type", "组件需要声明考试读取权限", "DEPENDENCY")
-            uses_exams = True
+        key = NODE_CAPABILITIES.get(node["type"])
+        if key:
+            if key not in dependencies:
+                raise Invalid(file, path + ".type", f"组件需要声明 {key} 及对应权限", "DEPENDENCY")
+            used_capabilities.add(key)
         if "resource" in node:
             name = node["resource"]
             if name not in resources:
@@ -214,6 +222,6 @@ def unpack(files):
         raise Invalid(sorted(extra)[0], "$", "文件未在清单声明", "REFERENCE")
     if referenced != resources.keys():
         raise Invalid(MANIFEST, "$.resources", "存在未使用的资源", "REFERENCE")
-    if uses_exams != exams:
-        raise Invalid(MANIFEST, "$.permissions", "申请了未使用的考试权限", "DEPENDENCY")
+    if used_capabilities != dependencies.keys():
+        raise Invalid(MANIFEST, "$.permissions", "申请了未使用的权限", "DEPENDENCY")
     return manifest, views, resources

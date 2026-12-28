@@ -139,9 +139,23 @@ class CatalogVerifierTest {
             preview.replace("active", "revoked"),
         )
         conflictingRows.forEach { rejects { verify(sign(body(items = "$entry,$it"))) } }
-        val future = verify(sign(body(items = entry.replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":2,\"apiMax\":2"))))
+        val future = verify(sign(body(items = entry.replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":3,\"apiMax\":3"))))
         assertFalse(future.entries.single().compatible)
         rejects { CatalogVerifier.verifyPackage(future, future.entries.single(), archive, NOW) }
+    }
+
+    @Test fun signedCoursePackagesMustAgreeWithTheDeclaredApiAndPermission() {
+        val bytes = archive(course = true, requires = """{"schedule.next":">=1.0.0 <2.0.0"}""")
+        val course = entry(bytes = bytes)
+            .replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":2,\"apiMax\":2")
+            .replace("\"permissions\":[]", "\"permissions\":[\"schedule.next.read\"]")
+        val index = verify(sign(body(items = course)))
+        val pkg = CatalogVerifier.verifyPackage(index, index.entries.single(), bytes, NOW)
+        assertEquals(setOf(PluginCodec.COURSE_READ), pkg.permissions)
+        val wrongApi = verify(sign(body(items = course.replace("\"apiMin\":2", "\"apiMin\":1"))))
+        assertFalse(wrongApi.entries.single().compatible)
+        val different = verify(sign(body(items = course.replace("schedule.next.read", "academic.exams.read"))))
+        rejects { CatalogVerifier.verifyPackage(different, different.entries.single(), bytes, NOW) }
     }
 
     @Test fun independentSignaturesDigestSizeAndManifestMustAllMatch() {
@@ -274,18 +288,21 @@ class CatalogVerifierTest {
         """.trimIndent()
     }
 
-    private fun archive(version: String = "1.0.0", requires: String = "{}"): ByteArray {
+    private fun archive(version: String = "1.0.0", requires: String = "{}", course: Boolean = false): ByteArray {
         val output = ByteArrayOutputStream()
+        val api = if (course) 2 else 1
+        val permissions = if (course) """["schedule.next.read"]""" else "[]"
+        val view = if (course) """{"type":"nextCourse"}""" else """{"type":"text","text":"Hello"}"""
         val manifest = """
             {"id":"community.hello","name":"Hello","source":"community.examples","version":"$version",
-             "kind":"declarative","api":{"min":1,"max":1},"requires":$requires,"permissions":[],"network":[],
+             "kind":"declarative","api":{"min":$api,"max":$api},"requires":$requires,"permissions":$permissions,"network":[],
              "cards":[{"id":"welcome","view":"views/hello.json"}]}
         """.trimIndent()
         ZipOutputStream(output).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json").apply { time = 0L })
             zip.write(manifest.toByteArray())
             zip.putNextEntry(ZipEntry("views/hello.json").apply { time = 0L })
-            zip.write("""{"type":"text","text":"Hello"}""".toByteArray())
+            zip.write(view.toByteArray())
         }
         return output.toByteArray()
     }

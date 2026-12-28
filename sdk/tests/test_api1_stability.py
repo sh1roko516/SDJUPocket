@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 
 from sdkit.archive import archive_files, bundle, project_files
@@ -28,7 +29,15 @@ def constraints(value):
 class Api1StabilityTest(unittest.TestCase):
     def test_published_fields_and_view_union(self):
         self.assertEqual(SCHEMA_1["$ref"], SCHEMA["$ref"])
-        for name, expected in SCHEMA_1["$defs"].items():
+        # The shared editor schema is a superset. Permit only the specific additions
+        # in API 2 and verify the actual API 1 admission rules with package fixtures.
+        baseline = deepcopy(SCHEMA_1["$defs"])
+        permissions = baseline["Manifest"]["properties"]["permissions"]
+        permissions["items"]["enum"] = [permissions["items"].pop("const"), "schedule.next.read"]
+        permissions["maxItems"] += 1
+        baseline["Api"]["properties"]["min"]["maximum"] = 2
+        baseline["View"]["oneOf"].append({"$ref": "#/$defs/NextCourse"})
+        for name, expected in baseline.items():
             with self.subTest(definition=name):
                 actual = dict(DEFS[name])
                 if "properties" in expected:
@@ -39,8 +48,8 @@ class Api1StabilityTest(unittest.TestCase):
 
     def test_capabilities_limits_and_retry_policy(self):
         expected = SCHEMA_1["x-protocol"]
-        for key in ("api", "kind"):
-            self.assertEqual(expected[key], PROTOCOL[key])
+        self.assertEqual(expected["api"], DEFS["Api"]["properties"]["min"]["minimum"])
+        self.assertEqual(expected["kind"], PROTOCOL["kind"])
         for key, value in expected["limits"].items():
             self.assertEqual(value, PROTOCOL["limits"][key], key)
         for code, retryable in expected["retryable"].items():
@@ -66,7 +75,8 @@ class Api1StabilityTest(unittest.TestCase):
         for bounds, code in SCHEMA_1["x-compatibility"]["examRanges"].items():
             self.assertEqual(code, check(requires={"academic.exams": bounds}), bounds)
         self.assertEqual("ok", check(api={"min": 1, "max": 2}))
-        self.assertEqual("INCOMPATIBLE", check(api={"min": 2, "max": 2}))
+        self.assertEqual("ok", check(api={"min": 2, "max": 2}))
+        self.assertEqual("INCOMPATIBLE", check(api={"min": 3, "max": 3}))
         self.assertEqual("DEPENDENCY", check(permissions=[]))
         self.assertEqual("DEPENDENCY", check(requires={}))
         self.assertEqual("DEPENDENCY", check(requires={}, permissions=[]))

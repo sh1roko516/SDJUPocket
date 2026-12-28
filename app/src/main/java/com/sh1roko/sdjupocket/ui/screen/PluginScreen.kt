@@ -277,9 +277,9 @@ private fun PluginList(
                 plugin.blocked && state.catalogDamaged -> "目录损坏"
                 plugin.blocked && state.catalog?.blocks(plugin.pkg.id, plugin.pkg.version) == true -> "安全撤回"
                 plugin.blocked -> "已隔离"
+                !plugin.ready -> "待授权"
                 !plugin.enabled -> "未启用"
                 state.paused -> "已暂停"
-                plugin.pkg.permissions.isNotEmpty() && !plugin.granted -> "待授权"
                 else -> "已启用"
             }
             val origin = if (plugin.channel == null) "手动安装" else "第三方目录 · ${channelName(plugin.channel)}"

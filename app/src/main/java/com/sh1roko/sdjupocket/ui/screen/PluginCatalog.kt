@@ -42,7 +42,7 @@ private class Listing(val entry: CatalogEntry, state: PluginState) {
     val restriction = when {
         entry.status == "revoked" -> "安全撤回" to entry.reason
         entry.status == "delisted" -> "普通下架" to "停止分发，已安装的安全版本可继续使用。\n${entry.reason}"
-        !entry.compatible -> "不兼容" to "当前宿主仅支持 API 1 和可选的考试读取权限。"
+        !entry.compatible -> "不兼容" to "当前宿主支持 API 1 和 2，仅可按需读取考试安排或下一节课。"
         entry.id in state.quarantined -> "已隔离" to "请先在插件管理中移除标识相同的损坏插件。"
         installed == null -> null
         installed.channel == null -> "手动安装" to "目录版本不能覆盖手动安装的插件。"
@@ -235,12 +235,11 @@ private fun CatalogRelease(
     if (status != null) SettingsRow(status.first, subtitle = status.second)
     if (item.upgrade && old != null) {
         val added = entry.permissions - old.permissions
-        val access = if (PluginCodec.EXAMS_READ in added) "新增读取考试安排的权限。" else "没有新增权限。"
+        val access = if (added.isEmpty()) "没有新增权限。"
+        else "新增权限：${added.joinToString("、", transform = ::permissionName)}。"
         SettingsRow("${old.version} → ${entry.version}", subtitle = "${access}升级会停用插件并清除授权。")
     }
-    val permissions = entry.permissions.joinToString("、") {
-        if (it == PluginCodec.EXAMS_READ) "读取考试安排" else it
-    }.ifEmpty { "无" }
+    val permissions = entry.permissions.joinToString("、", transform = ::permissionName).ifEmpty { "无" }
     SettingsRow("声明权限 · $permissions", subtitle = "作者说明的数据用途\n${entry.dataUse}")
     SettingsRow("更新于 ${catalogTime(entry.updatedAtMillis)}", subtitle = entry.changes)
     SettingsRow("宿主 API ${entry.apiMin}–${entry.apiMax}", subtitle = "最低安全版本 ${entry.minSafeVersion}")
