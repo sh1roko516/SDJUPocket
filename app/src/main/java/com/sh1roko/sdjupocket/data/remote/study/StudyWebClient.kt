@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
+import com.sh1roko.sdjupocket.contracts.study.StudyRequests
 import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import android.webkit.CookieManager
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
@@ -12,6 +13,7 @@ import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,13 +27,20 @@ import org.json.JSONObject
 internal class StudyWebClient(
     private val session: SessionStore,
     private val candidate: List<String>? = null,
-) {
+    private val revision: Long = session.studyRevisions.value,
+) : StudyRequests {
     private val owner = session.loginName
     private val generation = session.generation
 
+    private fun checkSession() {
+        if (owner != session.loginName || generation != session.generation || revision != session.studyRevisions.value) {
+            throw CancellationException("学习通账号已切换")
+        }
+    }
+
     // A restored session is scoped to these exact requests. Never install it as a global WebView cookie.
     private fun cookieFor(url: HttpUrl): String {
-        if (owner != session.loginName || generation != session.generation) throw StudySignInRequired()
+        checkSession()
         val imported = session.importedStudy
         val value = if (candidate != null) {
             candidate.getOrNull(ENDPOINTS.indexOf(url))
@@ -41,10 +50,11 @@ internal class StudyWebClient(
         } else {
             openSession(imported, owner).getOrNull(ENDPOINTS.indexOf(url))
         }
+        checkSession()
         return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
     }
 
-    suspend fun courses(): Map<String, String> = withContext(Dispatchers.IO) {
+    override suspend fun courses(): Map<String, String> = withContext(Dispatchers.IO) {
         val page = read(COURSES)
         val json = runCatching { JSONObject(page.body) }.getOrNull() ?: throw StudyPageChangedException()
         if (json.optString("msg") == "请重新登录" || json.optString("errorMsg") == "请重新登录") {
@@ -62,12 +72,12 @@ internal class StudyWebClient(
         }
     }
 
-    suspend fun assignments(): List<StudyAssignment> {
+    override suspend fun assignments(): List<StudyAssignment> = withContext(Dispatchers.IO) {
         val page = read(HOMEWORK)
-        return StudyWebParser.assignments(page.body, page.url, page.date)
+        StudyWebParser.assignments(page.body, page.url, page.date)
     }
 
-    suspend fun exams(courses: Map<String, String>): List<StudyExam> = try {
+    override suspend fun exams(courses: Map<String, String>): List<StudyExam> = try {
         readExams(EXAMS, courses)
     } catch (_: StudyPageChangedException) {
         readExams(MOBILE_EXAMS, courses)
@@ -95,6 +105,7 @@ internal class StudyWebClient(
                 .build()
             val page = http.newCall(request).consumeCancellable { response ->
                 ensureActive()
+                checkSession()
                 if (response.isRedirect) {
                     val location = response.header("Location") ?: throw StudyPageChangedException()
                     url = url.resolve(location) ?: throw StudyPageChangedException()

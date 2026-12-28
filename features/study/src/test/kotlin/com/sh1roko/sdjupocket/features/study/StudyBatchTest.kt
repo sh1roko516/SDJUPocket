@@ -1,5 +1,6 @@
-package com.sh1roko.sdjupocket.ui.viewmodel
+package com.sh1roko.sdjupocket.features.study
 
+import com.sh1roko.sdjupocket.contracts.study.StudyBatch
 import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
 import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 import java.io.IOException

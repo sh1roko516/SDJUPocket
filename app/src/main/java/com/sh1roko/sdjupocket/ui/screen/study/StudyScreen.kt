@@ -102,7 +102,9 @@ internal fun StudyScreen(
     val tabsHeightDp = with(density) { tabsHeight.toDp() }
     val buttonHeightDp = with(density) { buttonHeight.toDp() }
     val controlBackground = pageBackgroundColor()
-    LaunchedEffect(viewModel, active) { if (active) viewModel.loadIfNeeded() }
+    LaunchedEffect(viewModel, active) {
+        if (active) viewModel.linkChanges.collect { viewModel.loadIfNeeded() }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val viewport = Modifier.fillMaxSize().padding(

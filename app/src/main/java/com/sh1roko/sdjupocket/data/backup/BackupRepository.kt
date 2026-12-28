@@ -51,8 +51,9 @@ internal class BackupRepository(
         includeOriginal: Boolean,
     ): String = withContext(Dispatchers.IO) {
         checkSession()
+        val studyRevision = session.studyRevisions.value
         val study = if (includeStudy) {
-            val blob = session.studyPassword(owner, generation)
+            val blob = session.studyPassword(owner, generation, studyRevision)
                 ?: throw BackupFailure("请先使用账号密码登录学习通，或取消勾选学习通账号密码")
             try {
                 StudyCredentials.open(blob, owner)
@@ -73,10 +74,15 @@ internal class BackupRepository(
             }
             var opened = false
             try {
-                BackupCodec.write(data, password, files, {
+                fun checkExport() {
                     context.ensureActive()
                     checkSession()
-                }) {
+                    if (includeStudy && studyRevision != session.studyRevisions.value) {
+                        throw BackupFailure("学习通账号已变更，请重新导出")
+                    }
+                }
+                BackupCodec.write(data, password, files, ::checkExport) {
+                    checkExport()
                     val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
                     opened = true
                     stream

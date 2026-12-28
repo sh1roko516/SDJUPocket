@@ -50,6 +50,7 @@ dependencies {
     implementation(project(":core:storage"))
     implementation(project(":features:notice"))
     implementation(project(":features:schedule"))
+    implementation(project(":features:study"))
     implementation(project(":features:academic"))
     implementation(project(":platform:runtime"))
 

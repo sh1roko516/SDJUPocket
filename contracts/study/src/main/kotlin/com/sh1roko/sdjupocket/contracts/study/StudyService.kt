@@ -1,0 +1,66 @@
+package com.sh1roko.sdjupocket.contracts.study
+
+import java.time.Instant
+
+/** One lazy, read-only source per round. A restored login opens a new source. */
+fun interface StudySource {
+    suspend fun open(): StudyRequests
+}
+
+interface StudyRequests {
+    suspend fun assignments(): List<StudyAssignment>
+    suspend fun courses(): Map<String, String>
+    suspend fun exams(courses: Map<String, String>): List<StudyExam>
+}
+
+class StudyBatch(
+    val homework: Result<List<StudyAssignment>>,
+    val courses: Result<Map<String, String>>,
+    val exams: Result<List<StudyExam>>,
+) {
+    val bothListsExpired get() = homework.exceptionOrNull() is StudySignInRequired &&
+        exams.exceptionOrNull() is StudySignInRequired
+    val expired get() = listOf(homework, courses, exams).any { it.exceptionOrNull() is StudySignInRequired }
+}
+
+/** Progress may arrive before course names, and never waits for the exam fallback. */
+class StudyProgress(
+    val homework: List<StudyAssignment>?,
+    val courses: Map<String, String>?,
+    val fetchedAt: Instant?,
+) {
+    fun assignments(previous: List<StudyAssignment>?): List<StudyAssignment>? {
+        val items = homework ?: previous
+        if (courses.isNullOrEmpty()) return items
+        return items?.map { item ->
+            val name = courses[item.courseId]
+            if (name == null || name == item.course) item else item.copy(course = name)
+        }
+    }
+}
+
+/** Only the host can map a reminder ID to a non-identifying, account-specific key. */
+class StudyDeadline(val key: String, val deadline: Long)
+
+fun interface StudyReminderUpdate {
+    /** Null invalidates an older snapshot when homework could not be read. */
+    suspend fun complete(homework: List<StudyAssignment>?, fetchedAt: Long)
+}
+
+interface StudyReminderStore {
+    suspend fun begin(): StudyReminderUpdate?
+    suspend fun read(now: Long): List<StudyDeadline>?
+}
+
+interface StudyService {
+    /** User interaction, credentials and cookies are confined to the host renewal callback. */
+    suspend fun refresh(
+        linked: Boolean,
+        canRenew: Boolean,
+        renew: suspend (partial: Boolean) -> Boolean,
+        progress: (StudyProgress) -> Unit,
+    ): StudyBatch?
+
+    /** Read a verified local snapshot without opening a web client or refreshing the login. */
+    suspend fun deadlines(now: Long): List<StudyDeadline>?
+}

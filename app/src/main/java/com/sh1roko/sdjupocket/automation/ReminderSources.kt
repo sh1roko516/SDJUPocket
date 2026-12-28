@@ -54,7 +54,11 @@ internal suspend fun reminderInputs(
         powerReading(room, reading)
     } else null
     val homework = if (settings.shouldRead(ReminderKind.HOMEWORK, modules) && current()) {
-        readLocal { session.studyReminders?.let { studyReminders(owner, it, now) } }
+        readLocal {
+            ServiceLocator.study.read {
+                deadlines(now)?.map { ReminderItem(it.key, it.deadline) }
+            }
+        }
     } else null
 
     currentCoroutineContext().ensureActive()

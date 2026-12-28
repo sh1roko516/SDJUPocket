@@ -104,9 +104,11 @@ internal fun OverviewScreen(
         viewModel.onScreenShown(visible)
         onPauseOrDispose { viewModel.onScreenHidden() }
     }
-    LaunchedEffect(active, visible, viewModel, studyViewModel, academic) {
+    if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
+        studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
+    }
+    LaunchedEffect(active, visible, viewModel, academic) {
         if (!active) return@LaunchedEffect
-        if (OverviewItem.Homework in visible) studyViewModel.loadIfNeeded()
         if (OverviewItem.Exams in visible && academic.exams.value.needsRefresh()) academic.loadExams()
         if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
         if (OverviewItem.Schedule in visible || OverviewItem.Clock in visible) {

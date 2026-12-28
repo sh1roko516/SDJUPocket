@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,6 +27,7 @@ internal class AccountServices<T : Any>(
     private val modules: ModuleStore,
     private val module: Builtin,
     private val offer: Offer<T>,
+    private val revisions: StateFlow<Long>? = null,
     private val create: () -> ModuleRuntime,
 ) {
     private val active = AtomicReference<Binding?>()
@@ -34,8 +37,9 @@ internal class AccountServices<T : Any>(
     inner class Binding internal constructor() {
         private val generation = accounts.generation
         private val activation = modules.current.activation(module)
+        private val revision = revisions?.value
 
-        fun current() = accounts.generation == generation && modules.current.let {
+        fun current() = accounts.generation == generation && revision == revisions?.value && modules.current.let {
             it.enabled(module) && it.activation(module) === activation
         }
 
@@ -50,6 +54,12 @@ internal class AccountServices<T : Any>(
             val handle = runtime.app.child()
             val lifetime = SupervisorJob(parent)
             val subscription = modules.watch(module) { lifetime.cancel() }
+            if (revisions != null) {
+                CoroutineScope(Dispatchers.Default + lifetime).launch {
+                    revisions.first { it != revision }
+                    lifetime.cancel()
+                }
+            }
             lifetime.invokeOnCompletion {
                 subscription.close()
                 active.compareAndSet(this, null)

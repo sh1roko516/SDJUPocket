@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
 import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
@@ -103,6 +104,13 @@ object ServiceLocator {
     internal fun noticeViewModel() = noticeModel(appContext, sessionStore, credentialStore)
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
+
+    private val studyReaders by lazy {
+        AccountServices(sessionStore.accounts, modules, Builtin.Study, StudyCapabilities.reader, sessionStore.studyRevisions) {
+            studyRuntime(sessionStore, modules)
+        }
+    }
+    internal val study get() = studyReaders.current()
 
     private val academics by lazy {
         AccountServices(sessionStore.accounts, modules, Builtin.Academic, AcademicCapabilities.reader) {
