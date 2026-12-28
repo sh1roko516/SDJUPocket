@@ -12,24 +12,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -41,8 +34,6 @@ import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
-import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
-import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -118,33 +109,10 @@ private fun PageCards(
     onBack: () -> Unit,
     navigate: (PageChild) -> Unit,
 ) {
-    val surface = LocalPlugins.current
     val scroll = rememberLazyListState()
-    val courses = remember(page, modules, surface) {
-        page.cards.filter { surface.readsCourse(it, modules) }.associateBy { it.card.id }
-    }
-    val exams = remember(page, modules, surface) {
-        page.cards.filter { surface.readsExams(it, modules) }.associateBy { it.card.id }
-    }
-    val course = rememberVisibleCourse(active, courses, modules, scroll)
-    val academic = if (exams.isEmpty()) null else viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
-    val examVisible by remember(exams, scroll) {
-        derivedStateOf { exams.isNotEmpty() && scroll.layoutInfo.visibleItemsInfo.any { it.key in exams } }
-    }
-    if (academic != null) {
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        val foreground by rememberUpdatedState(active)
-        // One opportunity per resume. Scrolling back to the same card or closing a
-        // child page should not loop the campus login after an offline failure.
-        LaunchedEffect(academic, page, modules.activation(Builtin.Academic), surface, lifecycle) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                snapshotFlow { foreground && examVisible }.first { it }
-                if (surface.canOpen(page) && exams.values.any { surface.readsExams(it, modules) } &&
-                    academic.exams.value.needsRefresh()) academic.loadExams()
-            }
-        }
-    }
-    val clock = rememberCampusClock(active && examVisible)
+    val rows = remember(page) { page.cards.associateBy { it.card.id } }
+    val data = rememberPluginProjections(active, rows, modules, scroll)
+    val clock = rememberCampusClock(data.examVisible)
     InkScaffold(
         title = "插件页面", onBack = onBack,
         actions = { TopBarAction("管理", enabled = active) { navigate(PageChild.Manage) } },
@@ -170,7 +138,7 @@ private fun PageCards(
             }
             items(page.cards, key = { it.card.id }) { card ->
                 ExtensionSummary(
-                    card, modules, clock, course, academic, showManage = false,
+                    card, modules, clock, data.course, data.academic, showManage = false,
                     open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
                 )
             }

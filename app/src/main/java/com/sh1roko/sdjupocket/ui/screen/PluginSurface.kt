@@ -43,7 +43,7 @@ internal class PluginPageBinding(
 }
 
 internal fun PluginPackage.pageTitle(page: PluginPageSpec): String =
-    if (pages.any { it.id != page.id && it.title == page.title }) {
+    if (pages.distinctBy { it.title }.size != pages.size) {
         "${page.title} · ${page.id.substringAfter("/page.")}"
     } else page.title
 
@@ -83,14 +83,22 @@ internal class PluginSurface(
         }
     }
 
-    private val titleCounts = pages.values.groupingBy { it.title }.eachCount()
-    private val labelCounts = pages.values.groupingBy { it.label }.eachCount()
+    // Compare the final user-facing strings too. A title can contain the same separator
+    // that we add between a page name and a plugin name. Qualified IDs are always unique.
+    private val labels = pageLabels(compact = false)
+    private val shortcuts = pageLabels(compact = true)
 
-    fun pageLabel(page: PluginPageBinding, compact: Boolean = false): String = when {
-        compact && titleCounts[page.title] == 1 -> page.title
-        labelCounts[page.label] == 1 -> page.label
-        else -> "${page.label} · ${page.spec.id}"
+    private fun pageLabels(compact: Boolean): Map<String, String> {
+        val counts = pages.values.groupingBy { it.title }.eachCount()
+        val names = pages.mapValues { (_, page) ->
+            if (compact && counts[page.title] == 1) page.title else page.label
+        }
+        if (names.values.toSet().size == names.size) return names
+        return pages.mapValues { (id, page) -> "${page.label} · $id" }
     }
+
+    fun pageLabel(page: PluginPageBinding, compact: Boolean = false): String =
+        (if (compact) shortcuts else labels).getValue(page.spec.id)
 
     fun canOpen(page: PluginPageBinding): Boolean = current() && pages[page.spec.id] === page
 

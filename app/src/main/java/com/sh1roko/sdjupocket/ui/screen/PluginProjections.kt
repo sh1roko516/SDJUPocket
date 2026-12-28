@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -11,44 +12,68 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import com.sh1roko.sdjupocket.workspace.WorkspaceCard
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
-/** All visible, independently authorized cards share one local projection. Never start the timetable UI or sync. */
+internal class PluginProjections(
+    val course: State<String?>?,
+    val academic: AcademicViewModel?,
+    val examVisible: Boolean,
+)
+
+/** Both surfaces key rows by their actual lazy-list keys, including duplicate overview instances. */
 @Composable
-internal fun rememberPluginCourse(
+internal fun rememberPluginProjections(
     active: Boolean,
-    cards: List<WorkspaceCard>,
+    rows: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
-): State<String?>? {
+    sharedAcademic: AcademicViewModel? = null,
+    automaticExams: Boolean = true,
+): PluginProjections {
     val surface = LocalPlugins.current
-    if (surface.cards.isEmpty()) return null
-    val candidates = remember(surface, cards, modules) {
-        buildMap {
-            for (card in cards) {
-                if (!card.visible || !card.supported) continue
-                val binding = surface.cards[card.type] ?: continue
-                if (surface.readsCourse(binding, modules)) put(card.instance, binding)
+    val courses = remember(surface, rows, modules) { rows.filterValues { surface.readsCourse(it, modules) } }
+    val exams = remember(surface, rows, modules) { rows.filterValues { surface.readsExams(it, modules) } }
+    val course = rememberVisibleCourse(active, courses, modules, scroll)
+    val academic = if (exams.isEmpty()) null else sharedAcademic ?: viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
+    val visible by remember(scroll, surface, exams) {
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { exams[it.key] } }
+    }
+    if (automaticExams && academic != null) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // A changed catalog must recheck the grant without automatically retrying a failed
+        // login. Only resume or a new academic session restarts this visibility gate.
+        val allowed by rememberUpdatedState(newValue = {
+            active && visible?.let { surface.readsExams(it, modules) } == true
+        })
+        LaunchedEffect(academic, modules.activation(Builtin.Academic), lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow { allowed() }.first { it }
+                if (allowed() && academic.exams.value.needsRefresh()) academic.loadExams()
             }
         }
     }
-    return rememberVisibleCourse(active, candidates, modules, scroll)
+    val inView = active && academic != null && visible != null
+    return remember(course, academic, inView) { PluginProjections(course, academic, inView) }
 }
 
+/** Do not start the timetable UI or sync. Share one local read while any approved card is visible. */
 @Composable
-internal fun rememberVisibleCourse(
+private fun rememberVisibleCourse(
     active: Boolean,
     candidates: Map<String, CardBinding>,
     modules: ModuleSnapshot,

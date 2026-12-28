@@ -44,6 +44,13 @@ class Api3PageTest(unittest.TestCase):
         self.assertNotIn("frame-2-", text)
         self.assertNotIn("<article", text.split("· revoked</h2>")[1].split("<h2>")[0])
 
+    def test_duplicate_page_titles_have_distinct_labels(self):
+        spec = MANIFEST["pages"][0]
+        pages = [spec, {**spec, "id": "later"}, {**spec, "id": "other", "title": "学习日程 · agenda"}]
+        data, _ = preview(project(pages=pages), ["courses-next"], clock(DEFAULT_TIME))
+        for page in pages:
+            self.assertIn(f'插件页面 · {page["title"]} · {page["id"]}', data.decode())
+
     def test_preview_limit_counts_expanded_pages_and_utf8(self):
         scenes = ["exams-next", "offline"]
         data, _ = preview(project(), scenes, clock(DEFAULT_TIME))

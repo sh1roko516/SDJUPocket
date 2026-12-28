@@ -100,8 +100,19 @@ internal fun OverviewScreen(
     val shortcuts = remember(modules, actions, surface) {
         actions.filter { id -> modules.resolveAction(id) != null || id in surface.pages }
     }
-    val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
-        it == OverviewItem.Schedule || it == OverviewItem.Exams || it == OverviewItem.Clock })
+    val scroll = rememberLazyListState()
+    val officialExams = remember(cards) { cards.any { it.item == OverviewItem.Exams } }
+    val pluginRows = remember(cards, surface) {
+        buildMap {
+            if (surface.cards.isNotEmpty()) cards.forEach { item ->
+                if (item.visible && item.supported) surface.cards[item.type]?.let { put(item.instance, it) }
+            }
+        }
+    }
+    val data = rememberPluginProjections(active, pluginRows, modules, scroll, academic, automaticExams = !officialExams)
+    val clock = rememberCampusClock(active && (officialExams || data.examVisible || visible.any {
+        it == OverviewItem.Homework || it == OverviewItem.Schedule || it == OverviewItem.Clock
+    }))
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
         onPauseOrDispose { viewModel.onScreenHidden() }
@@ -109,16 +120,14 @@ internal fun OverviewScreen(
     if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
         studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
     }
-    LaunchedEffect(active, visible, viewModel, academic) {
+    LaunchedEffect(active, visible, viewModel, academic, officialExams) {
         if (!active) return@LaunchedEffect
-        if (OverviewItem.Exams in visible && academic.exams.value.needsRefresh()) academic.loadExams()
+        if (officialExams && academic.exams.value.needsRefresh()) academic.loadExams()
         if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
         if (OverviewItem.Schedule in visible || OverviewItem.Clock in visible) {
             snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
         }
     }
-    val scroll = rememberLazyListState()
-    val course = rememberPluginCourse(active, cards, modules, scroll)
     // A single visible instance owns the WebView. All copies observe the same count.
     val stationLeader by remember(cards, scroll) {
         val candidates = cards.filter { it.item == OverviewItem.Station && it.options[OverviewOption.ParcelCount] }
@@ -176,7 +185,7 @@ internal fun OverviewScreen(
                 if (card == null) {
                     if (!instance.supported) return@items
                     val binding = LocalPlugins.current.cards[instance.type] ?: return@items
-                    ExtensionSummary(binding, modules, clock, course, academic, onOpen, openPage = onOpenPlugin)
+                    ExtensionSummary(binding, modules, clock, data.course, data.academic, onOpen, openPage = onOpenPlugin)
                     return@items
                 }
                 val options = instance.options

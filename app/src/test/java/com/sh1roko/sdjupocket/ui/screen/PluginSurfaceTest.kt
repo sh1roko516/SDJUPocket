@@ -150,6 +150,15 @@ class PluginSurfaceTest {
         assertEquals(5, labels.toSet().size)
         assertTrue(labels.any { "考试" in it })
         assertTrue(labels.any { "demo.two" in it })
+        val imitator = installed("demo.five", "手册").let {
+            it.copy(pkg = it.pkg.copy(pages = listOf(it.pkg.pages.single().copy(title = "今日 · 课程"))))
+        }
+        val collision = PluginSurface(PluginState(listOf(one, others[1], imitator)))
+        assertEquals(3, collision.pages.values.map { collision.pageLabel(it, compact = true) }.toSet().size)
+        val group = installed("demo.six", "笔记", listOf("a", "b", "c")).pkg
+        val pages = group.pages.take(2) + group.pages.last().copy(title = "今日 · a")
+        val trio = group.copy(pages = pages)
+        assertEquals(3, pages.map(trio::pageTitle).toSet().size)
         val single = PluginSurface(PluginState(listOf(one)))
         assertEquals("今日", single.pageLabel(single.pages.values.single(), compact = true))
     }

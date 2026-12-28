@@ -182,7 +182,10 @@ def preview(project, fixtures, now):
             emit("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")
             continue
         pages = manifest.get("pages", [])
-        links = {spec["id"]: (f"frame-{i}-page-{j}", spec["title"]) for j, spec in enumerate(pages, 1)}
+        ambiguous = len({page["title"] for page in pages}) != len(pages)
+        links = {spec["id"]: (f"frame-{i}-page-{j}",
+                              f'{spec["title"]} · {spec["id"]}' if ambiguous else spec["title"])
+                 for j, spec in enumerate(pages, 1)}
         if pages:
             emit(f'<h3 id="frame-{i}-cards">概览卡片</h3>')
         fragments = {}
