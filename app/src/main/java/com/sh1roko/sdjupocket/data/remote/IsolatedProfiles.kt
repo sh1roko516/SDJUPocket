@@ -14,9 +14,9 @@ internal class IsolatedProfiles(private val prefix: String) {
     private val RETRY_DELAYS_MS = longArrayOf(400L, 1_200L, 2_500L, 5_000L)
     private val main = Handler(Looper.getMainLooper())
 
-    fun supported(): Boolean = runCatching {
+    fun supported(): Boolean = webViewComponentOrNull {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    }.getOrDefault(false)
+    } == true
 
     fun attach(web: WebView, name: String) {
         require(name.startsWith(prefix))
@@ -43,8 +43,11 @@ internal class IsolatedProfiles(private val prefix: String) {
 
     /** Removes every matching profile, including stale ones from a previous account or crash. */
     fun clearAll() {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
-        val names = runCatching { ProfileStore.getInstance().allProfileNames }.getOrNull().orEmpty()
+        // The feature probe itself can fail if Android lists a broken WebView provider.
+        val names = webViewComponentOrNull {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+            ProfileStore.getInstance().allProfileNames
+        } ?: return
         names.filter { it.startsWith(prefix) }.forEach(::clear)
     }
 

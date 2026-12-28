@@ -18,8 +18,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
+import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.Kind
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.ORIGIN
+import com.sh1roko.sdjupocket.data.remote.webViewComponentOrNull
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
@@ -48,8 +50,8 @@ internal class StudyLogin(private val context: Context) {
                     if (!current()) throw CancellationException()
                     credentials
                 }
-                val multiProfile = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
-                    .getOrElse { throw StudyBrowserUnsupported() }
+                val multiProfile = webViewComponentOrNull { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
+                    ?: throw StudyBrowserUnsupported()
                 if (multiProfile) {
                     StudyForm(context).run { provide() }
                 } else {
@@ -66,12 +68,12 @@ internal class StudyForm(private val context: Context) {
 
     suspend fun run(provide: suspend () -> StudyCredentials): List<String> = formLock.withLock {
         if (context is StudyLoginService && !context.directoryReady) throw StudyBrowserUnsupported()
-        val browser = WebView(context)
+        val browser = webViewComponentOrNull { WebView(context) } ?: throw StudyBrowserUnsupported()
         var cookies: CookieManager? = null
         try {
             val manager = if (context is StudyLoginService) {
                 // This service is only allowed to start a form with its own data directory.
-                CookieManager.getInstance()
+                defaultCookiesOrNull() ?: throw StudyBrowserUnsupported()
             } else if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 WebViewCompat.setProfile(browser, "study-form")
                 WebViewCompat.getProfile(browser).cookieManager

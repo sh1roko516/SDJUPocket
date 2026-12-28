@@ -1,18 +1,18 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import android.content.Context
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.MportalUser
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
-import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
+import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
+import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
-import com.sh1roko.sdjupocket.data.session.SessionManager
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
-import android.content.Context
-import android.webkit.CookieManager
+import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -91,15 +91,17 @@ class AuthRepository(
             scheduleRepository.clearTokenState()
             epaySession.clearSession()
         }
-        withContext(Dispatchers.Main.immediate) {
+        val browserAvailable = withContext(Dispatchers.Main.immediate) {
             // A mounted study page owns its cleanup through AndroidView.onRelease.
             val token = Any()
-            if (sessionStore.studyBrowser.acquire(token)) {
+            val cookies = defaultCookiesOrNull()
+            if (cookies != null && sessionStore.studyBrowser.acquire(token)) {
                 sessionStore.studyBrowser.clear(token) { done ->
-                    CookieManager.getInstance().removeAllCookies { done() }
+                    cookies.removeAllCookies { done() }
                 }
             }
             StationProfiles.clearAll()
+            cookies != null
         }
         val runtime = ImportedElectricityRuntime(context)
         val cleared = try {
@@ -115,6 +117,6 @@ class AuthRepository(
         }
         // No runtime or token owner is left after logout; stop the background renewal.
         com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler.refresh(context)
-        cleared
+        cleared && browserAvailable
     }
 }
