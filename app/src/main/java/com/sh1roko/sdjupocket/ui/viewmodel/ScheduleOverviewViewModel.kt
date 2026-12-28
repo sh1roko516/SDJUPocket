@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -64,6 +65,8 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
         val error: String? = null,
     )
     private val attempts = mutableMapOf<AcademicTerm, Attempt>()
+    private val pending = mutableMapOf<AcademicTerm, ScheduleRevisions>()
+    private val redraw = MutableStateFlow(0L)
     private var current: Visit? = null
 
     suspend fun observe(days: ScheduleDays) = coroutineScope {
@@ -84,6 +87,38 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
         if (host.current() && stillAllowed()) current?.request(stillAllowed)
     }
 
+    private fun awaiting(term: AcademicTerm): Boolean =
+        pending[term]?.let { !host.sourceChanges.value.changedSince(it, term) } == true
+
+    // Only an active visit may start a request. Keep an admitted request with the
+    // window's data owner so the week page can join it even after the card leaves composition.
+    private fun fetch(term: AcademicTerm, issued: ScheduleRevisions) {
+        if (awaiting(term)) return
+        pending[term] = issued
+        viewModelScope.launch {
+            try {
+                val result = host.refresh(term, issued)
+                ensureActive()
+                if (host.current() && !host.sourceChanges.value.changedSince(issued, term)) {
+                    attempts[term] = Attempt(issued[term], host.schoolWrites.value[term], !result.fromCache)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (host.current() && !host.sourceChanges.value.changedSince(issued, term)) {
+                    val message = if (error is UnreadableCalendar) error.message else ErrorMessages.friendly(error)
+                    attempts[term] = Attempt(issued[term], host.schoolWrites.value[term],
+                        error = message ?: "课表加载失败，请刷新重试")
+                }
+            } finally {
+                if (pending[term] === issued) {
+                    pending.remove(term)
+                    redraw.value++
+                }
+            }
+        }
+    }
+
     private class Manual(val issued: ScheduleRevisions, val allowed: () -> Boolean)
 
     /** Re-project on publication, even if a different semester is still waiting for the network. */
@@ -92,12 +127,10 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
         private var written = host.schoolWrites.value
         private var sources = initial
         private var first = true
-        private val pending = mutableSetOf<AcademicTerm>()
         private var manual: Manual? = null
-        private val redraw = MutableStateFlow(0L)
 
         fun request(allowed: () -> Boolean) {
-            if (pending.isNotEmpty()) return
+            if (loading.value || manual != null) return
             manual = Manual(host.sourceChanges.value, allowed)
             redraw.value++
         }
@@ -139,6 +172,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             val explicit = manual
             manual = null
             if (window == null) {
+                loading.value = false
                 content.value = CourseDays(
                     dates.cards.associateWith { rulesError() }, dates = dates, sources = selection, rules = rules,
                 )
@@ -146,9 +180,10 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 first = false
                 return
             }
+            val schoolTerms = dates.schoolTerms(window)
             if (first || explicit != null) {
                 val issued = explicit?.issued ?: initial
-                for (term in dates.schoolTerms(window)) {
+                for (term in schoolTerms) {
                     if (selection.changedSince(issued, term)) continue
                     if (explicit == null) {
                         if (host.keepRestoredOverview(term)) {
@@ -161,6 +196,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 }
             }
             first = false
+            loading.value = schoolTerms.any(::awaiting)
             val cards = buildMap {
                 for (date in dates.cards) day(window, date)?.let { put(date, it) }
             }
@@ -174,34 +210,6 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             )
         }
 
-        private fun fetch(term: AcademicTerm, issued: ScheduleRevisions) {
-            if (!pending.add(term)) return
-            loading.value = true
-            scope.launch {
-                try {
-                    val result = host.refresh(term, issued)
-                    ensureActive()
-                    if (current === this@Visit && !host.sourceChanges.value.changedSince(issued, term)) {
-                        attempts[term] = Attempt(issued[term], host.schoolWrites.value[term], !result.fromCache)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if (current === this@Visit && !host.sourceChanges.value.changedSince(issued, term)) {
-                        val message = if (error is UnreadableCalendar) error.message else ErrorMessages.friendly(error)
-                        attempts[term] = Attempt(issued[term], host.schoolWrites.value[term],
-                            error = message ?: "课表加载失败，请刷新重试")
-                    }
-                } finally {
-                    pending.remove(term)
-                    if (current === this@Visit) {
-                        loading.value = pending.isNotEmpty()
-                        redraw.value++
-                    }
-                }
-            }
-        }
-
         private fun rulesError() = CourseDay(error = "课程规则读取失败，请刷新重试")
 
         /** Null means loading. An empty list with a known origin is a real day without classes. */
@@ -213,7 +221,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             }
             val projected = window[date]
             if (projected == null) {
-                if (term in pending) return null
+                if (awaiting(term)) return null
                 return CourseDay(error = result?.error ?: "暂无缓存课表，请刷新重试")
             }
             return CourseDay(
