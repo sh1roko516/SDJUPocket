@@ -96,7 +96,16 @@
 
 ## 从资讯页面追到账号服务
 
-1. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 通过 [AccountContent](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/AccountContent.kt) 按登录代次持有页面的 `ViewModelStore`。[NoticeRoute](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 在这个作用域里通过 `ServiceLocator.noticeViewModel()` 创建模型。页面使用 `NoticeViewModel`，模型只通过 [NoticeReaderService](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeServices.kt) 读取列表、快照和文章。外链由宿主校验后打开。
+[NoticeRegistration](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeRegistration.kt) 把账号阅读服务和资讯入口放在同一处。它随 APK 编译和交付。用户导入的声明式插件沿用原来的清单与权限校验。
+
+| 环节 | 执行者 | 不变量 |
+| --- | --- | --- |
+| 声明 | [AccountReader 与 ReaderPage](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/NativeContributions.kt) | 校验账号作用域、已声明的服务、页面键与可选动作键。通过类型参数保留图标和内容，不依赖 Android 或 Compose |
+| 编排 | [内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) | `Builtin.Notice` 取用 `NoticeRegistration.inbox`，宿主指定「学校事务」分组和 `Destination.Notices`。更多和模块管理在组合对应行时取图标。枚举目录不访问账号或创建模型 |
+| 恢复 | [工作区回归](../app/src/test/java/com/sh1roko/sdjupocket/modules/NoticeRegistrationTest.kt) | 页面 `official.notice/inbox`、设置行 `official.notice/entry.inbox` 和快捷动作 `official.notice/open` 各有用途。旧名称 `Notices` 仍可解析为页面或动作。停用时都不可进入，重新启用后恢复原排序和配置 |
+| 退出 | [外链回归](../app/src/test/java/com/sh1roko/sdjupocket/ui/screen/NoticeRouteTest.kt) | 宿主在验证地址之前、发出浏览器请求之前都检查窗口与服务绑定。离开页面立即撤销回调，释放阅读模型则由窗口的模型存储负责 |
+
+1. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 按登录代次和模块启用周期提供 `ViewModelStoreOwner`。进入资讯时，[noticeWindow](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 在对应所有者上固定 `ServiceLocator.notice` 绑定，交给页面模型工厂和两种外链回调。`NoticeRegistration.inbox.content` 获取或创建 `NoticeViewModel`。它只通过 [NoticeReaderService](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeServices.kt) 读取列表、快照和文章。
 2. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 为本次登录及模块启用周期保留一组 `AccountServices`。每个模型使用独立的 [NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt)。首次读取时解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 的 `campus.notice.read`。窗口间共享各栏目的快照和互斥锁。清理一个模型只取消该窗口的调用及图片、PDF 读取。
 3. [能力声明](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeCapabilities.kt) 要求公开来源 `sdju.notice.public` 和本地索引 `campus.notice.index`，校内来源 `sdju.notice.campus` 可选。读取 [加密标题索引](../app/src/main/java/com/sh1roko/sdjupocket/data/mapping/NoticeIndexAdapter.kt) 不会创建网络客户端。旧数据经 [栏目地址规则](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt) 校验后使用。
 4. [学校来源](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt) 按栏目生成请求，解析列表并清理正文。[NoticeWeb](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeWeb.kt) 实现 `SdjuNoticeSession`，管理跳转、认证和资源大小。公开栏目列表全程走匿名客户端。用户点开标题后才允许处理学校跳转至受保护的正文。适配器拿到页面正文、移除查询参数的最终地址和延迟读取的附件，不接触密码、Cookie 或认证票据。
@@ -137,7 +146,7 @@ try {
 | 进程启动 | `PocketMotorApp` | 应用入口能按进程初始化依赖，且兼容 Provider 先启动 |
 | 身份与导航 | `ui/screen/` 下的 `MainScreen`、`MoreScreen`、`account/AccountInfoScreen` | 入口集中提供账号状态与退出操作，退出后释放旧页面模型 |
 | 页面模型 | `ui/viewmodel/` 下的 `LoginViewModel`、`OverviewViewModel`、`ScheduleViewModel`、`AcademicViewModel`、`CardViewModel`、`DadaViewModel`、`StudyViewModel`、`ElectricityViewModel`、`ElectricityLoginViewModel` | 由模型工厂注入所需仓库或登录接口，保留延迟创建和账号校验 |
-| 页面装配 | `ui/screen/` 下的 `NoticeRoute`、`SeatScreen`、`BackupScreen` | 由宿主传入模型工厂、预约客户端和绑定当前账号与设置的备份仓库 |
+| 页面装配 | `NoticeRegistration`、`noticeWindow`、`SeatScreen`、`BackupScreen` | 宿主在进入页面时提供窗口能力、预约客户端或绑定当前账号和设置的备份仓库 |
 | 驿站会话 | `ui/screen/station/` 下的 `StationScreen`、`StationCount`、`StationDocument`、`AddParcelScreen`、`TaobaoAccountScreen` | 统一注入当前账号的驿站会话，旧页面无法更新或解绑新会话 |
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
@@ -152,6 +161,7 @@ try {
 应用内从「更多 → 个性化 → 模块管理」查看一个功能的依赖、相关入口及任务。停用不会删除历史、账号、卡片设置或系统已放置的小组件。重新启用后按原有顺序恢复。课表页面和课程数据是两项独立能力。只关闭页面仍可查看今日课程与桌面课表，关闭数据则同时暂停依赖页面。手动关闭过的子项不会因父项恢复而被强行开启。
 
 - 在 [内置清单](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) 登记拥有者及稳定 ID。页面、底栏、卡片保留旧枚举作为兼容键，新增原生内容可在声明处绑定 Compose 函数。带参数的教学日历、账号、备份、付款等仍由宿主显式调度。不得从导入文件解析类名或任意 Intent。
+- `Builtin.icon` 和 `MoreEntry.icon` 都是延迟调用的图标工厂。入口默认沿用所属模块的图标。若入口语义不同，在登记页面时覆盖，参见[图标对应关系测试](../app/src/test/java/com/sh1roko/sdjupocket/modules/BuiltinIconsTest.kt)。
 - 描述符只提供元数据和工厂引用。枚举清单不读取账号、构建 ViewModel 或请求网络。重复 ID、别名冲突、默认次序变化由内置清单测试和编译期校验拦截。普通快捷动作只能解析到已启用的已知页面。
 - [模块存储](../app/src/main/java/com/sh1roko/sdjupocket/modules/ModuleStore.kt) 按安装保存手动停用集合。内置模块配置损坏时仅开放内置基础功能。确认操作携带用户预览时的快照，拒绝覆盖其他窗口刚保存的变更。先原子保存，再关闭准入、通知停止、发布可见快照并重新协调微件与续期。
 - 异步操作在启动前取得所属模块的激活标识。其他模块变化不使标识失效，先停后启会使旧标识失效。需要写缓存时先取得账号写入许可，再进入模块发布区。仅在最后一步同步写入，网络和解析留在锁外。已登录的界面按模块分配模型，概览汇总由课程数据、用电和校园卡三个数据源共同决定生命周期。
