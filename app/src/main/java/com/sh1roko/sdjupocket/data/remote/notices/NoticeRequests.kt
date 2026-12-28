@@ -78,8 +78,6 @@ internal class NoticeRequests(
                 val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
                 val response = try {
                     http.fetch(request, limit)
-                } catch (_: NetworkAccessDenied) {
-                    throw NoticeError("无法联网，请检查应用的网络权限")
                 } catch (_: ResponseTooLarge) {
                     throw NoticeError("文件较大，请打开原网页查看")
                 }
@@ -94,6 +92,11 @@ internal class NoticeRequests(
                 return Page(url, response.bytes, response.headers["Content-Type"].orEmpty())
             }
             throw NoticeError("校园认证未完成，请稍后重试")
+        } catch (_: NetworkAccessDenied) {
+            // A redirect can encounter the same denial while renewing the gateway or obtaining a ticket.
+            currentCoroutineContext().ensureActive()
+            checkOwner()
+            throw NoticeError("无法联网，请检查应用的网络权限")
         } finally {
             if (exclusive) lock.unlock()
         }

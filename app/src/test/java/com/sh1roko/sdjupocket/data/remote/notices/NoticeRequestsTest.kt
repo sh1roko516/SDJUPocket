@@ -49,6 +49,23 @@ class NoticeRequestsTest {
         assertEquals(2, attempts)
     }
 
+    @Test fun permissionDenialDuringEitherLoginStepReleasesTheSessionAndKeepsTheSameHint() = runBlocking {
+        for (target in listOf(gateway, sso(privateLink))) {
+            var reads = 0
+            var logins = 0
+            val chain = requests(
+                campus = Transport { _, _ -> if (++reads == 1) redirect(target) else success() },
+                renew = { assertEquals(gateway, target); logins++; throw NetworkAccessDenied() },
+                ticket = { assertEquals(sso(privateLink), target); logins++; throw NetworkAccessDenied() },
+            )
+            val error = runCatching { chain.get(privateLink, 100) }.exceptionOrNull()
+            assertEquals("无法联网，请检查应用的网络权限", (error as? NoticeError)?.reason)
+            assertEquals(1, logins)
+            assertEquals(1, reads)
+            assertEquals("ok", withTimeout(3000) { chain.get(privateLink, 100).html() })
+        }
+    }
+
     @Test fun loginRestartsOriginalUrlAndSendsTicketOnlyToValidatedService() = runBlocking {
         val steps = mutableListOf<String>()
         var renewed = false
