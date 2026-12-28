@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import com.sh1roko.sdjupocket.core.storage.DeviceCipher
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
+import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -44,7 +45,7 @@ internal class StudyWebClient(
         checkSession()
         candidate ?: session.importedStudy?.let { openSession(it, owner) } ?: run {
             if (!session.studyLinked) throw StudySignInRequired()
-            capture(CookieManager.getInstance())
+            capture(defaultCookiesOrNull() ?: throw StudyBrowserUnsupported())
         }
     }
 

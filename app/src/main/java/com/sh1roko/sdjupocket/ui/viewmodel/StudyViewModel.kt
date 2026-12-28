@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
-import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
@@ -11,6 +10,7 @@ import com.sh1roko.sdjupocket.contracts.study.StudyRefresh
 import com.sh1roko.sdjupocket.contracts.study.StudyRenewal
 import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
+import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import com.sh1roko.sdjupocket.data.remote.study.StudyBrowserUnsupported
 import com.sh1roko.sdjupocket.data.remote.study.StudyInteractionRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
@@ -25,19 +25,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
-private const val UPDATE_STUDY_BROWSER = "此设备无法隔离密码登录，请使用网页登录或更新系统 WebView"
 private const val VERIFY_STUDY_LOGIN = "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
+
+internal const val STUDY_WEBVIEW_UNAVAILABLE = "系统 WebView 无法启动，请启用或更新后重试"
+
+private fun studyBrowserHint() = if (defaultCookiesOrNull() == null) {
+    STUDY_WEBVIEW_UNAVAILABLE
+} else {
+    "此设备无法隔离密码登录，请使用网页登录或更新系统 WebView"
+}
 
 data class StudyUiState(
     val connected: Boolean = false,
     val savedPassword: Boolean = false,
     val refreshing: Boolean = false,
     val signingIn: Boolean = false,
+    val browserReady: Boolean = false,
     val accountBusy: Boolean = false,
     val accountMessage: String? = null,
     val assignments: List<StudyAssignment>? = null,
@@ -77,12 +86,12 @@ class StudyViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
-            session.studyRevisions.collect {
+            merge(session.studyRevisions, session.accounts.generations).collect {
                 // A manual sign-in in this window advances revision synchronously. Dispatch
                 // before processing changes from other windows or a backup restore.
                 yield()
                 val now = session.studyRevisions.value
-                if (revision == now || !isCampusOwner()) return@collect
+                if (revision == now && isCampusOwner()) return@collect
                 refreshJob?.cancel()
                 accountJob?.cancel()
                 if (!browserAttached) clearBrowser()
@@ -98,7 +107,7 @@ class StudyViewModel : ViewModel() {
         if (mutableState.value.connected && !loaded) refresh()
     }
 
-    private fun accountState(message: String? = null) = StudyUiState(
+    private fun accountState(message: String? = null) = if (!isCampusOwner()) StudyUiState() else StudyUiState(
         connected = session.studyLinked || session.canRenewStudy,
         savedPassword = session.hasStudyPassword,
         accountMessage = message ?: if (session.hasStudyPassword && !session.canRenewStudy) {
@@ -146,7 +155,7 @@ class StudyViewModel : ViewModel() {
         val renewalMessage = when (result?.renewal) {
             StudyRenewal.RETRY_LATER -> "暂时无法登录学习通，请检查网络后刷新重试"
             StudyRenewal.VERIFICATION -> VERIFY_STUDY_LOGIN
-            StudyRenewal.BROWSER_UNSUPPORTED -> UPDATE_STUDY_BROWSER
+            StudyRenewal.BROWSER_UNSUPPORTED -> studyBrowserHint()
             else -> null
         }
         if (batch == null || batch.bothListsExpired) {
@@ -266,7 +275,7 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun Throwable.loginMessage() = when (this) {
-        is StudyBrowserUnsupported -> UPDATE_STUDY_BROWSER
+        is StudyBrowserUnsupported -> studyBrowserHint()
         is StudyInteractionRequired, is StudySignInRequired -> VERIFY_STUDY_LOGIN
         else -> "学习通登录未完成，请检查网络后重试，或使用网页登录"
     }
@@ -277,6 +286,13 @@ class StudyViewModel : ViewModel() {
 
     internal fun browserOpened() {
         browserAttached = true
+        val state = mutableState.value
+        if (!state.signingIn || state.browserReady || state.accountBusy) return
+        if (!isCurrentOwner() || !session.studyBrowser.owns(browserToken)) {
+            finishBrowserSetup()
+            return
+        }
+        prepareBrowser(openLogin = true)
     }
 
     internal fun browserClosed() {
@@ -285,8 +301,14 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun clearBrowser() {
+        // A cancelled request that never created a browser cannot invalidate a live legacy profile.
+        if (usesLegacyWebSession) {
+            session.studyBrowser.release(browserToken)
+            return
+        }
         session.studyBrowser.clear(browserToken) { done ->
-            CookieManager.getInstance().removeAllCookies { done() }
+            val manager = defaultCookiesOrNull()
+            if (manager == null) done() else manager.removeAllCookies { done() }
         }
     }
 
@@ -311,12 +333,12 @@ class StudyViewModel : ViewModel() {
     }
 
     fun verifySignIn(onConnected: () -> Unit) {
-        if (!mutableState.value.signingIn || accountJob?.isActive == true ||
+        if (!mutableState.value.browserReady || accountJob?.isActive == true ||
             !isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return
         mutableState.value = mutableState.value.copy(accountBusy = true, accountMessage = null)
         accountJob = viewModelScope.launch {
             val result = attempt {
-                val manager = CookieManager.getInstance()
+                val manager = defaultCookiesOrNull() ?: throw StudyBrowserUnsupported()
                 val candidate = StudyWebClient.capture(manager)
                 val count = StudyWebClient(session, candidate, revision).courses().size
                 val sealed = withContext(Dispatchers.IO) { StudyWebClient.sealSession(candidate, owner) }
@@ -338,8 +360,11 @@ class StudyViewModel : ViewModel() {
                 refresh()
                 onConnected()
             } else {
-                val message = if (result.exceptionOrNull() is StudySignInRequired) "请先在网页完成登录，再验证连接"
-                else "暂时无法验证学习通账号，请检查网络后重试"
+                val message = when (result.exceptionOrNull()) {
+                    is StudySignInRequired -> "请先在网页完成登录，再验证连接"
+                    is StudyBrowserUnsupported -> STUDY_WEBVIEW_UNAVAILABLE
+                    else -> "暂时无法验证学习通账号，请检查网络后重试"
+                }
                 mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = message)
             }
         }
@@ -351,34 +376,64 @@ class StudyViewModel : ViewModel() {
             mutableState.value = mutableState.value.copy(accountMessage = "请先在另一窗口结束学习通网页登录")
             return
         }
+        if (openLogin && defaultCookiesOrNull() == null) {
+            session.studyBrowser.release(browserToken)
+            mutableState.value = mutableState.value.copy(accountMessage = STUDY_WEBVIEW_UNAVAILABLE)
+            return
+        }
         accountJob?.cancel()
         refreshJob?.cancel()
         loaded = false
+        if (openLogin) {
+            // Opening the page only reserves the profile. Wait for the actual WebView before
+            // touching a live binding. The browser stays blank until the cookie purge finishes.
+            mutableState.value = StudyUiState(signingIn = true)
+        } else {
+            prepareBrowser(openLogin = false)
+        }
+    }
+
+    /** Leave the blank page even if setup lost its account. A mounted browser retains its
+     * exclusive lease until onRelease, including while the outgoing screen is animating. */
+    private fun finishBrowserSetup(message: String? = null) {
+        mutableState.value = if (isCurrentOwner()) accountState(message) else StudyUiState()
+        if (!browserAttached) session.studyBrowser.release(browserToken)
+    }
+
+    private fun prepareBrowser(openLogin: Boolean) {
+        val manager = defaultCookiesOrNull()
+        if (openLogin && manager == null) {
+            finishBrowserSetup(STUDY_WEBVIEW_UNAVAILABLE)
+            return
+        }
         // Retain a sealed session on cancellation. Old builds kept the live jar as the only
         // session, which must be unlinked before the page is allowed to mutate that jar.
         if (!openLogin || usesLegacyWebSession) {
             if (!access.commit { session.replaceStudyWebSession(null, owner, generation, revision) }) {
-                session.studyBrowser.release(browserToken)
+                finishBrowserSetup()
                 return
             }
             revision++
         }
-        mutableState.value = StudyUiState(accountBusy = true)
+        if (manager == null) {
+            finishBrowserSetup("已退出学习通。系统 WebView 不可用，暂时无法清理网页数据")
+            return
+        }
+        mutableState.value = StudyUiState(signingIn = openLogin, accountBusy = true)
         accountJob = viewModelScope.launch {
             val result = attempt {
                 suspendCancellableCoroutine { continuation ->
-                    CookieManager.getInstance().removeAllCookies {
+                    manager.removeAllCookies {
                         if (continuation.isActive) continuation.resume(Unit)
                     }
                 }
-                CookieManager.getInstance().flush()
+                manager.flush()
             }
-            if (!isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return@launch
-            if (openLogin && result.isSuccess) {
-                mutableState.value = StudyUiState(signingIn = true)
+            if (!session.studyBrowser.owns(browserToken)) return@launch
+            if (openLogin && result.isSuccess && isCurrentOwner()) {
+                mutableState.value = StudyUiState(signingIn = true, browserReady = true)
             } else {
-                session.studyBrowser.release(browserToken)
-                mutableState.value = accountState(if (result.isFailure) "无法清理网页登录状态，请检查系统 WebView" else null)
+                finishBrowserSetup(if (result.isFailure) "无法清理网页登录状态，请检查系统 WebView" else null)
             }
         }
     }
@@ -396,6 +451,7 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun Throwable.userMessage(section: String): String = when (this) {
+        is StudyBrowserUnsupported -> STUDY_WEBVIEW_UNAVAILABLE
         is StudySignInRequired -> "学习通要求重新登录，暂时无法更新$section"
         is StudyPageChangedException -> "无法识别学习通的${section}页面，请刷新重试"
         else -> "暂时无法更新$section，请检查网络后重试"
