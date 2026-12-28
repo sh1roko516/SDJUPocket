@@ -147,6 +147,7 @@ python sdk/sdplugin dev ./homework --fixture assignments-next --settings sdk/fix
 | `sdplugin create exam --template exam-countdown` | 声明唯一的考试读取权限，使用 `--fixture exams-next` 模拟授权后的显示 |
 | `sdplugin create course --template next-course` | 仅声明下一节课读取，使用 `--fixture courses-next` 模拟授权后的显示 |
 | `sdplugin create agenda --template campus-agenda` | 课程和考试分别授权。启用后在「更多」打开学习日程 |
+| `sdplugin create note --template quick-note` | [随身便签](examples/quick-note) 只显示本地可编辑的文本，无需授权。适合练习卡片设置 |
 | `sdplugin create focus --template study-focus` | 课程、考试和提醒可以在概览和「今日学习」分别设置 |
 | `sdplugin create homework --template assignment-focus` | 仅声明待交作业读取，使用 `--fixture assignments-next` 预览 |
 | `sdplugin create gpa --template gpa-summary` | 无权限，静态展示合成 GPA 3.70，计入两门课、共五学分 |

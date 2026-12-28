@@ -247,7 +247,7 @@ class CommandTest(unittest.TestCase):
 
     def test_from_empty_directory(self):
         for name in ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course",
-                     "campus-agenda", "study-focus", "assignment-focus"):
+                     "campus-agenda", "study-focus", "quick-note", "assignment-focus"):
             with self.subTest(template=name):
                 target = "exam-card" if name == "declarative" else name
                 self.run_cli("create", target, "--template", name)
@@ -257,6 +257,11 @@ class CommandTest(unittest.TestCase):
                 if name == "campus-agenda":
                     self.assertEqual({"min": 3, "max": 3}, checked["api"])
                     self.assertEqual(["agenda"], checked["pages"])
+                if name == "quick-note":
+                    self.assertEqual({"min": 4, "max": 4}, checked["api"])
+                    self.assertEqual([], checked["permissions"])
+                    self.assertEqual({}, checked["requires"])
+                    self.assertEqual({"note": 1}, checked["settingsVersions"])
                 if name == "assignment-focus":
                     self.assertEqual({"min": 5, "max": 5}, checked["api"])
                     self.assertEqual("1.0.0", checked["sdkSupport"]["study.assignments"])
