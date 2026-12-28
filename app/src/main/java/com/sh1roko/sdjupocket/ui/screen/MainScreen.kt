@@ -230,9 +230,11 @@ private fun SignedInScreen(
         if (extra == null || extra in configured || !modules.allowsTab(extra.name)) configured
         else configured + extra
     }
-    // Owners survive unrelated changes. Only a changed module or an account restore retires its models.
+    // Academic columns consume per-section restore versions. Preserve the version they saw
+    // before import, or returning from backup would issue a new online refresh over the restore.
     val owners = Builtin.entries.map { owner ->
-        rememberStore(factory, dataRevision, modules.activation(owner))
+        val revision = if (owner == Builtin.Academic) 0 else dataRevision
+        rememberStore(factory, revision, modules.activation(owner))
     }
     val stores = remember(factory, dataRevision, modules) {
         Builtin.entries.associateWith { owners[it.ordinal] }

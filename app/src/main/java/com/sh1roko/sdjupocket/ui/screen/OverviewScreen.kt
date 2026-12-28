@@ -106,9 +106,7 @@ internal fun OverviewScreen(
         actions.filter { id -> modules.resolveAction(id) != null || id in surface.pages }
     }
     val scroll = rememberLazyListState()
-    val summaries = remember(cards, modules) {
-        cards.mapNotNull { it.item?.let(modules::summary) }.distinct()
-    }
+    val summaries = remember(visible, modules) { visible.mapNotNull(modules::summary) }
     val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
     val clock = rememberCampusClock(active && (summaries.any { it.usesClock } || data.examVisible ||
         OverviewItem.Homework in visible || OverviewItem.Schedule in visible))
