@@ -31,15 +31,17 @@ def units(value):
     return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
-# Unicode 16.0 Cc, Cs, Cf, line and paragraph separators, plus the two markup delimiters.
+# Unicode 16.0 Cc, Cs, Cf, line and paragraph separators.
 # Match the Android importer even on Python versions with older Unicode databases.
-FORBIDDEN = re.compile(
-    r"[<>\x00-\x1F\x7F-\x9F\uD800-\uDFFF\u2028\u2029"
+_CONTROLS = (
+    r"\x00-\x1F\x7F-\x9F\uD800-\uDFFF\u2028\u2029"
     r"\xAD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u180E"
     r"\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB"
     r"\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3"
-    r"\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F]"
+    r"\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F"
 )
+TITLE_CONTROLS = re.compile("[" + _CONTROLS + "]")
+FORBIDDEN = re.compile("[<>" + _CONTROLS + "]")
 
 
 def label(text, maximum, file, path):

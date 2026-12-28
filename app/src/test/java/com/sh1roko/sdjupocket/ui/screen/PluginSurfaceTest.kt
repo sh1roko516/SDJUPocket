@@ -72,6 +72,9 @@ class PluginSurfaceTest {
         assertNull(nextCourseText(course.copy(name = "\u200b\u202e"), local))
         assertEquals("", visibleCourseName("\u200b\u0000\u2066"))
         assertEquals(title, visibleCourseName("$title 乙"))
+        assertEquals("甲 乙", visibleCourseName("甲\ud800\u200D\udfff乙"))
+        assertEquals("甲".repeat(78), visibleCourseName("甲".repeat(78) + " 📚乙"))
+        assertEquals("甲".repeat(77) + " 📚", visibleCourseName("甲".repeat(77) + " 📚乙"))
     }
 
     @Test fun localWindowAndSdkPreviewAgreeAcrossShanghaiMidnightAndExactStarts() = runBlocking {

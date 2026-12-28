@@ -57,7 +57,7 @@ internal fun StudyUiState.assignmentFrame(now: Instant): AssignmentFrame {
     val canRefresh = !accountBusy && !signingIn
     if (assignments == null) {
         val display = if (assignmentError != null && !refreshing) {
-            AssignmentDisplay("暂时无法读取作业，请在学习页刷新")
+            AssignmentDisplay("暂时无法读取作业，请点刷新重试")
         } else AssignmentDisplay.loading
         return AssignmentFrame(display, refreshing, canRefresh)
     }

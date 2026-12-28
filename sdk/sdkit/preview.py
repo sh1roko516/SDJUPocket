@@ -1,12 +1,12 @@
 """Replay local synthetic states as an inert, standalone HTML document."""
 
 import re
-import unicodedata
 from datetime import datetime, timedelta, timezone
 from html import escape
 from io import BytesIO
 
-from .contract import ASSIGNMENTS, COURSES, DEFS, EXAMS, PROTOCOL, Invalid, label, valid_condition, validate
+from .contract import (ASSIGNMENTS, COURSES, DEFS, EXAMS, PROTOCOL, TITLE_CONTROLS, Invalid,
+                       label, valid_condition, validate)
 
 ZONE = timezone(timedelta(hours=8))
 DEFAULT_TIME = "2027-01-04T08:00:00+08:00"
@@ -17,7 +17,7 @@ EMPTY = "暂无待参加的考试"
 COURSE_EMPTY = "今天和明天暂无后续课程或缺少离线课表"
 ASSIGNMENT_EMPTY = "暂无待交作业"
 ASSIGNMENT_LOGIN = "登录学习通后查看待交作业"
-ASSIGNMENT_ERROR = "暂时无法读取作业，请在学习页刷新"
+ASSIGNMENT_ERROR = "暂时无法读取作业，请点刷新重试"
 ASSIGNMENT_STALE = "上次结果，更新失败"
 
 
@@ -53,7 +53,7 @@ def exam_title(name):
 
 
 def course_title(name):
-    cleaned = "".join(" " if unicodedata.category(ch) in ("Cc", "Cf") else ch for ch in name)
+    cleaned = TITLE_CONTROLS.sub(" ", name)
     return exam_title(" ".join(cleaned.split())).rstrip()
 
 

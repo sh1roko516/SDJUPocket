@@ -221,5 +221,25 @@
       "urgent": true,
       "count": 1
     }
+  },
+  {
+    "name": "unicode-16-formatting",
+    "at": "2027-01-04T08:00:00+08:00",
+    "items": [
+      {
+        "title": "实验\ud80d\udc3f\u000b报告  <4>",
+        "course": "\u0890示例\u00a0\u2028物理\u0891",
+        "deadline": "2027-01-04T00:30:00Z",
+        "approximate": false
+      }
+    ],
+    "expected": {
+      "title": "实验 报告 <4>",
+      "course": "示例 物理",
+      "deadline": "截止 2027-01-04 08:30",
+      "remaining": "剩余 30 分钟",
+      "urgent": true,
+      "count": 1
+    }
   }
 ]

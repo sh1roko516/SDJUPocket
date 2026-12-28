@@ -78,7 +78,7 @@ class AssignmentTest(unittest.TestCase):
                 self.assertEqual(result, states[scene]["assignmentResult"])
                 self.assertEqual(result, states[scene]["result"])
                 self.assertNotIn("assignment", states[scene])
-        for label in ("暂无待交作业", "登录学习通后查看待交作业", "暂时无法读取作业，请在学习页刷新",
+        for label in ("暂无待交作业", "登录学习通后查看待交作业", "暂时无法读取作业，请点刷新重试",
                       "上次结果，更新失败", "2 项待交"):
             self.assertIn(label, text)
         self.assertNotIn("<article", text.split("· revoked</h2>")[1].split("<h2>")[0])

@@ -167,7 +167,7 @@ internal object PluginCodec {
 
     // Unicode 16.0 General_Category=Cf. Android, the JVM and Python otherwise disagree on
     // recently assigned characters, making a valid saved note fail after a device change.
-    private fun formatControl(code: Int): Boolean = when (code) {
+    internal fun formatControl(code: Int): Boolean = when (code) {
         0xAD, in 0x600..0x605, 0x61C, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x180E,
         in 0x200B..0x200F, in 0x202A..0x202E, in 0x2060..0x2064, in 0x2066..0x206F,
         0xFEFF, in 0xFFF9..0xFFFB, 0x110BD, 0x110CD, in 0x13430..0x1343F,

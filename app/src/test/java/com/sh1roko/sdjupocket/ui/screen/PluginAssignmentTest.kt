@@ -14,7 +14,7 @@ class PluginAssignmentTest {
 
     @Test fun hostAndSdkAgreeOnAllSharedAssignmentsIncludingSubMinuteAndUtf16Edges() {
         val cases = javaClass.getResourceAsStream("/api5/next-assignment.json")!!.bufferedReader().use { JSONArray(it.readText()) }
-        assertTrue(cases.length() >= 11)
+        assertTrue(cases.length() >= 12)
         for (n in 0 until cases.length()) {
             val case = cases.getJSONObject(n)
             val name = case.getString("name")
@@ -57,7 +57,7 @@ class PluginAssignmentTest {
         )) assertFalse(other.needsAssignments())
         val failed = connected.copy(assignmentError = "internal service response").assignmentFrame(now)
         assertTrue(failed.canRefresh)
-        assertEquals("暂时无法读取作业，请在学习页刷新", failed.display.notice)
+        assertEquals("暂时无法读取作业，请点刷新重试", failed.display.notice)
         assertNull(failed.display.next)
     }
 
