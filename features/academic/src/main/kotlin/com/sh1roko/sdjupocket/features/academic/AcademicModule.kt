@@ -2,11 +2,11 @@ package com.sh1roko.sdjupocket.features.academic
 
 import com.sh1roko.sdjupocket.contracts.academic.*
 import com.sh1roko.sdjupocket.platform.api.*
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 object AcademicCapabilities {
     const val MODULE_ID = "official.academic"
@@ -65,28 +65,60 @@ private class SectionReader<T : Any>(
     private val clock: () -> Long,
     private val load: suspend AcademicSource.(previous: suspend () -> AcademicSnapshot<T>?) -> T,
 ) : AcademicReader<T> {
-    private val refreshLock = Mutex()
-    @Volatile private var latest: AcademicSnapshot<T>? = null
+    private class Local<T : Any>(val revision: Long, val snapshot: AcademicSnapshot<T>)
+    private val latest = AtomicReference<Local<T>?>(null)
+    private val pending = AtomicReference<CompletableDeferred<AcademicSnapshot<T>?>?>(null)
 
     override suspend fun cached(): AcademicSnapshot<T>? {
-        val stored = optionalCache { cache.read() }
-        val recent = latest
-        return if (stored != null && (recent == null || stored.fetchedAt >= recent.fetchedAt)) stored else recent
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val revision = cache.revision
+            val before = latest.get()
+            // A partial grade write advances the index but omits failed terms. The in-memory
+            // version can contain a newer, previously unsaved term than that index can restore.
+            if (before?.revision == revision) return before.snapshot
+            val stored = optionalCache { cache.read() }
+            if (revision != cache.revision) continue
+            if (stored == null) return latest.get()?.takeIf { it.revision == revision }?.snapshot
+            if (latest.compareAndSet(before, Local(revision, stored))) return stored
+        }
     }
 
     override suspend fun refresh(): AcademicSnapshot<T>? {
         val remote = source ?: return cached()
-        val before = latest
-        return refreshLock.withLock {
-            val concurrent = latest
-            if (concurrent != null && concurrent !== before) return@withLock concurrent
-            val result = remote.load(::cached)
+        while (true) {
             currentCoroutineContext().ensureActive()
-            val now = clock()
-            val saved = optionalCache { cache.save(result, now) }
-            val origin = if (saved == null) AcademicOrigin.UNSAVED else AcademicOrigin.SYNCED
-            AcademicSnapshot(result, now, origin).also { latest = it }
+            val inFlight = pending.get()
+            if (inFlight != null) {
+                try {
+                    return inFlight.await()
+                } catch (cancelled: CancellationException) {
+                    // A closing window may have owned the call. Only live waiters may take over.
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            val request = CompletableDeferred<AcademicSnapshot<T>?>()
+            if (!pending.compareAndSet(null, request)) continue
+            val result = runCatching { refreshFrom(remote) }
+            pending.compareAndSet(request, null)
+            result.fold(request::complete, request::completeExceptionally)
+            return result.getOrThrow()
         }
+    }
+
+    private suspend fun refreshFrom(remote: AcademicSource): AcademicSnapshot<T>? {
+        val revision = cache.revision
+        val result = remote.load(::cached)
+        currentCoroutineContext().ensureActive()
+        if (revision != cache.revision) return cached()
+        val now = clock()
+        val saved = optionalCache { cache.save(result, now, revision) }
+        if (revision != cache.revision) return cached()
+        val origin = if (saved == null) AcademicOrigin.UNSAVED else AcademicOrigin.SYNCED
+        val snapshot = AcademicSnapshot(result, now, origin)
+        latest.set(Local(revision, snapshot))
+        return snapshot
     }
 }
 

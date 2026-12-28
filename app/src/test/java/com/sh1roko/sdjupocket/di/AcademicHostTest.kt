@@ -16,7 +16,7 @@ import org.junit.Test
 class AcademicHostTest {
     private class Local<T : Any>(val data: T? = null) : AcademicCache<T> {
         override suspend fun read() = data?.let { AcademicSnapshot(it, 12L) }
-        override suspend fun save(data: T, fetchedAt: Long) = error("must remain offline")
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long) = error("must remain offline")
     }
 
     private val accounts = AccountLifetime()
@@ -76,6 +76,42 @@ class AcademicHostTest {
         accounts.rotate(1L) {}
         assertTrue(runCatching { first.read { exams.refresh() } }.exceptionOrNull() is CancellationException)
         assertEquals(0, opens)
+    }
+
+    @Test fun unsavedGradesSurviveRepeatedPartialWritesWithTheRealRowFormat() = runBlocking {
+        fun term(id: String, score: String) =
+            GradeTerm(id, listOf(Grade("课程", score, true, "1", "", emptyMap())), id)
+        val cache = AcademicSection.Grades
+        val rows = cache.encode(listOf(term("1", "70")), 1L).associateBy { it.key }.toMutableMap()
+        val memory = object : AcademicCache<List<GradeTerm>> {
+            var full = true
+            override suspend fun read() = cache.restore(rows.values.toList())
+            override suspend fun save(data: List<GradeTerm>, fetchedAt: Long, expectedRevision: Long) {
+                if (full) throw java.io.IOException("full")
+                cache.encode(data, fetchedAt).forEach { rows[it.key] = it }
+            }
+        }
+        val source = object : AcademicSource {
+            override suspend fun exams() = error("not requested")
+            override suspend fun plan() = error("not requested")
+            override suspend fun grades() = if (memory.full) listOf(term("1", "95")) else
+                listOf(GradeTerm("1", emptyList(), "1", "offline"), term("2", "82"))
+        }
+        val runtime = academicRuntime(AcademicStorage(Local(), memory, Local()), source)
+        try {
+            val grades = runtime.app.child().service(Builtin.Academic.id, AcademicCapabilities.reader).grades
+            assertEquals(AcademicOrigin.UNSAVED, grades.refresh()!!.origin)
+            memory.full = false
+            repeat(2) {
+                val terms = grades.refresh()!!.data
+                assertEquals("95", terms.first().entries.single().score)
+                assertNotNull(terms.first().problem)
+                assertEquals("82", terms.last().entries.single().score)
+            }
+            assertEquals("70", memory.read()!!.data.first().entries.single().score)
+        } finally {
+            runtime.app.close()
+        }
     }
 
     @Test fun damagedTermDoesNotHideOtherGradesOrPassArchiveValidation() {

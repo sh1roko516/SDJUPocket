@@ -11,8 +11,12 @@ class AcademicSnapshot<T : Any>(
 
 /** Per-section local storage. No keys, account identifiers or database handles cross this boundary. */
 interface AcademicCache<T : Any> {
+    /** Bumps on an external replacement (e.g. restore). Reads of this value must not block. */
+    val revision: Long get() = 0L
     suspend fun read(): AcademicSnapshot<T>?
-    suspend fun save(data: T, fetchedAt: Long)
+
+    /** The host must recheck the revision inside the transaction and skip a superseded write. */
+    suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long)
 }
 
 class AcademicStorage(

@@ -12,6 +12,8 @@ import org.junit.Test
 
 class AcademicQueriesTest {
     private class Memory<T : Any>(var snapshot: AcademicSnapshot<T>? = null) : AcademicCache<T> {
+        override var revision = 0L
+        var beforeSave: () -> Unit = {}
         var readFailure: Exception? = null
         var saveFailure: Exception? = null
         var writes = 0
@@ -20,7 +22,9 @@ class AcademicQueriesTest {
             return snapshot
         }
 
-        override suspend fun save(data: T, fetchedAt: Long) {
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long) {
+            beforeSave()
+            if (revision != expectedRevision) return
             saveFailure?.let { throw it }
             writes++
             snapshot = AcademicSnapshot(data, fetchedAt)
@@ -74,6 +78,43 @@ class AcademicQueriesTest {
         assertEquals(AcademicOrigin.SYNCED, result.origin)
         reader.exams.refresh()
         assertEquals(2, calls)
+    }
+
+    @Test fun concurrentFailureIsSharedButDoesNotPoisonManualRetry() = runBlocking {
+        var calls = 0
+        val gate = CompletableDeferred<Unit>()
+        examRead = { calls++; gate.await(); throw IOException() }
+        val requests = List(10) {
+            async(start = CoroutineStart.UNDISPATCHED) { runCatching { reader.exams.refresh() } }
+        }
+        gate.complete(Unit)
+        requests.forEach { assertTrue(it.await().exceptionOrNull() is IOException) }
+        assertEquals(1, calls)
+        examRead = { calls++; emptyList() }
+        assertNotNull(reader.exams.refresh())
+        assertEquals(2, calls)
+    }
+
+    @Test fun aLiveWindowTakesOverAfterTheOwnerIsCancelled() = runBlocking {
+        var calls = 0
+        val gate = CompletableDeferred<Unit>()
+        examRead = { if (++calls == 1) gate.await(); emptyList() }
+        val owner = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        val waiter = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        owner.cancel()
+        assertNotNull(waiter.await())
+        assertEquals(2, calls)
+        assertEquals(1, exams.writes)
+    }
+
+    @Test fun restoreWinsOverOlderRefreshDuringSaveAndInvalidatesMemory() = runBlocking {
+        val old = reader.exams.refresh()
+        val restored = AcademicSnapshot<List<ExamGroup>>(emptyList(), 300L)
+        exams.beforeSave = { exams.revision++; exams.snapshot = restored }
+        assertSame(old, reader.exams.cached())
+        assertSame(restored, reader.exams.refresh())
+        assertSame(restored, reader.exams.cached())
+        assertEquals(1, exams.writes)
     }
 
     @Test fun partialGradesReuseOnlyMatchingTermsAndKeepTheirIssueFlag() = runBlocking {

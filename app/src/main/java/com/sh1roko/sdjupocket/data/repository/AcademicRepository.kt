@@ -36,9 +36,10 @@ internal class AcademicRepository(
     val storage = AcademicStorage(cache(AcademicSection.Exams), cache(AcademicSection.Grades), cache(AcademicSection.Plan))
 
     private fun <T : Any> cache(section: AcademicSection<T>) = object : AcademicCache<T> {
+        override val revision get() = db.academicRestoreRevision
         override suspend fun read() = cached(section)
-        override suspend fun save(data: T, fetchedAt: Long) {
-            save(section, data, fetchedAt)
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long) {
+            save(section, data, fetchedAt, expectedRevision)
         }
     }
 
@@ -50,14 +51,16 @@ internal class AcademicRepository(
         section.restore(db.academicRows(id, section.key)).also { web.checkOwner() }
     }
 
-    private suspend fun <T : Any> save(section: AcademicSection<T>, value: T, time: Long) = withContext(Dispatchers.IO) {
+    private suspend fun <T : Any> save(
+        section: AcademicSection<T>, value: T, time: Long, expectedRevision: Long,
+    ) = withContext(Dispatchers.IO) {
         val rows = section.encode(value, time)
         currentCoroutineContext().ensureActive()
         val owner = activation ?: throw kotlinx.coroutines.CancellationException("教务查询已停用")
         web.commit {
             owner.commit {
                 coroutineContext.ensureActive()
-                db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner)
+                db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner, expectedRevision)
             }
         }
     }

@@ -34,15 +34,17 @@ internal fun AcademicRow.values(id: Long) = ContentValues().apply {
     put("payload", payload)
 }
 
-internal fun AppDatabase.saveAcademic(owner: String, name: String, rows: List<AcademicRow>, checkOwner: () -> Unit) =
-    synchronized(this) {
-        checkOwner()
-        writeTransaction { db ->
-            val id = upsertAccount(owner, name)
-            check(id >= 0)
-            for (r in rows) {
-                check(db.insertWithOnConflict("academic_cache", null, r.values(id), SQLiteDatabase.CONFLICT_REPLACE) >= 0)
-            }
-            checkOwner()
+internal fun AppDatabase.saveAcademic(
+    owner: String, name: String, rows: List<AcademicRow>, checkOwner: () -> Unit, expectedRevision: Long,
+) = synchronized(this) {
+    checkOwner()
+    if (academicRestoreRevision != expectedRevision) return@synchronized
+    writeTransaction { db ->
+        val id = upsertAccount(owner, name)
+        check(id >= 0)
+        for (r in rows) {
+            check(db.insertWithOnConflict("academic_cache", null, r.values(id), SQLiteDatabase.CONFLICT_REPLACE) >= 0)
         }
+        checkOwner()
     }
+}
