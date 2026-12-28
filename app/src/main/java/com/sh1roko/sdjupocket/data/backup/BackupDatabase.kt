@@ -13,10 +13,13 @@ import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
+import com.sh1roko.sdjupocket.data.mapping.validate
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
+import java.io.IOException
 
 internal data class MergeResult(
     val inserted: Int,
@@ -69,7 +72,8 @@ internal fun AppDatabase.snapshot(
         academic = academicRows(id)
         rules = scheduleRules(id)
     }
-    // Compact exceptional legacy responses only after releasing the database lock.
+    // Prepare oversized snapshots only after releasing the database lock.
+    val exported = academicForExport(academic)
     return AccountBackup(
         owner = owner,
         room = room.takeIf { it.matches(Regex("[0-9]{6}")) && readings.any { row -> row.roomId == room } }.orEmpty(),
@@ -77,13 +81,38 @@ internal fun AppDatabase.snapshot(
         transactions = transactions,
         balances = balances,
         courses = courses.map(schedule::forExport),
-        academic = academic,
+        academic = exported,
+        omittedGradeTerms = academic.size - exported.size,
         rules = rules,
         appearance = appearance,
         workspace = workspace,
         reminders = reminders,
         study = study,
     )
+}
+
+/** Merges retain older semesters that may fill gaps in another device's newer index. */
+internal fun academicForExport(rows: List<AcademicRow>): List<AcademicRow> {
+    if (rows.size <= AcademicRow.MAX_ROWS) return rows
+    val grades = AcademicSection.Grades
+    val index = rows.singleOrNull { it.key == grades.key }
+        ?: throw BackupFailure("无法确定当前成绩目录，请刷新成绩后重新导出")
+    val referenced = try {
+        // Validate even rows that may be omitted. Never hide a damaged record by trimming it.
+        require(rows.mapTo(hashSetOf()) { it.key }.size == rows.size)
+        rows.forEach { it.validate() }
+        // Decode the directory alone. A failed refresh can leave a referenced row much older than the index.
+        grades.decode(index, emptyMap()).mapTo(hashSetOf()) { "grade:${it.semester}" }
+    } catch (_: IOException) {
+        throw BackupFailure("教务缓存不完整，请刷新后重新导出")
+    } catch (_: IllegalArgumentException) {
+        throw BackupFailure("教务缓存异常，请刷新后重新导出")
+    }
+    val (history, required) = rows.partition { it.key.startsWith("grade:") && it.key !in referenced }
+    val remaining = AcademicRow.MAX_ROWS - required.size
+    if (remaining < 0) throw BackupFailure("当前教务记录过多，已超出备份上限")
+    return required + history.sortedWith(compareByDescending<AcademicRow> { it.fetchedAt }.thenBy { it.key })
+        .take(remaining)
 }
 
 /** Snapshot ids never travel across devices. Bind all inserts to the local account and its unique keys. */
