@@ -14,6 +14,18 @@ internal class ScheduleRevisions private constructor(
 
     operator fun get(term: AcademicTerm): Change? = latest[term.key]
 
+    fun changedSince(previous: ScheduleRevisions, term: AcademicTerm) = this[term] !== previous[term]
+
+    /** One per entry point and account activation. Explicit refreshes never go through this guard. */
+    class RestoredTerms {
+        private val shown = mutableMapOf<AcademicTerm, Change>()
+
+        @Synchronized fun firstView(changes: ScheduleRevisions, term: AcademicTerm): Boolean {
+            val restored = changes[term]?.takeIf { it.restored } ?: return false
+            return shown.put(term, restored) !== restored
+        }
+    }
+
     fun record(keys: Set<String>, restored: Boolean = false): ScheduleRevisions {
         val next = Change(version + 1, restored)
         return ScheduleRevisions(next.version, latest + keys.associateWith { next })

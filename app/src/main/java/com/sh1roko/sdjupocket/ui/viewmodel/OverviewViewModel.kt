@@ -150,14 +150,14 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
                 var written = host.schoolWrites.value
                 launch {
                     host.schoolWrites.collect { revision ->
-                        val changed = scheduleTerms.any { written[it] !== revision[it] }
+                        val changed = scheduleTerms.any { revision.changedSince(written, it) }
                         written = revision
                         if (changed && current() && refreshingSchedule != scheduleRequest) loadSchedule(refresh = false)
                     }
                 }
                 var first = true
                 host.sourceChanges.collectLatest {
-                    val refresh = first && refreshOnEntry
+                    val refresh = first && refreshOnEntry && !host.keepRestoredOverview(AcademicTerm.current(scheduleDay))
                     if (!first) clearSchedule()
                     first = false
                     if (refresh) loadAll(listOf(OverviewItem.Schedule), force = false)
@@ -292,6 +292,16 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
     /** Read both days under one source revision. A hidden tab or newer request supersedes this read. */
     private suspend fun loadSchedule(refresh: Boolean) {
         val request = ++scheduleRequest
+        // A publication while reading the first cache must not supersede a user's online refresh.
+        if (refresh) refreshingSchedule = request
+        try {
+            readSchedule(request, refresh)
+        } finally {
+            if (refreshingSchedule == request) refreshingSchedule = null
+        }
+    }
+
+    private suspend fun readSchedule(request: Long, refresh: Boolean) {
         val today = scheduleDay
         val term = AcademicTerm.current(today)
         val host = readOnIo(schedules) { this }
@@ -300,7 +310,7 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
         if (!active()) return
         val days = if (OverviewItem.Schedule in visible) listOf(today, today.plusDays(1)) else listOf(today)
         scheduleTerms = days.flatMap { listOfNotNull(AcademicTerm.current(it), adjacentTerm(it)) }.toSet()
-        val written = host.schoolWrites.value
+        var written = host.schoolWrites.value
         val loaded = linkedMapOf<AcademicTerm, ScheduleLoadResult>()
         val attempted = mutableSetOf<AcademicTerm>()
         var failure: String? = null
@@ -323,8 +333,23 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
             }
         }
 
+        // While this request owns publication, reconcile any term that changed after its read.
+        suspend fun reconcile(skip: AcademicTerm? = null) {
+            while (active()) {
+                val previous = written
+                written = host.schoolWrites.value
+                if (previous === written) break
+                for (key in scheduleTerms) {
+                    if (key == skip || !written.changedSince(previous, key)) continue
+                    attempted.remove(key)
+                    cached(key)
+                }
+            }
+        }
+
         for (date in days) cached(AcademicTerm.current(date))
         readNeighbours()
+        reconcile()
         if (!active()) return
         snapshots = loaded.toMap()
         scheduleVersion = version.version
@@ -336,7 +361,6 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
         }
         // A local calendar can already cover today before the nominal term has started.
         if (origin != null && origin != ScheduleOrigin.SCHOOL) return
-        refreshingSchedule = request
         try {
             loaded[term] = host.refresh(term)
             readNeighbours()
@@ -345,19 +369,8 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
             throw cancelled
         } catch (error: Exception) {
             failure = ErrorMessages.friendly(error) ?: "课表加载失败，请刷新重试"
-        } finally {
-            if (refreshingSchedule == request) refreshingSchedule = null
         }
-        if (!active()) return
-        // A neighbouring term can finish while this request is still waiting. Its notification
-        // was suppressed above so the current refresh could finish. Reconcile only those reads.
-        val latest = host.schoolWrites.value
-        for (other in scheduleTerms) {
-            if (other != term && written[other] !== latest[other]) {
-                attempted.remove(other)
-                cached(other)
-            }
-        }
+        reconcile(skip = term)
         if (!active()) return
         snapshots = loaded
         scheduleFailure = failure

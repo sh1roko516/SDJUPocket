@@ -52,6 +52,7 @@ internal class ScheduleRepository(
         sessionStore.onIdentityChanged {
             memory.clear()
             responses.clear()
+            changes.value = ScheduleRevisions.Empty
         }
     }
 

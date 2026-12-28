@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import com.sh1roko.sdjupocket.di.ScheduleHost
 import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -162,40 +164,22 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         viewModelScope.launch {
             schedule.sourceChanges.collect { revision ->
                 val term = _uiState.value.term
-                val previous = seen[term]
+                val changed = revision.changedSince(seen, term)
                 seen = revision
                 val change = revision[term] ?: return@collect
-                if (previous === change || !schedule.current()) return@collect
+                if (!changed || !schedule.current()) return@collect
                 request?.cancel()
                 _uiState.update { it.copy(refreshing = false) }
-                load(sourceChanged = true, restored = change.restored)
+                load(if (change.restored) Load.Restore else Load.Switch)
             }
         }
         var written = schedule.schoolWrites.value
         viewModelScope.launch {
             schedule.schoolWrites.collect { revision ->
-                val state = _uiState.value
-                val term = state.term
-                val changed = revision[term] !== written[term]
+                val term = _uiState.value.term
+                val changed = revision.changedSince(written, term)
                 written = revision
-                if (!changed || !state.loaded || state.refreshing || state.origin != ScheduleOrigin.SCHOOL) {
-                    return@collect
-                }
-                // An overview refresh may commit while this ViewModel is retained on another tab.
-                // Do not refresh again, reset the week or replace a different source in the meantime.
-                val latest = try {
-                    schedule.loadCached(term)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                } ?: return@collect
-                val current = _uiState.value
-                if (current.term == term && !current.refreshing && current.loaded &&
-                    current.origin == ScheduleOrigin.SCHOOL && latest.origin == current.origin &&
-                    current.sourceRevision == latest.sourceRevision && revision[term] === schedule.schoolWrites.value[term] &&
-                    (latest.updatedAt != current.updatedAt || latest.schedule !== current.schedule)
-                ) apply(term, latest.copy(fromCache = false), refreshing = false)
+                if (changed) syncPublication(term, revision)
             }
         }
         load()
@@ -209,6 +193,30 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                 }
                 _uiState.update { it.copy(cachedTermKeys = keys) }
             }
+        }
+    }
+
+    /** Also recover an empty error page after another window successfully fetched its term. */
+    private suspend fun syncPublication(term: AcademicTerm, published: ScheduleRevisions) {
+        val source = schedule.sourceChanges.value
+        val state = uiState.first { it.term != term || !it.refreshing }
+        if (state.term != term || state.origin != ScheduleOrigin.SCHOOL || !schedule.current()) return
+        val latest = try {
+            schedule.loadCached(term)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val current = _uiState.value
+        if (current.term != term || current.refreshing || current.origin != ScheduleOrigin.SCHOOL ||
+            latest.origin != current.origin || schedule.sourceChanges.value.changedSince(source, term) ||
+            schedule.schoolWrites.value.changedSince(published, term) ||
+            (current.loaded && current.sourceRevision != latest.sourceRevision)
+        ) return
+        // Ignore the echo of this page's own refresh. Keep its week, selection and online status.
+        if (!current.loaded || latest.updatedAt != current.updatedAt || latest.schedule !== current.schedule) {
+            apply(term, latest.copy(fromCache = false), refreshing = false)
         }
     }
 
@@ -271,16 +279,29 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         load()
     }
 
-    fun load(forceRefresh: Boolean = false) = load(forceRefresh, sourceChanged = false, restored = false)
+    private enum class Load { Open, Refresh, Switch, Restore }
 
-    private fun load(forceRefresh: Boolean = false, sourceChanged: Boolean, restored: Boolean) {
+    fun load(forceRefresh: Boolean = false) {
+        val state = _uiState.value
+        if (state.refreshing) return
+        val mode = when {
+            forceRefresh -> Load.Refresh
+            !state.loaded && schedule.keepRestoredTimetable(state.term) -> Load.Restore
+            else -> Load.Open
+        }
+        load(mode)
+    }
+
+    private fun load(mode: Load) {
         val start = _uiState.value
         if (start.rulesError != null) schedule.retryRules()
         if (start.refreshing) return
         val term = start.term
         request = viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
-            if (sourceChanged || (!forceRefresh && !start.loaded)) {
+            val sourceChanged = mode == Load.Restore || mode == Load.Switch
+            val restored = mode == Load.Restore
+            if (sourceChanged || (mode == Load.Open && !start.loaded)) {
                 val cached = try {
                     schedule.loadCached(term)
                 } catch (cancelled: CancellationException) {
