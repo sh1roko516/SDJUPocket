@@ -53,7 +53,7 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
     val plugins = LocalPlugins.current
     val external = plugins.cards
     val cards = workspace.cards.filter { it.visible && it.available(modules, external.keys) }
-    fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.takeIf { card.supported }?.card?.title ?: card.label
+    fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.takeIf { card.supported }?.title ?: card.label
     val actions = workspace.actions.filter { modules.resolveAction(it) != null || it in plugins.pages }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val labels = when (section) {

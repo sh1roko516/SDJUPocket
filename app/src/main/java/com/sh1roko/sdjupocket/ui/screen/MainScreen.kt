@@ -247,6 +247,7 @@ private fun SignedInScreen(
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
     var pageDigest by rememberSaveable { mutableStateOf<String?>(null) }
     var managedDigest by rememberSaveable { mutableStateOf<String?>(null) }
+    var managedInstance by rememberSaveable(workspace.id) { mutableStateOf<String?>(null) }
     var guardWorkspace by remember { mutableStateOf(false) }
     var guardReminder by remember { mutableStateOf(false) }
     var savingSource by remember { mutableStateOf(false) }
@@ -269,7 +270,10 @@ private fun SignedInScreen(
         if (moduleStore.current !== modules) return
         if (!modules.allows(page)) return explainDisabled()
         if (page == Destination.ScheduleRules) cellKey = null
-        if (page == Destination.Plugins) managedDigest = null
+        if (page == Destination.Plugins) {
+            managedDigest = null
+            managedInstance = null
+        }
         destination = page
     }
     LaunchedEffect(modules, tabs) {
@@ -320,12 +324,15 @@ private fun SignedInScreen(
         pageDigest = page.install.pkg.sha256
         open(Destination.PluginPage)
     }
-    fun managePlugin(binding: CardBinding) {
+    fun managePlugin(binding: CardBinding, instance: String) {
         if (recovery || destination != null || effectiveTab != MainTab.Overview || !extensions.current() ||
             extensions.cards[binding.card.id] !== binding.origin || window.workspaces.value !== workspaceState
         ) return
         open(Destination.Plugins)
-        if (destination == Destination.Plugins) managedDigest = binding.install.pkg.sha256
+        if (destination == Destination.Plugins) {
+            managedDigest = binding.install.pkg.sha256
+            managedInstance = instance
+        }
     }
     suspend fun applyPluginChange(expected: PluginState, change: PluginChange) = withContext(Dispatchers.IO) {
         ServiceLocator.plugins.change(account, expected, change) { publish ->
@@ -343,8 +350,8 @@ private fun SignedInScreen(
             }
         }
     var focus by remember(generation, workspace.id, workspace.revision) { mutableStateOf<OverviewFocus?>(null) }
-    fun pluginOverview() = if (recovery) null
-        else PluginOverview(workspaceState, extensions, save = { saveWorkspace(it, fromPlugin = true) }) { slot ->
+    fun pluginOverview(from: String? = null) = if (recovery) null
+        else PluginOverview(workspaceState, extensions, from, save = { saveWorkspace(it, fromPlugin = true) }) { slot ->
             if (destination == route && moduleStore.current === modules && extensions.current() &&
                 window.workspaces.value === workspaceState
             ) {
@@ -475,7 +482,7 @@ private fun SignedInScreen(
                         catalog != null -> PluginScreen(
                             catalog, applyChange = { applyPluginChange(catalog, it) },
                             active = active, onBack = back, onSaving = { savingPlugin = it },
-                            onlyDigest = managedDigest, overview = pluginOverview(),
+                            onlyDigest = managedDigest, overview = pluginOverview(managedInstance),
                         )
                         readFailure -> LaunchedEffect(Unit) {
                             readFailure = false
@@ -576,7 +583,7 @@ private fun HomeScreen(
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenPlugin: (PluginPageBinding) -> Unit,
-    onManagePlugin: (CardBinding) -> Unit,
+    onManagePlugin: (CardBinding, String) -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
     active: Boolean,

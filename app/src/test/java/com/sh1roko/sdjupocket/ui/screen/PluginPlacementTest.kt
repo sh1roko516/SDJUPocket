@@ -70,6 +70,20 @@ class PluginPlacementTest {
         assertEquals(Placement.RevisionLimit, plan.copy(revision = Long.MAX_VALUE - 1).pluginSlot(card.id).action)
     }
 
+    @Test fun viewingFromADuplicateFollowsItsOwnInstanceWhenStillVisibleAndCompatible() {
+        val first = hidden.copy(visible = true, preferences = null)
+        val second = hidden.copy(instance = UUID.randomUUID().toString(), visible = true)
+        fun locate(origin: WorkspaceCard) = plan.copy(cards = listOf(first, origin))
+            .pluginSlot(card.id, second.instance).existing
+        assertSame(second, locate(second))
+        assertSame(first, locate(second.copy(visible = false)))
+        assertSame(first, locate(second.copy(instance = UUID.randomUUID().toString())))
+        assertSame(first, locate(second.copy(configVersion = 2, preferences = null)))
+        assertSame(first, locate(second.copy(type = "community.other/test", preferences = null)))
+        val both = listOf(first, second).map { it.copy(configVersion = 2, preferences = null) }
+        assertEquals(Placement.Unsupported, plan.copy(cards = both).pluginSlot(card.id).action)
+    }
+
     @Test fun noAutomaticChoiceBetweenSeveralHiddenNotesAndNoPrivateTextInPrompts() {
         val both = plan.copy(cards = listOf(hidden, hidden.copy(instance = UUID.randomUUID().toString())))
         assertEquals(Placement.MultipleHidden, both.pluginSlot(card.id).action)

@@ -18,13 +18,16 @@ internal enum class Placement { Add, Restore, Visible, MultipleHidden, Full, Uns
 
 internal class CardSlot(val action: Placement, val existing: WorkspaceCard? = null)
 
-internal fun Workspace.pluginSlot(type: String): CardSlot {
+internal fun Workspace.pluginSlot(type: String, from: String? = null): CardSlot {
     val matching = cards.filter { it.type == type }
-    matching.firstOrNull { it.visible && it.supported }?.let { return CardSlot(Placement.Visible, it) }
+    // A visible duplicate can have its own settings. Never use an old origin to unhide one.
+    val visible = matching.filter { it.visible && it.supported }
+    val target = visible.firstOrNull { it.instance == from } ?: visible.firstOrNull()
+    if (target != null) return CardSlot(Placement.Visible, target)
+    if (matching.isNotEmpty() && matching.none { it.supported }) return CardSlot(Placement.Unsupported)
     if (revision >= Long.MAX_VALUE - 1) return CardSlot(Placement.RevisionLimit)
     if (matching.size > 1) return CardSlot(Placement.MultipleHidden)
-    matching.singleOrNull { it.supported }?.let { return CardSlot(Placement.Restore, it) }
-    if (matching.isNotEmpty()) return CardSlot(Placement.Unsupported)
+    matching.singleOrNull()?.let { return CardSlot(Placement.Restore, it) }
     if (cards.size >= Workspace.MAX_CARDS) return CardSlot(Placement.Full)
     return CardSlot(Placement.Add)
 }
@@ -63,6 +66,7 @@ internal class PlacementPrompt(
 internal class PluginOverview(
     val state: WorkspaceState,
     val surface: PluginSurface,
+    val from: String?,
     val save: suspend (WorkspaceState) -> Boolean,
     val show: (String) -> Unit,
 )
@@ -78,7 +82,7 @@ internal fun PluginPlacements(
     SettingsSection("概览 · ${plan.name}") {
         plugin.pkg.cards.forEachIndexed { index, card ->
             val binding = overview.surface.cards[card.id]?.takeIf { it.install === plugin } ?: return@forEachIndexed
-            val slot = plan.pluginSlot(card.id)
+            val slot = plan.pluginSlot(card.id, overview.from)
             if (index > 0) SettingsRowDivider()
             val detail = when (slot.action) {
                 Placement.Visible -> when {
