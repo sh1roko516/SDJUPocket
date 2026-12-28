@@ -34,6 +34,10 @@ import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
+import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingKind
+import com.sh1roko.sdjupocket.extensions.SettingValue
+import com.sh1roko.sdjupocket.workspace.PageCardKey
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
@@ -331,6 +335,40 @@ class BackupCodecTest {
             }
             assertThrows(BackupFailure::class.java) {
                 BackupCodec.decode(bytes.inputStream(), password, "other-owner")
+            }
+        }
+    }
+
+    @Test fun v12PreservesPrivateCardSettingsOnlyInsideTheCorrectAccountsBackup() {
+        val base = WorkspaceState.migrate()
+        val key = PageCardKey("demo.focus/page.today", "demo.focus/focus")
+        val onPage = CardPreferences(2, mapOf("note" to SettingValue(SettingKind.Text, "page-note")))
+        val onOverview = CardPreferences(1, mapOf("note" to SettingValue(SettingKind.Text, "only-overview")))
+        val card = WorkspaceCard(base.active.cards.first().instance, key.card, preferences = onOverview)
+        val workspace = base.copy(workspaces = listOf(base.active.copy(cards = listOf(card)))).configurePage(key, onPage)
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        for (files in listOf(null, WallpaperFiles(crop, null, 125))) {
+            for (reminders in listOf(null, ReminderSettings(paused = true))) {
+                val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                    appearance = UserSettings(), workspace = workspace, reminders = reminders)
+                val buffer = ByteArrayOutputStream()
+                BackupCodec.write(data, password, files, {}) { buffer }
+                val bytes = buffer.toByteArray()
+                assertEquals(12, bytes[7].toInt())
+                assertFalse(bytes.decodeToString().contains("page-note"))
+                assertFalse(bytes.decodeToString().contains("only-overview"))
+                val images = mutableListOf<WallpaperFiles>()
+                val parsed = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                    images.add(it)
+                }
+                assertEquals(files?.crop?.readText(), images.singleOrNull()?.crop?.readText())
+                assertEquals(reminders?.paused, parsed.reminders?.paused)
+                assertEquals(workspace, parsed.workspace)
+                val incoming = requireNotNull(parsed.workspaceForRestore())
+                assertEquals(workspace, base.merge(incoming).merge(incoming))
+                assertThrows(BackupFailure::class.java) {
+                    BackupCodec.decode(bytes.inputStream(), password, "other-owner")
+                }
             }
         }
     }

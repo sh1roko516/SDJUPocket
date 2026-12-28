@@ -40,13 +40,16 @@ internal data class WorkspaceDraft(val source: WorkspaceState, val value: Worksp
     companion object {
         val saver = Saver<WorkspaceDraft, ByteArray>(
             save = { draft ->
-                if (!draft.dirty) null else {
+                if (!draft.dirty) null else try {
                     val buffer = ByteArrayOutputStream()
                     GZIPOutputStream(buffer).bufferedWriter().use {
                         it.appendLine(WorkspaceCodec.encode(draft.source))
                         it.write(WorkspaceCodec.encode(draft.value))
                     }
                     buffer.toByteArray().takeIf { it.size <= 128 * 1024 }
+                } catch (_: IllegalArgumentException) {
+                    // A draft can temporarily exceed the disk limit. Never crash while saving instance state.
+                    null
                 }
             },
             restore = { bytes ->
@@ -122,9 +125,10 @@ internal fun WorkspaceScreen(
                 work()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 if (stillActive) report(when (label) {
-                    "保存" -> "方案未保存，请检查可用空间后重试。"
+                    "保存" -> if (failure is IllegalArgumentException) "方案过大或配置无效，请精简卡片或方案后重试。"
+                        else "方案未保存，请检查可用空间后重试。"
                     "读取模板" -> "无法读取模板，请选择有效的工作区 JSON 文件（不超过 64 KB）。"
                     else -> "导出失败，请检查文件访问权限和剩余空间后重试。"
                 })

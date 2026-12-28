@@ -64,7 +64,7 @@ internal fun WorkspaceTemplates(
         }
     }
     SettingsSection("共享模板") {
-        SettingNavRow("导出模板", "公开文件，仅含方案名称、布局和显示设置。分享前请检查名称。") {
+        SettingNavRow("导出模板", "公开文件，仅含方案名称、布局和内置卡片设置。插件设置和备注不会导出。分享前请检查名称。") {
             try {
                 payload = WorkspaceCodec.exportTemplate(current)
                 create.launch("SDJUPocket-workspace.json")
@@ -107,7 +107,7 @@ internal fun WorkspaceTemplates(
             SettingActionRow(
                 "替换“${current.name}”", danger = true, trailingText = "替换",
                 onClick = confirmAction(
-                    "替换当前方案？", "原方案的名称、底栏、卡片和快捷动作将被替换，其他方案不受影响。", "替换",
+                    "替换当前方案？", "原方案的名称、底栏、卡片和快捷动作将被替换，插件设置和备注会清除。其他方案不受影响。", "替换",
                 ) {
                     val name = if (next.name == current.name) next.name else state.unusedName(next.name)
                     change(state.updateCurrent(next.copy(id = current.id, name = name, revision = current.revision)))

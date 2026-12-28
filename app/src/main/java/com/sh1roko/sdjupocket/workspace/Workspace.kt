@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.workspace
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.extensions.CardPreferences
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.util.UUID
 
@@ -16,10 +17,22 @@ private val uuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 private fun validId(id: String) = id.length <= 96 && contribution.matches(id)
 private val pluginCard = Regex("""[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+/[a-z][a-z0-9_-]{0,47}""")
-private fun validCard(id: String) = validId(id) || (id.substringBefore('/').length <= 96 &&
-    !id.startsWith("host.") && !id.startsWith("official.") && pluginCard.matches(id))
+private fun validPluginCard(id: String) = id.substringBefore('/').length <= 96 &&
+    !id.startsWith("host.") && !id.startsWith("official.") && pluginCard.matches(id)
+private fun validCard(id: String) = validId(id) || validPluginCard(id)
+private val pluginPage = Regex("""page\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*""")
 private fun newId() = UUID.randomUUID().toString()
 private fun migrationId(key: String) = UUID.nameUUIDFromBytes("sdjupocket/workspace/v1/$key".toByteArray()).toString()
+
+/** A page can reuse a card, but never shares a preference slot with a different page or overview. */
+internal data class PageCardKey(val page: String, val card: String) {
+    fun validate() {
+        require(validPluginCard(card) && validId(page))
+        require(page.substringBefore('/') == card.substringBefore('/'))
+        val local = page.substringAfter('/')
+        require(local.length <= "page.".length + 48 && pluginPage.matches(local))
+    }
+}
 
 internal data class WorkspaceCard(
     val instance: String,
@@ -28,6 +41,7 @@ internal data class WorkspaceCard(
     val options: OverviewOptions = OverviewOptions(),
     val offset: Int = 0,
     val configVersion: Int = VERSION,
+    val preferences: CardPreferences? = null,
 ) {
     val supported: Boolean get() = configVersion == VERSION
     val item: OverviewItem? get() = cardTypes[type]
@@ -39,6 +53,10 @@ internal data class WorkspaceCard(
         require(uuid.matches(instance) && validCard(type))
         val kind = item
         require(configVersion > 0 && (kind == null || configVersion == VERSION))
+        if (preferences != null) {
+            require(kind == null && supported && validPluginCard(type))
+            preferences.validate()
+        }
         require(offset == 0 || (kind == OverviewItem.Schedule && offset == 1))
         require(OverviewItem.entries.none { it != kind && options.customized(it) })
     }
@@ -59,7 +77,10 @@ internal data class Workspace(
     val cards: List<WorkspaceCard> = emptyList(),
     val actions: List<String> = emptyList(),
     val start: String = HOME,
+    val pageSettings: Map<PageCardKey, CardPreferences> = emptyMap(),
 ) {
+    val hasPluginSettings: Boolean get() = pageSettings.isNotEmpty() || cards.any { it.preferences != null }
+
     fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && it.item == null } ||
         actions.any { it.substringAfter('/').startsWith("page.") }
 
@@ -94,6 +115,11 @@ internal data class Workspace(
         require(actions.size <= MAX_ACTIONS && actions.size == actions.toSet().size && actions.all(::validId))
         require(cards.size <= MAX_CARDS && cards.distinctBy { it.instance }.size == cards.size)
         cards.forEach { it.validate() }
+        require(pageSettings.size <= MAX_PAGE_SETTINGS)
+        pageSettings.forEach { (slot, values) ->
+            slot.validate()
+            values.validate()
+        }
     }
 
     companion object {
@@ -102,6 +128,7 @@ internal data class Workspace(
         const val MAX_NAME_LENGTH = 40
         const val MAX_CARDS = 64
         const val MAX_ACTIONS = 16
+        const val MAX_PAGE_SETTINGS = 16 * 4 * 8 // installed packages × pages × cards
         const val MAX_TABS = 5
     }
 }
@@ -121,6 +148,18 @@ internal data class WorkspaceState(
             require(ids.add(workspace.id))
             require(workspace.cards.all { ids.add(it.instance) })
         }
+    }
+
+    val hasPluginSettings: Boolean get() = workspaces.any { it.hasPluginSettings }
+
+    /** Page edits bypass the workspace draft, so they also advance its revision for restore/merge. */
+    fun configurePage(slot: PageCardKey, preferences: CardPreferences?): WorkspaceState {
+        val original = active
+        if (original.pageSettings[slot] == preferences) return this
+        val updated = if (preferences == null) original.pageSettings - slot
+            else original.pageSettings + (slot to preferences)
+        val replacement = original.copy(revision = original.revision + 1, pageSettings = updated)
+        return copy(workspaces = workspaces.map { if (it.id == activeId) replacement else it })
     }
 
     /** Keep local order and local ties, except for a fresh installation's untouched factory layout. */

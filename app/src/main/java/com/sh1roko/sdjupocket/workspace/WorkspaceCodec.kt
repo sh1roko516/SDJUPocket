@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.workspace
 
+import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingKind
+import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import org.json.JSONArray
@@ -11,11 +14,12 @@ internal object WorkspaceCodec {
     const val MAX_BYTES = 1024 * 1024
     const val MAX_TEMPLATE_BYTES = 64 * 1024
     private const val SCHEMA = 1
+    private const val PRIVATE_SETTINGS = 2
 
     fun encode(state: WorkspaceState): String {
         state.validate()
         return JSONObject()
-            .put("schema", SCHEMA)
+            .put("schema", if (state.hasPluginSettings) PRIVATE_SETTINGS else SCHEMA)
             .put("migrated", true)
             .put("activeId", state.activeId)
             .put("workspaces", JSONArray(state.workspaces.map { it.toJson(template = false) }))
@@ -30,11 +34,15 @@ internal object WorkspaceCodec {
     private fun readState(raw: String, repair: Boolean): WorkspaceState {
         val root = parse(raw, MAX_BYTES)
         root.allowOnly("schema", "migrated", "activeId", "workspaces")
-        require(root.opt("schema") == SCHEMA && root.opt("migrated") == true)
+        val schema = root.opt("schema")
+        require((schema == SCHEMA || schema == PRIVATE_SETTINGS) && root.opt("migrated") == true)
         val workspaces = root.list("workspaces", WorkspaceState.MAX_WORKSPACES) {
-            it.obj().workspace(template = false, repair = repair)
+            it.obj().workspace(template = false, repair = repair, allowSettings = schema == PRIVATE_SETTINGS)
         }
-        return WorkspaceState(root.string("activeId"), workspaces).also { it.validate() }
+        return WorkspaceState(root.string("activeId"), workspaces).also {
+            it.validate()
+            require(it.hasPluginSettings == (schema == PRIVATE_SETTINGS))
+        }
     }
 
     private val displayName = Regex("""[\p{L}\p{Nd} _()（）·-]+""")
@@ -64,13 +72,19 @@ internal object WorkspaceCodec {
         if (!template) {
             put("id", id)
             put("revision", revision)
+            if (pageSettings.isNotEmpty()) {
+                put("pageSettings", JSONArray(pageSettings.map { (slot, preferences) ->
+                    JSONObject().put("page", slot.page).put("card", slot.card).put("settings", preferences.toJson())
+                }))
+            }
         }
         put("name", name)
         put("tabs", JSONArray(tabs))
         put("start", start)
         put("actions", JSONArray(actions))
         put("cards", JSONArray(cards.map { card ->
-            val config = JSONObject()
+            // The public template format never accepts or emits private selections or free text.
+            val config = if (template) JSONObject() else card.preferences?.toJson() ?: JSONObject()
             if (card.item == OverviewItem.Schedule) config.put("offset", card.offset)
             val flags = card.options.encode()
             if (flags.isNotEmpty()) config.put("options", flags)
@@ -83,25 +97,58 @@ internal object WorkspaceCodec {
         }))
     }
 
-    private fun JSONObject.workspace(template: Boolean, repair: Boolean): Workspace {
+    private fun CardPreferences.toJson(): JSONObject = JSONObject()
+        .put("version", version)
+        .put("values", JSONArray(values.map { (id, selection) ->
+            JSONObject().put("id", id).put("type", selection.kind.wire).put("value", selection.value)
+        }))
+
+    private fun JSONObject.preferences(): CardPreferences {
+        allowOnly("version", "values")
+        val selections = list("values", CardPreferences.MAX_FIELDS) {
+            val field = it.obj()
+            field.allowOnly("id", "type", "value")
+            field.string("id") to SettingValue(SettingKind.parse(field.string("type")), field.string("value"))
+        }
+        val unique = selections.toMap()
+        require(selections.size == unique.size)
+        return CardPreferences(requireNotNull(opt("version") as? Int), unique).also { it.validate() }
+    }
+
+    private fun JSONObject.pageSettings(): Map<PageCardKey, CardPreferences> {
+        if (!has("pageSettings")) return emptyMap()
+        val entries = list("pageSettings", Workspace.MAX_PAGE_SETTINGS) {
+            val record = it.obj()
+            record.allowOnly("page", "card", "settings")
+            val slot = PageCardKey(record.string("page"), record.string("card"))
+            slot to record.opt("settings").obj().preferences()
+        }
+        return entries.toMap().also { require(entries.isNotEmpty() && it.size == entries.size) }
+    }
+
+    private fun JSONObject.workspace(template: Boolean, repair: Boolean, allowSettings: Boolean = false): Workspace {
         if (template) allowOnly("schema", "name", "tabs", "start", "actions", "cards")
+        else if (allowSettings) allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards", "pageSettings")
         else allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards")
         return Workspace(
             id = if (template) java.util.UUID.randomUUID().toString() else string("id"),
             name = string("name"),
-            revision = if (template) 1 else when (val value = opt("revision")) {
-                is Int -> value.toLong()
-                is Long -> value
-                else -> throw IllegalArgumentException("修订号无效")
-            },
+            revision = if (template) 1L else revisionNumber(),
             tabs = list("tabs", Workspace.MAX_TABS) { requireNotNull(it as? String) },
             start = string("start"),
             actions = list("actions", Workspace.MAX_ACTIONS) { requireNotNull(it as? String) },
-            cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair) },
+            cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair, allowSettings) },
+            pageSettings = if (allowSettings) pageSettings() else emptyMap(),
         ).also { it.validate() }
     }
 
-    private fun JSONObject.card(repair: Boolean): WorkspaceCard {
+    private fun JSONObject.revisionNumber(): Long {
+        val number = opt("revision")
+        require(number is Int || number is Long) { "修订号无效" }
+        return (number as Number).toLong()
+    }
+
+    private fun JSONObject.card(repair: Boolean, allowSettings: Boolean): WorkspaceCard {
         allowOnly("instance", "type", "visible", "configVersion", "config")
         val base = WorkspaceCard(
             instance = string("instance"),
@@ -112,8 +159,12 @@ internal object WorkspaceCodec {
         // Only built-ins have repairable local options. Never reinterpret a damaged
         // or future extension payload as permission to activate today's component.
         if (base.item == null) {
-            require(opt("config").obj().length() == 0)
-            return base.copy(configVersion = requireNotNull(opt("configVersion") as? Int)).also { it.validate() }
+            val config = opt("config").obj()
+            require(allowSettings || config.length() == 0)
+            return base.copy(
+                configVersion = requireNotNull(opt("configVersion") as? Int),
+                preferences = if (config.length() == 0) null else config.preferences(),
+            ).also { it.validate() }
         }
         return try {
             val config = opt("config").obj()
@@ -177,7 +228,8 @@ internal object WorkspaceCodec {
             if (levels.isEmpty()) require(previous.isEmpty() && value == "{")
             when (value) {
                 "[", "{" -> {
-                    require(levels.size < 6)
+                    // Private settings add a bounded values array and one object per field.
+                    require(levels.size < 8)
                     levels.addLast(mutableSetOf())
                 }
                 "]", "}" -> {

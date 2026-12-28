@@ -79,13 +79,16 @@ internal object BackupCodec {
     private val withWidgetContent = "SDJUPKT\u0009".toByteArray()
     private val withWorkspace = "SDJUPKT\u000a".toByteArray()
     private val withReminders = "SDJUPKT\u000b".toByteArray()
-    private fun ByteArray.hasWorkspace() = contentEquals(withWorkspace) || contentEquals(withReminders)
+    private val withPluginSettings = "SDJUPKT\u000c".toByteArray()
+    private fun ByteArray.hasWorkspace() =
+        contentEquals(withWorkspace) || contentEquals(withReminders) || contentEquals(withPluginSettings)
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
 
     // Use the earliest format that can preserve all selected settings.
     private fun AccountBackup.version(images: Boolean) = when {
+        workspace?.hasPluginSettings == true -> withPluginSettings
         reminders != null -> withReminders
         workspace != null -> withWorkspace
         appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
@@ -199,6 +202,7 @@ internal object BackupCodec {
                         write(bytes)
                     }
                     data.workspace?.let { field(WorkspaceCodec.encode(it), WorkspaceCodec.MAX_BYTES) }
+                    if (version.contentEquals(withPluginSettings)) writeBoolean(data.reminders != null)
                     data.reminders?.let { field(ReminderCodec.encodeSettings(it).toString(), MAX_REMINDER_SETTINGS) }
                     writeBoolean(images != null)
                 }
@@ -360,9 +364,15 @@ internal object BackupCodec {
                         ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
                     } else emptyList(),
                     workspace = if (version.hasWorkspace()) {
-                        WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES))
+                        WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES)).also {
+                            require(it.hasPluginSettings == version.contentEquals(withPluginSettings))
+                        }
                     } else null,
-                    reminders = if (version.contentEquals(withReminders)) readReminders() else null,
+                    reminders = when {
+                        version.contentEquals(withReminders) -> readReminders()
+                        version.contentEquals(withPluginSettings) && readBoolean() -> readReminders()
+                        else -> null
+                    },
                 )
                 data.checkOwner(owner)
                 validate(data)
