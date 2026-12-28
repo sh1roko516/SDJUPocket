@@ -126,6 +126,33 @@ class AcademicQueriesTest {
         assertEquals(1, exams.reads)
     }
 
+    @Test fun concurrentLocalRestoresShareOneDiskReadWithoutWaitingForNetwork() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val slow = CompletableDeferred<Unit>()
+        examRead = { slow.await(); emptyList() }
+        val old = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        exams.revision++
+        exams.snapshot = AcademicSnapshot(emptyList(), 33L)
+        exams.beforeRead = { gate.await() }
+        val windows = List(3) { async(start = CoroutineStart.UNDISPATCHED) { reader.exams.cached() } }
+        gate.complete(Unit)
+        windows.forEach { assertEquals(33L, it.await()?.fetchedAt) }
+        slow.complete(Unit)
+        assertEquals(33L, old.await()?.fetchedAt)
+        assertEquals(2, exams.reads) // One before the restore, one after.
+        assertEquals(0, exams.writes)
+    }
+
+    @Test fun waitingLocalWindowTakesOverAfterOwnerCancellation() = runBlocking {
+        exams.snapshot = AcademicSnapshot(emptyList(), 64L)
+        exams.beforeRead = { if (exams.reads == 1) kotlinx.coroutines.awaitCancellation() }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.cached() }
+        val next = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.cached() }
+        first.cancel()
+        assertEquals(64L, next.await()?.fetchedAt)
+        assertEquals(2, exams.reads)
+    }
+
     @Test fun restoreWhileResolvingTheServiceCannotAdmitANewRefresh() = runBlocking {
         val admitted = exams.revision
         exams.revision++

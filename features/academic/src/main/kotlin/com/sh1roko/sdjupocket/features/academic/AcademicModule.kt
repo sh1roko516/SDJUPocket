@@ -67,6 +67,12 @@ private class SectionReader<T : Any>(
 ) : AcademicReader<T> {
     private class Local<T : Any>(val revision: Long, val snapshot: AcademicSnapshot<T>)
     private val latest = AtomicReference<Local<T>?>(null)
+    // A local-only observer may join a disk read but must never wait for a network request.
+    private class Lookup(val revision: Long) {
+        val done = CompletableDeferred<Unit>()
+    }
+    private val reading = AtomicReference<Lookup?>(null)
+
     private class Request<T : Any>(val revision: Long) {
         val local = CompletableDeferred<AcademicSnapshot<T>?>()
         val result = CompletableDeferred<AcademicSnapshot<T>?>()
@@ -82,10 +88,31 @@ private class SectionReader<T : Any>(
             // A partial grade write advances the index but omits failed terms. The in-memory
             // version can contain a newer, previously unsaved term than that index can restore.
             if (before?.revision == revision) return before.snapshot
-            val stored = optionalCache { cache.read() }
+            val other = reading.get()
             if (revision != cache.revision) continue
-            if (stored == null) return latest.get()?.takeIf { it.revision == revision }?.snapshot
-            if (latest.compareAndSet(before, Local(revision, stored))) return stored
+            if (other != null && other.revision == revision) {
+                try {
+                    other.done.await()
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            } else {
+                val lookup = Lookup(revision)
+                if (!reading.compareAndSet(other, lookup)) continue
+                val result = runCatching {
+                    if (before === latest.get() && revision == cache.revision) {
+                        val stored = optionalCache { cache.read() }
+                        if (stored != null && revision == cache.revision) latest.compareAndSet(before, Local(revision, stored))
+                    }
+                }
+                reading.compareAndSet(lookup, null)
+                result.fold(lookup.done::complete, lookup.done::completeExceptionally)
+                result.getOrThrow()
+            }
+            currentCoroutineContext().ensureActive()
+            val value = latest.get()
+            if (revision == cache.revision) return value?.takeIf { it.revision == revision }?.snapshot
         }
     }
 
