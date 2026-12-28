@@ -108,6 +108,7 @@ fun ScheduleScreen(
     viewModel: ScheduleViewModel = viewModel(),
     active: Boolean = true,
 ) {
+    LaunchedEffect(viewModel, active) { if (active) viewModel.openSelected() }
     val state by viewModel.uiState.collectAsState()
     val clock = rememberCampusClock(active)
     val today by remember(clock) {
@@ -137,13 +138,11 @@ fun ScheduleScreen(
     // settledPage can change between a drag and its fling. Wait for the pager to
     // stop before composing the next offscreen grid, unless it is already visible.
     var idlePage by remember(pagerState) { mutableIntStateOf(pagerState.currentPage) }
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, active, totalWeeks) {
         snapshotFlow { if (pagerState.isScrollInProgress) null else pagerState.currentPage }
             .collect { page ->
-                if (page != null) {
-                    idlePage = page
-                    viewModel.visibleWeek = page + 1
-                }
+                if (page != null) idlePage = page
+                if (active) viewModel.onPageChanged(term, totalWeeks, page)
             }
     }
     val center by remember(pagerState) {

@@ -67,6 +67,7 @@ internal fun ScheduleRulesScreen(
     onBack: () -> Unit,
     model: ScheduleViewModel = viewModel(),
 ) {
+    LaunchedEffect(model, active) { if (active) model.openSelected() }
     // Capture a specific schedule for the editor and its asynchronous save, even after a refresh.
     val state = model.uiState.collectAsState().value
     val binding = "${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"

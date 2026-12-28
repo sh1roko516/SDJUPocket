@@ -57,6 +57,17 @@ class ScheduleCalendarTest {
         assertNull(more.retainedWeek(saved.copy(schedule = shifted), 6))
     }
 
+    @Test fun aShortCacheWaitsForItsRefreshBeforeFallingBackToTheFirstWeek() {
+        val first = LocalDate.of(2026, 9, 14)
+        val next = first.plusWeeks(15)
+        fun schedule(weeks: Int) = ScheduleIndex.Builder(Semester(first, weeks)).build()
+        val cache = ScheduleUiState(loaded = true, rulesReady = true, refreshing = true, schedule = schedule(15))
+        assertEquals(15, cache.weekToOpen(next.minusDays(1)))
+        assertNull(cache.weekToOpen(next))
+        assertEquals(16, cache.copy(schedule = schedule(16), refreshing = false).weekToOpen(next))
+        assertEquals(1, cache.copy(refreshing = false).weekToOpen(next))
+    }
+
     @Test fun openingAWeekBeyondTheOfficialCalendarWaitsForLocalRules() {
         val extra = ScheduleRule(RuleKind.Add, weekday = 1, slot = 1, weeks = setOf(19), name = "实训")
         val state = ScheduleUiState(loaded = true, rulesReady = true, rules = ScheduleRules(listOf(extra)))

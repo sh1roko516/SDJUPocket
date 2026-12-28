@@ -458,6 +458,7 @@ private fun SignedInScreen(
                     Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
                     Destination.ScheduleCalendar -> {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
+                        LaunchedEffect(schedule, active) { if (active) schedule.openSelected() }
                         var sources by rememberSaveable { mutableStateOf(false) }
                         val closeSources = { sources = false }
                         AnimatedDetailPage(
@@ -477,8 +478,11 @@ private fun SignedInScreen(
                                     retry = { schedule.load(true) },
                                     onBack = back,
                                     onSelectWeek = { week ->
-                                        schedule.requestWeek(week)
-                                        back()
+                                        if (active && !sources && moduleStore.current === modules && schedule.uiState.value.term == state.term) {
+                                            schedule.requestWeek(week)
+                                            back()
+                                            selectTab(MainTab.Schedule)
+                                        }
                                     },
                                 )
                             }

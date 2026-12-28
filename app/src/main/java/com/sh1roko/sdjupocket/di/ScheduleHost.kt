@@ -157,6 +157,9 @@ internal class ScheduleHost(
     // These mutations are deliberately outside the read capability.
     fun selectedTerm() = if (current()) repository.selectedTerm(owner) else AcademicTerm.current()
 
+    // User gestures are ordered on the main thread, before asynchronous date lookup or cache reads.
+    private var latestChoice: Any? = null
+
     // The data graph can outlive a disabled view. Each view must keep its own original admission.
     inner class Editor {
         private val admission = modules.admission(Builtin.ScheduleView)
@@ -168,7 +171,14 @@ internal class ScheduleHost(
             return token
         }
 
-        fun rememberTerm(term: AcademicTerm) = source.rememberTerm(view(), term)
+        /** Only the most recent explicit choice across all windows may change the next launch. */
+        fun chooseTerm(): (AcademicTerm) -> Unit {
+            val choice = Any()
+            latestChoice = choice
+            return { term ->
+                if (latestChoice === choice) source.rememberTerm(view(), term)
+            }
+        }
 
         suspend fun inventory(term: AcademicTerm) = withContext(Dispatchers.IO) {
             view()

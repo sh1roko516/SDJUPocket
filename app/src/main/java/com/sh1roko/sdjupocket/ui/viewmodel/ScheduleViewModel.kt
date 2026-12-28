@@ -68,7 +68,7 @@ data class ScheduleUiState(
     val totalWeeks get() = maxOf(schedule.totalWeeks, rules.lastWeek)
 
     internal fun weekToOpen(date: LocalDate): Int? = if (!loaded || !rulesReady) null
-        else semester.weekOf(date).takeIf { it in 1..totalWeeks } ?: 1
+        else semester.weekOf(date).takeIf { it in 1..totalWeeks } ?: if (refreshing) null else 1
 
     // A previously composed pager can run after a calendar choice or a new term has arrived.
     internal fun weekForPager(renderedTerm: AcademicTerm, request: ScheduleWeekRequest, pageCount: Int): Int? {
@@ -101,6 +101,17 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     private var schoolRuleError: String? = null
     private var request: Job? = null
     var visibleWeek by mutableIntStateOf(1)
+        private set
+
+    private var opened = false
+    private var saveChoice: ((AcademicTerm) -> Unit)? = null
+
+    /** A date shortcut resolves its own semester before any fetch of the saved term. */
+    internal fun openSelected() {
+        if (opened) return
+        opened = true
+        load()
+    }
 
     internal suspend fun saveRule(
         rule: ScheduleRule, original: ScheduleRule?, remove: Boolean, state: ScheduleUiState,
@@ -179,7 +190,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                     return@collect
                 }
                 val next = state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true, rulesError = null)
-                _uiState.value = if (state.rulesReady) next else resolveWeek(next)
+                _uiState.value = if (state.rulesReady && pendingDate == null) next else resolveWeek(next)
             }
         }
         var seen = schedule.sourceChanges.value
@@ -189,7 +200,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                 val changed = revision.changedSince(seen, term)
                 seen = revision
                 val change = revision[term] ?: return@collect
-                if (!changed || !schedule.current()) return@collect
+                if (!changed || !opened || !schedule.current()) return@collect
                 request?.cancel()
                 _uiState.update { it.copy(refreshing = false) }
                 load(if (change.restored) Load.Restore else Load.Switch)
@@ -201,10 +212,9 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                 val term = _uiState.value.term
                 val changed = revision.changedSince(written, term)
                 written = revision
-                if (changed) syncPublication(term, revision)
+                if (changed && opened) syncPublication(term, revision)
             }
         }
-        load()
         viewModelScope.launch {
             // A restore may add older semesters without changing the currently visible one.
             schedule.sourceChanges.collectLatest {
@@ -243,9 +253,27 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     }
 
     fun requestWeek(week: Int) {
+        cancelDate()
+        if (_uiState.value.loaded) {
+            saveChoice = null
+            val remember = editor.chooseTerm()
+            val term = _uiState.value.term
+            viewModelScope.launch { remember(term) }
+        }
+        _uiState.update { it.copy(weekRequest = ScheduleWeekRequest(week)) }
+    }
+
+    private fun cancelDate() {
         dateLookup?.cancel()
         pendingDate = null
-        _uiState.update { it.copy(weekRequest = ScheduleWeekRequest(week)) }
+    }
+
+    internal fun onPageChanged(renderedTerm: AcademicTerm, count: Int, page: Int?) {
+        val current = _uiState.value
+        if (!current.loaded || current.term != renderedTerm || count != current.totalWeeks ||
+            current.weekRequest != null
+        ) return
+        if (page == null) cancelDate() else if (page in 0 until count) visibleWeek = page + 1
     }
 
     internal fun takeWeekRequest(term: AcademicTerm, request: ScheduleWeekRequest, pageCount: Int): Int? {
@@ -262,16 +290,25 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     private var pendingDate: LocalDate? = null
     private var dateLookup: Job? = null
 
-    // The rules may extend the semester. Keep the requested date until both sources arrive.
+    // A short cached calendar or late hide/add rules must not consume a date request as week 1.
     private fun resolveWeek(state: ScheduleUiState): ScheduleUiState {
-        val week = state.weekToOpen(pendingDate ?: LocalDate.now(campusTimeZone)) ?: return state
+        if (!state.loaded || !state.rulesReady) return state
+        val date = pendingDate ?: LocalDate.now(campusTimeZone)
+        val week = state.weekToOpen(date)
+        if (week == null) {
+            pendingDate = date
+            return state
+        }
         visibleWeek = week
         pendingDate = null
         return state.copy(weekRequest = ScheduleWeekRequest(week))
     }
 
     fun showDate(date: LocalDate) {
-        dateLookup?.cancel()
+        cancelDate()
+        opened = true
+        saveChoice = null
+        val choice = editor.chooseTerm()
         dateLookup = viewModelScope.launch {
             val target = if (adjacentTerm(date) == null) AcademicTerm.current(date) else try {
                 schedule.localWindow(date, includeTomorrow = false).termFor(date)
@@ -281,26 +318,33 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                 AcademicTerm.current(date)
             }
             ensureActive()
-            openDate(target, date)
-        }
-    }
-
-    private fun openDate(target: AcademicTerm, date: LocalDate) {
-        pendingDate = date
-        val state = _uiState.value
-        if (target != state.term) {
-            changeTerm(target)
-        } else if (state.loaded) {
-            _uiState.value = resolveWeek(state)
-        } else {
-            load()
+            saveChoice = choice
+            pendingDate = date
+            val state = _uiState.value
+            when {
+                target != state.term -> changeTerm(target)
+                state.loaded -> {
+                    rememberChoice(target)
+                    _uiState.value = resolveWeek(state)
+                }
+                else -> load()
+            }
         }
     }
 
     fun selectTerm(term: AcademicTerm) {
-        dateLookup?.cancel()
-        pendingDate = null
-        changeTerm(term)
+        cancelDate()
+        opened = true
+        saveChoice = editor.chooseTerm()
+        if (term != _uiState.value.term) changeTerm(term)
+        else if (_uiState.value.loaded) viewModelScope.launch { rememberChoice(term) }
+        else load()
+    }
+
+    private fun rememberChoice(term: AcademicTerm) {
+        val choice = saveChoice ?: return
+        saveChoice = null
+        choice(term)
     }
 
     private fun changeTerm(term: AcademicTerm) {
@@ -317,6 +361,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     private enum class Load { Open, Refresh, Switch, Restore }
 
     fun load(forceRefresh: Boolean = false) {
+        opened = true
         val state = _uiState.value
         if (state.refreshing) return
         val mode = when {
@@ -387,7 +432,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
             else -> ScheduleRules(allRules.orEmpty(), semester)
         }
         val reset = !state.loaded || state.origin != result.origin || state.semester != semester
-        if (reset) editor.rememberTerm(term)
+        rememberChoice(term)
         val next = state.copy(
             loading = false, refreshing = refreshing, loaded = true, error = null,
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
@@ -397,6 +442,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         // A background update can extend or shorten the same term after a calendar selection.
         val retained = if (reset && pendingDate == null) next.retainedWeek(state, visibleWeek) else null
         _uiState.value = when {
+            pendingDate != null -> resolveWeek(next)
             !reset -> next
             retained != null -> next.copy(weekRequest = ScheduleWeekRequest(retained))
             else -> resolveWeek(next)
