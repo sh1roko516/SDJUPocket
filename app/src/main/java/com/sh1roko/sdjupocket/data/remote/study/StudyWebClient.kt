@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
+import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import android.webkit.CookieManager
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.contracts.study.StudyExam
@@ -92,12 +93,12 @@ internal class StudyWebClient(
                 .header("Cookie", cookie)
                 .get()
                 .build()
-            http.newCall(request).execute().use { response ->
+            val page = http.newCall(request).consumeCancellable { response ->
                 ensureActive()
                 if (response.isRedirect) {
                     val location = response.header("Location") ?: throw StudyPageChangedException()
                     url = url.resolve(location) ?: throw StudyPageChangedException()
-                    return@repeat
+                    return@consumeCancellable null
                 }
                 if (response.code == 401) throw StudySignInRequired()
                 if (!response.isSuccessful) throw IOException()
@@ -105,8 +106,9 @@ internal class StudyWebClient(
                 if (body.source().request(MAX_RESPONSE_BYTES + 1)) throw StudyPageChangedException()
                 val text = body.string()
                 if (text.contains("<title>用户登录</title>")) throw StudySignInRequired()
-                return@withContext Page(url, text, response.headers.getDate("Date")?.toInstant() ?: Instant.now())
+                Page(url, text, response.headers.getDate("Date")?.toInstant() ?: Instant.now())
             }
+            if (page != null) return@withContext page
         }
         throw StudyPageChangedException()
     }

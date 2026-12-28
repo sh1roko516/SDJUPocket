@@ -1,11 +1,13 @@
 package com.sh1roko.sdjupocket.data.remote.cas
 
+import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import com.sh1roko.sdjupocket.data.model.CasException
 import com.sh1roko.sdjupocket.data.model.CasTicket
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 /**
@@ -16,7 +18,13 @@ class CasClient(private val http: OkHttpClient) {
 
     /** 表单登录，成功返回 TGT + ticket（ticket 已绑定 service） */
     @Throws(CasException::class)
-    fun login(username: String, password: String, service: String): CasTicket {
+    fun login(username: String, password: String, service: String): CasTicket =
+        http.newCall(loginRequest(username, password, service)).execute().use(::ticket)
+
+    internal suspend fun loginCancellable(username: String, password: String, service: String): CasTicket =
+        http.newCall(loginRequest(username, password, service)).consumeCancellable(::ticket)
+
+    private fun loginRequest(username: String, password: String, service: String): Request {
         val loginUserToken = JsbnRsa.encrypt(REPLAY_TAG + System.currentTimeMillis().toString())
         val form = FormBody.Builder()
             .add("username", username)
@@ -28,7 +36,7 @@ class CasClient(private val http: OkHttpClient) {
             .add("otpcode", "")
             .build()
 
-        val request = Request.Builder()
+        return Request.Builder()
             .url(TICKETS_URL)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json, text/plain, */*")
@@ -38,12 +46,11 @@ class CasClient(private val http: OkHttpClient) {
             .header("loginToken", "loginToken")
             .post(form)
             .build()
+    }
 
-        val body = http.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (text.isBlank()) throw CasException("CAS 返回空响应（HTTP " + response.code + "）")
-            text
-        }
+    private fun ticket(response: Response): CasTicket {
+        val body = response.body?.string().orEmpty()
+        if (body.isBlank()) throw CasException("CAS 返回空响应（HTTP " + response.code + "）")
 
         val json = runCatching { JSONObject(body) }.getOrElse {
             throw CasException("无法识别统一认证的响应，请稍后重试")

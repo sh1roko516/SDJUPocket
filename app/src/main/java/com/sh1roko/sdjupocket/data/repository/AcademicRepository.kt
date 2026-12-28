@@ -114,9 +114,11 @@ internal class AcademicRepository(
                 web.checkOwner()
                 val cached = menu != null
                 suspend fun read(): T {
+                    currentCoroutineContext().ensureActive()
                     val paths = menu ?: menuPaths(web.login()).also { menu = it }
                     currentCoroutineContext().ensureActive()
                     val result = load(paths[title] ?: fallback)
+                    currentCoroutineContext().ensureActive()
                     web.checkOwner()
                     return result
                 }
