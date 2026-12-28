@@ -114,6 +114,46 @@ class PluginSurfaceTest {
         return original.copy(pkg = pkg, grants = grants)
     }
 
+    @Test fun aPageCanOnlyOpenExamsFromAnExplicitButton() {
+        val base = withPage()
+        val button = PluginCard("demo.course/detail", "详情", PluginNode.Items(listOf(PluginNode.Button("考试"))))
+        val plugin = base.copy(pkg = base.pkg.copy(cards = base.pkg.cards + button))
+        val modules = ModuleSnapshot()
+        var active = true
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { active }
+        val action = surface.cards.getValue(button.id)
+        val data = surface.cards.getValue("demo.course/exams")
+        assertTrue(surface.opensExams(action, modules))
+        assertFalse(surface.readsExams(action, modules))
+        assertFalse(surface.opensExams(data, modules))
+        assertTrue(surface.readsExams(data, modules))
+        val page = surface.pages.values.single()
+        assertFalse(page.cards.any { surface.opensExams(it, modules) || surface.readsExams(it, modules) })
+        active = false
+        assertFalse(surface.opensExams(action, modules))
+    }
+
+    @Test fun shortcutsDistinguishDuplicateTitlesAndPluginNames() {
+        fun installed(id: String, name: String, ids: List<String> = listOf("daily")): InstalledPlugin {
+            val sample = withPage()
+            val card = PluginCard("$id/body", "内容", PluginNode.Text("示例"))
+            val pages = ids.map { PluginPageSpec("$id/page.$it", "今日", listOf(card.id)) }
+            return sample.copy(pkg = sample.pkg.copy(id = id, name = name, pages = pages, cards = listOf(card)))
+        }
+        val one = installed("demo.one", "课程")
+        val others = listOf(
+            installed("demo.two", "课程"), installed("demo.three", "考试"),
+            installed("demo.four", "日程", listOf("a", "b")),
+        )
+        val surface = PluginSurface(PluginState(others + one))
+        val labels = surface.pages.values.map { surface.pageLabel(it, compact = true) }
+        assertEquals(5, labels.toSet().size)
+        assertTrue(labels.any { "考试" in it })
+        assertTrue(labels.any { "demo.two" in it })
+        val single = PluginSurface(PluginState(listOf(one)))
+        assertEquals("今日", single.pageLabel(single.pages.values.single(), compact = true))
+    }
+
     @Test fun pageLinksRecheckCatalogIdentityOwnerAndExactPackage() {
         val plugin = withPage()
         val state = PluginState(listOf(plugin))

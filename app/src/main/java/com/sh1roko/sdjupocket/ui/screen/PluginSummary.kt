@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginNode
+import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
@@ -62,29 +63,29 @@ internal fun PluginSummary(
         // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
             if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
-            else PluginContent(card.root, exam, course, onExams, onPage)
+            else PluginContent(plugin.pkg, card.root, exam, course, onExams, onPage)
         }
     }
 }
 
 @Composable
-internal fun PluginCardPreview(card: PluginCard) {
+internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        PluginContent(card.root, exam = null, course = null, onExams = null)
+        PluginContent(pkg, card.root, exam = "授权后显示下一场考试和倒计时", course = null, onExams = null)
     }
 }
 
 /** Decoded nodes can only invoke the fixed host handlers supplied to this surface. */
 @Composable
 private fun PluginContent(
-    node: PluginNode, exam: String?, course: String?, onExams: (() -> Unit)?,
+    pkg: PluginPackage, node: PluginNode, exam: String?, course: String?, onExams: (() -> Unit)?,
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     when (node) {
         is PluginNode.Group -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            node.children.forEach { PluginContent(it, exam, course, onExams, onPage) }
+            node.children.forEach { PluginContent(pkg, it, exam, course, onExams, onPage) }
         }
         is PluginNode.Items -> Column(
             Modifier.fillMaxWidth().semantics { collectionInfo = CollectionInfo(node.children.size, 1) },
@@ -93,7 +94,7 @@ private fun PluginContent(
             node.children.forEachIndexed { index, child ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = 0.1f)))
                 Box(Modifier.fillMaxWidth().semantics { collectionItemInfo = CollectionItemInfo(index, 1, 0, 1) }) {
-                    PluginContent(child, exam, course, onExams, onPage)
+                    PluginContent(pkg, child, exam, course, onExams, onPage)
                 }
             }
         }
@@ -127,12 +128,11 @@ private fun PluginContent(
             OverviewDetail("授权后显示下一节课的名称和开始时间")
         } else Text(course, style = styles.body1, color = colors.primary)
         PluginNode.NextExam -> when {
-            onExams == null -> OverviewDetail(exam ?: "授权后显示下一场考试和倒计时")
             exam == null -> OverviewDetail("暂无待参加的考试")
             else -> Text(exam, style = styles.body1, color = colors.primary)
         }
         is PluginNode.OpenPage -> {
-            val label = "打开插件页面 · ${node.page.title}"
+            val label = "打开插件页面 · ${pkg.pageTitle(node.page)}"
             if (onPage == null) OverviewDetail(label)
             else Button(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

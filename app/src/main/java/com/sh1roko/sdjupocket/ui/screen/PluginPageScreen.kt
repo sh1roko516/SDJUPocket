@@ -17,13 +17,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.extensions.PluginChange
@@ -38,6 +42,7 @@ import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -52,6 +57,7 @@ internal fun PluginPageScreen(
     modules: ModuleSnapshot,
     active: Boolean,
     onBack: () -> Unit,
+    onSaving: (Boolean) -> Unit,
     applyChange: suspend (PluginChange) -> Unit,
 ) {
     val surface = LocalPlugins.current
@@ -59,17 +65,18 @@ internal fun PluginPageScreen(
     val installed = state.plugins.find { it.pkg.id == id?.substringBefore('/') && it.pkg.sha256 == digest }
     var child by rememberSaveable(id, digest) { mutableStateOf<PageChild?>(null) }
     val canShowExams = page != null && modules.enabled(Builtin.Academic) &&
-        page.cards.any { surface.readsExams(it, modules) }
+        page.cards.any { surface.opensExams(it, modules) }
     val shown = when (child) {
         PageChild.Exams -> PageChild.Exams.takeIf { canShowExams }
         PageChild.Manage -> PageChild.Manage.takeIf { installed != null }
         null -> null
     }
     LaunchedEffect(shown, child) { if (child != shown) child = null }
-    val close = { child = null }
+    var saving by remember { mutableStateOf(false) }
+    val close = { if (!saving) child = null }
     AnimatedDetailPage(
         target = shown, isDetail = { it != null }, previousPage = { null }, retainBase = true,
-        active = active, label = "plugin page", onBack = close,
+        active = active && !saving, label = "plugin page", onBack = close,
     ) { target ->
         when (target) {
             null -> if (page == null) {
@@ -85,7 +92,14 @@ internal fun PluginPageScreen(
                 }
             }
             PageChild.Manage -> if (installed != null) {
-                PluginScreen(state, applyChange, active && shown == target, close, onlyPluginId = installed.pkg.id)
+                PluginScreen(
+                    state, applyChange, active && shown == target, close,
+                    onSaving = {
+                        saving = it
+                        onSaving(it)
+                    },
+                    onlyPluginId = installed.pkg.id,
+                )
             }
             PageChild.Exams -> if (canShowExams) {
                 CompositionLocalProvider(LocalViewModelStoreOwner provides moduleOwner(Builtin.Academic)) {
@@ -110,18 +124,24 @@ private fun PageCards(
         page.cards.filter { surface.readsCourse(it, modules) }.associateBy { it.card.id }
     }
     val exams = remember(page, modules, surface) {
-        page.cards.filter { it.showsExam && surface.readsExams(it, modules) }.associateBy { it.card.id }
+        page.cards.filter { surface.readsExams(it, modules) }.associateBy { it.card.id }
     }
-    val course = if (active) rememberVisibleCourse(courses, modules, scroll) else null
+    val course = rememberVisibleCourse(active, courses, modules, scroll)
     val academic = if (exams.isEmpty()) null else viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
     val examVisible by remember(exams, scroll) {
         derivedStateOf { exams.isNotEmpty() && scroll.layoutInfo.visibleItemsInfo.any { it.key in exams } }
     }
-    if (active && examVisible && academic != null) {
-        LifecycleResumeEffect(academic, page, surface) {
-            if (surface.canOpen(page) && exams.values.any { surface.readsExams(it, modules) } &&
-                academic.exams.value.needsRefresh()) academic.loadExams()
-            onPauseOrDispose {}
+    if (academic != null) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val foreground by rememberUpdatedState(active)
+        // One opportunity per resume. Scrolling back to the same card or closing a
+        // child page should not loop the campus login after an offline failure.
+        LaunchedEffect(academic, page, modules.activation(Builtin.Academic), surface, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow { foreground && examVisible }.first { it }
+                if (surface.canOpen(page) && exams.values.any { surface.readsExams(it, modules) } &&
+                    academic.exams.value.needsRefresh()) academic.loadExams()
+            }
         }
     }
     val clock = rememberCampusClock(active && examVisible)
@@ -140,7 +160,7 @@ private fun PageCards(
         ) {
             item("source") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(page.spec.title, style = MiuixTheme.textStyles.title2, modifier = Modifier.semantics { heading() })
+                    Text(page.title, style = MiuixTheme.textStyles.title2, modifier = Modifier.semantics { heading() })
                     Text(
                         "本地插件 · ${page.install.pkg.name} · ${page.install.pkg.version}",
                         style = MiuixTheme.textStyles.footnote1,

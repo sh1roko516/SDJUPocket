@@ -247,6 +247,7 @@ private fun SignedInScreen(
     var guardWorkspace by remember { mutableStateOf(false) }
     var guardReminder by remember { mutableStateOf(false) }
     var savingSource by remember { mutableStateOf(false) }
+    var savingPlugin by remember { mutableStateOf(false) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
@@ -284,19 +285,21 @@ private fun SignedInScreen(
         (route == Destination.OverviewSettings || route == Destination.PluginPage || effectiveTab == MainTab.More ||
             remember(workspace) { workspace.usesPlugins() }))
     var readFailure by remember { mutableStateOf(false) }
-    val installed = if (needsPlugins) {
-        androidx.compose.runtime.produceState<StateFlow<PluginState>?>(null, generation, managePlugins) {
-            if (value == null || managePlugins) {
-                readFailure = false
-                try {
-                    value = withContext(Dispatchers.IO) { ServiceLocator.plugins.observe(account) }
-                } catch (_: IllegalArgumentException) {
-                    value = null
-                    readFailure = true
-                }
+    // Keep the first observed flow in this signed-in window. Dropping it mid-transition
+    // removes the tail of More and forces its scroll position back to the built-in rows.
+    var observed by remember(generation) { mutableStateOf<StateFlow<PluginState>?>(null) }
+    LaunchedEffect(generation, needsPlugins, managePlugins) {
+        if (needsPlugins && (observed == null || managePlugins)) {
+            readFailure = false
+            try {
+                observed = withContext(Dispatchers.IO) { ServiceLocator.plugins.observe(account) }
+            } catch (_: IllegalArgumentException) {
+                observed = null
+                readFailure = true
             }
-        }.value
-    } else null
+        }
+    }
+    val installed = if (recovery && !managePlugins) null else observed
     val catalog = installed?.collectAsState()?.value
     val extensions = remember(catalog, recovery, generation, dataRevision) {
         if (recovery || catalog == null) PluginSurface() else PluginSurface(
@@ -321,7 +324,7 @@ private fun SignedInScreen(
             }
         }
     }
-    val editing = route == Destination.OverviewSettings || route == Destination.Reminders || savingSource
+    val editing = route == Destination.OverviewSettings || route == Destination.Reminders || savingSource || savingPlugin
     LaunchedEffect(entryRequest, backup.busy, sessionOwner, modules, editing) {
         val request = entryRequest ?: return@LaunchedEffect
         if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
@@ -352,7 +355,7 @@ private fun SignedInScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
-            active = !backup.busy && !savingSource && !(route == Destination.OverviewSettings && guardWorkspace) &&
+            active = !backup.busy && !savingSource && !savingPlugin && !(route == Destination.OverviewSettings && guardWorkspace) &&
                 !(route == Destination.Reminders && guardReminder),
             retainBase = true,
             previousPage = { null },
@@ -421,13 +424,15 @@ private fun SignedInScreen(
                     Destination.Plugins, Destination.PluginPage -> when {
                         page == Destination.PluginPage && recovery -> if (active) LaunchedEffect(Unit) { back() }
                         catalog != null && page == Destination.PluginPage -> key(pageId, pageDigest) {
-                            PluginPageScreen(pageId, pageDigest, catalog, modules, active, back) { change ->
-                                applyPluginChange(catalog, change)
-                            }
+                            PluginPageScreen(
+                                pageId, pageDigest, catalog, modules, active, back,
+                                onSaving = { savingPlugin = it },
+                                applyChange = { applyPluginChange(catalog, it) },
+                            )
                         }
                         catalog != null -> PluginScreen(catalog, applyChange = { change ->
                             applyPluginChange(catalog, change)
-                        }, active = active, onBack = back)
+                        }, active = active, onBack = back, onSaving = { savingPlugin = it })
                         readFailure -> LaunchedEffect(Unit) {
                             readFailure = false
                             Toast.makeText(context, "无法读取扩展目录，请检查存储空间", Toast.LENGTH_SHORT).show()
@@ -556,7 +561,7 @@ private fun HomeScreen(
                     it == OverviewItem.Clock && (!card.options[OverviewOption.Week] || !modules.enabled(Builtin.ScheduleData))
                 }
             }
-            if (visibleCards.any { card -> plugins.cards[card.type]?.let { it.showsExam && plugins.readsExams(it, modules) } == true }) {
+            if (visibleCards.any { card -> plugins.cards[card.type]?.let { plugins.readsExams(it, modules) } == true }) {
                 add(OverviewItem.Exams)
             }
         }.toList()

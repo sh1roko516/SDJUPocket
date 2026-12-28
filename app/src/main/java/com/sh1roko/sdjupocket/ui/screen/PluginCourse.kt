@@ -9,6 +9,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -33,7 +34,7 @@ internal fun rememberPluginCourse(
     scroll: LazyListState,
 ): State<String?>? {
     val surface = LocalPlugins.current
-    if (!active || surface.cards.isEmpty()) return null
+    if (surface.cards.isEmpty()) return null
     val candidates = remember(surface, cards, modules) {
         buildMap {
             for (card in cards) {
@@ -43,11 +44,12 @@ internal fun rememberPluginCourse(
             }
         }
     }
-    return rememberVisibleCourse(candidates, modules, scroll)
+    return rememberVisibleCourse(active, candidates, modules, scroll)
 }
 
 @Composable
 internal fun rememberVisibleCourse(
+    active: Boolean,
     candidates: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
@@ -65,26 +67,32 @@ internal fun rememberVisibleCourse(
     // projection. Losing the last visible card, account, grant or activation drops both.
     return key(surface, modules) {
         val reader by rememberUpdatedState(binding)
+        val foreground by rememberUpdatedState(active)
         produceState<String?>(null, lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 try {
-                    CampusDataChanges.events.onSubscription { emit(Unit) }.collectLatest {
-                        while (true) {
-                            val owner = reader
-                            if (!surface.readsCourse(owner, modules)) break
-                            val text = try {
-                                withContext(Dispatchers.IO) {
-                                    surface.courseText(owner, modules, LocalDateTime.now(campusTimeZone))
+                    // Retain already visible text through a child transition. Stop reads
+                    // while covered, and clear on pause, revocation or loss of the last card.
+                    snapshotFlow { foreground }.collectLatest { shown ->
+                        if (!shown) return@collectLatest
+                        CampusDataChanges.events.onSubscription { emit(Unit) }.collectLatest {
+                            while (true) {
+                                val owner = reader
+                                if (!surface.readsCourse(owner, modules)) break
+                                val text = try {
+                                    withContext(Dispatchers.IO) {
+                                        surface.courseText(owner, modules, LocalDateTime.now(campusTimeZone))
+                                    }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    "暂时无法读取离线课表"
                                 }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                "暂时无法读取离线课表"
+                                value = text.takeIf { surface.readsCourse(reader, modules) }
+                                delay(60_000L - System.currentTimeMillis() % 60_000L)
                             }
-                            value = text.takeIf { surface.readsCourse(reader, modules) }
-                            delay(60_000L - System.currentTimeMillis() % 60_000L)
+                            value = null
                         }
-                        value = null
                     }
                 } finally {
                     value = null

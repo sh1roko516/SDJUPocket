@@ -102,7 +102,7 @@ internal fun MoreScreen(
                         key(page.spec.id) {
                             if (index > 0) SettingsRowDivider(startInset = 64.dp)
                             SettingNavRow(
-                                page.spec.title, subtitle = "${page.cards.size} 张卡片 · $id",
+                                page.title, subtitle = "${page.cards.size} 张卡片 · $id",
                                 leading = { FeatureIcon(MiuixIcons.Link) },
                             ) { onOpenPlugin(page) }
                         }

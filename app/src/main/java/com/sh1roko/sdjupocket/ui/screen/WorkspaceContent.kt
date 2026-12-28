@@ -30,7 +30,7 @@ internal fun workspaceLabel(id: String): String =
     ?: catalog.cards.find { it.id == id }?.title ?: id
 
 internal fun PluginSurface.actionLabel(id: String): String =
-    pages[id]?.let { "插件 · ${it.label}" } ?: workspaceLabel(id)
+    pages[id]?.let { "插件 · ${pageLabel(it)}" } ?: workspaceLabel(id)
 
 internal val WorkspaceCard.label: String
     get() = if (offset == 1) "明日课表" else item?.title ?: type
@@ -83,7 +83,7 @@ internal fun WorkspaceLinks(
     } else if (ids.isEmpty() && pluginOptions.isEmpty()) WorkspaceHint("暂无可用动作，可在模块管理中启用相关模块。")
     if (ids.size < limit && pluginOptions.isNotEmpty()) SettingsSection("添加插件页面") {
         pluginOptions.forEach { page ->
-            SettingActionRow(page.label, {
+            SettingActionRow(plugins.pageLabel(page), {
                 if (plugins.canOpen(page)) update(ids + page.spec.id)
             }, trailingText = "添加")
         }
@@ -120,7 +120,7 @@ internal fun WorkspaceCards(
             val extension = external[current.type]?.takeIf { current.supported }
             if (extension != null) {
                 SettingsRow(extension.install.pkg.name, subtitle = "插件提供的卡片")
-                PluginCardPreview(extension.card)
+                PluginCardPreview(extension.install.pkg, extension.card)
             } else if (kind == null) {
                 SettingsRow("组件暂不可用", subtitle = "已保留位置和配置，组件可用后自动恢复。")
             } else {

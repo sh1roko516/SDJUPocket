@@ -272,7 +272,7 @@ private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean) {
         SettingsSection("插件页面 · 启用后显示在「更多」") {
             pkg.pages.forEachIndexed { index, page ->
                 if (index > 0) SettingsRowDivider()
-                SettingsRow(page.title, subtitle = page.cardIds.joinToString(" → ") { titles.getValue(it) })
+                SettingsRow(pkg.pageTitle(page), subtitle = page.cardIds.joinToString(" → ") { titles.getValue(it) })
             }
         }
     }
@@ -291,7 +291,7 @@ private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean) {
                     Text(if (open) "收起" else "展开", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
                 },
             )
-            SettingsReveal(open) { PluginCardPreview(card) }
+            SettingsReveal(open) { PluginCardPreview(pkg, card) }
         }
     }
 }

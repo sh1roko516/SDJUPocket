@@ -154,7 +154,7 @@ internal fun OverviewScreen(
                     LazyRow {
                         items(shortcuts, key = { it }) { id ->
                             val page = surface.pages[id]
-                            val title = if (page == null) workspaceLabel(id) else "插件 · ${page.spec.title}"
+                            val title = if (page == null) workspaceLabel(id) else "插件 · ${surface.pageLabel(page, compact = true)}"
                             TopBarAction(title, enabled = active) {
                                 if (page == null) modules.resolveAction(id)?.let(onOpen) else onOpenPlugin(page)
                             }

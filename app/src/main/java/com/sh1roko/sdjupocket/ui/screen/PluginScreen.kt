@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -64,6 +65,7 @@ internal fun PluginScreen(
     applyChange: suspend (PluginChange) -> Unit,
     active: Boolean,
     onBack: () -> Unit,
+    onSaving: (Boolean) -> Unit,
     onlyPluginId: String? = null,
 ) {
     val context = LocalContext.current
@@ -74,6 +76,11 @@ internal fun PluginScreen(
     var reading by remember(active, state) { mutableStateOf<PluginRead?>(null) }
     var candidate by remember(active, state) { mutableStateOf<PluginCandidate?>(null) }
     var saving by remember { mutableStateOf(false) }
+    // Both the system back handler and every parent swipe container must respect this write.
+    if (active && saving) DisposableEffect(Unit) {
+        onSaving(true)
+        onDispose { onSaving(false) }
+    }
     var error by remember(active) { mutableStateOf<String?>(null) }
     val available = active && reading == null && choice == null && !saving
     val selected = state.plugins.find { it.pkg.id == selectedId }
