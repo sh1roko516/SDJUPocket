@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -137,7 +138,7 @@ private fun PageCards(
     val data = rememberPluginProjections(active, rows, modules, scroll)
     val clock = rememberCampusClock(data.examVisible)
     InkScaffold(
-        title = "插件页面", onBack = onBack,
+        title = if (LocalDensity.current.fontScale > 1.25f) "插件" else "插件页面", onBack = onBack,
         actions = {
             data.assignment?.let { reader ->
                 if (reader.canRefresh || reader.refreshing) {

@@ -116,7 +116,9 @@ private fun rememberVisibleAssignments(
             study.ownsBinding(epoch) && surface.readsAssignments(owner, modules)
         })
         val foreground by rememberUpdatedState(active)
-        if (active) LaunchedEffect(lifecycle, automatic, modules.activation(Builtin.Study)) {
+        // A refresh can finish between catalog publication and recomposition. Restart
+        // on each new surface to replay any final state rejected by the old guard.
+        if (active) LaunchedEffect(surface, lifecycle, automatic, modules.activation(Builtin.Study)) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 // Account changes in another window can leave equal UI values. Recheck
                 // when the model acknowledges the new binding as well as on UI updates.

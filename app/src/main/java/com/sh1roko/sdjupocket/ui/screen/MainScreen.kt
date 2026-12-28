@@ -774,7 +774,7 @@ private fun RowScope.TopBarActions(
 ) {
     when (page) {
         MainTab.Overview -> {
-            val cards = refreshSources()
+            val cards = remember(refreshSources) { refreshSources() }
             val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
             val state by overview.uiState.collectAsState()
             val academic: AcademicViewModel? = if (OverviewItem.Exams in cards || OverviewItem.Plan in cards) {

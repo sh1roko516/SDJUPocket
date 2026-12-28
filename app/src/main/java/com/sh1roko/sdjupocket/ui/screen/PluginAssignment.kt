@@ -2,8 +2,11 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
@@ -92,15 +95,21 @@ internal fun StudyUiState.assignmentFrame(now: Instant): AssignmentFrame {
 private fun nextAssignmentTick(left: Duration): Long =
     left.seconds % 60 * 1000L + left.nano / 1_000_000 + 1L
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AssignmentContent(display: AssignmentDisplay) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         display.next?.let {
-            Text(it.title, style = MiuixTheme.textStyles.title3)
+            FlowRow(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                OverviewDetail("${it.count} 项待交")
+                DeadlineCountdown(it.remaining, it.urgent)
+            }
+            Text(it.title, style = MiuixTheme.textStyles.body1)
             if (it.course.isNotEmpty()) OverviewDetail(it.course)
-            DeadlineCountdown(it.remaining, it.urgent)
             OverviewDetail(it.deadline)
-            OverviewDetail("${it.count} 项待交")
         }
         display.notice?.let { OverviewDetail(it) }
     }

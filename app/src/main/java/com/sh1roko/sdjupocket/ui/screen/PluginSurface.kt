@@ -143,7 +143,7 @@ internal class PluginSurface(
 
     fun refreshSources(
         sources: List<OverviewItem>, rows: Collection<CardBinding>, modules: ModuleSnapshot,
-    ): List<OverviewItem> = buildList {
+    ): List<OverviewItem> = if (rows.isEmpty()) sources else buildList {
         addAll(sources)
         if (OverviewItem.Exams !in this && rows.any { readsExams(it, modules) }) add(OverviewItem.Exams)
         if (OverviewItem.Homework !in this && rows.any { readsAssignments(it, modules) }) add(OverviewItem.Homework)
