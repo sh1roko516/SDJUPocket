@@ -34,6 +34,7 @@ class NoticeServiceTest {
     private var reads = 0
     private var readFailure: Exception? = null
     private var writeFailure: Exception? = null
+    private var beforeWrite: suspend () -> Unit = {}
     private val store = object : NoticeIndexStore {
         override suspend fun read(category: NoticeCategory): NoticeList? {
             reads++
@@ -42,6 +43,7 @@ class NoticeServiceTest {
         }
 
         override suspend fun write(category: NoticeCategory, list: NoticeList) {
+            beforeWrite()
             writeFailure?.let { throw it }
             cache[category] = list
         }
@@ -217,6 +219,64 @@ class NoticeServiceTest {
         for (page in listOf(disk, nextA, nextB)) {
             assertTrue(runCatching { service.refresh(Week, page) }.exceptionOrNull() is NoticeError)
         }
+    }
+
+    private suspend fun twoWindowPages(): Pair<NoticeList, NoticeList> {
+        cache[Week] = NoticeList((1..499).map(::headline), "second", 100)
+        public.load = { NoticeList(listOf(headline(500), headline(501)), "third", 200) }
+        val tail = service.refresh(Week, service.snapshot(Week)!!).list
+        val whole = service.snapshot(Week)!!
+        public.load = { NoticeList(listOf(headline(499), headline(500)), "third", 250) }
+        return tail to whole
+    }
+
+    @Test fun failedAppendFromAnotherWindowKeepsTheOriginalTailUntilAReplacementCommits() = runBlocking {
+        val (tail, whole) = twoWindowPages()
+        writeFailure = IOException()
+        val live = service.refresh(Week, whole)
+        assertFalse(live.saved)
+        assertEquals(500, live.list.items.size)
+        assertTrue(live.list === service.snapshot(Week))
+        writeFailure = null
+        public.load = { NoticeList(listOf(headline(502)), "fourth", 300) }
+        val next = service.refresh(Week, tail)
+        assertEquals(502, next.list.items.size)
+        assertTrue(live.list === service.snapshot(Week))
+        public.load = { NoticeList(emptyList(), null, 310) }
+        assertTrue(service.refresh(Week, live.list).saved)
+        assertTrue(runCatching { service.refresh(Week, next.list) }.exceptionOrNull() is NoticeError)
+    }
+
+    @Test fun cancelledWriteBeforeCommitRevalidatesDiskAndPreservesBothCursors() = runBlocking {
+        val (tail, whole) = twoWindowPages()
+        beforeWrite = { awaitCancellation() }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { service.refresh(Week, whole) }
+        pending.cancelAndJoin()
+        assertTrue(pending.isCancelled)
+        beforeWrite = {}
+        public.load = { NoticeList(listOf(headline(502)), "fourth", 300) }
+        val next = service.refresh(Week, tail)
+        assertEquals(502, next.list.items.size)
+        assertTrue(whole === service.snapshot(Week))
+        assertEquals(2, reads)
+        public.load = { NoticeList(listOf(headline(500)), null, 310) }
+        assertTrue(service.refresh(Week, whole).saved)
+        assertTrue(runCatching { service.refresh(Week, next.list) }.exceptionOrNull() is NoticeError)
+    }
+
+    @Test fun cancelledWriteAfterCommitReplacesBothCursorsBeforeAnyNewRequest() = runBlocking {
+        val (tail, whole) = twoWindowPages()
+        writeFailure = CancellationException()
+        assertTrue(runCatching { service.refresh(Week, whole) }.exceptionOrNull() is CancellationException)
+        writeFailure = null
+        val replacement = NoticeList((1..500).map(::headline), "third", 100)
+        cache[Week] = replacement
+        for (page in listOf(tail, whole)) {
+            assertTrue(runCatching { service.refresh(Week, page) }.exceptionOrNull() is NoticeError)
+        }
+        assertEquals(replacement, service.snapshot(Week))
+        assertEquals(2, public.requests.size)
+        assertEquals(2, reads)
     }
 
     @Test fun duplicateHeadlinesCannotProduceDuplicateListKeys() = runBlocking {
