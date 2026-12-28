@@ -177,6 +177,30 @@ class NoticeServiceTest {
         assertEquals(result.list, service.refresh(Week, reopened).list)
     }
 
+    @Test fun anotherWindowReadingOrFailingOfflineDoesNotRevokeLiveTails() = runBlocking {
+        val whole = NoticeList((1..499).map(::headline), "second", 100)
+        cache[Week] = whole
+        public.load = { NoticeList(listOf(headline(500), headline(501)), "third", 200) }
+        val a = service.refresh(Week, service.snapshot(Week)!!).list
+        val disk = service.snapshot(Week)!!
+        val b = service.refresh(Week, disk).list
+        assertEquals(a, b)
+        public.load = { throw IOException() }
+        assertTrue(runCatching { service.refresh(Week) }.exceptionOrNull() is IOException)
+        public.load = { NoticeList(listOf(headline(502)), "fourth", 210) }
+        val nextA = service.refresh(Week, a).list
+        val nextB = service.refresh(Week, b).list
+        assertEquals(502, nextA.items.size)
+        assertEquals(nextA, nextB)
+        assertEquals(whole, cache[Week])
+        assertTrue(runCatching { service.refresh(Week, a) }.exceptionOrNull() is NoticeError)
+        public.load = { first }
+        service.refresh(Week)
+        for (page in listOf(disk, nextA, nextB)) {
+            assertTrue(runCatching { service.refresh(Week, page) }.exceptionOrNull() is NoticeError)
+        }
+    }
+
     @Test fun duplicateHeadlinesCannotProduceDuplicateListKeys() = runBlocking {
         val duplicate = first.copy(items = listOf(headline(1), headline(1).copy(title = "Same URL")))
         cache[School] = duplicate

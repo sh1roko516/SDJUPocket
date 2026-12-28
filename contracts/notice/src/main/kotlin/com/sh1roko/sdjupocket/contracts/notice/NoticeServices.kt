@@ -41,7 +41,8 @@ interface NoticeReaderService {
     suspend fun snapshot(category: NoticeCategory): NoticeList?
 
     /** Pass null to refresh the first page, or a same-category snapshot to append its next page. */
-    // previous must be the exact latest snapshot returned for this account and category.
+    // previous must be an exact snapshot of the current account and category. A window may
+    // keep paging its unpersisted tail until a new first page or complete successor replaces it.
     suspend fun refresh(category: NoticeCategory, previous: NoticeList? = null): NoticeRefresh
 
     /** Resolve an article through the source that owns this category. */

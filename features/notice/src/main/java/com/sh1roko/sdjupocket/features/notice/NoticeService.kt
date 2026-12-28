@@ -35,17 +35,37 @@ internal class NoticeService(
     private val lifetime = Job()
     private class Feed {
         val lock = Mutex()
-        // A live window owns its longer, unsaved tail. The shared account graph must not retain it.
+        // Each window owns its unsaved tail. A different window can still reopen the last
+        // complete page. Only publishing a replacement, not reading disk, retires the tails.
         @Volatile var retained: NoticeList? = null
             private set
-        private var longList: WeakReference<NoticeList>? = null
-        var latest: NoticeList?
-            get() = retained ?: longList?.get()
-            set(value) {
-                val oversized = value != null && value.items.size > MAX_CACHED_ITEMS
-                longList = if (oversized) WeakReference(value) else null
-                retained = value.takeUnless { oversized }
+        private var persisted = false
+        private val tails = mutableListOf<WeakReference<NoticeList>>()
+
+        fun accepts(page: NoticeList) = page === retained || tails.any { it.get() === page }
+
+        fun restore(page: NoticeList) {
+            retained = page
+            persisted = true
+        }
+
+        fun invalidate() {
+            retained = null
+            persisted = false
+            tails.clear()
+        }
+
+        fun publish(previous: NoticeList?, page: NoticeList, saved: Boolean) {
+            if (previous == null || page.items.size <= MAX_CACHED_ITEMS) invalidate()
+            if (page.items.size <= MAX_CACHED_ITEMS) {
+                retained = page
+                persisted = saved
+            } else {
+                if (!persisted) retained = null
+                tails.removeAll { ref -> ref.get().let { it == null || it === previous } }
+                tails.add(WeakReference(page))
             }
+        }
     }
 
     // append already copies and deduplicates the merged rows. Freeze either path before saving.
@@ -91,7 +111,7 @@ internal class NoticeService(
             try {
                 val cached = index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }
                 currentCoroutineContext().ensureActive()
-                cached?.snapshotAfter()?.also { feed.latest = it }
+                cached?.snapshotAfter()?.also(feed::restore)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -106,7 +126,7 @@ internal class NoticeService(
         feed.lock.withLock {
             val provider = source(category)
             if (previous != null) {
-                if (previous !== feed.latest) throw NoticeListChanged()
+                if (!feed.accepts(previous)) throw NoticeListChanged()
                 if (previous.next == null) return@withLock NoticeRefresh(previous)
             }
             val page = provider.list(category, previous?.next)
@@ -117,10 +137,10 @@ internal class NoticeService(
             } catch (cancelled: CancellationException) {
                 // A synchronous preferences commit may already have succeeded when its caller was
                 // cancelled on the way back from IO. Re-read disk before accepting an older cursor.
-                feed.latest = null
+                feed.invalidate()
                 throw cancelled
             }
-            feed.latest = fresh
+            feed.publish(previous, fresh, saved)
             NoticeRefresh(fresh, saved = saved)
         }
     }
