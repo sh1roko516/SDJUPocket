@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -22,22 +23,32 @@ internal class StudySignInRequired : IOException()
 internal class StudyWebClient(
     private val session: SessionStore,
     private val candidate: List<String>? = null,
+    private val revision: Long = session.studyRevisions.value,
 ) {
     private val owner = session.loginName
     private val generation = session.generation
 
-    // A restored session is scoped to these exact requests. Never install it as a global WebView cookie.
-    private fun cookieFor(url: HttpUrl): String {
-        if (owner != session.loginName || generation != session.generation) throw StudySignInRequired()
-        val imported = session.importedStudy
-        val value = if (candidate != null) {
-            candidate.getOrNull(ENDPOINTS.indexOf(url))
-        } else if (imported == null) {
-            if (!session.studyLinked) throw StudySignInRequired()
-            CookieManager.getInstance().getCookie(url.toString())
-        } else {
-            openSession(imported, owner).getOrNull(ENDPOINTS.indexOf(url))
+    private fun checkSession() {
+        if (owner != session.loginName || generation != session.generation || revision != session.studyRevisions.value) {
+            throw CancellationException("学习通账号已切换")
         }
+    }
+
+    // Resolve one verified snapshot per round. Do not decrypt the same session for each
+    // concurrent endpoint. Older manual sessions may still use the default WebView profile.
+    private val cookies by lazy {
+        checkSession()
+        candidate ?: session.importedStudy?.let { openSession(it, owner) } ?: run {
+            if (!session.studyLinked) throw StudySignInRequired()
+            capture(CookieManager.getInstance())
+        }
+    }
+
+    private fun cookieFor(endpoint: HttpUrl, url: HttpUrl): String {
+        checkSession()
+        if (!sameStudyEndpoint(endpoint, url)) throw StudyPageChangedException()
+        val value = cookies.getOrNull(ENDPOINTS.indexOf(endpoint))
+        checkSession()
         return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
     }
 
@@ -83,7 +94,7 @@ internal class StudyWebClient(
             ensureActive()
             if (url.host in LOGIN_HOSTS) throw StudySignInRequired()
             if (!url.isHttps || url.port != 443 || url.host !in READ_HOSTS) throw StudyPageChangedException()
-            val cookie = cookieFor(url)
+            val cookie = cookieFor(startUrl, url)
             val request = Request.Builder().url(url)
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", PORTAL)
@@ -92,6 +103,7 @@ internal class StudyWebClient(
                 .build()
             http.newCall(request).execute().use { response ->
                 ensureActive()
+                checkSession()
                 if (response.isRedirect) {
                     val location = response.header("Location") ?: throw StudyPageChangedException()
                     url = url.resolve(location) ?: throw StudyPageChangedException()
@@ -144,3 +156,9 @@ internal class StudyWebClient(
         private const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
     }
 }
+
+/** Query parameters can change in a redirect. A different origin or path must never inherit a cookie. */
+internal fun sameStudyEndpoint(endpoint: HttpUrl, target: HttpUrl) =
+    endpoint.isHttps && target.isHttps && endpoint.port == 443 && target.port == 443 &&
+        target.username.isEmpty() && target.password.isEmpty() &&
+        endpoint.host == target.host && endpoint.encodedPath == target.encodedPath

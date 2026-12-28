@@ -89,10 +89,12 @@ internal fun OverviewScreen(
     val options = layout.options
     val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
         it == OverviewItem.Schedule || it == OverviewItem.Exams })
-    LaunchedEffect(active, visible, viewModel, studyViewModel, academic) {
+    if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
+        studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
+    }
+    LaunchedEffect(active, visible, viewModel, academic) {
         if (!active) return@LaunchedEffect
         viewModel.onScreenShown(visible)
-        if (OverviewItem.Homework in visible) studyViewModel.loadIfNeeded()
         if (OverviewItem.Exams in visible && academic.exams.value.needsRefresh()) academic.loadExams()
         if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
         if (OverviewItem.Schedule in visible) snapshotFlow { clock.value }.collect { viewModel.onClockTick() }

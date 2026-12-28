@@ -14,7 +14,10 @@ class PocketMotorApp : Application() {
             val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
             manager.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
         }
-        if (processName != "github.ryf5584.weappdev") {
+        val name = processName ?: runCatching {
+            java.io.File("/proc/self/cmdline").readText().substringBefore(0.toChar())
+        }.getOrNull()
+        if (name == packageName) {
             ServiceLocator.init(this)
             com.sh1roko.sdjupocket.widget.WidgetUpdates.observe(this)
             // Keeps the imported runtime session warm while the app is not in use.
