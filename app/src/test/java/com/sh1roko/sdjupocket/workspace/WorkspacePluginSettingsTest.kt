@@ -125,6 +125,14 @@ class WorkspacePluginSettingsTest {
         for (bad in listOf("x", "off/on", "true", 1, true, JSONObject.NULL)) reject { _, card ->
             card.getJSONObject("config").getJSONArray("values").getJSONObject(1).put("value", bad)
         }
+        reject { workspace, _ ->
+            workspace.getJSONArray("pageSettings").getJSONObject(0)
+                .getJSONObject("settings").put("digest", "wrong")
+        }
+        reject { workspace, _ ->
+            workspace.getJSONArray("pageSettings").getJSONObject(0)
+                .getJSONObject("settings").getJSONArray("values").getJSONObject(2).put("value", "x".repeat(81))
+        }
         for (bad in listOf("community.other/page.today", "community.note/other", "community.note/page._x")) {
             reject { workspace, _ -> workspace.getJSONArray("pageSettings").getJSONObject(0).put("page", bad) }
         }

@@ -54,6 +54,8 @@ internal object WorkspaceCodec {
             it.obj().workspace(template = false, repair = repair, allowSettings = schema == PRIVATE_SETTINGS)
         }
         return WorkspaceState(root.string("activeId"), workspaces).also {
+            // Recursively validate all plans, cards and settings once. Built-in card options
+            // are also checked as they are read to support per-card repair of local files.
             it.validate()
             require(it.hasPluginSettings == (schema == PRIVATE_SETTINGS))
         }
@@ -74,7 +76,7 @@ internal object WorkspaceCodec {
     fun importTemplate(raw: String): Workspace {
         val root = parse(raw, MAX_TEMPLATE_BYTES)
         require(root.opt("schema") == SCHEMA)
-        val template = root.workspace(template = true, repair = false)
+        val template = root.workspace(template = true, repair = false).also { it.validate() }
         require(template.name == publicName(template.name))
         // Importing a layout must not open a payment credential on the next launch.
         return template.duplicate(template.name).let {
@@ -131,7 +133,8 @@ internal object WorkspaceCodec {
         val unique = selections.toMap()
         require(selections.size == unique.size)
         val choices = CardPreferences(requireNotNull(opt("version") as? Int), unique)
-        return SavedCardPreferences(origin, choices).also { it.validate() }
+        // Validate preferences at the enclosing state boundary, including unavailable pages.
+        return SavedCardPreferences(origin, choices)
     }
 
     private fun JSONObject.pageSettings(): Map<PageCardKey, SavedCardPreferences> {
@@ -158,7 +161,7 @@ internal object WorkspaceCodec {
             actions = list("actions", Workspace.MAX_ACTIONS) { requireNotNull(it as? String) },
             cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair, allowSettings) },
             pageSettings = if (allowSettings) pageSettings() else emptyMap(),
-        ).also { it.validate() }
+        )
     }
 
     private fun JSONObject.revisionNumber(): Long {
@@ -183,7 +186,7 @@ internal object WorkspaceCodec {
             return base.copy(
                 configVersion = requireNotNull(opt("configVersion") as? Int),
                 preferences = if (config.length() == 0) null else config.preferences(),
-            ).also { it.validate() }
+            )
         }
         return try {
             val config = opt("config").obj()
@@ -229,20 +232,23 @@ internal object WorkspaceCodec {
 
     // Android org.json accepts duplicate names and non-JSON syntax. Bound nesting before recursion,
     // and require unambiguous keys and a single root object on Android and the JVM alike.
+    // Group 1 matches a valid token. The last alternative consumes one invalid character
+    // instead of letting find() restart inside a truncated string at every escaped quote.
     private val token = Regex(
-        """[ \r\n\t]+|[{}\[\]:,]|true|false|null|-?(?:0|[1-9][0-9]{0,18})|""" +
-            """"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"""",
+        """([ \r\n\t]+|[{}\[\]:,]|true|false|null|-?(?:0|[1-9][0-9]{0,18})|""" +
+            """"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+")|[\s\S]""",
     )
     private val field = Regex(""""[a-zA-Z]+"""")
     private fun parse(raw: String, limit: Int): JSONObject {
         raw.bounded(limit)
         val levels = ArrayDeque<MutableSet<String>>()
         var previous = ""
-        var index = 0
-        while (index < raw.length) {
-            val match = requireNotNull(token.matchAt(raw, index))
-            index = match.range.last + 1
-            val value = match.value
+        // On Android, a new matcher for every token can repeatedly copy the whole input
+        // into ICU. Reuse one per document, keeping the anchored matchAt semantics.
+        val matcher = token.toPattern().matcher(raw)
+        val keyMatcher = field.toPattern().matcher("")
+        while (matcher.find()) {
+            val value = requireNotNull(matcher.group(1))
             if (value.first().isWhitespace()) continue
             if (levels.isEmpty()) require(previous.isEmpty() && value == "{")
             when (value) {
@@ -255,7 +261,7 @@ internal object WorkspaceCodec {
                     require(previous != ",")
                     levels.removeLast()
                 }
-                ":" -> require(field.matches(previous) && levels.last().add(previous))
+                ":" -> require(keyMatcher.reset(previous).matches() && levels.last().add(previous))
                 "," -> Unit
                 else -> {
                     require(previous == "{" || previous == "[" || previous == ":" || previous == ",")
