@@ -68,6 +68,11 @@ class StudyViewModel : ViewModel() {
     private val link = MutableStateFlow(revision)
     internal val linkChanges = link.asStateFlow()
 
+    // A relink in another window invalidates the previous snapshot before this model
+    // processes its next dispatch. Projections recheck the binding before each use.
+    internal val bindingRevisions get() = session.studyRevisions
+    internal fun ownsBinding(epoch: Long) = epoch == revision && isCurrentOwner()
+
     init {
         viewModelScope.launch {
             session.studyRevisions.collect {

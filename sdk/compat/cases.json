@@ -36,7 +36,7 @@
     "name": "wrong-api",
     "valid": false,
     "files": {
-      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":6,\"max\":6},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
       "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
     }
   },
@@ -639,6 +639,158 @@
     "files": {
       "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":2147483647,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"\\u5907\\u6ce8\",\"default\":\"memo\\u0890\"}]}}]}",
       "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "api5-static",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
+    }
+  },
+  {
+    "name": "assignment-only",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-future-max",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":100},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-old-api",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-no-declarations",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-no-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-no-requirement",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-incompatible-version",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.1.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-duplicate-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\",\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\"}"
+    }
+  },
+  {
+    "name": "assignment-unreferenced",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
+    }
+  },
+  {
+    "name": "assignment-action",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\",\"action\":\"openExams\"}"
+    }
+  },
+  {
+    "name": "assignment-url",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\",\"url\":\"https://example.invalid/\"}"
+    }
+  },
+  {
+    "name": "assignment-parameter",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextAssignment\",\"limit\":1}"
+    }
+  },
+  {
+    "name": "assignment-as-button",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"button\",\"text\":\"Demo\",\"action\":\"openAssignments\"}"
+    }
+  },
+  {
+    "name": "assignment-hidden",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"展示\",\"default\":\"off\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"nextAssignment\"}]}"
+    }
+  },
+  {
+    "name": "assignment-hidden-ungranted",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"展示\",\"default\":\"off\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"nextAssignment\"}]}"
+    }
+  },
+  {
+    "name": "assignment-hidden-action",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"展示\",\"default\":\"off\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"nextAssignment\",\"action\":\"openExams\"}]}"
+    }
+  },
+  {
+    "name": "assignment-all-three",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"academic.exams\":\">=1.0.0 <2.0.0\",\"schedule.next\":\">=1.0.0 <2.0.0\",\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\",\"schedule.next.read\",\"academic.exams.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"list\",\"children\":[{\"type\":\"nextAssignment\"},{\"type\":\"nextExam\"},{\"type\":\"nextCourse\"}]}"
+    }
+  },
+  {
+    "name": "assignment-extra-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{\"academic.exams\":\">=1.0.0 <2.0.0\",\"schedule.next\":\">=1.0.0 <2.0.0\",\"study.assignments\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"study.assignments.read\",\"schedule.next.read\",\"academic.exams.read\",\"study.all.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"list\",\"children\":[{\"type\":\"nextAssignment\"},{\"type\":\"nextExam\"},{\"type\":\"nextCourse\"}]}"
     }
   }
 ]

@@ -7,6 +7,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
@@ -23,7 +24,6 @@ import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
@@ -44,6 +44,7 @@ internal class CardBinding private constructor(
     } else card.display(preferences?.choices)
     val showsExam = display.root?.containsExam() == true
     val linksExams = display.root?.anyNode { it is PluginNode.Button } == true
+    val showsAssignment = display.root?.anyNode { it == PluginNode.NextAssignment } == true
     val showsCourse = display.root?.anyNode { it == PluginNode.NextCourse } == true
 
     fun configured(saved: SavedCardPreferences?): CardBinding =
@@ -140,6 +141,17 @@ internal class PluginSurface(
     fun opensExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
         binding.linksExams && permits(binding, modules, Builtin.Academic, PluginCodec.EXAMS_READ)
 
+    fun refreshSources(
+        sources: List<OverviewItem>, rows: Collection<CardBinding>, modules: ModuleSnapshot,
+    ): List<OverviewItem> = if (rows.isEmpty()) sources else buildList {
+        addAll(sources)
+        if (OverviewItem.Exams !in this && rows.any { readsExams(it, modules) }) add(OverviewItem.Exams)
+        if (OverviewItem.Homework !in this && rows.any { readsAssignments(it, modules) }) add(OverviewItem.Homework)
+    }
+
+    fun readsAssignments(binding: CardBinding, modules: ModuleSnapshot): Boolean =
+        binding.showsAssignment && permits(binding, modules, Builtin.Study, PluginCodec.ASSIGNMENTS_READ)
+
     fun readsCourse(binding: CardBinding, modules: ModuleSnapshot): Boolean =
         binding.showsCourse && permits(binding, modules, Builtin.ScheduleData, PluginCodec.COURSE_READ)
 
@@ -187,13 +199,14 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
 @Composable
 internal fun ExtensionSummary(
     binding: CardBinding, modules: ModuleSnapshot, clock: State<Instant>,
-    course: State<String?>?, academic: AcademicViewModel?, open: (Destination) -> Unit,
+    data: PluginProjections, open: (Destination) -> Unit,
     rowKey: String = binding.card.id,
     openPage: ((PluginPageBinding) -> Unit)? = null,
     showManage: Boolean = true,
 ) {
     val surface = LocalPlugins.current
     if (!surface.current() || surface.cards[binding.card.id] !== binding.origin) return
+    val academic = data.academic
     val text = when {
         !binding.showsExam -> null
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
@@ -216,12 +229,18 @@ internal fun ExtensionSummary(
         !binding.showsCourse -> null
         !modules.enabled(Builtin.ScheduleData) -> "课程数据已停用"
         !surface.readsCourse(binding, modules) -> "未授权"
-        else -> course?.value ?: "正在读取离线课表"
+        else -> data.course?.value ?: "正在读取离线课表"
+    }
+    val assignment = when {
+        !binding.showsAssignment -> null
+        !modules.enabled(Builtin.Study) -> AssignmentDisplay("学习模块已停用")
+        !surface.readsAssignments(binding, modules) -> AssignmentDisplay("未授权")
+        else -> data.assignment?.display()
     }
     if (!surface.current()) return
     val controls = LocalPluginControls.current
     PluginSummary(
-        binding, text, courseText,
+        binding, PluginValues(text, courseText, assignment),
         onSettings = if (binding.card.settings == null && !binding.display.review) null else ({
             if (surface.current()) controls.open(binding, rowKey)
         }),

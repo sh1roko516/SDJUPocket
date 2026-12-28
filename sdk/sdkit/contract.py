@@ -12,7 +12,8 @@ LIMITS = PROTOCOL["limits"]
 MANIFEST = "manifest.json"
 EXAMS = "academic.exams"
 COURSES = "schedule.next"
-NODE_CAPABILITIES = {"nextExam": EXAMS, "button": EXAMS, "nextCourse": COURSES}
+ASSIGNMENTS = "study.assignments"
+NODE_CAPABILITIES = {"nextExam": EXAMS, "button": EXAMS, "nextCourse": COURSES, "nextAssignment": ASSIGNMENTS}
 CAPABILITIES = {c["id"]: c for c in PROTOCOL["capabilities"] if c["id"] in NODE_CAPABILITIES.values()}
 
 
@@ -30,15 +31,17 @@ def units(value):
     return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
-# Unicode 16.0 Cc, Cs, Cf, line and paragraph separators, plus the two markup delimiters.
+# Unicode 16.0 Cc, Cs, Cf, line and paragraph separators.
 # Match the Android importer even on Python versions with older Unicode databases.
-FORBIDDEN = re.compile(
-    r"[<>\x00-\x1F\x7F-\x9F\uD800-\uDFFF\u2028\u2029"
+_CONTROLS = (
+    r"\x00-\x1F\x7F-\x9F\uD800-\uDFFF\u2028\u2029"
     r"\xAD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u180E"
     r"\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB"
     r"\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3"
-    r"\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F]"
+    r"\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F"
 )
+TITLE_CONTROLS = re.compile("[" + _CONTROLS + "]")
+FORBIDDEN = re.compile("[<>" + _CONTROLS + "]")
 
 
 def label(text, maximum, file, path):
@@ -110,7 +113,7 @@ def validate(value, schema, file, path="$"):
         reason = "不支持此设置类型" if schema is DEFS["SettingField"] else "不支持此组件，视图必须是内联树，不能引用其他视图"
         raise Invalid(file, path + ".type", reason)
     kind = schema["type"]
-    if type(value) is not {"integer": int, "array": list, "object": dict, "string": str}[kind]:
+    if type(value) is not {"integer": int, "array": list, "object": dict, "string": str, "boolean": bool}[kind]:
         raise Invalid(file, path, f"字段类型应为 {kind}")
     if ("const" in schema and value != schema["const"]) or ("enum" in schema and value not in schema["enum"]):
         raise Invalid(file, path, schema["description"] + "取值不受支持")
@@ -141,7 +144,7 @@ def validate(value, schema, file, path="$"):
             schema.get("pattern", r"(?s).*"), value
         ):
             raise Invalid(file, path, schema["description"])
-    elif not schema["minimum"] <= value <= schema["maximum"]:
+    elif kind == "integer" and not schema["minimum"] <= value <= schema["maximum"]:
         raise Invalid(file, path, f"整数范围应为 {schema['minimum']} 至 {schema['maximum']}",
                       "INCOMPATIBLE" if path.startswith("$.api.") else "FIELD")
 

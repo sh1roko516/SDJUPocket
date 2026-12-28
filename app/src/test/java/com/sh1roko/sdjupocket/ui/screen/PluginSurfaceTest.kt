@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import com.sh1roko.sdjupocket.contracts.academic.Exam
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -71,6 +72,9 @@ class PluginSurfaceTest {
         assertNull(nextCourseText(course.copy(name = "\u200b\u202e"), local))
         assertEquals("", visibleCourseName("\u200b\u0000\u2066"))
         assertEquals(title, visibleCourseName("$title 乙"))
+        assertEquals("甲 乙", visibleCourseName("甲\ud800\u200D\udfff乙"))
+        assertEquals("甲".repeat(78), visibleCourseName("甲".repeat(78) + " 📚乙"))
+        assertEquals("甲".repeat(77) + " 📚", visibleCourseName("甲".repeat(77) + " 📚乙"))
     }
 
     @Test fun localWindowAndSdkPreviewAgreeAcrossShanghaiMidnightAndExactStarts() = runBlocking {
@@ -245,6 +249,45 @@ class PluginSurfaceTest {
         assertFalse(surface.opensExams(shown, modules))
         assertNull(surface.courseText(shown, modules, local))
         assertEquals(1, reads)
+    }
+
+    @Test fun assignmentRefreshChecksTheConfiguredRowCurrentGrantAndStudyActivation() {
+        val settings = PluginSettings(1, listOf(SettingField("show", SettingKind.Toggle, "显示", "off")))
+        val root = PluginNode.IfSetting("show", "on", listOf(PluginNode.NextAssignment))
+        val card = PluginCard("demo.tasks/focus", "作业", root, settings)
+        val grants = setOf(PluginCodec.ASSIGNMENTS_READ)
+        val pkg = PluginPackage("demo.tasks", "作业", "1.0.0", "demo", grants, listOf(card), "digest", 5, 5)
+        val plugin = InstalledPlugin(pkg, true, grants, false)
+        var current = true
+        var modules = ModuleSnapshot()
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { current }
+        val hidden = surface.cards.getValue(card.id)
+        val on = SavedCardPreferences(plugin.settingsOrigin, settings.save(mapOf("show" to "on")))
+        val shown = hidden.configured(on)
+        val stale = hidden.configured(on.copy(choices = on.choices.copy(version = 2)))
+        val detached = CardBinding(plugin, card).configured(on)
+        val builtins = listOf(OverviewItem.Clock)
+        val both = builtins + OverviewItem.Homework
+        val blocked = listOf(hidden, stale, detached)
+        assertTrue(blocked.none { surface.readsAssignments(it, modules) })
+        assertEquals(builtins, surface.refreshSources(builtins, blocked, modules))
+        assertEquals(both, surface.refreshSources(builtins, blocked + shown + shown, modules))
+        assertEquals(both, surface.refreshSources(both, listOf(shown), modules))
+        assertFalse(surface.readsCourse(shown, modules))
+        assertFalse(surface.readsExams(shown, modules))
+        val previous = modules
+        modules = modules.changed(Builtin.Study, false)
+        assertFalse(surface.readsAssignments(shown, previous))
+        assertFalse(surface.readsAssignments(shown, modules))
+        modules = modules.changed(Builtin.Study, true)
+        assertFalse(surface.readsAssignments(shown, previous))
+        assertTrue(surface.readsAssignments(shown, modules))
+        current = false
+        assertFalse(surface.readsAssignments(shown, modules))
+        assertEquals(builtins, surface.refreshSources(builtins, listOf(shown), modules))
+        val revoked = PluginSurface(PluginState(listOf(plugin.copy(grants = emptySet()))), { modules }) { true }
+        assertTrue(revoked.cards.isEmpty())
+        assertFalse(revoked.readsAssignments(shown, modules))
     }
 
     @Test fun examGrantIsBoundToTheCurrentCatalogAndAcademicActivation() {

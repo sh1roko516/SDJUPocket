@@ -36,11 +36,12 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+internal class PluginValues(val exam: String?, val course: String?, val assignment: AssignmentDisplay?)
+
 @Composable
 internal fun PluginSummary(
     binding: CardBinding,
-    exam: String?,
-    course: String?,
+    values: PluginValues,
     onExams: (() -> Unit)?,
     onManage: (() -> Unit)?,
     onSettings: (() -> Unit)?,
@@ -69,7 +70,7 @@ internal fun PluginSummary(
         // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
             if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
-            else PluginDisplayContent(plugin.pkg, binding.display, exam, course, onExams, onPage)
+            else PluginDisplayContent(plugin.pkg, binding.display, values, onExams, onPage)
         }
     }
 }
@@ -80,11 +81,14 @@ internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) = PluginCar
 @Composable
 internal fun PluginCardPreview(pkg: PluginPackage, display: PluginDisplay) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        // Mirror the SDK's courses-next fixture without reading account data or asking for grants.
+        // Mirror the SDK fixtures without reading account data or asking for grants.
         PluginDisplayContent(
             pkg, display,
-            exam = "示例数学 · 1月6日 09:30 · 还有 2 天 2 小时",
-            course = "示例物理 · 1月4日 08:10",
+            PluginValues(
+                exam = "示例数学 · 1月6日 09:30 · 还有 2 天 2 小时",
+                course = "示例物理 · 1月4日 08:10",
+                assignment = AssignmentDisplay.example,
+            ),
             onExams = null,
         )
     }
@@ -92,20 +96,20 @@ internal fun PluginCardPreview(pkg: PluginPackage, display: PluginDisplay) {
 
 @Composable
 private fun PluginDisplayContent(
-    pkg: PluginPackage, display: PluginDisplay, exam: String?, course: String?, onExams: (() -> Unit)?,
+    pkg: PluginPackage, display: PluginDisplay, values: PluginValues, onExams: (() -> Unit)?,
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
     when {
         display.review -> OverviewDetail("插件设置已变化，请核对这张卡片的显示设置。")
         display.root == null -> OverviewDetail("内容已隐藏，可在显示设置中开启。")
-        else -> PluginContent(pkg, display.root, exam, course, onExams, onPage)
+        else -> PluginContent(pkg, display.root, values, onExams, onPage)
     }
 }
 
 /** Decoded nodes can only invoke the fixed host handlers supplied to this surface. */
 @Composable
 private fun PluginContent(
-    pkg: PluginPackage, node: PluginNode, exam: String?, course: String?, onExams: (() -> Unit)?,
+    pkg: PluginPackage, node: PluginNode, values: PluginValues, onExams: (() -> Unit)?,
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -114,7 +118,7 @@ private fun PluginContent(
         // Templates must be resolved before any projection or rendering.
         is PluginNode.IfSetting, is PluginNode.SettingText -> return
         is PluginNode.Group -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            node.children.forEach { PluginContent(pkg, it, exam, course, onExams, onPage) }
+            node.children.forEach { PluginContent(pkg, it, values, onExams, onPage) }
         }
         is PluginNode.Items -> Column(
             Modifier.fillMaxWidth().semantics { collectionInfo = CollectionInfo(node.children.size, 1) },
@@ -123,7 +127,7 @@ private fun PluginContent(
             node.children.forEachIndexed { index, child ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = 0.1f)))
                 Box(Modifier.fillMaxWidth().semantics { collectionItemInfo = CollectionItemInfo(index, 1, 0, 1) }) {
-                    PluginContent(pkg, child, exam, course, onExams, onPage)
+                    PluginContent(pkg, child, values, onExams, onPage)
                 }
             }
         }
@@ -153,12 +157,13 @@ private fun PluginContent(
                 }
             }
         }
-        PluginNode.NextCourse -> if (course == null) {
+        PluginNode.NextAssignment -> AssignmentContent(values.assignment ?: AssignmentDisplay.loading)
+        PluginNode.NextCourse -> if (values.course == null) {
             OverviewDetail("暂无下一节课信息")
-        } else Text(course, style = styles.body1, color = colors.primary)
+        } else Text(values.course, style = styles.body1, color = colors.primary)
         PluginNode.NextExam -> when {
-            exam == null -> OverviewDetail("暂无待参加的考试")
-            else -> Text(exam, style = styles.body1, color = colors.primary)
+            values.exam == null -> OverviewDetail("暂无待参加的考试")
+            else -> Text(values.exam, style = styles.body1, color = colors.primary)
         }
         is PluginNode.OpenPage -> {
             val label = "打开插件页面 · ${pkg.pageTitle(node.page)}"

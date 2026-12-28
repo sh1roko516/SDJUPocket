@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
@@ -136,8 +138,15 @@ private fun PageCards(
     val data = rememberPluginProjections(active, rows, modules, scroll)
     val clock = rememberCampusClock(data.examVisible)
     InkScaffold(
-        title = "插件页面", onBack = onBack,
-        actions = { TopBarAction("管理", enabled = active) { navigate(PageChild.Manage) } },
+        title = if (LocalDensity.current.fontScale > 1.25f) "插件" else "插件页面", onBack = onBack,
+        actions = {
+            data.assignment?.let { reader ->
+                if (reader.canRefresh || reader.refreshing) {
+                    RefreshAction(reader.refreshing, enabled = active && reader.canRefresh, onClick = reader::refresh)
+                }
+            }
+            TopBarAction("管理", enabled = active) { navigate(PageChild.Manage) }
+        },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -160,7 +169,7 @@ private fun PageCards(
             }
             items(page.cards, key = { it.card.id }) { card ->
                 ExtensionSummary(
-                    rows.getValue(card.card.id), modules, clock, data.course, data.academic, showManage = false,
+                    rows.getValue(card.card.id), modules, clock, data, showManage = false,
                     open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
                 )
             }

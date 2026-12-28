@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import stat
 import struct
 import subprocess
@@ -14,6 +15,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 from examples.gpa_fixture import ROWS, summary, view
 from sdkit.archive import archive_files, bundle, file_mode, project_files
@@ -45,6 +47,19 @@ class ContractTest(unittest.TestCase):
                 else:
                     with self.assertRaises(Invalid):
                         unpack(archive_files(data))
+
+    def test_offline_guides_link_only_to_bundled_files(self):
+        guides = list(ROOT.glob("*.md"))
+        for directory in ("catalog", "compat"):
+            guides.extend((ROOT / directory).rglob("*.md"))
+        for guide in guides:
+            for link in re.findall(r"\]\(([^)]+)\)", guide.read_text(encoding="utf-8")):
+                url = urlsplit(link)
+                if url.scheme or not url.path:
+                    continue
+                with self.subTest(guide=guide.name, link=link):
+                    target = (guide.parent / unquote(url.path)).resolve()
+                    self.assertTrue(target.is_relative_to(ROOT) and target.exists())
 
     def test_generated_files_match_schema(self):
         generate(check=True)
@@ -183,7 +198,8 @@ class PreviewTest(unittest.TestCase):
             html, frames = preview(self.project, FIXTURES, now)
             self.assertEqual((html, frames), preview(self.project, FIXTURES, now))
         self.assertEqual(["empty", "ok", "offline", "denied", "ok", "ok", "unavailable", "ok", "ok", "ok"],
-                         [item["result"] for item in frames])
+                         [item["result"] for item in frames[:10]])
+        self.assertTrue(all(item["result"] == "ok" and "assignmentResult" not in item for item in frames[10:]))
         self.assertIn(b"default-src 'none'", html)
         self.assertNotIn(b"<script", html)
         for theme in ["light", "dark", "large"]:
@@ -230,7 +246,8 @@ class CommandTest(unittest.TestCase):
         self.work = Path(temp.name)
 
     def test_from_empty_directory(self):
-        for name in ("declarative", "hello-world", "gpa-summary", "next-course", "campus-agenda"):
+        for name in ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course",
+                     "campus-agenda", "study-focus", "assignment-focus"):
             with self.subTest(template=name):
                 target = "exam-card" if name == "declarative" else name
                 self.run_cli("create", target, "--template", name)
@@ -240,6 +257,13 @@ class CommandTest(unittest.TestCase):
                 if name == "campus-agenda":
                     self.assertEqual({"min": 3, "max": 3}, checked["api"])
                     self.assertEqual(["agenda"], checked["pages"])
+                if name == "assignment-focus":
+                    self.assertEqual({"min": 5, "max": 5}, checked["api"])
+                    self.assertEqual("1.0.0", checked["sdkSupport"]["study.assignments"])
+                    self.assertEqual(["study.assignments.read"], checked["permissions"])
+                    self.assertEqual(["today"], checked["pages"])
+                    self.assertEqual({"focus": 1}, checked["settingsVersions"])
+                    self.assertEqual(2, demo["frames"][0]["assignment"]["count"])
                 if name == "next-course":
                     self.assertEqual({"min": 2, "max": 2}, checked["api"])
                     self.assertEqual("1.0.0", checked["sdkSupport"]["schedule.next"])

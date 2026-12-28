@@ -35,10 +35,14 @@ internal fun StudyAssignment.remainingLabel(now: Instant): String {
 
 @Composable
 internal fun AssignmentCountdown(assignment: StudyAssignment, now: Instant, align: TextAlign = TextAlign.Start) {
+    DeadlineCountdown(assignment.remainingLabel(now), assignment.isUrgent(now), align)
+}
+
+@Composable
+internal fun DeadlineCountdown(remaining: String, urgent: Boolean, align: TextAlign = TextAlign.Start) {
     val colors = MiuixTheme.colorScheme
-    val urgent = assignment.isUrgent(now)
     Text(
-        assignment.remainingLabel(now),
+        remaining,
         modifier = if (urgent) Modifier.background(colors.error.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
             .padding(horizontal = 7.dp, vertical = 3.dp)
         else Modifier,

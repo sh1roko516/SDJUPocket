@@ -6,19 +6,28 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline APIs 1–4. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1–5. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
     private const val EXAMS = "academic.exams"
     const val COURSE_READ = "schedule.next.read"
     private const val COURSE = "schedule.next"
-    private const val API = 4
-    private val capabilities = mapOf(EXAMS to EXAMS_READ, COURSE to COURSE_READ)
+    const val ASSIGNMENTS_READ = "study.assignments.read"
+    private const val ASSIGNMENTS = "study.assignments"
+    const val API = 5
+    private val capabilities = mapOf(EXAMS to EXAMS_READ, COURSE to COURSE_READ, ASSIGNMENTS to ASSIGNMENTS_READ)
     private val capabilityVersion = Version(1, 0, 0)
 
     fun compatible(min: Int, max: Int, permissions: Set<String>): Boolean =
-        min in 1..API && max >= min && permissions.all { it == EXAMS_READ || (min >= 2 && it == COURSE_READ) }
+        min in 1..API && max >= min && permissions.all {
+            when (it) {
+                EXAMS_READ -> true
+                COURSE_READ -> min >= 2
+                ASSIGNMENTS_READ -> min >= 5
+                else -> false
+            }
+        }
 
     private val pluginId = Regex("""[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+""")
     private val cardId = Regex("[a-z][a-z0-9_-]{0,47}")
@@ -139,7 +148,7 @@ internal object PluginCodec {
     private fun permissions(manifest: PluginObject): Set<String> {
         val permissions = manifest.list("permissions")
         val requires = manifest.obj("requires")
-        requires.only(EXAMS, COURSE)
+        requires.only(*capabilities.keys.toTypedArray())
         val declared = mutableSetOf<String>()
         for ((capability, permission) in capabilities) {
             if (capability !in requires) continue
@@ -158,7 +167,7 @@ internal object PluginCodec {
 
     // Unicode 16.0 General_Category=Cf. Android, the JVM and Python otherwise disagree on
     // recently assigned characters, making a valid saved note fail after a device change.
-    private fun formatControl(code: Int): Boolean = when (code) {
+    internal fun formatControl(code: Int): Boolean = when (code) {
         0xAD, in 0x600..0x605, 0x61C, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x180E,
         in 0x200B..0x200F, in 0x202A..0x202E, in 0x2060..0x2064, in 0x2066..0x206F,
         0xFEFF, in 0xFFF9..0xFFFB, 0x110BD, 0x110CD, in 0x13430..0x1343F,
@@ -264,6 +273,12 @@ internal object PluginCodec {
                     obj.only("type", "page")
                     require(allowLinks) { "插件页面中的卡片不能再打开插件页面" }
                     PluginNode.OpenPage(requireNotNull(pages[obj.string("page")]) { "只能打开同一插件中已声明的页面" })
+                }
+                "nextAssignment" -> {
+                    obj.only("type")
+                    require(ASSIGNMENTS_READ in permissions) { "组件缺少待交作业读取权限声明" }
+                    usedPermissions += ASSIGNMENTS_READ
+                    PluginNode.NextAssignment
                 }
                 "nextCourse" -> {
                     obj.only("type")

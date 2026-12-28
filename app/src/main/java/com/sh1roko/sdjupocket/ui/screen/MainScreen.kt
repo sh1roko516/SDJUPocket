@@ -580,9 +580,7 @@ private fun HomeScreen(
     // Only the manual refresh includes plugin projections. Toggling one must not restart
     // unrelated built-in subscriptions or retry a failed plan request.
     val refreshSources = remember(sources, pluginRows, plugins, modules) {
-        if (OverviewItem.Exams !in sources && pluginRows.values.any { plugins.readsExams(it, modules) }) {
-            sources + OverviewItem.Exams
-        } else sources
+        { plugins.refreshSources(sources, pluginRows.values, modules) }
     }
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
@@ -772,10 +770,11 @@ private fun RowScope.TopBarActions(
     page: MainTab,
     studyViewModel: StudyViewModel,
     onOpen: (Destination) -> Unit,
-    cards: List<OverviewItem>,
+    refreshSources: () -> List<OverviewItem>,
 ) {
     when (page) {
         MainTab.Overview -> {
+            val cards = remember(refreshSources) { refreshSources() }
             val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
             val state by overview.uiState.collectAsState()
             val academic: AcademicViewModel? = if (OverviewItem.Exams in cards || OverviewItem.Plan in cards) {
@@ -787,10 +786,12 @@ private fun RowScope.TopBarActions(
                 (OverviewItem.Exams in cards && academic?.exams?.collectAsState()?.value?.loading == true) ||
                 (OverviewItem.Plan in cards && academic?.plan?.collectAsState()?.value?.loading == true)
             RefreshAction(refreshing) {
-                overview.refresh(cards)
-                if (OverviewItem.Homework in cards) studyViewModel.refresh()
-                if (OverviewItem.Exams in cards) academic?.loadExams()
-                if (OverviewItem.Plan in cards) academic?.loadPlan()
+                // Recheck plugin permissions at the actual click, not only at composition.
+                val current = refreshSources()
+                overview.refresh(current)
+                if (OverviewItem.Homework in current) studyViewModel.refresh()
+                if (OverviewItem.Exams in current) academic?.loadExams()
+                if (OverviewItem.Plan in current) academic?.loadPlan()
                 station?.refresh()
             }
         }

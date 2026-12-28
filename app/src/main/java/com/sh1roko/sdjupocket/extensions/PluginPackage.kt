@@ -38,4 +38,5 @@ internal sealed interface PluginNode {
     data class SettingText(val field: String) : PluginNode
     data object NextExam : PluginNode
     data object NextCourse : PluginNode
+    data object NextAssignment : PluginNode
 }
