@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeDirectory
@@ -108,10 +107,7 @@ object ServiceLocator {
             noticeRuntime(appContext, sessionStore, modules, noticeDirectory) { credentialStore }
         }
     }
-    internal fun noticeViewModel(): NoticeViewModel {
-        val host = NoticeHost(notices.current())
-        return NoticeViewModel(host, host::close)
-    }
+    internal val notice get() = notices.current()
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 

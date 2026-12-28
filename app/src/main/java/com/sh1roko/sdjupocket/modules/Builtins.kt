@@ -59,7 +59,7 @@ internal enum class Builtin(
     val id: String,
     val title: String,
     val summary: String,
-    // A snapshot may be built on a worker. Resolve the vector only while composing its visible row.
+    // A snapshot may be built on a worker. Resolve the vector only when its row is composed.
     val icon: () -> ImageVector,
 ) {
     Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口", { MiuixIcons.GridView }),
