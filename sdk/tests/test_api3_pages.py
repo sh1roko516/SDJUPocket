@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sdkit.archive import project_files
 from sdkit.cli import create_project
@@ -42,6 +43,17 @@ class Api3PageTest(unittest.TestCase):
             self.assertIn("<button disabled>", body)
         self.assertNotIn("frame-2-", text)
         self.assertNotIn("<article", text.split("· revoked</h2>")[1].split("<h2>")[0])
+
+    def test_preview_limit_counts_expanded_pages_and_utf8(self):
+        scenes = ["exams-next", "offline"]
+        data, _ = preview(project(), scenes, clock(DEFAULT_TIME))
+        with patch("sdkit.preview.MAX_PREVIEW_BYTES", len(data)):
+            self.assertEqual(data, preview(project(), scenes, clock(DEFAULT_TIME))[0])
+        with patch("sdkit.preview.MAX_PREVIEW_BYTES", len(data) - 1):
+            with self.assertRaises(Invalid) as caught:
+                preview(project(), scenes, clock(DEFAULT_TIME))
+            self.assertEqual("LIMIT", caught.exception.code)
+            self.assertLess(len(preview(project(), scenes[:1], clock(DEFAULT_TIME))[0]), len(data))
 
     def test_create_keeps_workspace_keys_within_legacy_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
