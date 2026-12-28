@@ -1,38 +1,11 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import org.json.JSONObject
 import org.jsoup.nodes.Document
-
-internal class TrainingPlan(val title: String, val totals: Credits, val modules: List<PlanModule>)
-internal class Credits(
-    val required: String,
-    val passed: String,
-    val failed: String,
-    val taking: String,
-    val details: Fields,
-) {
-    val fraction = required.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }?.let { total ->
-        passed.toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it / total).coerceIn(0f, 1f) }
-    }
-}
-
-internal class PlanModule(
-    val title: String,
-    val status: String,
-    val credits: Credits,
-    val courses: List<PlanCourse>,
-    val children: List<PlanModule>,
-)
-
-internal class PlanCourse(
-    val title: String,
-    val code: String,
-    val status: String,
-    val credits: String,
-    val kind: String,
-    val terms: String,
-    val details: Fields,
-)
 
 internal object PlanParser {
     private val termCode = Regex("TERM_[0-9]+")

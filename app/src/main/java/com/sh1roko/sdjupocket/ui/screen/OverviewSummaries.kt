@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -16,13 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.Semester
-import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
-import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText

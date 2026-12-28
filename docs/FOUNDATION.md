@@ -8,12 +8,20 @@
 
 ```text
 :app               ── implementation ──▶ :contracts:schedule
+                   ├─ implementation ──▶ :contracts:study
+                   ├─ implementation ──▶ :contracts:academic
                    ├─ implementation ──▶ :core:designsystem
                    ├─ implementation ──▶ :core:network
                    ├─ implementation ──▶ :core:storage
                    ├─ implementation ──▶ :platform:runtime
                    ├─ implementation ──▶ :features:notice
+                   ├─ implementation ──▶ :features:study
+                   ├─ implementation ──▶ :features:academic
                    └─ implementation ──▶ :features:schedule
+:features:study    ── api ─────────────▶ :contracts:study
+                   └─ api ─────────────▶ :platform:api
+:features:academic ── api ─────────────▶ :contracts:academic
+                   └─ api ─────────────▶ :platform:api
 :features:schedule ── api ─────────────▶ :contracts:schedule
                    └─ api ─────────────▶ :platform:api
 :platform:runtime  ── api ─────────────▶ :platform:api
@@ -22,7 +30,7 @@
 :contracts:notice  ── api ─────────────▶ :platform:api
 ```
 
-课表的模型和账号服务分别放在两个 JVM 工程中，仓库与页面仍在 `:app`。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。目前注册的是编译进应用的 Kotlin 实现，不支持从文件加载第三方代码。
+课表、学习通和教务查询各自拆分为契约与业务服务两个 JVM 工程。学校适配器、账号凭据、数据库和这些功能的页面仍由 `:app` 管理。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。以下注册表只接受随应用编译的 Kotlin 实现。用户导入的声明式插件不能直接解析这些内部接口。
 
 依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。学校适配器仍留在宿主内。日后若单独提取 `:adapters:sdju`，应先把平台注册键与业务数据接口分开，避免适配器经契约间接引用平台。
 
@@ -44,7 +52,28 @@
 
 离线窗口按上海日期查今天和明天，同一学期最多读一次，规则按实际教学周投影。名义学期不覆盖当天时，在可能跨学期的月份尝试相邻学期。最多 30 周的本地学期可能延续至 5 月或 11 月。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
 
-[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。内置目录登记课表和资讯时核对模块 ID、账号作用域和实际提供的接口。其他业务仍由宿主直接装配。
+[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。[内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt)登记课表、资讯、学习通与教务查询时核对模块 ID、账号作用域和实际提供的接口。
+
+## 学习通与教务的账号服务
+
+[AccountServices](../app/src/main/java/com/sh1roko/sdjupocket/di/AccountServices.kt) 按校园登录代次和模块启用周期惰性创建服务。同一作用域内的页面共享实例。学习通额外跟踪绑定版本，同一校园账号下切换学习通账号或恢复凭据也会淘汰旧实例。停用后再启用会重新装配。入口名称、模块 ID 和接口版本是不同的标识，下面的内部接口均为 `1.0.0`，依赖方接受 `1.x`。
+
+| 账号模块 | 必需输入 | 可选输入 | 输出 |
+| --- | --- | --- | --- |
+| [official.study](../features/study/src/main/kotlin/com/sh1roko/sdjupocket/features/study/StudyModule.kt) | `campus.study.source` 打开只读查询会话 | `campus.study.reminders` 读写本地截止时间摘要 | [campus.study.read](../contracts/study/src/main/kotlin/com/sh1roko/sdjupocket/contracts/study/StudyService.kt) |
+| [official.academic](../features/academic/src/main/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicModule.kt) | `campus.academic.storage` 读取与提交分栏快照 | `campus.academic.source` 查询教务网页 | [campus.academic.read](../contracts/academic/src/main/kotlin/com/sh1roko/sdjupocket/contracts/academic/AcademicService.kt) |
+
+### 学习通
+
+- [StudyHost](../app/src/main/java/com/sh1roko/sdjupocket/di/StudyHost.kt) 只在前台需要时创建网页客户端。作业和课程目录并行读取，考试使用目录中的课程名。作业和考试哪栏先返回就先显示哪栏，课程名可以稍后补齐。后台提醒仅读取本地摘要，缺少提醒存储时作业和考试仍可用。
+- 同一轮读取最多尝试一次重新授权。需用户处理的登录结果会暂停自动尝试，网络波动或页面结构变化保留重试机会。密码、网页登录和会话落盘属于宿主。[StudyAccountAccess](../app/src/main/java/com/sh1roko/sdjupocket/data/session/StudyAccountAccess.kt) 负责提交时的归属检查与手动网页登录互斥。关闭网页后等 Cookie 清理结束再交接。
+- 在 [StudyHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/StudyHostTest.kt) 中可以直接替换 `StudySource` 或省略 `StudyReminderStore`，无需构造 Android WebView。
+
+### 教务查询
+
+- [AcademicHost](../app/src/main/java/com/sh1roko/sdjupocket/di/AcademicHost.kt) 接受独立的缓存和在线来源。移除在线来源后只读缓存。考试、成绩和培养方案各有独立的内存快照和在途刷新，同栏多个使用者共享成功或失败结果。生产适配器串行使用同一教务会话，读缓存不争用网络锁。
+- [AcademicRepository](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicRepository.kt) 在事务内核对账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
+- [AcademicHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/AcademicHostTest.kt) 展示如何用内存存储替换 SQLite。联网和加密备份仍需单独验证。两个服务均不会向外部插件提供校园凭据、原始页面或任意网络访问。
 
 ## 从资讯页面追到账号服务
 
@@ -89,7 +118,7 @@ try {
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
 | 课程插件 | `di/PluginSchedule` 中的 `nextLocalCourse` | 将受当前账号保护的读取函数直接交由插件展示层使用，保持授权检查和最小展示范围 |
-| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 由账号和模块快照保护，后续由服务注册表注入只读快照 |
+| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 课表与学习通通过对应账号服务读取本地快照，用电仍由宿主读取。投递受账号和模块快照保护 |
 | 桌面小组件 | `widget/CampusWidget` | 系统独立唤起时可按当前账号读取本地快照 |
 
 复查时在仓库根目录执行 `rg -l '\bServiceLocator\b' app/src/main core contracts features platform`，排除对象声明，再检查新增调用是否能通过构造参数或宿主回调传入。
@@ -102,4 +131,4 @@ try {
 - 描述符只提供元数据和工厂引用。枚举清单不读取账号、构建 ViewModel 或请求网络。重复 ID、别名冲突、默认次序变化由内置清单测试和编译期校验拦截。普通快捷动作只能解析到已启用的已知页面。
 - [模块存储](../app/src/main/java/com/sh1roko/sdjupocket/modules/ModuleStore.kt) 按安装保存手动停用集合。内置模块配置损坏时仅开放内置基础功能。确认操作携带用户预览时的快照，拒绝覆盖其他窗口刚保存的变更。先原子保存，再关闭准入、通知停止、发布可见快照并重新协调微件与续期。
 - 异步操作在启动前取得所属模块的激活标识。其他模块变化不使标识失效，先停后启会使旧标识失效。需要写缓存时先取得账号写入许可，再进入模块发布区。仅在最后一步同步写入，网络和解析留在锁外。已登录的界面按模块分配模型，概览汇总由课程数据、用电和校园卡三个数据源共同决定生命周期。
-- [来源选择器](../app/src/main/java/com/sh1roko/sdjupocket/modules/SourceSelection.kt) 以测试课表来源覆盖候选校验、试读、失败保留与缓存隔离。生产中尚无同能力的第二个候选，暂不提供来源切换菜单。
+- [来源选择器](../app/src/main/java/com/sh1roko/sdjupocket/modules/SourceSelection.kt) 以测试课表来源覆盖候选校验、试读、失败保留与缓存隔离。课表页按学期切换教务、手动和 ICS 数据，由宿主选择对应快照。当前没有面向所有能力的通用提供方切换菜单。

@@ -76,6 +76,7 @@ internal fun AppDatabase.merge(
         checkActive()
         val changedTerms = mutableSetOf<String>()
         var rulesModified = false
+        val academicModified = mutableSetOf<String>()
         writeTransaction { db ->
             val id = upsertAccount(owner, name)
             check(id >= 0)
@@ -136,14 +137,16 @@ internal fun AppDatabase.merge(
                 if (changed) rulesModified = true
             }
             data.academic.forEach { row ->
-                mergeNewer(
+                val changed = mergeNewer(
                     "academic_cache", row.values(id), "accountId = ? AND kind = ? AND fetchedAt < ?",
                     row.key, row.fetchedAt,
                 )
+                if (changed) academicModified.add(row.key)
             }
             checkActive()
             MergeResult(inserted, updated, data.size - inserted - updated, data.courses.size - courses.size)
         }.also {
+            if (academicModified.isNotEmpty()) academicRestores.record(owner, academicModified)
             if (changedTerms.isNotEmpty()) invalidateSchedule(owner, changedTerms)
             if (rulesModified) rulesChanged()
         }

@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.modules
 
+import com.sh1roko.sdjupocket.features.study.StudyCapabilities
+import com.sh1roko.sdjupocket.features.study.StudyModule
+import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
+import com.sh1roko.sdjupocket.features.academic.AcademicModule
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,8 +40,8 @@ internal enum class Builtin(val id: String, val title: String, val summary: Stri
     Notice(NoticeCapabilities.MODULE_ID, "资讯通知", "校务公告、一周安排与校内通知"),
     ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据"),
     ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑"),
-    Study("official.study", "学习通", "作业、考试和待交作业摘要"),
-    Academic("official.academic", "教务查询", "考试安排、学科成绩与培养方案"),
+    Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要"),
+    Academic(AcademicCapabilities.MODULE_ID, "教务查询", "考试安排、学科成绩与培养方案"),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期"),
     Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口"),
     Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要"),
@@ -202,7 +206,7 @@ private val catalog: Catalog = Catalog().apply {
     with(Builtin.Study) {
         tab("$id/home", "学习", "Study", 20)
         card("homework", OverviewItem.Homework)
-        this@apply.services += Contribution(this, "campus.study.read", "作业与考试查询")
+        service(StudyModule(), StudyCapabilities.reader, "作业与考试查询")
     }
     with(Builtin.Academic) {
         page("results", Destination.ExamsAndGrades, "考试与成绩", Section.School, 10, "教务考试安排与已公布成绩", "open-results") {
@@ -213,7 +217,7 @@ private val catalog: Catalog = Catalog().apply {
         }
         card("exams", OverviewItem.Exams)
         card("progress", OverviewItem.Plan)
-        this@apply.services += Contribution(this, "campus.academic.read", "教务考试、成绩与培养方案")
+        service(AcademicModule(), AcademicCapabilities.reader, "教务考试、成绩与培养方案")
     }
     with(Builtin.Electricity) {
         page("usage", Destination.Electricity, title, Section.Life, 10, "剩余电量与用电趋势", "open") {

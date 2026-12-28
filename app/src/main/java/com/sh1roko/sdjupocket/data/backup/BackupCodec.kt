@@ -164,6 +164,7 @@ internal object BackupCodec {
             val records = encodeData(data, password, images, version)
             checkActive()
             DataOutputStream(open()).use { output ->
+                checkActive()
                 if (images != null || version.hasRules()) {
                     output.write(records, 0, magic.size)
                     output.writeInt(records.size)
@@ -171,6 +172,8 @@ internal object BackupCodec {
                     if (images != null && files != null) images.write(files, output, checkActive)
                 } else output.write(records)
             }
+            // A document provider may block in open, write or close during an account switch.
+            checkActive()
         }
     }
 

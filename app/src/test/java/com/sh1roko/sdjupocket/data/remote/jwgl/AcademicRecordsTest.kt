@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup

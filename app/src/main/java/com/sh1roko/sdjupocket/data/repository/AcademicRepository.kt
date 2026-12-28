@@ -1,18 +1,21 @@
 package com.sh1roko.sdjupocket.data.repository
 
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
-import com.sh1roko.sdjupocket.data.mapping.AcademicSection
+import com.sh1roko.sdjupocket.contracts.academic.AcademicCache
+import com.sh1roko.sdjupocket.contracts.academic.AcademicSource
+import com.sh1roko.sdjupocket.contracts.academic.AcademicStorage
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.saveAcademic
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicRecords
-import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.jwgl.PlanParser
 import com.sh1roko.sdjupocket.data.remote.jwgl.WebExpired
 import com.sh1roko.sdjupocket.data.remote.jwgl.value
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,28 +27,40 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** Shared only by the current campus session's two screens. Persist only while the same login is active. */
+/** Host-only adapter. The reader shares this web session across the active campus account. */
 internal class AcademicRepository(
     private val web: JwglWeb,
     private val db: AppDatabase,
     modules: ModuleStore,
-) {
+) : AcademicSource {
+    val storage = AcademicStorage(cache(AcademicSection.Exams), cache(AcademicSection.Grades), cache(AcademicSection.Plan))
+
+    private fun <T : Any> cache(section: AcademicSection<T>) = object : AcademicCache<T> {
+        override val revision get() = db.academicRestores.version(web.owner, section.key)
+        override suspend fun read() = cached(section)
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
+            save(section, data, fetchedAt, expectedRevision, committed)
+        }
+    }
+
     private val activation = modules.admission(Builtin.Academic)
     // Cache reads never wait behind another tab's network request.
-    suspend fun <T> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
+    private suspend fun <T : Any> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
         web.checkOwner()
         val id = db.findAccount(web.owner)?.id ?: return@withContext null
         section.restore(db.academicRows(id, section.key)).also { web.checkOwner() }
     }
 
-    suspend fun <T> save(section: AcademicSection<T>, value: T, time: Long) = withContext(Dispatchers.IO) {
+    private suspend fun <T : Any> save(
+        section: AcademicSection<T>, value: T, time: Long, expectedRevision: Long, committed: () -> Unit,
+    ) = withContext(Dispatchers.IO) {
         val rows = section.encode(value, time)
         currentCoroutineContext().ensureActive()
         val owner = activation ?: throw kotlinx.coroutines.CancellationException("教务查询已停用")
         web.commit {
             owner.commit {
                 coroutineContext.ensureActive()
-                db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner)
+                if (db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner, expectedRevision)) committed()
             }
         }
     }
@@ -53,15 +68,15 @@ internal class AcademicRepository(
     private val lock = Mutex()
     private var menu: Map<String, String>? = null
 
-    suspend fun exams() = query("考试信息", "/for-std/exam-arrange") {
+    override suspend fun exams() = query("考试信息", "/for-std/exam-arrange") {
         AcademicRecords.exams(web.read(it).doc)
     }
 
-    suspend fun plan() = query("培养方案完成情况", "/for-std/program-completion-preview") {
+    override suspend fun plan() = query("培养方案完成情况", "/for-std/program-completion-preview") {
         PlanParser.parse(web.read(it).doc)
     }
 
-    suspend fun grades() = query("我的成绩", "/for-std/grade/sheet") { path ->
+    override suspend fun grades() = query("我的成绩", "/for-std/grade/sheet") { path ->
         val sheet = AcademicRecords.sheet(web.read(path))
         val base = path.substringBefore('?').trimEnd('/')
         val student = sheet.student
@@ -102,9 +117,11 @@ internal class AcademicRepository(
                 web.checkOwner()
                 val cached = menu != null
                 suspend fun read(): T {
+                    currentCoroutineContext().ensureActive()
                     val paths = menu ?: menuPaths(web.login()).also { menu = it }
                     currentCoroutineContext().ensureActive()
                     val result = load(paths[title] ?: fallback)
+                    currentCoroutineContext().ensureActive()
                     web.checkOwner()
                     return result
                 }

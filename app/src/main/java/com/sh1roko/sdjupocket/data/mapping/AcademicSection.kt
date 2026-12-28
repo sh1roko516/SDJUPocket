@@ -1,16 +1,17 @@
 package com.sh1roko.sdjupocket.data.mapping
 
+import com.sh1roko.sdjupocket.contracts.academic.AcademicSnapshot
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Fields
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
+import com.sh1roko.sdjupocket.contracts.academic.byExamStatus
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
-import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
-import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
-import com.sh1roko.sdjupocket.data.remote.jwgl.Fields
-import com.sh1roko.sdjupocket.data.remote.jwgl.Grade
-import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanCourse
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
-import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
-import com.sh1roko.sdjupocket.data.remote.jwgl.byExamStatus
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -85,7 +86,7 @@ private fun DataInputStream.grades() = list {
         -1 -> null
         0 -> false
         1 -> true
-        else -> error("Invalid grade status")
+        else -> throw IllegalArgumentException("Invalid grade status")
     }
     Grade(title, score, passed, readUTF(), readUTF(), fields())
 }
@@ -132,17 +133,15 @@ private fun DataInputStream.modules(depth: Int = 0): List<PlanModule> {
 
 private fun DataInputStream.plan() = TrainingPlan(readUTF(), credits(), modules())
 
-internal class CachedAcademic<T>(val data: T, val fetchedAt: Long)
-
-internal class AcademicSection<T>(
+internal class AcademicSection<T : Any>(
     val key: String,
     val encode: (T, Long) -> List<AcademicRow>,
     val decode: (AcademicRow, Map<String, AcademicRow>) -> T,
 ) {
-    fun restore(rows: List<AcademicRow>): CachedAcademic<T>? {
+    fun restore(rows: List<AcademicRow>): AcademicSnapshot<T>? {
         val byKey = rows.associateBy { it.key }
         val index = byKey[key] ?: return null
-        return CachedAcademic(decode(index, byKey), index.fetchedAt)
+        return AcademicSnapshot(decode(index, byKey), index.fetchedAt)
     }
 
     companion object {
@@ -206,7 +205,14 @@ internal class AcademicSection<T>(
                     term.fetchedAt < index.fetchedAt -> "本学期上次刷新失败，显示此前保存的成绩"
                     else -> null
                 }
-                GradeTerm(label, term?.read { grades() }.orEmpty(), id, problem)
+                // A corrupt payload only invalidates that term. Backup validation remains strict.
+                try {
+                    GradeTerm(label, term?.read { grades() }.orEmpty(), id, problem)
+                } catch (_: java.io.IOException) {
+                    GradeTerm(label, emptyList(), id, "该学期本地记录异常，请刷新重试")
+                } catch (_: IllegalArgumentException) {
+                    GradeTerm(label, emptyList(), id, "该学期本地记录异常，请刷新重试")
+                }
             }
         })
     }

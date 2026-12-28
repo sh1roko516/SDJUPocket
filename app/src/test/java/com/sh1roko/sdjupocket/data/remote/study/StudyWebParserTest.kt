@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
 import java.time.Instant
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -10,6 +11,14 @@ import org.junit.Test
 class StudyWebParserTest {
     private val now = Instant.parse("2026-12-31T14:00:00Z")
     private val baseUrl = "https://mooc1-api.chaoxing.com/work/stu-work".toHttpUrl()
+
+    @Test fun redirectsMayChangeOnlyQueryAndFragmentForTheSameStudyCookie() {
+        assertTrue(sameStudyEndpoint(baseUrl, baseUrl.resolve("?page=1#start")!!))
+        for (target in listOf(
+            "/work/next", "https://mooc1.chaoxing.com/work/stu-work", "http://mooc1-api.chaoxing.com/work/stu-work",
+            "https://user@mooc1-api.chaoxing.com/work/stu-work", "https://mooc1-api.chaoxing.com:8080/work/stu-work",
+        )) assertFalse(sameStudyEndpoint(baseUrl, baseUrl.resolve(target)!!))
+    }
 
     @Test
     fun distinguishesPendingSubmittedAndEstimatedDeadlines() {

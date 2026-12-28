@@ -48,7 +48,7 @@ Debug 与 Release 共用应用 ID。设备已有其他签名的安装包时，�
 
 [模块依赖与宿主接线](FOUNDATION.md)列出直接依赖、账号作用域、替换资讯源的示例，以及应用层还保留哪些全局访问。
 
-Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) 和 [`:platform:runtime`](../platform/runtime/build.gradle.kts)。后者对外暴露 [`:platform:api`](../platform/api/build.gradle.kts)。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
+Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:runtime`](../platform/runtime/build.gradle.kts)。运行时对外暴露 [`:platform:api`](../platform/api/build.gradle.kts)。`tools/` 存放辅助工具，`docs/` 存放工程说明、历史里程碑与截图。应用 Kotlin 和 Java 主代码以 `app/src/main/java/com/sh1roko/sdjupocket/` 为主，运行时适配和 LSPosed 入口还涉及清单及 `app/src/main/resources/META-INF/xposed/`。
 
 | 入口 | 职责 |
 | --- | --- |
@@ -63,6 +63,10 @@ Android 发布模块 `:app` 依赖纯 Kotlin/JVM 的 [`:contracts:schedule`](../
 | `data/mapping/` | 教务缓存行与展示模型、资讯标题 JSON 与列表之间的双向转换 |
 | [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、标题、受限附件和能力契约 |
 | [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) | 课表、显示规则、学期快照与本地读取契约 |
+| [`:contracts:study`](../contracts/study/build.gradle.kts) | 作业、考试、截止时间、只读会话和提醒摘要接口 |
+| [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
+| [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示，合并失效信号，协调续期和可选的本地提醒 |
+| [`:features:academic`](../features/academic/build.gradle.kts) | 分栏快照、重复刷新合并、成绩回填及恢复版本检查 |
 | [`:features:schedule`](../features/schedule/build.gradle.kts) | 账号级课表服务，装配本地来源和可选的联网刷新，按实际教学周读取相邻学期 |
 | [`:features:notice`](../features/notice/build.gradle.kts) | 独立资讯服务、列表与阅读器，使用账号作用域，校内来源可选 |
 | [`:core:designsystem`](../core/designsystem/build.gradle.kts) | Miuix 主题、卡片、设置行、模糊栏、返回动效与加载反馈，不读取账号和外观偏好 |
@@ -80,12 +84,16 @@ flowchart LR
     Repo --> Session[校园会话管理]
     Session --> Campus[学校服务客户端]
     Repo --> Campus
-    VM --> Study[学习通网页客户端]
+    VM --> Academic[教务查询服务]
+    Academic --> Repo
+    VM --> Learning[学习通查询服务]
+    Learning --> Study[学习通网页客户端]
+    Learning --> Reminders[本地作业提醒摘要]
     VM --> Runtime[可选的用电运行时接口]
     Study --> Web[学习通官方会话与只读列表]
 ```
 
-Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入，一般经 Repository。学习通目前由 `StudyViewModel` 直接调用 `StudyWebClient`，网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
+Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查询](FOUNDATION.md#学习通与教务的账号服务)通过各自的契约读取数据。其他页面可直接使用宿主仓库。网页认证与加密凭据留在宿主，学习通网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
 
 ### 网络、存储与备份的边界
 
@@ -166,17 +174,17 @@ Compose 负责收集并渲染状态。业务网络与存储从 ViewModel 进入�
 - 校内通知使用独立的内存会话。`NoticeWeb` 复用校园认证和校外访问客户端，读取学生门户 `site` 配置后获取站点 2、栏目 50 的通知。页码从 0 开始，每页 8 条，仅解析 JSONP 的数据部分。切换账号后旧请求失效。联调只记录数量和结构，禁止输出认证参数、会话或校内通知原文。
 - 正文由 `NoticeParser` 清理后交给禁用脚本的阅读页，校内图片走当前资讯会话。嵌入 PDF 在应用缓存目录临时打开，用完删除。预览限制为 16 MiB 文件、最多 12 页，达到图像预算即停止，完整文件可从附件或原文查看。回归覆盖三个栏目的分页、离线标题、打开正文再返回、图片及 PDF 缩放。
 - 「更多 → 学校事务」的考试与成绩、培养方案共用当前校园会话的 `AcademicViewModel`。考试、成绩、培养方案分别按需加载，保留各自的加载、错误、上次结果和更新时间。切换校园账号或重建会话时销毁。底栏学习通内容继续由 `StudyViewModel` 管理。
-- `AcademicRepository` 串行访问单个账号的 `JwglWeb`，在 IO 线程完成网络与解析。请求前后校验登录名和会话代次。仅已建立的会话过期才自动重试一次。异常、日志和测试不得包含真实个人数据，缓存与备份只保存解析后的教务字段，不保存原始页面、票据或带内部编号的 URL。
-- `AcademicSection` 将考试、学期目录、每个学期的已公布成绩和培养方案分别编码到 SQLite。按校园账号和类别读取，缓存不等待网络互斥锁。页面首次打开先读本地再后台刷新，60 秒内重复打开已成功加载的栏目不自动重发请求。网络失败仍显示上次数据，存储失败仍展示在线结果。学期目录和成功学期在同一事务写入，失败学期沿用旧采集时间。
+- `AcademicService` 按栏目合并并发刷新，缓存读取和在线查询使用独立接口。生产中由 `AcademicRepository` 实现这两个接口，串行访问单个账号的 `JwglWeb`，在 IO 线程完成网络与解析。请求前后校验登录名和会话代次。仅已建立的会话过期才自动重试一次。异常、日志和测试不得包含真实个人数据，缓存与备份只保存解析后的教务字段，不保存原始页面、票据或带内部编号的 URL。
+- `AcademicSection` 将考试、学期目录、每个学期的已公布成绩和培养方案分别编码到 SQLite。按校园账号和类别读取，缓存不等待网络互斥锁。页面首次打开先读本地再后台刷新，60 秒内重复打开已成功加载的栏目不自动重发请求。网络失败仍显示上次数据，存储失败仍展示在线结果。学期目录和成功学期在同一事务写入，失败学期沿用旧采集时间。单个学期记录损坏不影响其他学期。恢复备份按账号和栏目更新版本，刷新开始时的版本与当前不符就放弃写入并重读缓存。
 - `AcademicRecords` 按表头解析考试，按学期提取明确公布的成绩。学期编号只用于匹配本学期数据。单个学期读取失败时允许继续展示该学期上次的记录，接口明确返回空列表时不回填。重修辅助信息缺失时仍显示已公布成绩。
 - `PlanParser` 只读取内联数据，不执行网页脚本。按照 `moduleList → children → courseList` 展开，避免重复读取汇总用的 `allCourseList`，进度由服务端给出的学分计算，保留超额完成的原始数值。搜索仅过滤列表，不改变学分总数。协议详见 [教务 Web 通道](API-NOTES.md#31-教务-web-通道)。
 - 回归时核对已结束考试折叠、同名重修、未公布成绩、零分、空值、部分学期失败和计划外课程。用长课程名、多层模块、超额学分、替代认定及空方案样例检查窄屏展示，网络测试仅查看结构与通过状态。
 
 ### 学习通
 
-- 从学习页或登录信息进入同一个 `StudyAccountScreen`。账号密码使用非持久化输入状态。手动网页登录沿用默认 WebView 配置。密码登录用 `StudyLogin` 的独立配置，串行清理 Cookie、加载官方 HTTPS 登录页、检查地址与表单，再通过限定来源的消息端口一次性填写，调用官网按钮。25 秒超时，成功、取消和异常都会销毁页面。不要记录账号、密码、回跳地址或 Cookie。
-- `StudyViewModel` 用课程目录验证候选会话，成功后通过 `SessionStore` 一起更新凭据和会话。两者分开使用 Android Keystore，附加认证数据为校园登录名。退出、换号时清除并拒绝旧请求写回。网页登录成功会移除保存的密码，避免凭据与新账号不一致。
-- `loadStudyBatch` 合并三个读接口的失效信号。已有会话先读取，仅明确失效才重登一次并重读。刚恢复账号密码时先登录再读取，同轮不再重试。验证码、密码错误、重复失效会暂停自动提交。部分接口仍失效时保留另一列表。普通网络和解析错误不触发重登。
+- 从学习页或登录信息进入同一个 `StudyAccountScreen`。账号密码使用非持久化输入状态。手动网页登录沿用默认 WebView 配置。多个窗口共享一个网页登录入口，旧页面释放并完成 Cookie 清理后才能由其他窗口接手。密码登录用 `StudyLogin` 的独立配置，串行清理 Cookie、加载官方 HTTPS 登录页、检查地址与表单，再通过限定来源的消息端口一次性填写，调用官网按钮。25 秒超时，成功、取消和异常都会销毁页面。不要记录账号、密码、回跳地址或 Cookie。
+- `StudyViewModel` 用课程目录验证候选会话，通过 `StudyAccountAccess` 校验归属后提交给 `SessionStore`。只保存验证过的会话快照。两者分开使用 Android Keystore，附加认证数据为校园登录名。退出、换号时清除并拒绝旧请求写回。网页登录成功会移除保存的密码，避免凭据与新账号不一致。
+- `StudyService` 通过 `loadStudyBatch` 合并三个读接口的失效信号，作业与考试分批展示，先到的列表无需等待另一项。已有会话先读取，仅明确失效才重登一次并重读。刚恢复账号密码时先登录再读取，同轮不再重试。验证码、密码错误、重复失效会暂停自动提交。部分接口仍失效时保留另一列表。普通网络和解析错误不触发重登。重新绑定学习通账号或导入其凭据后，即使校园账号不变，也要丢弃上一次绑定的结果。
 - `StudyWebClient` 分别读取课程目录、作业和考试，限定读取时的 HTTPS 主机及重定向。课程目录用来补齐列表中的课程名。作业或考试解析失败可以与另一部分独立显示。
 - `StudyWebParser` 识别作业的状态、真实截止时间及可用的倒计时。倒计时推算的日期标注「预计截止」。已提交、已截止、缺少截止与倒计时的条目从待交视图剔除。考试读取网页已有的标题、课程、时间和状态。
 - 列表当前只保留在登录周期内的内存状态。已连接账号启动后仍需重新读取列表，网络失败时可保留本次进程内上一次成功结果。底部按钮优先启动学习通 Android 应用，失败时尝试打开官方网页版。

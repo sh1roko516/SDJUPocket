@@ -1,49 +1,15 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.byExamStatus
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-
-/** Keep identifiers, grades and course details out of generated toString() methods. */
-internal class ExamGroup(val finished: Boolean, val entries: List<Exam>, val notes: List<String>)
-
-/** Each status owns one expandable section, even when a page or old cache has multiple tables. */
-internal fun List<ExamGroup>.byExamStatus(): List<ExamGroup> {
-    if (size <= 1 || (size == 2 && !first().finished && last().finished)) return this
-    return groupBy { it.finished }.map { (finished, groups) ->
-        groups.singleOrNull() ?: ExamGroup(
-            finished, groups.flatMap { it.entries }, groups.flatMap { it.notes }.distinct(),
-        )
-    }.sortedBy { it.finished }
-}
-
-internal class Exam(val title: String, val type: String, val time: String, val place: String, val fields: Fields)
-internal class GradeTerm private constructor(
-    val name: String,
-    val entries: List<Grade>,
-    val semester: String,
-    val problem: String?,
-    val gpa: TermGpa,
-) {
-    constructor(name: String, entries: List<Grade>, semester: String, problem: String? = null) :
-        this(name, entries, semester, problem, TermGpa(entries))
-
-    fun keepingPrevious(previous: GradeTerm?): GradeTerm {
-        if (problem == null || previous == null || previous.semester != semester || previous.entries.isEmpty()) return this
-        return GradeTerm(previous.name, previous.entries, semester, "本学期刷新失败，保留上次读取的成绩", previous.gpa)
-    }
-}
-internal class Grade(
-    val title: String,
-    val score: String,
-    val passed: Boolean?,
-    val credits: String,
-    val points: String,
-    val fields: Fields,
-)
-internal typealias Fields = Map<String, String>
 
 internal fun JSONObject.value(key: String): String =
     if (isNull(key)) "" else optString(key).trim().takeUnless { it == "null" }.orEmpty()

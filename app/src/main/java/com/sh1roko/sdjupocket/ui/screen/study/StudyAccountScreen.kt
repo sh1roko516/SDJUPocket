@@ -62,6 +62,9 @@ internal fun StudyAccountScreen(
     active: Boolean = true,
 ) {
     SecureWindow()
+    androidx.compose.runtime.DisposableEffect(viewModel) {
+        onDispose { viewModel.cancelSignIn() }
+    }
     val state by viewModel.state.collectAsState()
     AnimatedDetailPage(
         target = state.signingIn,
@@ -78,6 +81,8 @@ internal fun StudyAccountScreen(
                 validationMessage = state.accountMessage,
                 onCancel = viewModel::cancelSignIn,
                 onVerify = { viewModel.verifySignIn(onBack) },
+                onBrowserOpened = viewModel::browserOpened,
+                onBrowserClosed = viewModel::browserClosed,
                 modifier = Modifier,
             )
             return@AnimatedDetailPage
@@ -192,6 +197,8 @@ private fun StudySignIn(
     validationMessage: String?,
     onCancel: () -> Unit,
     onVerify: () -> Unit,
+    onBrowserOpened: () -> Unit,
+    onBrowserClosed: () -> Unit,
     modifier: Modifier,
 ) {
     var pageError by remember { mutableStateOf(false) }
@@ -217,6 +224,7 @@ private fun StudySignIn(
                 factory = { context ->
                     WebView(context).apply {
                         browser = this
+                        onBrowserOpened()
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
@@ -257,6 +265,7 @@ private fun StudySignIn(
                     browser = null
                     it.stopLoading()
                     it.destroy()
+                    onBrowserClosed()
                 },
             )
         }

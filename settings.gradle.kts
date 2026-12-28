@@ -23,6 +23,6 @@ dependencyResolutionManagement {
 rootProject.name = "SDJUPocket"
 include(":app")
 include(":platform:api", ":platform:runtime")
-include(":contracts:notice", ":contracts:schedule")
+include(":contracts:notice", ":contracts:schedule", ":contracts:academic", ":contracts:study")
 include(":core:designsystem", ":core:network", ":core:storage")
-include(":features:notice", ":features:schedule")
+include(":features:notice", ":features:schedule", ":features:academic", ":features:study")

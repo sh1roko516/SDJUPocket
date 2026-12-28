@@ -3,6 +3,14 @@ package com.sh1roko.sdjupocket.data.backup
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.automation.ReminderRule
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.local.CardEffects
 import com.sh1roko.sdjupocket.data.local.CardTuning
@@ -25,7 +33,6 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
-import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
@@ -60,6 +67,33 @@ class BackupCodecTest {
         val buffer = ByteArrayOutputStream()
         BackupCodec.write(sample, password, files, {}) { buffer }
         return buffer.toByteArray()
+    }
+
+    @Test fun unillustratedStudyBackupRejectsIdentityChangesDuringOpenWriteAndClose() {
+        for (step in listOf("open", "write", "close")) {
+            var active = true
+            var closed = false
+            val stream = object : ByteArrayOutputStream() {
+                override fun write(bytes: ByteArray, off: Int, len: Int) {
+                    if (step == "write") active = false
+                    super.write(bytes, off, len)
+                }
+
+                override fun close() {
+                    if (step == "close") active = false
+                    closed = true
+                    super.close()
+                }
+            }
+            assertThrows(IllegalStateException::class.java) {
+                BackupCodec.write(sample, password, null, { check(active) }) {
+                    if (step == "open") active = false
+                    stream
+                }
+            }
+            assertTrue(closed)
+            if (step == "open") assertEquals(0, stream.size())
+        }
     }
 
     @Test fun dadaStyleIncludesLogoEvenWithoutWallpaperAndCoexistsWithRules() {

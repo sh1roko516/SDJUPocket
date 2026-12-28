@@ -1,0 +1,188 @@
+package com.sh1roko.sdjupocket.features.academic
+
+import com.sh1roko.sdjupocket.contracts.academic.*
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class AcademicQueriesTest {
+    private class Memory<T : Any>(var snapshot: AcademicSnapshot<T>? = null) : AcademicCache<T> {
+        override var revision = 0L
+        var beforeSave: () -> Unit = {}
+        var afterSave: suspend () -> Unit = {}
+        var readFailure: Exception? = null
+        var saveFailure: Exception? = null
+        var writes = 0
+        override suspend fun read(): AcademicSnapshot<T>? {
+            readFailure?.let { throw it }
+            return snapshot
+        }
+
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
+            beforeSave()
+            if (revision != expectedRevision) return
+            saveFailure?.let { throw it }
+            writes++
+            snapshot = AcademicSnapshot(data, fetchedAt)
+            committed()
+            afterSave()
+        }
+    }
+
+    private val exams = Memory<List<ExamGroup>>()
+    private val grades = Memory<List<GradeTerm>>()
+    private val plan = Memory<TrainingPlan>()
+    private val storage = AcademicStorage(exams, grades, plan)
+    private var examRead: suspend () -> List<ExamGroup> = { emptyList() }
+    private var onlineGrades: List<GradeTerm> = emptyList()
+    private val source = object : AcademicSource {
+        override suspend fun exams() = examRead()
+        override suspend fun grades() = onlineGrades
+        override suspend fun plan() = TrainingPlan("test", Credits("3", "1", "", "", emptyMap()), emptyList())
+    }
+    private val reader = AcademicQueries(storage, source) { 200L }
+
+    @Test fun offlineEmptyAndAbsentAreDistinctAndDoNotWrite() = runBlocking {
+        exams.snapshot = AcademicSnapshot(emptyList(), 10L)
+        val offline = AcademicQueries(storage, null)
+        assertNull(offline.plan.refresh())
+        assertTrue(offline.exams.refresh()!!.data.isEmpty())
+        assertEquals(AcademicOrigin.CACHE, offline.exams.cached()!!.origin)
+        assertEquals(0, exams.writes)
+    }
+
+    @Test fun overlappingReadsShareOneRequestWithoutBlockingLocalReads() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        var calls = 0
+        exams.snapshot = AcademicSnapshot(emptyList(), 1L)
+        examRead = {
+            calls++
+            entered.complete(Unit)
+            gate.await()
+            listOf(ExamGroup(true, emptyList(), listOf("end")), ExamGroup(false, emptyList(), emptyList()))
+        }
+        val first = async { reader.exams.refresh() }
+        entered.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        assertEquals(1L, reader.exams.cached()!!.fetchedAt)
+        assertEquals(200L, reader.plan.refresh()!!.fetchedAt)
+        gate.complete(Unit)
+        val result = first.await()!!
+        assertSame(result, second.await())
+        assertFalse(result.data.first().finished)
+        assertEquals(1, calls)
+        assertEquals(1, exams.writes)
+        assertEquals(AcademicOrigin.SYNCED, result.origin)
+        reader.exams.refresh()
+        assertEquals(2, calls)
+    }
+
+    @Test fun concurrentFailureIsSharedButDoesNotPoisonManualRetry() = runBlocking {
+        var calls = 0
+        val gate = CompletableDeferred<Unit>()
+        examRead = { calls++; gate.await(); throw IOException() }
+        val requests = List(10) {
+            async(start = CoroutineStart.UNDISPATCHED) { runCatching { reader.exams.refresh() } }
+        }
+        gate.complete(Unit)
+        requests.forEach { assertTrue(it.await().exceptionOrNull() is IOException) }
+        assertEquals(1, calls)
+        examRead = { calls++; emptyList() }
+        assertNotNull(reader.exams.refresh())
+        assertEquals(2, calls)
+    }
+
+    @Test fun aLiveWindowTakesOverAfterTheOwnerIsCancelled() = runBlocking {
+        var calls = 0
+        val gate = CompletableDeferred<Unit>()
+        examRead = { if (++calls == 1) gate.await(); emptyList() }
+        val owner = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        val waiter = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        owner.cancel()
+        assertNotNull(waiter.await())
+        assertEquals(2, calls)
+        assertEquals(1, exams.writes)
+    }
+
+    @Test fun restoreWinsOverOlderRefreshDuringSaveAndInvalidatesMemory() = runBlocking {
+        val old = reader.exams.refresh()
+        val restored = AcademicSnapshot<List<ExamGroup>>(emptyList(), 300L)
+        exams.beforeSave = { exams.revision++; exams.snapshot = restored }
+        assertSame(old, reader.exams.cached())
+        assertSame(restored, reader.exams.refresh())
+        assertSame(restored, reader.exams.cached())
+        assertEquals(1, exams.writes)
+    }
+
+    @Test fun closingAWindowAfterCommitDoesNotMaskTheWriteWithAnOldSnapshot() = runBlocking {
+        exams.snapshot = AcademicSnapshot(emptyList(), 1L)
+        assertEquals(1L, reader.exams.cached()!!.fetchedAt)
+        val committed = CompletableDeferred<Unit>()
+        exams.afterSave = { committed.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        val owner = async { reader.exams.refresh() }
+        committed.await()
+        owner.cancel()
+        owner.join()
+        assertEquals(200L, reader.exams.cached()!!.fetchedAt)
+    }
+
+    @Test fun failedRefreshAfterRestoreUsesTheRestoredValue() = runBlocking {
+        reader.exams.refresh()
+        examRead = {
+            exams.revision++
+            exams.snapshot = AcademicSnapshot(emptyList(), 300L)
+            throw IOException()
+        }
+        assertEquals(300L, reader.exams.refresh()!!.fetchedAt)
+    }
+
+    @Test fun partialGradesReuseOnlyMatchingTermsAndKeepTheirIssueFlag() = runBlocking {
+        val grade = Grade("A", "95", true, "2", "", emptyMap())
+        val old = GradeTerm("旧学期", listOf(grade), "10")
+        grades.snapshot = AcademicSnapshot(listOf(old), 90L)
+        onlineGrades = listOf(
+            GradeTerm("旧学期", emptyList(), "11", "error"),
+            GradeTerm("不同名字", emptyList(), "10", "error"),
+            GradeTerm("新学期", listOf(grade), "12"),
+        )
+        val data = reader.grades.refresh()!!.data
+        assertTrue(data[0].entries.isEmpty())
+        assertSame(old.gpa, data[1].gpa)
+        assertNotNull(grades.snapshot!!.data[1].problem)
+        assertNull(data[2].problem)
+        onlineGrades = listOf(GradeTerm("旧学期", emptyList(), "10"))
+        assertTrue(reader.grades.refresh()!!.data.single().entries.isEmpty())
+    }
+
+    @Test fun damagedStorageDoesNotHideNewDataOrPretendToHaveSaved() = runBlocking {
+        plan.readFailure = IOException("corrupt")
+        plan.saveFailure = IOException("full")
+        assertNull(reader.plan.cached())
+        val fresh = reader.plan.refresh()!!
+        assertEquals(AcademicOrigin.UNSAVED, fresh.origin)
+        assertSame(fresh, reader.plan.cached())
+        assertNull(plan.snapshot)
+    }
+
+    @Test fun transportErrorDoesNotReplaceTheSnapshot() = runBlocking {
+        exams.snapshot = AcademicSnapshot(emptyList(), 9L)
+        examRead = { throw IOException("offline") }
+        assertTrue(runCatching { reader.exams.refresh() }.exceptionOrNull() is IOException)
+        assertEquals(9L, reader.exams.cached()!!.fetchedAt)
+        assertEquals(0, exams.writes)
+    }
+
+    @Test fun cancellationIsNotAReadMissOrAStorageWarning() = runBlocking {
+        exams.readFailure = CancellationException()
+        assertTrue(runCatching { reader.exams.cached() }.exceptionOrNull() is CancellationException)
+        plan.saveFailure = CancellationException()
+        assertTrue(runCatching { reader.plan.refresh() }.exceptionOrNull() is CancellationException)
+        assertNull(reader.plan.cached())
+    }
+}

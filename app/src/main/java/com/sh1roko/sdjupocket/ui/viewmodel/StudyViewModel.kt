@@ -3,16 +3,18 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.sh1roko.sdjupocket.automation.encodeStudyReminders
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyExam
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
+import com.sh1roko.sdjupocket.contracts.study.StudyProgress
+import com.sh1roko.sdjupocket.contracts.study.StudyRefresh
+import com.sh1roko.sdjupocket.contracts.study.StudyRenewal
+import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
-import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyBrowserUnsupported
-import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyInteractionRequired
-import com.sh1roko.sdjupocket.data.remote.study.StudyPageChangedException
-import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
-import com.sh1roko.sdjupocket.data.session.AccountOperation
+import com.sh1roko.sdjupocket.data.session.StudyAccountAccess
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -21,13 +23,15 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+
+private const val UPDATE_STUDY_BROWSER = "请更新系统 WebView，或使用网页登录"
+private const val VERIFY_STUDY_LOGIN = "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
 
 data class StudyUiState(
     val connected: Boolean = false,
@@ -49,16 +53,39 @@ data class StudyUiState(
 
 class StudyViewModel : ViewModel() {
     private val modules = ServiceLocator.modules
-    private val activation = modules.current.activation(Builtin.Study)
     private val session = ServiceLocator.sessionStore
-    private val client by lazy { StudyWebClient(session) }
+    private var revision = session.studyRevisions.value
     private val owner = session.loginName
     private val generation = session.generation
+    private val access = StudyAccountAccess(session.accounts, modules, generation)
+    private val browserToken = Any()
+    private var browserAttached = false
     private val mutableState = MutableStateFlow(accountState())
     val state = mutableState.asStateFlow()
     private var refreshJob: Job? = null
     private var accountJob: Job? = null
     private var loaded = false
+    private val link = MutableStateFlow(revision)
+    internal val linkChanges = link.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            session.studyRevisions.collect {
+                // A manual sign-in in this window advances revision synchronously. Dispatch
+                // before processing changes from other windows or a backup restore.
+                yield()
+                val now = session.studyRevisions.value
+                if (revision == now || !isCampusOwner()) return@collect
+                refreshJob?.cancel()
+                accountJob?.cancel()
+                if (!browserAttached) clearBrowser()
+                revision = now
+                loaded = false
+                mutableState.value = accountState()
+                link.value = now
+            }
+        }
+    }
 
     fun loadIfNeeded() {
         if (mutableState.value.connected && !loaded) refresh()
@@ -75,103 +102,118 @@ class StudyViewModel : ViewModel() {
     fun refresh() = sync(allowRenewal = true)
 
     private fun sync(allowRenewal: Boolean) {
-        if (modules.current.activation(Builtin.Study) !== activation || !modules.current.enabled(Builtin.Study)) return
+        if (!modules.current.enabled(Builtin.Study)) return
         if (!isCurrentOwner() || !mutableState.value.connected || mutableState.value.accountBusy ||
             refreshJob?.isActive == true) return
+        val binding = ServiceLocator.study
+        if (!binding.current() || !isCurrentOwner()) return
         mutableState.value = mutableState.value.copy(refreshing = true)
         refreshJob = viewModelScope.launchFor(modules, Builtin.Study) {
-            val batch = loadStudyBatch(
-                linked = session.studyLinked,
-                canRenew = allowRenewal && session.canRenewStudy,
-                fetch = ::fetch,
-                renew = ::renew,
-            ) ?: return@launchFor
-            if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) return@launchFor
-            loaded = true
-            if (batch.bothListsExpired) {
-                session.expireStudy(owner, generation, pause = true)
-                mutableState.value = accountState("学习通登录已过期，请在账号页重新登录")
-                return@launchFor
-            }
-            // A single unavailable service must not hide the other list or trigger repeated logins.
-            if (batch.expired && session.canRenewStudy) {
-                session.pauseStudyRenewal(owner, generation)
-                mutableState.value = mutableState.value.copy(accountMessage = "部分学习通服务仍要求验证，自动登录已暂停")
-            }
-            val previous = mutableState.value
-            mutableState.value = previous.copy(
-                refreshing = false,
-                assignmentError = batch.homework.exceptionOrNull()?.userMessage("作业"),
-                courseError = batch.courses.exceptionOrNull()?.userMessage("课程"),
-                exams = batch.exams.getOrNull() ?: previous.exams,
-                examError = batch.exams.exceptionOrNull()?.userMessage("考试"),
-            )
-        }
-    }
-
-    private suspend fun fetch(): StudyBatch = coroutineScope {
-        val operation = AccountOperation(session.accounts, modules, Builtin.Study)
-        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) throw CancellationException()
-        val ticket = session.beginStudyRefresh(owner, generation)
-        val homeworkRequest = async(Dispatchers.IO) {
-            val result = attempt { client.assignments() }
-            // Publish independently of courses and exams. Failed requests invalidate the old
-            // reminder snapshot even if the foreground page keeps displaying its last list.
-            if (ticket != null) {
-                val snapshot = result.getOrNull()?.let { encodeStudyReminders(owner, it, System.currentTimeMillis()) }
-                operation.commit(coroutineContext) {
-                    session.saveStudyReminders(owner, generation, ticket, snapshot)
+            try {
+                val outcome = attempt {
+                    binding.read {
+                        if (!binding.current() || !isCurrentOwner()) throw CancellationException()
+                        refresh(
+                            linked = session.studyLinked,
+                            canRenew = allowRenewal && session.canRenewStudy,
+                            renew = ::renew,
+                        ) { progress ->
+                            if (binding.current() && isCurrentOwner()) showProgress(progress)
+                        }
+                    }
+                }
+                if (isCurrentOwner() && binding.current()) finishSync(outcome)
+            } finally {
+                val last = mutableState.value
+                // Do not clear a subsequent manual login or a new window's progress.
+                if (refreshJob === coroutineContext[Job] && isCurrentOwner() && last.refreshing) {
+                    mutableState.value = last.copy(refreshing = false, accountBusy = false)
                 }
             }
-            result
         }
-        val courseResult = attempt { client.courses() }
-        val courses = courseResult.getOrDefault(emptyMap())
-        val examRequest = async { attempt { client.exams(courses) } }
-        val homework = homeworkRequest.await()
-        // Overview should not wait for the exam endpoint or its mobile fallback.
-        if (isCurrentOwner() && modules.current.activation(Builtin.Study) === activation) {
-            val previous = mutableState.value
-            mutableState.value = previous.copy(
-                assignments = (homework.getOrNull() ?: previous.assignments)?.map { assignment ->
-                    courses[assignment.courseId]?.let { assignment.copy(course = it) } ?: assignment
-                },
-                courseCount = courseResult.getOrNull()?.size ?: previous.courseCount,
-                assignmentsUpdatedAt = if (homework.isSuccess) Instant.now() else previous.assignmentsUpdatedAt,
-                assignmentError = if (homework.isSuccess) null else previous.assignmentError,
-                courseError = if (courseResult.isSuccess) null else previous.courseError,
-            )
-        }
-        StudyBatch(homework, courseResult, examRequest.await())
     }
 
-    private suspend fun renew(): Boolean {
-        if (modules.current.activation(Builtin.Study) !== activation || !isCurrentOwner() || !session.canRenewStudy) return false
+    private fun finishSync(outcome: Result<StudyRefresh>) {
+        val result = outcome.getOrNull()
+        val batch = result?.batch
+        val renewalMessage = when (result?.renewal) {
+            StudyRenewal.RETRY_LATER -> "暂时无法登录学习通，请检查网络后刷新重试"
+            StudyRenewal.VERIFICATION -> VERIFY_STUDY_LOGIN
+            StudyRenewal.BROWSER_UNSUPPORTED -> UPDATE_STUDY_BROWSER
+            else -> null
+        }
+        if (batch == null || batch.bothListsExpired) {
+            val pause = result?.pauseRenewal == true
+            if (pause || result?.renewal == StudyRenewal.RETRY_LATER) {
+                if (!access.commit { session.expireStudy(owner, generation, revision, pause) }) return
+            }
+            if (pause) {
+                revision++
+                mutableState.value = accountState(renewalMessage ?: "学习通登录已过期，请在账号页重新登录")
+                return
+            }
+            val message = renewalMessage ?: "暂时无法同步学习通，请刷新重试"
+            mutableState.value = mutableState.value.copy(
+                refreshing = false, accountBusy = false, accountMessage = message,
+                assignmentError = message, examError = message,
+            )
+            return
+        }
+        loaded = true
+        if (result.pauseRenewal && session.canRenewStudy) {
+            if (!access.commit { session.pauseStudyRenewal(owner, generation, revision) }) return
+            mutableState.value = mutableState.value.copy(
+                accountMessage = renewalMessage ?: "部分学习通服务仍要求验证，自动登录已暂停",
+            )
+        } else if (renewalMessage != null) {
+            mutableState.value = mutableState.value.copy(accountMessage = renewalMessage)
+        }
+        val previous = mutableState.value
+        mutableState.value = previous.copy(
+            refreshing = false,
+            assignmentError = batch.homework.exceptionOrNull()?.userMessage("作业"),
+            courseError = batch.courses.exceptionOrNull()?.userMessage("课程"),
+            exams = batch.exams.getOrNull() ?: previous.exams,
+            examError = batch.exams.exceptionOrNull()?.userMessage("考试"),
+        )
+    }
+
+    private fun showProgress(progress: StudyProgress) {
+        val previous = mutableState.value
+        mutableState.value = previous.copy(
+            assignments = progress.assignments(previous.assignments),
+            exams = progress.exams ?: previous.exams,
+            examError = if (progress.exams != null) null else previous.examError,
+            courseCount = progress.courses?.size ?: previous.courseCount,
+            assignmentsUpdatedAt = progress.fetchedAt ?: previous.assignmentsUpdatedAt,
+            assignmentError = if (progress.homework != null) null else previous.assignmentError,
+            courseError = if (progress.courses != null) null else previous.courseError,
+        )
+    }
+
+    private suspend fun renew(): StudyRenewal {
+        if (!isCurrentOwner()) throw CancellationException()
+        if (!session.canRenewStudy) return StudyRenewal.VERIFICATION
         mutableState.value = mutableState.value.copy(accountBusy = true, accountMessage = "正在自动登录学习通…")
         val result = attempt {
             val credentials = withContext(Dispatchers.IO) {
-                val blob = session.studyPassword(owner, generation) ?: throw StudyInteractionRequired()
+                val blob = session.studyPassword(owner, generation, revision) ?: throw StudyInteractionRequired()
                 try {
                     StudyCredentials.open(blob, owner)
                 } catch (_: Exception) {
                     throw StudyInteractionRequired()
                 }
             }
-            login(credentials)
+            login(credentials, renewing = true)
         }
-        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) return false
-        val error = result.exceptionOrNull()
-        if (error == null) {
-            mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = null)
-            return true
+        if (!isCurrentOwner()) throw CancellationException()
+        mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = null)
+        return when (result.exceptionOrNull()) {
+            null -> StudyRenewal.SUCCESS
+            is StudyBrowserUnsupported -> StudyRenewal.BROWSER_UNSUPPORTED
+            is StudyInteractionRequired, is StudySignInRequired -> StudyRenewal.VERIFICATION
+            else -> StudyRenewal.RETRY_LATER
         }
-        val pause = error is StudyInteractionRequired || error is StudySignInRequired || error is StudyBrowserUnsupported
-        session.expireStudy(owner, generation, pause)
-        val message = error.loginMessage()
-        mutableState.value = if (pause) accountState(message) else mutableState.value.copy(
-            refreshing = false, accountBusy = false, accountMessage = message, assignmentError = message, examError = message,
-        )
-        return false
     }
 
     fun signIn(account: String, password: String) {
@@ -185,7 +227,7 @@ class StudyViewModel : ViewModel() {
         refreshJob?.cancel()
         mutableState.value = mutableState.value.copy(refreshing = false, accountBusy = true, accountMessage = "正在登录学习通…")
         accountJob = viewModelScope.launch {
-            val result = attempt { login(credentials) }
+            val result = attempt { login(credentials, renewing = false) }
             if (!isCurrentOwner()) return@launch
             val error = result.exceptionOrNull()
             if (error != null) {
@@ -198,21 +240,26 @@ class StudyViewModel : ViewModel() {
         }
     }
 
-    private suspend fun login(credentials: StudyCredentials) {
+    private suspend fun login(credentials: StudyCredentials, renewing: Boolean) {
         val cookies = ServiceLocator.studyLogin.signIn(credentials, ::isCurrentOwner)
         if (!isCurrentOwner()) throw CancellationException()
-        StudyWebClient(session, cookies).courses()
+        StudyWebClient(session, cookies, revision).courses()
         val (password, encrypted) = withContext(Dispatchers.IO) {
             credentials.seal(owner) to StudyWebClient.sealSession(cookies, owner)
         }
-        val replaceWebLogin = session.studyLinked && session.importedStudy == null
-        check(session.saveStudyLogin(owner, generation, password, encrypted))
-        if (replaceWebLogin) CookieManager.getInstance().removeAllCookies(null)
+        val replaceWebLogin = session.studyLinked && !session.hasStudyPassword
+        val saved = access.commit { session.saveStudyLogin(owner, generation, revision, password, encrypted, renewing) }
+        if (!saved) {
+            if (renewing && isCurrentOwner() && !session.canRenewStudy) throw StudyInteractionRequired()
+            throw CancellationException()
+        }
+        if (!renewing) revision++
+        if (replaceWebLogin && session.studyBrowser.acquire(browserToken)) clearBrowser()
     }
 
     private fun Throwable.loginMessage() = when (this) {
-        is StudyBrowserUnsupported -> "请更新系统 WebView，或使用网页登录"
-        is StudyInteractionRequired, is StudySignInRequired -> "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
+        is StudyBrowserUnsupported -> UPDATE_STUDY_BROWSER
+        is StudyInteractionRequired, is StudySignInRequired -> VERIFY_STUDY_LOGIN
         else -> "学习通登录未完成，请检查网络后重试，或使用网页登录"
     }
 
@@ -220,20 +267,59 @@ class StudyViewModel : ViewModel() {
 
     fun signOut() = resetConnection(openLogin = false)
 
+    internal fun browserOpened() {
+        browserAttached = true
+    }
+
+    internal fun browserClosed() {
+        browserAttached = false
+        if (!mutableState.value.signingIn) clearBrowser()
+    }
+
+    private fun clearBrowser() {
+        session.studyBrowser.clear(browserToken) { done ->
+            CookieManager.getInstance().removeAllCookies { done() }
+        }
+    }
+
     fun cancelSignIn() {
-        accountJob?.cancel()
-        if (mutableState.value.signingIn) mutableState.value = accountState()
+        if (!session.studyBrowser.owns(browserToken)) return
+        if (mutableState.value.signingIn || mutableState.value.accountBusy) {
+            accountJob?.cancel()
+            mutableState.value = accountState()
+        }
+        if (!browserAttached) clearBrowser()
+    }
+
+    override fun onCleared() {
+        clearBrowser()
     }
 
     fun verifySignIn(onConnected: () -> Unit) {
-        if (!mutableState.value.signingIn || accountJob?.isActive == true) return
+        if (!mutableState.value.signingIn || accountJob?.isActive == true ||
+            !isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return
         mutableState.value = mutableState.value.copy(accountBusy = true, accountMessage = null)
         accountJob = viewModelScope.launch {
-            val result = attempt { StudyWebClient(session, StudyWebClient.capture(CookieManager.getInstance())).courses() }
-            if (!isCurrentOwner()) return@launch
-            if (result.isSuccess && session.setStudyLinked(true, owner, generation)) {
-                CookieManager.getInstance().flush()
-                mutableState.value = StudyUiState(connected = true, courseCount = result.getOrThrow().size)
+            val result = attempt {
+                val manager = CookieManager.getInstance()
+                val candidate = StudyWebClient.capture(manager)
+                val count = StudyWebClient(session, candidate, revision).courses().size
+                val sealed = withContext(Dispatchers.IO) { StudyWebClient.sealSession(candidate, owner) }
+                // Never validate account A and then bind a different live WebView session.
+                if (candidate != StudyWebClient.capture(manager)) throw StudySignInRequired()
+                count to sealed
+            }
+            if (!isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return@launch
+            val verified = result.getOrNull()
+            val accepted = verified != null && access.commit {
+                session.replaceStudyWebSession(verified.second, owner, generation, revision)
+            }
+            if (accepted) {
+                revision++
+                // The outgoing WebView can still mutate the cookie jar during its transition.
+                // Keep the exclusive lease through AndroidView.onRelease and asynchronous cleanup.
+                mutableState.value = StudyUiState(connected = true, courseCount = verified.first)
+                if (!browserAttached) clearBrowser()
                 refresh()
                 onConnected()
             } else {
@@ -245,25 +331,44 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun resetConnection(openLogin: Boolean) {
-        if (!isCurrentOwner()) return
+        if (!isCurrentOwner() || mutableState.value.accountBusy) return
+        if (!session.studyBrowser.acquire(browserToken)) {
+            mutableState.value = mutableState.value.copy(accountMessage = "请先在另一窗口结束学习通网页登录")
+            return
+        }
         accountJob?.cancel()
         refreshJob?.cancel()
         loaded = false
-        if (!openLogin || !session.hasStudyPassword) session.setStudyLinked(false, owner, generation)
+        if (!openLogin || !session.hasStudyPassword) {
+            if (!access.commit { session.replaceStudyWebSession(null, owner, generation, revision) }) {
+                session.studyBrowser.release(browserToken)
+                return
+            }
+            revision++
+        }
         mutableState.value = StudyUiState(accountBusy = true)
         accountJob = viewModelScope.launch {
-            // Only manual learning sign-in uses the default WebView profile.
-            suspendCancellableCoroutine { continuation ->
-                CookieManager.getInstance().removeAllCookies {
-                    if (continuation.isActive) continuation.resume(Unit)
+            val result = attempt {
+                suspendCancellableCoroutine { continuation ->
+                    CookieManager.getInstance().removeAllCookies {
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
                 }
+                CookieManager.getInstance().flush()
             }
-            CookieManager.getInstance().flush()
-            if (isCurrentOwner()) mutableState.value = StudyUiState(signingIn = openLogin)
+            if (!isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return@launch
+            if (openLogin && result.isSuccess) {
+                mutableState.value = StudyUiState(signingIn = true)
+            } else {
+                session.studyBrowser.release(browserToken)
+                mutableState.value = accountState(if (result.isFailure) "无法清理网页登录状态，请检查系统 WebView" else null)
+            }
         }
     }
 
-    private fun isCurrentOwner() = generation == session.generation && owner.isNotBlank() && owner == session.loginName
+    private fun isCurrentOwner() = revision == session.studyRevisions.value && isCampusOwner()
+
+    private fun isCampusOwner() = access.current() && owner.isNotBlank() && owner == session.loginName
 
     private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
         Result.success(block())

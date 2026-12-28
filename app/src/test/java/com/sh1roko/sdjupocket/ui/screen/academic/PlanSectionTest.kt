@@ -1,8 +1,8 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
-import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanCourse
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame

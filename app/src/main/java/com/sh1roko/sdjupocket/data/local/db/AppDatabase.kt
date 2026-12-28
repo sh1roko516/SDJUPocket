@@ -34,6 +34,8 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     DB_VERSION,
 ) {
 
+    internal val academicRestores = AcademicRestores()
+
     private val ruleRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     internal val ruleChanges: kotlinx.coroutines.flow.StateFlow<Long> = ruleRevision
     internal fun rulesChanged() {

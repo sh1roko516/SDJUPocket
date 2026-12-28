@@ -45,8 +45,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
-import com.sh1roko.sdjupocket.data.remote.study.StudyExam
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
@@ -102,7 +102,9 @@ internal fun StudyScreen(
     val tabsHeightDp = with(density) { tabsHeight.toDp() }
     val buttonHeightDp = with(density) { buttonHeight.toDp() }
     val controlBackground = pageBackgroundColor()
-    LaunchedEffect(viewModel, active) { if (active) viewModel.loadIfNeeded() }
+    LaunchedEffect(viewModel, active) {
+        if (active) viewModel.linkChanges.collect { viewModel.loadIfNeeded() }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val viewport = Modifier.fillMaxSize().padding(
