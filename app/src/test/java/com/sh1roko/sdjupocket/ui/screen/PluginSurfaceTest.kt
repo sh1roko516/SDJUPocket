@@ -15,7 +15,11 @@ import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
+import com.sh1roko.sdjupocket.extensions.PluginSettings
 import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingField
+import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -204,6 +208,45 @@ class PluginSurfaceTest {
         assertTrue(PluginSurface(PluginState(listOf(plugin, foreign))).pages.isEmpty())
     }
 
+    @Test fun selectedBranchesControlReadsAndLinksButNeverBypassTheOriginalGrant() = runBlocking {
+        val base = withPage()
+        val page = base.pkg.pages.single()
+        val schema = PluginSettings(1, listOf(SettingField("show", SettingKind.Toggle, "显示", "off")))
+        val conditional = PluginNode.IfSetting("show", "on", listOf(
+            PluginNode.NextCourse, PluginNode.NextExam, PluginNode.Button("考试"), PluginNode.OpenPage(page),
+        ))
+        val test = PluginCard("demo.course/conditional", "示例", conditional, schema)
+        val plugin = base.copy(pkg = base.pkg.copy(apiMin = 4, apiMax = 4, cards = base.pkg.cards + test))
+        val modules = ModuleSnapshot()
+        var reads = 0
+        var current = true
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }, { reads++; null }) { current }
+        val hidden = surface.cards.getValue(test.id)
+        val selected = SavedCardPreferences(plugin.settingsOrigin, schema.save(mapOf("show" to "on")))
+        val shown = hidden.configured(selected)
+        val stale = hidden.configured(selected.copy(choices = selected.choices.copy(version = 2)))
+        val other = hidden.configured(selected.copy(origin = selected.origin.copy(source = "another")))
+        val copy = CardBinding(plugin, test).configured(selected)
+        for (blocked in listOf(hidden, stale, other, copy)) {
+            assertNull(surface.courseText(blocked, modules, local))
+            assertFalse(surface.readsExams(blocked, modules))
+            assertFalse(surface.opensExams(blocked, modules))
+            assertNull(surface.link(blocked, page))
+        }
+        assertEquals(0, reads)
+        assertTrue(surface.readsExams(shown, modules))
+        assertTrue(surface.opensExams(shown, modules))
+        assertSame(surface.pages.getValue(page.id), surface.link(shown, page))
+        surface.courseText(shown, modules, local)
+        assertEquals(1, reads)
+        current = false
+        assertNull(surface.link(shown, page))
+        assertFalse(surface.readsExams(shown, modules))
+        assertFalse(surface.opensExams(shown, modules))
+        assertNull(surface.courseText(shown, modules, local))
+        assertEquals(1, reads)
+    }
+
     @Test fun examGrantIsBoundToTheCurrentCatalogAndAcademicActivation() {
         var modules = ModuleSnapshot()
         val previous = modules
@@ -211,7 +254,7 @@ class PluginSurfaceTest {
         val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { true }
         val card = surface.cards.getValue("demo.course/exams")
         assertTrue(surface.readsExams(card, previous))
-        assertFalse(surface.readsExams(card.copy(), previous))
+        assertFalse(surface.readsExams(CardBinding(card.install, card.card), previous))
         modules = modules.changed(Builtin.Academic, false)
         assertFalse(surface.readsExams(card, previous))
         assertFalse(surface.readsExams(card, modules))

@@ -33,9 +33,19 @@ class SessionStore(context: Context) {
     val isLoggedIn: Boolean
         get() = loginName.isNotBlank() && cookieSnapshot.isNotBlank()
 
+    internal class WindowIdentity(val owner: String, val restorationId: String)
+
+    /** In-process generations guard writes. Android may restore UI in another process, so the
+     * UI namespace lasts for this sign-in only, including cookie renewals and app upgrades. */
     @Synchronized
-    internal fun admittedOwner(expected: Long): String? =
-        loginName.takeIf { generation == expected && it.isNotBlank() && cookieSnapshot.isNotBlank() }
+    internal fun admittedWindow(expected: Long): WindowIdentity? {
+        val owner = loginName
+        if (generation != expected || owner.isBlank() || cookieSnapshot.isBlank()) return null
+        val id = prefs.getString(KEY_WINDOW_ID, null) ?: java.util.UUID.randomUUID().toString().also {
+            prefs.edit { putString(KEY_WINDOW_ID, it) }
+        }
+        return WindowIdentity(owner, id)
+    }
 
     val studyLinked: Boolean
         get() = loginName.isNotBlank() && prefs.getString(KEY_STUDY_OWNER, null) == loginName
@@ -106,6 +116,7 @@ class SessionStore(context: Context) {
     internal fun saveSession(username: String, loginName: String, userName: String) {
         prefs.edit {
             if (loginName != this@SessionStore.loginName) {
+                remove(KEY_WINDOW_ID)
                 clearStudyReminders()
                 remove(KEY_STUDY_OWNER)
                 remove(KEY_IMPORTED_STUDY)
@@ -228,6 +239,7 @@ class SessionStore(context: Context) {
         const val KEY_STUDY_PASSWORD = "study_password"
         const val KEY_STUDY_PAUSED = "study_paused"
         const val KEY_IMPORTED_STUDY = "imported_study"
+        const val KEY_WINDOW_ID = "window_instance"
         const val KEY_COOKIE = "cookie_snapshot"
         const val KEY_USERNAME = "username"
         const val KEY_LOGIN_NAME = "login_name"

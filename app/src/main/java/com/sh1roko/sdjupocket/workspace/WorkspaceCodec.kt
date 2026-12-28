@@ -2,6 +2,11 @@ package com.sh1roko.sdjupocket.workspace
 
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingKind
+import com.sh1roko.sdjupocket.extensions.SettingValue
+import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -11,15 +16,28 @@ internal object WorkspaceCodec {
     const val MAX_BYTES = 1024 * 1024
     const val MAX_TEMPLATE_BYTES = 64 * 1024
     private const val SCHEMA = 1
+    private const val PRIVATE_SETTINGS = 2
 
     fun encode(state: WorkspaceState): String {
         state.validate()
-        return JSONObject()
-            .put("schema", SCHEMA)
-            .put("migrated", true)
-            .put("activeId", state.activeId)
-            .put("workspaces", JSONArray(state.workspaces.map { it.toJson(template = false) }))
-            .toString().bounded(MAX_BYTES)
+        val schema = if (state.hasPluginSettings) PRIVATE_SETTINGS else SCHEMA
+        // Duplicating a large plan must not build 32 complete JSON trees before hitting the limit.
+        // The active ID has already been constrained to an ASCII UUID by WorkspaceState.validate.
+        return buildString {
+            append("""{"schema":$schema,"migrated":true,"activeId":"${state.activeId}","workspaces":[""")
+            var remaining = MAX_BYTES - length - 2
+            for ((index, workspace) in state.workspaces.withIndex()) {
+                if (index > 0) {
+                    append(',')
+                    remaining--
+                }
+                val item = workspace.toJson(template = false).toString()
+                remaining -= item.toByteArray().size
+                require(remaining >= 0)
+                append(item)
+            }
+            append("]}")
+        }
     }
 
     /** Local reading can repair an individual card. Structural damage must reach the snapshot fallback. */
@@ -30,11 +48,17 @@ internal object WorkspaceCodec {
     private fun readState(raw: String, repair: Boolean): WorkspaceState {
         val root = parse(raw, MAX_BYTES)
         root.allowOnly("schema", "migrated", "activeId", "workspaces")
-        require(root.opt("schema") == SCHEMA && root.opt("migrated") == true)
+        val schema = root.opt("schema")
+        require((schema == SCHEMA || schema == PRIVATE_SETTINGS) && root.opt("migrated") == true)
         val workspaces = root.list("workspaces", WorkspaceState.MAX_WORKSPACES) {
-            it.obj().workspace(template = false, repair = repair)
+            it.obj().workspace(template = false, repair = repair, allowSettings = schema == PRIVATE_SETTINGS)
         }
-        return WorkspaceState(root.string("activeId"), workspaces).also { it.validate() }
+        return WorkspaceState(root.string("activeId"), workspaces).also {
+            // Recursively validate all plans, cards and settings once. Built-in card options
+            // are also checked as they are read to support per-card repair of local files.
+            it.validate()
+            require(it.hasPluginSettings == (schema == PRIVATE_SETTINGS))
+        }
     }
 
     private val displayName = Regex("""[\p{L}\p{Nd} _()（）·-]+""")
@@ -52,7 +76,7 @@ internal object WorkspaceCodec {
     fun importTemplate(raw: String): Workspace {
         val root = parse(raw, MAX_TEMPLATE_BYTES)
         require(root.opt("schema") == SCHEMA)
-        val template = root.workspace(template = true, repair = false)
+        val template = root.workspace(template = true, repair = false).also { it.validate() }
         require(template.name == publicName(template.name))
         // Importing a layout must not open a payment credential on the next launch.
         return template.duplicate(template.name).let {
@@ -64,13 +88,19 @@ internal object WorkspaceCodec {
         if (!template) {
             put("id", id)
             put("revision", revision)
+            if (pageSettings.isNotEmpty()) {
+                put("pageSettings", JSONArray(pageSettings.map { (slot, preferences) ->
+                    JSONObject().put("page", slot.page).put("card", slot.card).put("settings", preferences.toJson())
+                }))
+            }
         }
         put("name", name)
         put("tabs", JSONArray(tabs))
         put("start", start)
         put("actions", JSONArray(actions))
         put("cards", JSONArray(cards.map { card ->
-            val config = JSONObject()
+            // The public template format never accepts or emits private selections or free text.
+            val config = if (template) JSONObject() else card.preferences?.toJson() ?: JSONObject()
             if (card.item == OverviewItem.Schedule) config.put("offset", card.offset)
             val flags = card.options.encode()
             if (flags.isNotEmpty()) config.put("options", flags)
@@ -83,25 +113,64 @@ internal object WorkspaceCodec {
         }))
     }
 
-    private fun JSONObject.workspace(template: Boolean, repair: Boolean): Workspace {
+    private fun SavedCardPreferences.toJson(): JSONObject = JSONObject()
+        .put("source", origin.source)
+        .put("digest", origin.digest)
+        .put("issuer", origin.issuer)
+        .put("version", choices.version)
+        .put("values", JSONArray(choices.values.map { (id, selection) ->
+            JSONObject().put("id", id).put("type", selection.kind.wire).put("value", selection.value)
+        }))
+
+    private fun JSONObject.preferences(): SavedCardPreferences {
+        allowOnly("source", "digest", "issuer", "version", "values")
+        val origin = SettingsOrigin(string("source"), string("digest"), string("issuer"))
+        val selections = list("values", CardPreferences.MAX_FIELDS) {
+            val field = it.obj()
+            field.allowOnly("id", "type", "value")
+            field.string("id") to SettingValue(SettingKind.parse(field.string("type")), field.string("value"))
+        }
+        val unique = selections.toMap()
+        require(selections.size == unique.size)
+        val choices = CardPreferences(requireNotNull(opt("version") as? Int), unique)
+        // Validate preferences at the enclosing state boundary, including unavailable pages.
+        return SavedCardPreferences(origin, choices)
+    }
+
+    private fun JSONObject.pageSettings(): Map<PageCardKey, SavedCardPreferences> {
+        if (!has("pageSettings")) return emptyMap()
+        val entries = list("pageSettings", Workspace.MAX_PAGE_SETTINGS) {
+            val record = it.obj()
+            record.allowOnly("page", "card", "settings")
+            val slot = PageCardKey(record.string("page"), record.string("card"))
+            slot to record.opt("settings").obj().preferences()
+        }
+        return entries.toMap().also { require(entries.isNotEmpty() && it.size == entries.size) }
+    }
+
+    private fun JSONObject.workspace(template: Boolean, repair: Boolean, allowSettings: Boolean = false): Workspace {
         if (template) allowOnly("schema", "name", "tabs", "start", "actions", "cards")
+        else if (allowSettings) allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards", "pageSettings")
         else allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards")
         return Workspace(
             id = if (template) java.util.UUID.randomUUID().toString() else string("id"),
             name = string("name"),
-            revision = if (template) 1 else when (val value = opt("revision")) {
-                is Int -> value.toLong()
-                is Long -> value
-                else -> throw IllegalArgumentException("修订号无效")
-            },
+            revision = if (template) 1L else revisionNumber(),
             tabs = list("tabs", Workspace.MAX_TABS) { requireNotNull(it as? String) },
             start = string("start"),
             actions = list("actions", Workspace.MAX_ACTIONS) { requireNotNull(it as? String) },
-            cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair) },
-        ).also { it.validate() }
+            cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair, allowSettings) },
+            pageSettings = if (allowSettings) pageSettings() else emptyMap(),
+        )
     }
 
-    private fun JSONObject.card(repair: Boolean): WorkspaceCard {
+    private fun JSONObject.revisionNumber(): Long {
+        val number = opt("revision")
+        require(number is Int || number is Long) { "修订号无效" }
+        return (number as Number).toLong()
+    }
+
+    private fun JSONObject.card(repair: Boolean, allowSettings: Boolean): WorkspaceCard {
         allowOnly("instance", "type", "visible", "configVersion", "config")
         val base = WorkspaceCard(
             instance = string("instance"),
@@ -112,8 +181,12 @@ internal object WorkspaceCodec {
         // Only built-ins have repairable local options. Never reinterpret a damaged
         // or future extension payload as permission to activate today's component.
         if (base.item == null) {
-            require(opt("config").obj().length() == 0)
-            return base.copy(configVersion = requireNotNull(opt("configVersion") as? Int)).also { it.validate() }
+            val config = opt("config").obj()
+            require(allowSettings || config.length() == 0)
+            return base.copy(
+                configVersion = requireNotNull(opt("configVersion") as? Int),
+                preferences = if (config.length() == 0) null else config.preferences(),
+            )
         }
         return try {
             val config = opt("config").obj()
@@ -159,32 +232,36 @@ internal object WorkspaceCodec {
 
     // Android org.json accepts duplicate names and non-JSON syntax. Bound nesting before recursion,
     // and require unambiguous keys and a single root object on Android and the JVM alike.
+    // Group 1 matches a valid token. The last alternative consumes one invalid character
+    // instead of letting find() restart inside a truncated string at every escaped quote.
     private val token = Regex(
-        """[ \r\n\t]+|[{}\[\]:,]|true|false|null|-?(?:0|[1-9][0-9]{0,18})|""" +
-            """"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"""",
+        """([ \r\n\t]+|[{}\[\]:,]|true|false|null|-?(?:0|[1-9][0-9]{0,18})|""" +
+            """"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+")|[\s\S]""",
     )
     private val field = Regex(""""[a-zA-Z]+"""")
     private fun parse(raw: String, limit: Int): JSONObject {
         raw.bounded(limit)
         val levels = ArrayDeque<MutableSet<String>>()
         var previous = ""
-        var index = 0
-        while (index < raw.length) {
-            val match = requireNotNull(token.matchAt(raw, index))
-            index = match.range.last + 1
-            val value = match.value
+        // On Android, a new matcher for every token can repeatedly copy the whole input
+        // into ICU. Reuse one per document, keeping the anchored matchAt semantics.
+        val matcher = token.toPattern().matcher(raw)
+        val keyMatcher = field.toPattern().matcher("")
+        while (matcher.find()) {
+            val value = requireNotNull(matcher.group(1))
             if (value.first().isWhitespace()) continue
             if (levels.isEmpty()) require(previous.isEmpty() && value == "{")
             when (value) {
                 "[", "{" -> {
-                    require(levels.size < 6)
+                    // Private settings add a bounded values array and one object per field.
+                    require(levels.size < 8)
                     levels.addLast(mutableSetOf())
                 }
                 "]", "}" -> {
                     require(previous != ",")
                     levels.removeLast()
                 }
-                ":" -> require(field.matches(previous) && levels.last().add(previous))
+                ":" -> require(keyMatcher.reset(previous).matches() && levels.last().add(previous))
                 "," -> Unit
                 else -> {
                     require(previous == "{" || previous == "[" || previous == ":" || previous == ",")

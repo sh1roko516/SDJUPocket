@@ -21,6 +21,7 @@ private class Admission<T : Any>(val generation: Long, val owner: T?)
 internal fun <T : Any> AccountContent(
     accounts: AccountLifetime,
     admittedOwner: (Long) -> T?,
+    windowKey: (T) -> String,
     login: @Composable (onLoggedIn: (Long) -> Unit) -> Unit,
     exiting: Boolean = false,
     content: @Composable (Long, T) -> Unit,
@@ -44,6 +45,6 @@ internal fun <T : Any> AccountContent(
             }
         }
     } else {
-        key(active.generation) { content(active.generation, active.owner) }
+        key(windowKey(active.owner)) { content(active.generation, active.owner) }
     }
 }

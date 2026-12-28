@@ -14,7 +14,12 @@ internal data class PluginPackage(
     val pages: List<PluginPageSpec> = emptyList(),
 )
 
-internal data class PluginCard(val id: String, val title: String, val root: PluginNode)
+internal data class PluginCard(
+    val id: String,
+    val title: String,
+    val root: PluginNode,
+    val settings: PluginSettings? = null,
+)
 
 /** Keys and references are fully qualified at import. Views never name a host route. */
 internal data class PluginPageSpec(val id: String, val title: String, val cardIds: List<String>)
@@ -29,6 +34,8 @@ internal sealed interface PluginNode {
     data class Progress(val text: String, val percent: Int) : PluginNode
     data class Button(val text: String) : PluginNode
     data class OpenPage(val page: PluginPageSpec) : PluginNode
+    data class IfSetting(val field: String, val expected: String, val children: List<PluginNode>) : PluginNode
+    data class SettingText(val field: String) : PluginNode
     data object NextExam : PluginNode
     data object NextCourse : PluginNode
 }

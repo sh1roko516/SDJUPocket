@@ -193,6 +193,31 @@ class WorkspaceCodecTest {
         reject { WorkspaceCodec.importTemplate(duplicate.toString()) }
     }
 
+    @Test fun scanningOneDocumentNeverSkipsGapsOrReusesKeysAcrossLevels() {
+        val raw = WorkspaceCodec.encode(state)
+        val spaced = "\r\n  " + raw.replace(":", " \t: ").replace(",", " ,\n ") + "\r\n"
+        assertEquals(state, WorkspaceCodec.decodeBackup(spaced))
+        for (bad in listOf(
+            "#$raw", "$raw!", "$raw\u0000", raw.replaceFirst(":", "/*gap*/:"),
+            raw.replaceFirst(",", ",\u00a0"), raw.replaceFirst("true", "true."),
+            raw.replaceFirst("\"schema\"", "\"\\u0073chema\""),
+            raw.replaceFirst("\"visible\"", "\"visible\":true,\"visible\""),
+            raw.replaceFirst("\"schema\":1", "\"schema\":01"),
+        )) {
+            assertNotEquals(raw, bad)
+            reject { WorkspaceCodec.decode(bad) }
+            reject { WorkspaceCodec.decodeBackup(bad) }
+            assertEquals(state, WorkspaceCodec.decode(raw))
+        }
+    }
+
+    @Test fun truncatedEscapedTextIsRejectedWithoutRescanningEveryQuote() {
+        val incomplete = "{\"name\":\"" + "\\\"".repeat(24_000)
+        reject { WorkspaceCodec.importTemplate(incomplete) }
+        reject { WorkspaceCodec.decodeBackup(incomplete) }
+        reject { WorkspaceCodec.decode(incomplete) }
+    }
+
     @Test fun parserBoundsDepthBytesAndRejectsDuplicateKeysOrTrailingData() {
         val raw = WorkspaceCodec.exportTemplate(plan)
         val deep = "[".repeat(2000) + "]".repeat(2000)

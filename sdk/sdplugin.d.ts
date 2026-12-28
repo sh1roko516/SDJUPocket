@@ -16,7 +16,7 @@ export type Manifest = {
   "pages"?: Array<Page>;
 };
 
-/** 宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限 */
+/** 宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限 */
 export type Api = {
   "min": number;
   "max": number;
@@ -33,13 +33,14 @@ export type Card = {
   "id": string;
   "title"?: string;
   "view": string;
+  "settings"?: Settings;
 };
 
 /** 引用清单内已声明的单行 UTF-8 文本文件。可省略末尾换行 */
 export type ResourcePath = string;
 
-/** 递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一 */
-export type View = Container | Label | Progress | NextExam | NextCourse | Button | OpenPage;
+/** 递归组件树，无跨视图引用。静态文案在 text 和 resource 中二选一，用户备注仅由 settingText 渲染 */
+export type View = Container | Label | Progress | NextExam | NextCourse | Button | OpenPage | IfSetting | SettingText;
 
 /** 分组或列表 */
 export type Container = {
@@ -116,4 +117,61 @@ export type Page = {
 export type OpenPage = {
   "type": "openPage";
   "page": string;
+};
+
+/** 卡片内的稳定设置标识或单选项标识 */
+export type SettingKey = string;
+
+/** API 4 起。逐张配置，字段必须在本卡视图中使用。与包版本和宿主 API 独立 */
+export type Settings = {
+  "version": number;
+  "fields": Array<SettingField>;
+};
+
+/** 固定类型。不接受凭据、任意输入控件或执行回调 */
+export type SettingField = ToggleField | ChoiceField | TextField;
+
+/** 开关 */
+export type ToggleField = {
+  "type": "toggle";
+  "id": SettingKey;
+  "label": string;
+  "default": "on" | "off";
+};
+
+/** 单选 */
+export type ChoiceField = {
+  "type": "choice";
+  "id": SettingKey;
+  "label": string;
+  "default": SettingKey;
+  "options": Array<ChoiceOption>;
+};
+
+/** 短备注 */
+export type TextField = {
+  "type": "text";
+  "id": SettingKey;
+  "label": string;
+  "default": string;
+};
+
+/** 单选项 */
+export type ChoiceOption = {
+  "id": SettingKey;
+  "label": string;
+};
+
+/** API 4 起。仅在开关或单选字段等于指定值时显示分组。所有分支都接受完整校验 */
+export type IfSetting = {
+  "type": "ifSetting";
+  "field": SettingKey;
+  "equals": string;
+  "children": Array<View>;
+};
+
+/** API 4 起。宿主把本卡文本设置直接显示为单行来源的普通文案，不能作为条件或动作参数 */
+export type SettingText = {
+  "type": "settingText";
+  "field": SettingKey;
 };

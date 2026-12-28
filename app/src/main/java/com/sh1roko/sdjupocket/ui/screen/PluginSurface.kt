@@ -12,10 +12,13 @@ import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
+import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -26,10 +29,25 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-internal data class CardBinding(val install: InstalledPlugin, val card: PluginCard) {
-    val showsExam = card.root.containsExam()
-    val linksExams = card.root.anyNode { it is PluginNode.Button }
-    val showsCourse = card.root.anyNode { it == PluginNode.NextCourse }
+/** Every configured instance remains tied to the exact binding admitted by this surface. */
+internal class CardBinding private constructor(
+    val install: InstalledPlugin,
+    val card: PluginCard,
+    base: CardBinding?,
+    preferences: SavedCardPreferences?,
+) {
+    constructor(install: InstalledPlugin, card: PluginCard) : this(install, card, null, null)
+
+    val origin = base ?: this
+    val display = if (preferences != null && !install.settingsOrigin.accepts(preferences.origin)) {
+        PluginDisplay(null, review = true)
+    } else card.display(preferences?.choices)
+    val showsExam = display.root?.containsExam() == true
+    val linksExams = display.root?.anyNode { it is PluginNode.Button } == true
+    val showsCourse = display.root?.anyNode { it == PluginNode.NextCourse } == true
+
+    fun configured(saved: SavedCardPreferences?): CardBinding =
+        if (saved == null) origin else CardBinding(install, card, origin, saved)
 }
 
 /** Page and card bindings are owned by exactly one account/catalog snapshot. */
@@ -107,12 +125,12 @@ internal class PluginSurface(
     }
 
     fun link(binding: CardBinding, page: PluginPageSpec): PluginPageBinding? = pages[page.id]?.takeIf {
-        it.spec === page && cards[binding.card.id] === binding && it.install === binding.install &&
-            binding.card.root.anyNode { it is PluginNode.OpenPage && it.page === page } && canOpen(it)
+        it.spec === page && cards[binding.card.id] === binding.origin && it.install === binding.install &&
+            binding.display.root?.anyNode { it is PluginNode.OpenPage && it.page === page } == true && canOpen(it)
     }
 
     private fun permits(binding: CardBinding, modules: ModuleSnapshot, owner: Builtin, permission: String): Boolean =
-        cards[binding.card.id] === binding && modules.enabled(owner) && current() &&
+        cards[binding.card.id] === binding.origin && modules.enabled(owner) && current() &&
             currentModules()?.activation(owner) === modules.activation(owner) &&
             state?.allows(binding.install.pkg, permission) == true
 
@@ -170,11 +188,12 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
 internal fun ExtensionSummary(
     binding: CardBinding, modules: ModuleSnapshot, clock: State<Instant>,
     course: State<String?>?, academic: AcademicViewModel?, open: (Destination) -> Unit,
+    rowKey: String = binding.card.id,
     openPage: ((PluginPageBinding) -> Unit)? = null,
     showManage: Boolean = true,
 ) {
     val surface = LocalPlugins.current
-    if (!surface.current() || surface.cards[binding.card.id] !== binding) return
+    if (!surface.current() || surface.cards[binding.card.id] !== binding.origin) return
     val text = when {
         !binding.showsExam -> null
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
@@ -200,8 +219,12 @@ internal fun ExtensionSummary(
         else -> course?.value ?: "正在读取离线课表"
     }
     if (!surface.current()) return
+    val controls = LocalPluginControls.current
     PluginSummary(
-        binding.install, binding.card, text, courseText,
+        binding, text, courseText,
+        onSettings = if (binding.card.settings == null && !binding.display.review) null else ({
+            if (surface.current()) controls.open(binding, rowKey)
+        }),
         onExams = if (!surface.opensExams(binding, modules)) null else ({
             if (surface.opensExams(binding, modules)) open(Destination.ExamsAndGrades)
         }),

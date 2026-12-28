@@ -310,14 +310,48 @@ class PluginStoreTest {
         assertEquals(16, open().state().plugins.size)
     }
 
+    @Test fun configurationIdentityFollowsConfirmedUpdatesButNotAnUnrelatedReinstall() {
+        val store = open()
+        val first = pack(version = "1.0.0", exams = false, settings = true)
+        val second = pack(version = "1.1.0", exams = false, settings = true)
+        val third = pack(version = "1.2.0", exams = false, settings = true)
+        store.apply(Install(first))
+        val original = store.single().settingsOrigin
+        original.validate()
+        store.apply(Install(second, original.digest))
+        val upgraded = open().single().settingsOrigin
+        assertTrue(upgraded.accepts(original))
+        store.apply(Install(third, upgraded.digest))
+        assertTrue(open().single().settingsOrigin.accepts(original))
+        store.apply(Rollback(ID))
+        assertTrue(open().single().settingsOrigin.accepts(original))
+        store.apply(Remove(ID))
+        store.apply(Install(second))
+        val restored = open().single().settingsOrigin
+        assertTrue(restored.accepts(upgraded))
+        assertFalse(restored.accepts(original))
+        assertFalse(restored.accepts(restored.copy(source = "different")))
+        store.apply(Install(third, restored.digest))
+        val afterRestore = open().single().settingsOrigin
+        assertTrue(afterRestore.accepts(upgraded))
+        assertFalse(afterRestore.accepts(original))
+        assertFalse(afterRestore.accepts(upgraded.copy(issuer = "catalog:" + "b".repeat(64))))
+        val publisher = restored.copy(issuer = "catalog:" + "a".repeat(64))
+        assertFalse(restored.accepts(publisher))
+        assertFalse(publisher.accepts(publisher.copy(issuer = "catalog:" + "b".repeat(64))))
+        assertTrue(publisher.accepts(publisher.copy(digest = original.digest)))
+    }
+
     private fun pack(
         version: String = "1.2.0",
         source: String = "test.author",
         id: String = ID,
         exams: Boolean = true,
         course: Boolean = false,
+        settings: Boolean = false,
     ): ByteArray {
-        val api = if (course) 2 else 1
+        val api = if (settings) 4 else if (course) 2 else 1
+        val fields = if (settings) ""","settings":{"version":1,"fields":[{"type":"text","id":"note","label":"备注","default":"test"}]}""" else ""
         val capabilities = buildList {
             if (exams) add("academic.exams")
             if (course) add("schedule.next")
@@ -326,9 +360,10 @@ class PluginStoreTest {
         val permissions = capabilities.joinToString(",", "[", "]") { """"$it.read"""" }
         val manifest = """
             {"id":"$id","version":"$version","source":"$source","kind":"declarative","api":{"min":$api,"max":$api},
-             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"}]}
+             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"$fields}]}
         """.trimIndent()
         val view = when {
+            settings -> """{"type":"settingText","field":"note"}"""
             course && exams -> """{"type":"list","children":[{"type":"nextExam"},{"type":"nextCourse"}]}"""
             course -> """{"type":"nextCourse"}"""
             exams -> """{"type":"nextExam"}"""

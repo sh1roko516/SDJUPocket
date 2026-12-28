@@ -24,11 +24,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
+import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
+import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import top.yukonga.miuix.kmp.basic.Button
@@ -37,14 +38,16 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun PluginSummary(
-    plugin: InstalledPlugin,
-    card: PluginCard,
+    binding: CardBinding,
     exam: String?,
     course: String?,
     onExams: (() -> Unit)?,
     onManage: (() -> Unit)?,
+    onSettings: (() -> Unit)?,
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
+    val plugin = binding.install
+    val card = binding.card
     if (!plugin.enabled || card !in plugin.pkg.cards) return
     val locked = !plugin.ready
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
@@ -57,21 +60,45 @@ internal fun PluginSummary(
                 )
                 Text(card.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
             }
-            if (onManage != null) TopBarAction(if (locked) "管理权限" else "管理插件", onClick = onManage)
+            if (onSettings != null) TopBarAction("设置", onClick = onSettings)
+            if (onManage != null) TopBarAction(
+                if (locked) "管理权限" else if (onSettings != null) "管理" else "管理插件", onClick = onManage,
+            )
         }
         // Drop the entire protected subtree synchronously on revocation. No remembered
         // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
             if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
-            else PluginContent(plugin.pkg, card.root, exam, course, onExams, onPage)
+            else PluginDisplayContent(plugin.pkg, binding.display, exam, course, onExams, onPage)
         }
     }
 }
 
 @Composable
-internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) {
+internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) = PluginCardPreview(pkg, card.display())
+
+@Composable
+internal fun PluginCardPreview(pkg: PluginPackage, display: PluginDisplay) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        PluginContent(pkg, card.root, exam = "授权后显示下一场考试和倒计时", course = null, onExams = null)
+        // Mirror the SDK's courses-next fixture without reading account data or asking for grants.
+        PluginDisplayContent(
+            pkg, display,
+            exam = "示例数学 · 1月6日 09:30 · 还有 2 天 2 小时",
+            course = "示例物理 · 1月4日 08:10",
+            onExams = null,
+        )
+    }
+}
+
+@Composable
+private fun PluginDisplayContent(
+    pkg: PluginPackage, display: PluginDisplay, exam: String?, course: String?, onExams: (() -> Unit)?,
+    onPage: ((PluginPageSpec) -> Unit)? = null,
+) {
+    when {
+        display.review -> OverviewDetail("插件设置已变化，请核对这张卡片的显示设置。")
+        display.root == null -> OverviewDetail("内容已隐藏，可在显示设置中开启。")
+        else -> PluginContent(pkg, display.root, exam, course, onExams, onPage)
     }
 }
 
@@ -84,6 +111,8 @@ private fun PluginContent(
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     when (node) {
+        // Templates must be resolved before any projection or rendering.
+        is PluginNode.IfSetting, is PluginNode.SettingText -> return
         is PluginNode.Group -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             node.children.forEach { PluginContent(pkg, it, exam, course, onExams, onPage) }
         }
@@ -125,7 +154,7 @@ private fun PluginContent(
             }
         }
         PluginNode.NextCourse -> if (course == null) {
-            OverviewDetail("授权后显示下一节课的名称和开始时间")
+            OverviewDetail("暂无下一节课信息")
         } else Text(course, style = styles.body1, color = colors.primary)
         PluginNode.NextExam -> when {
             exam == null -> OverviewDetail("暂无待参加的考试")

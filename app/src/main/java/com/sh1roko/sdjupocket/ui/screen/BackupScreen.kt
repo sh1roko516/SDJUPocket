@@ -167,7 +167,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                 enabled = !state.busy,
                 onCheckedChange = { includeAppearance = it },
                 subtitle = if (importing) "合并工作区，保留较新修订。恢复外观和达达码设置，保留设备安全设置。备份中如有本地提醒，将替换本机规则并全部关闭。"
-                else "包括工作区与卡片、外观、导航与手势、达达码样式和自定义图标。已配置的本地提醒仅保存规则，不含执行记录或授权。",
+                else "包括工作区、插件卡片设置和备注、外观、导航与手势、达达码样式和图标、本地提醒规则。不含插件包、授权或提醒执行记录。",
             )
             SettingsRowDivider()
             SettingSwitchRow(

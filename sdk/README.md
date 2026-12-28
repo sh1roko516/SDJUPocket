@@ -1,8 +1,8 @@
 # 口袋电机离线插件 SDK
 
-SDK 0.3.0 支持声明式插件 API 1 至 3。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
+SDK 0.4.0 支持声明式插件 API 1 至 4。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
 
-[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md)、[API 2 课程卡边界](compat/api2/README.md) 和 [API 3 页面用例](tests/test_api3_pages.py)。
+[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md)、[API 2 课程卡边界](compat/api2/README.md)、[API 3 页面用例](tests/test_api3_pages.py) 和 [API 4 设置用例](tests/test_api4_settings.py)。
 
 ## 单独使用 SDK
 
@@ -94,7 +94,26 @@ sdplugin inspect ./dist/agenda.sdplugin
 
 每包可省略 `pages`，声明时有 1 至 4 页，每页有 1 至 8 个互不重复的本包卡片 ID。不同页面可以共享卡片。页面标题最多 32 个 UTF-16 码元。页面 ID 最长 48 个字符，以小写字母开头，后续可用小写字母、数字和分隔用的单个短横线。`插件ID/page.页面ID` 总长不超过 96。保持此标识稳定可让已保存的工作区继续识别快捷动作。
 
-## 五份示例
+## 给每张卡独立的设置
+
+[学习便签](examples/study-focus) 演示隐藏课程或考试、切换显示顺序和自定义提醒。用同一份插件包在两个位置展示不同的内容。以下命令在含 `sdk/` 的目录执行。
+
+```sh
+python sdk/sdplugin create ./focus --template study-focus
+python sdk/sdplugin check ./focus
+python sdk/sdplugin dev ./focus --settings sdk/fixtures/study-focus.json --replay courses-next,offline,revoked
+python sdk/sdplugin build ./focus
+python sdk/sdplugin inspect ./dist/focus.sdplugin
+```
+
+打开 `dist/focus.preview.html`。概览只显示课表和实验记录本提醒，「今日学习」先显示考试，再显示课程和另一条提醒。省略 `--settings` 可对比默认效果。模拟配置文件放在插件源码目录之外，最多 64 KiB。[示例文件](fixtures/study-focus.json) 的 `cards` 按卡片 ID 提供一份概览实例，`pages` 按页面 ID 和卡片 ID 分开提供设置。缺省值分别来自清单，写错标识或类型会停止预览。HTML 包含填入的文案，演示时只用虚构内容。打包、校验和安装均不需要模拟文件。
+
+1. 在 [manifest.json](examples/study-focus/manifest.json) 将 `api.min` 设为 4。每张卡片可声明一份 `settings`，包含独立正整数 `version` 和 1 至 8 个字段。标识在该卡片内唯一，不能把旧标识改作其他用途。
+2. `toggle` 的值为字符串 `"on"` 或 `"off"`。`choice` 提供 2 至 6 个有稳定 ID 的选项。`text` 为 1 至 80 个 UTF-16 码元的单行纯文本。所有字段都要有有效的默认值，不能要求用户输入登录凭据。
+3. 在 [视图](examples/study-focus/views/focus.json) 中用 `ifSetting` 匹配开关或选项的确切值，用 `settingText` 展示文本。文本不能作为条件、网址、动作参数或代码。变换顺序可把同一组显示内容放到不同条件下，无需脚本。
+4. 全部分支都计入节点上限和权限校验。即使默认收起，也要声明使用的权限。隐藏后不渲染对应内容，不因该分支查询宿主数据。复用一个视图文件时，各张卡的声明都须独立通过校验。
+
+## 六份示例
 
 在空目录中完成下列流程。对每个目录执行 `sdplugin check 目录`、`sdplugin dev 目录`、`sdplugin build 目录` 和 `sdplugin inspect ./dist/目录.sdplugin`。
 
@@ -104,9 +123,10 @@ sdplugin inspect ./dist/agenda.sdplugin
 | `sdplugin create exam --template exam-countdown` | 声明唯一的考试读取权限，使用 `--fixture exams-next` 模拟授权后的显示 |
 | `sdplugin create course --template next-course` | 仅声明下一节课读取，使用 `--fixture courses-next` 模拟授权后的显示 |
 | `sdplugin create agenda --template campus-agenda` | 课程和考试分别授权。启用后在「更多」打开学习日程 |
+| `sdplugin create focus --template study-focus` | 课程、考试和提醒可以在概览和「今日学习」分别设置 |
 | `sdplugin create gpa --template gpa-summary` | 无权限，静态展示合成 GPA 3.70，计入两门课、共五学分 |
 
-GPA 示例只演示已投影成绩的展示。API 1 至 3 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
+GPA 示例只演示已投影成绩的展示。API 1 至 4 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
 
 ### 手动导入
 
@@ -114,7 +134,8 @@ GPA 示例只演示已投影成绩的展示。API 1 至 3 均不能读取真实�
 2. 核对来源标识、版本、卡片、联网目标和权限。包未签名，来源由作者填报。SHA-256 只标识整份文件的字节，不能证明作者身份。
 3. 安装后默认停用。Hello 与 GPA 无需数据授权即可启用。考试卡和课程卡需分别授权当前账号的考试读取和下一节课读取，再打开「启用插件」。考试按钮只打开宿主考试页。
 4. 启用课前手册后，打开「更多」底部的「学习日程」，点「查看考试安排」，返回时应留在原来的插件页面。「管理」打开当前插件详情。还可在「工作区 → 动作」添加页面，或在「工作区 → 卡片」添加课前速览。
-5. 撤销任一所需权限后检查插件是否停用、受保护卡片、页面和快捷动作是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
+5. 启用学习便签。在「工作区 → 卡片」添加学习速览，点齿轮复制一份后保存。只在第一张卡上点「设置」关闭考试，修改备注，检查第二张卡仍保持默认。打开「更多 → 今日学习」，单独设置考试优先。重启后核对三个位置，分别尝试取消、恢复默认和更换方案。备注会直接显示在界面上，请勿填写敏感信息。
+6. 撤销任一所需权限后检查插件是否停用、受保护卡片、页面和快捷动作是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
 
 ## 模拟时钟和重放
 

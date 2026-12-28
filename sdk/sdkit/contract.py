@@ -2,7 +2,6 @@
 
 import json
 import re
-import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,12 +30,19 @@ def units(value):
     return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
+# Unicode 16.0 Cc, Cs, Cf, line and paragraph separators, plus the two markup delimiters.
+# Match the Android importer even on Python versions with older Unicode databases.
+FORBIDDEN = re.compile(
+    r"[<>\x00-\x1F\x7F-\x9F\uD800-\uDFFF\u2028\u2029"
+    r"\xAD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u180E"
+    r"\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB"
+    r"\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3"
+    r"\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F]"
+)
+
+
 def label(text, maximum, file, path):
-    if (not text.strip() or units(text) > maximum or any(
-        ch in "<>\u2028\u2029" or
-        unicodedata.category(ch) in ("Cc", "Cf", "Cs")
-        for ch in text
-    )):
+    if not text.strip() or units(text) > maximum or FORBIDDEN.search(text):
         raise Invalid(file, path, f"应为非空单行纯文本，最多 {maximum} 个 UTF-16 码元")
 
 
@@ -101,7 +107,8 @@ def validate(value, schema, file, path="$"):
             for branch in schema["oneOf"]:
                 if value.get("type") in resolve(branch)["properties"]["type"]["enum"]:
                     return validate(value, branch, file, path)
-        raise Invalid(file, path + ".type", "不支持此组件，视图必须是内联树，不能引用其他视图")
+        reason = "不支持此设置类型" if schema is DEFS["SettingField"] else "不支持此组件，视图必须是内联树，不能引用其他视图"
+        raise Invalid(file, path + ".type", reason)
     kind = schema["type"]
     if type(value) is not {"integer": int, "array": list, "object": dict, "string": str}[kind]:
         raise Invalid(file, path, f"字段类型应为 {kind}")
@@ -147,6 +154,38 @@ def version(value, path):
     if max(parts) > LIMITS["integer"]:
         raise Invalid(MANIFEST, path, "版本号每段不能超过 2147483647")
     return parts
+
+
+def settings_for(card, path, minimum):
+    if "settings" not in card:
+        return {}
+    if minimum < 4:
+        raise Invalid(MANIFEST, path, "卡片设置要求 api.min 至少为 4", "INCOMPATIBLE")
+
+    def unique(items, location):
+        ids, labels = {}, set()
+        for index, item in enumerate(items):
+            name = item["label"].strip()
+            if item["id"] in ids or name in labels:
+                raise Invalid(MANIFEST, f"{location}[{index}]", "标识或标题重复")
+            labels.add(name)
+            ids[item["id"]] = item
+        return ids
+
+    fields = unique(card["settings"]["fields"], path + ".fields")
+    for index, field in enumerate(fields.values()):
+        if field["type"] == "choice":
+            location = f"{path}.fields[{index}]"
+            options = unique(field["options"], location + ".options")
+            if field["default"] not in options:
+                raise Invalid(MANIFEST, location + ".default", "默认值必须为单选项标识", "REFERENCE")
+    return fields
+
+
+def valid_condition(field, value):
+    if field["type"] == "toggle":
+        return value in ("on", "off")
+    return field["type"] == "choice" and any(value == item["id"] for item in field["options"])
 
 
 def unpack(files):
@@ -212,6 +251,16 @@ def unpack(files):
         count += 1
         if count > LIMITS["nodes"] or depth > LIMITS["viewDepth"]:
             raise Invalid(file, path, "单棵视图超过 64 个节点或 16 层", "LIMIT")
+        if node["type"] in ("ifSetting", "settingText"):
+            field = fields.get(node["field"])
+            if not field:
+                raise Invalid(file, path + ".field", "必须引用本卡片的设置", "REFERENCE")
+            used_fields.add(node["field"])
+            if node["type"] == "ifSetting":
+                if not valid_condition(field, node["equals"]):
+                    raise Invalid(file, path + ".equals", "显示条件只能匹配开关或单选设置的有效值", "REFERENCE")
+            elif field["type"] != "text":
+                raise Invalid(file, path + ".field", "只有文本设置可以用作卡片文案", "REFERENCE")
         if node["type"] == "openPage":
             if api["min"] < 3:
                 raise Invalid(file, path, "页面入口要求 api.min 至少为 3", "INCOMPATIBLE")
@@ -241,9 +290,14 @@ def unpack(files):
         if file not in views:
             node = document(required(file, f"$.cards[{i}].view"), file)
             validate(node, DEFS["View"], file)
-            count = 0
-            walk(node, 1, "$")
             views[file] = node
+        # A shared tree is checked against each card's own declaration and defaults.
+        fields = settings_for(card, f"$.cards[{i}].settings", api["min"])
+        used_fields = set()
+        count = 0
+        walk(views[file], 1, "$")
+        if used_fields != fields.keys():
+            raise Invalid(MANIFEST, f"$.cards[{i}].settings", "存在未使用的设置", "REFERENCE")
     extra = files.keys() - {MANIFEST} - resources.keys() - views.keys()
     if extra:
         raise Invalid(sorted(extra)[0], "$", "文件未在清单声明", "REFERENCE")

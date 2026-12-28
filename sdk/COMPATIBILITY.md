@@ -1,4 +1,4 @@
-# 声明式插件 API 1 至 3 的兼容政策
+# 声明式插件 API 1 至 4 的兼容政策
 
 适用于包含这份契约的宿主版本。应用版本、SDK 版本、清单中的 API 范围、能力版本、插件版本和工作区配置版本分别管理。判断兼容性请检查清单与能力声明。应用版本号不能代替这些检查。
 
@@ -6,14 +6,15 @@
 
 | 对象 | 契约 | 测试与参考 |
 | --- | --- | --- |
-| 清单 | `kind` 为 `declarative`。API 范围包含端点，必须包含 1、2、3 中的至少一个版本，下限不能超过上限。每包 1 至 8 张卡。禁止脚本和网络目标 | [清单与限额](API.md)、[原始输入用例](compat/cases.json) |
-| 视图 | API 1 支持内联的 `group`、`list`、`title`、`text`、`status`、`progress`、`nextExam`、`button`。API 2 增加 `nextCourse`。API 3 增加可选的 `pages` 和 `openPage` 节点。进度为 0 至 100 的整数，文案为单行纯文本 | [类型提示](sdplugin.d.ts)、[原版示例](compat/api1/examples) |
+| 清单 | `kind` 为 `declarative`。API 范围包含端点，必须包含 1、2、3、4 中的至少一个版本，下限不能超过上限。每包 1 至 8 张卡。禁止脚本和网络目标 | [清单与限额](API.md)、[原始输入用例](compat/cases.json) |
+| 视图 | API 1 支持内联的 `group`、`list`、`title`、`text`、`status`、`progress`、`nextExam`、`button`。API 2 增加 `nextCourse`。API 3 增加可选的 `pages` 和 `openPage` 节点。API 4 增加可选的 `settings`、`ifSetting` 和 `settingText`。进度为 0 至 100 的整数，文案为单行纯文本 | [类型提示](sdplugin.d.ts)、[原版示例](compat/api1/examples) |
 | `academic.exams` 1.0.0 | 版本范围含下限、不含上限。需要 `academic.exams.read`，只在确实使用考试组件或动作时声明。安装、授权和启用分开进行 | [版本边界](compat/api1/schema.json)、[双端检查](compat/api1/README.md) |
 | `nextExam` | 宿主显示一场考试的名称与时间或待公布提示。名称最多 80 个 UTF-16 码元，避免截断代理对。时间按上海时区，已开始的考试不再倒计时。剩余时间向上取整到分钟，达到 24 小时后向上取整到小时 | [考试示例](examples/exam-countdown)、Api1ExamContractTest |
 | `button` | 唯一动作 `openExams` 打开宿主考试页。只有按钮时也要授权，但不订阅考试摘要。撤权会停用插件并隐藏其卡片 | PluginSurfaceTest、PluginStoreTest、[CLI 预览测试](tests/test_api1_stability.py) |
 | `schedule.next` 1.0.0 | 从 API 2 开始支持。版本范围含下限、不含上限。只有使用 `nextCourse` 时才声明此能力及 `schedule.next.read`，不授予读取整张课表的能力 | [新版示例](examples/next-course)、[时间边界](compat/api2/next-course.json) |
 | `nextCourse` | 仅接受 `type`。按上海当地日历取今天和明天严格晚于当前时刻的首节课。课程名合并连续空白、控制字符及格式控制符，最多 80 个 UTF-16 码元，避免截断代理对。只显示课程名和开始日期时间，不附动作 | [CLI 课程卡测试](tests/test_api2_course.py) |
 | `pages` 与 `openPage` | API 3。页面复用本包卡片，入口只接受同包局部 ID。嵌套入口、循环、跨包引用、指定任意宿主路由均不接受。沿用被引用卡片的权限 | [课前手册](examples/campus-agenda)、[离线预览检查](tests/test_api3_pages.py)、PluginSurfaceTest |
+| `settings` | API 4。配置只在本卡片生效。开关和单选决定子树是否显示，文本只能作为普通文案。宿主在决定读取和链接前先计算可见内容 | [学习便签](examples/study-focus)、[SDK 配置检查](tests/test_api4_settings.py)、PluginSettingsTest、PluginSurfaceTest |
 
 卡片由宿主解释。没有可执行回调，插件拿不到原始成绩、座位、地点、账号或凭据。SDK 的 Preview 消息仅用于合成数据重放。离线签名目录、预览外观、宿主 Kotlin 类型和内部文件格式均不属于这份公开协议。签名目录有单独的[来源和命名要求](catalog/README.md)。
 
@@ -46,11 +47,18 @@
 
 同一个包里的多张卡按实际使用的能力取并集，权限顺序无关，不得重复。若只保留 `nextCourse`，请移除考试权限与依赖。若只移除 `nextExam`，`openExams` 仍需要考试权限与依赖。
 
+## 演进卡片设置
+
+- 在同一个插件和卡片内，保持字段 ID、字段类型和选项 ID 稳定。结构变化要递增 `settings.version`。调整标题和顺序不会改变匹配。没有保存设置时使用当前默认值，保存后保留每个字段的选择。
+- 宿主只按同名同类型字段迁移，选项仍有效才能复用。版本递增后新增字段使用新默认值。删除字段、改变类型、移除所选项、未递增版本就添加字段，或回滚到旧配置版本时，先暂停这张实例的内容和动作。用户可以核对兼容项后保存、恢复默认，或回到兼容的插件版本。浏览不会覆写旧值。
+- 宿主根据安装记录匹配设置。手动安装按相同文件或经用户确认的升级记录匹配。重装保存配置时的原文件后，后续确认升级也可以复用。签名目录须保持来源和签名身份。手动包与目录包之间不复用，换来源也不预填旧备注。匹配只允许显示设置，更新后仍需重新授权。
+- 账号、工作区、概览实例和页面中的卡位分别隔离。配置不跟随插件压缩包、授权或公开模板分发。请用合成数据测试两份概览副本、一个独立页、旧包升级和降级。
+
 ## 怎样迁移已有插件
 
 API 1 的静态卡、考试卡可以直接使用原包。声明 `min=1, max=2` 的包须满足 API 1 的所有约束。添加下一节课时将下限升至 2，旧宿主会拒绝该包。若还要支持旧宿主，请保留不含新能力的旧版下载。API 2 包仍可只使用原有组件。
 
-API 3 沿用旧节点和权限。使用页面或入口时，须把 `api.min` 提高到 3。只提高 `api.max` 不会启用新节点。可保留原卡片 ID，再添加 `pages` 按顺序引用这些卡片。若旧卡片已作为页面正文，应使用独立卡片放置 `openPage`。页面可在「更多」独立打开。
+API 4 只有使用卡片设置和相应节点时才要求最低版本为 4。原有插件不必改动。API 3 沿用旧节点和权限。使用页面或入口时，须把 `api.min` 提高到 3。只提高 `api.max` 不会启用新节点。可保留原卡片 ID，再添加 `pages` 按顺序引用这些卡片。若旧卡片已作为页面正文，应使用独立卡片放置 `openPage`。页面可在「更多」独立打开。
 
 工作区 v1 将 `插件ID/page.页面ID` 保存为快捷动作。换设备、撤权或回滚到没有该页的版本时，入口暂时隐藏，工作区保留位置。重新安装后仍需当前校园账号单独授权并启用。升级和回滚时不把尚未关闭的旧页面交给另一份安装包。
 

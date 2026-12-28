@@ -92,12 +92,14 @@ internal fun WorkspaceLinks(
 
 @Composable
 internal fun WorkspaceCards(
-    workspace: Workspace, modules: ModuleSnapshot, scroll: ScrollState, padding: PaddingValues,
+    owner: String, workspace: Workspace, selection: MutableState<String?>,
+    modules: ModuleSnapshot, scroll: ScrollState, padding: PaddingValues,
     change: (Workspace) -> Unit, remove: (WorkspaceCard) -> Unit,
 ) {
     val cards = workspace.cards
-    val external = LocalPlugins.current.cards
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val plugins = LocalPlugins.current
+    val external = plugins.cards
+    var selected by selection
     var options by rememberSaveable { mutableStateOf(false) }
     fun update(new: WorkspaceCard) = change(workspace.copy(cards = cards.map {
         if (it.instance == new.instance) new else it
@@ -111,18 +113,42 @@ internal fun WorkspaceCards(
     val current = cards.find { it.instance == selected }
     if (current != null) key(current.instance) {
         val kind = modules.resolveCard(current.type)
-        if (kind != null && options) {
+        val extension = external[current.type]?.takeIf { current.supported }
+        val configurable = extension != null && (extension.card.settings != null || current.preferences != null)
+        var editing by rememberSaveable(stateSaver = PluginEditorKey.saver) { mutableStateOf<PluginEditorKey?>(null) }
+        val target = extension?.editorKey(owner, workspace, current.instance)
+        LaunchedEffect(target, plugins.state, configurable) {
+            if (plugins.state != null && (!configurable || target != editing)) editing = null
+        }
+        if (configurable && target != null && target == editing) {
+            PluginSettingsDialog(
+                extension, current.preferences, target, "应用到工作区草稿，保存方案后生效",
+                draft = true, onDismiss = { editing = null },
+            ) {
+                if (plugins.current()) {
+                    update(current.copy(preferences = it))
+                    selected = null
+                }
+            }
+        } else if (kind != null && options) {
             OverviewOptionsDialog(kind, current.options, tomorrow = current.offset == 1, dismiss = { selected = null }) {
                 update(current.copy(options = it))
                 selected = null
             }
         } else WorkspaceDialog(label(current), { selected = null }) {
-            val extension = external[current.type]?.takeIf { current.supported }
             if (extension != null) {
-                SettingsRow(extension.install.pkg.name, subtitle = "插件提供的卡片")
-                PluginCardPreview(extension.install.pkg, extension.card)
+                SettingsRow(extension.install.pkg.name, subtitle = "本地插件 · 效果预览")
+                if (configurable) SettingNavRow("显示设置", "仅修改这张卡片") { editing = target }
+                PluginCardPreview(extension.install.pkg, extension.configured(current.preferences).display)
             } else if (kind == null) {
                 SettingsRow("组件暂不可用", subtitle = "已保留位置和配置，组件可用后自动恢复。")
+                if (current.preferences != null) SettingActionRow(
+                    "清除这张卡片的配置",
+                    confirmAction("清除配置？", "将清除设置和备注，保留卡片位置。", "清除") {
+                        update(current.copy(preferences = null))
+                        selected = null
+                    }, danger = true,
+                )
             } else {
                 if (kind == OverviewItem.Schedule) {
                     SettingSwitchRow("显示明天的课程", current.offset == 1, {
@@ -130,12 +156,12 @@ internal fun WorkspaceCards(
                     })
                 }
                 SettingNavRow("显示设置", "仅修改这张卡片") { options = true }
-                if (canAdd) SettingActionRow("复制这张卡片", {
-                    val copy = current.copy(instance = WorkspaceCard.create(kind).instance)
-                    change(workspace.copy(cards = cards.toMutableList().apply { add(cards.indexOf(current) + 1, copy) }))
-                    selected = null
-                })
             }
+            if (canAdd && (kind != null || extension != null)) SettingActionRow("复制这张卡片", {
+                val copy = current.copy(instance = java.util.UUID.randomUUID().toString())
+                change(workspace.copy(cards = cards.toMutableList().apply { add(cards.indexOf(current) + 1, copy) }))
+                selected = null
+            })
             SettingActionRow("删除卡片", { remove(current); selected = null }, danger = true, trailingText = "删除")
         }
     }
@@ -165,15 +191,19 @@ internal fun WorkspaceCards(
         ) {
             Icon(
                 MiuixIcons.Settings, "管理${label(card)}卡片", Modifier.size(21.dp),
-                tint = if (kind != null && card.options.customized(kind)) colors.primary else colors.onSurfaceVariantSummary,
+                tint = if (card.preferences != null || (kind != null && card.options.customized(kind))) {
+                    colors.primary
+                } else colors.onSurfaceVariantSummary,
             )
         }
     }
     if (canAdd && external.isNotEmpty()) SettingsSection("插件卡片") {
         external.forEach { (type, binding) ->
             SettingActionRow(binding.card.title + " · " + binding.install.pkg.name, {
-                val card = WorkspaceCard(java.util.UUID.randomUUID().toString(), type)
-                change(workspace.copy(cards = cards + card))
+                if (plugins.current()) {
+                    val card = WorkspaceCard(java.util.UUID.randomUUID().toString(), type)
+                    change(workspace.copy(cards = cards + card))
+                }
             }, trailingText = "添加")
         }
     }

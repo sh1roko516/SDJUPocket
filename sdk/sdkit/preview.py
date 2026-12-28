@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from io import BytesIO
 
-from .contract import COURSES, DEFS, EXAMS, PROTOCOL, Invalid, validate
+from .contract import COURSES, DEFS, EXAMS, PROTOCOL, Invalid, label, valid_condition, validate
 
 ZONE = timezone(timedelta(hours=8))
 DEFAULT_TIME = "2027-01-04T08:00:00+08:00"
@@ -61,16 +61,67 @@ def next_course(fixture, now):
     return None
 
 
-def shows_exam(node):
-    return node["type"] == "nextExam" or any(shows_exam(item) for item in node.get("children", ()))
+def configured_views(manifest, views, overrides):
+    """Use local synthetic values independently for each overview card and page slot."""
+    def check_map(values, keys):
+        if not isinstance(values, dict) or values.keys() - set(keys):
+            raise Invalid("dev", "--settings", "配置文件结构或设置标识无效", "REFERENCE")
+
+    def resolve(node, values):
+        kind = node["type"]
+        if kind == "settingText":
+            return {"type": "text", "text": values[node["field"]]}
+        if kind == "ifSetting":
+            if values[node["field"]] != node["equals"]:
+                return None
+            kind = "group"
+        if "children" not in node:
+            return node
+        children = [resolve(item, values) for item in node["children"]]
+        shown = [item for item in children if item is not None]
+        return {"type": kind, "children": shown} if shown else None
+
+    def instance(card, raw):
+        fields = {item["id"]: item for item in card.get("settings", {}).get("fields", [])}
+        check_map(raw, fields)
+        values = {key: item["default"] for key, item in fields.items()}
+        for key, value in raw.items():
+            field = fields[key]
+            if not isinstance(value, str):
+                raise Invalid("dev", "--settings", "配置值须为字符串")
+            if field["type"] == "text":
+                label(value, DEFS["TextField"]["properties"]["default"]["maxLength"], "dev", "--settings")
+            elif not valid_condition(field, value):
+                raise Invalid("dev", "--settings", "配置值不在开关或单选范围内")
+            values[key] = value
+        return resolve(views[card["view"]], values)
+
+    cards = {c["id"]: c for c in manifest["cards"]}
+    specs = manifest.get("pages", [])
+    check_map(overrides, ("cards", "pages"))
+    overview, pages = overrides.get("cards", {}), overrides.get("pages", {})
+    check_map(overview, cards)
+    check_map(pages, (p["id"] for p in specs))
+    rows = {(None, key): instance(card, overview.get(key, {})) for key, card in cards.items()}
+    for page in specs:
+        raw = pages.get(page["id"], {})
+        check_map(raw, page["cards"])
+        for key in page["cards"]:
+            rows[page["id"], key] = instance(cards[key], raw.get(key, {}))
+    return rows
 
 
-def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False):
+def shows(node, kind):
+    return node is not None and (node["type"] == kind or any(shows(item, kind) for item in node.get("children", ())))
+
+
+def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False, needs_courses=False):
     if fixture not in FIXTURES:
         raise Invalid("dev", "--fixture", "未知合成场景，请见 dev --help")
+    protected = needs_exams or needs_courses or reads_courses
     state = {"fixture": fixture, "at": now.isoformat(), "result": "ok",
-             "authorization": "granted" if needs_exams or reads_courses else "none"}
-    if fixture == "revoked" and (needs_exams or reads_courses):
+             "authorization": "granted" if protected else "none"}
+    if fixture == "revoked" and protected:
         state.update(authorization="denied", result="denied")
         if reads_courses:
             state["courseResult"] = "denied"
@@ -98,6 +149,8 @@ def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False):
 
 
 def render(node, resources, state, page_links=None):
+    if node is None:
+        return "<p>内容已隐藏，可在显示设置中开启。</p>"
     kind = node["type"]
     if kind in ("group", "list"):
         items = [render(child, resources, state, page_links) for child in node["children"]]
@@ -142,7 +195,7 @@ a{display:inline-block;padding:.5em 0;color:var(--accent,#235bbc)}
 """
 
 
-def preview(project, fixtures, now):
+def preview(project, fixtures, now, settings=None):
     manifest, views, resources = project
     if not 1 <= len(fixtures) <= 16:
         raise Invalid("dev", "--replay", "重放帧数应为 1 至 16", "LIMIT")
@@ -167,10 +220,13 @@ def preview(project, fixtures, now):
     ):
         emit(line)
     frames = []
-    reads_exams = any(shows_exam(views[card["view"]]) for card in manifest["cards"])
+    cards = {card["id"]: card for card in manifest["cards"]}
+    rows = configured_views(manifest, views, {} if settings is None else settings)
+    reads_exams = any(shows(node, "nextExam") for node in rows.values())
+    reads_courses = any(shows(node, "nextCourse") for node in rows.values())
     for i, fixture in enumerate(fixtures, 1):
         state = frame(fixture, now, EXAMS in manifest["requires"], reads_exams=reads_exams,
-                      reads_courses=COURSES in manifest["requires"])
+                      reads_courses=reads_courses, needs_courses=COURSES in manifest["requires"])
         frames.append(state)
         result = state["result"]
         if reads_exams and "courseResult" in state:
@@ -188,10 +244,8 @@ def preview(project, fixtures, now):
                  for j, spec in enumerate(pages, 1)}
         if pages:
             emit(f'<h3 id="frame-{i}-cards">概览卡片</h3>')
-        fragments = {}
-        for card in manifest["cards"]:
-            content = render(views[card["view"]], resources, state, links)
-            fragments[card["id"]] = f'<div class="page-card"><h4>{escape(card.get("title", name))}</h4>{content}</div>'
+        for key, card in cards.items():
+            content = render(rows[None, key], resources, state, links)
             emit("<section>")
             for theme, title in THEMES.items():
                 emit(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
@@ -200,7 +254,11 @@ def preview(project, fixtures, now):
         for spec in pages:
             anchor, heading = links[spec["id"]]
             emit(f'<h3 id="{anchor}">插件页面 · {escape(heading)}</h3><section>')
-            contents = "".join(fragments[card_id] for card_id in spec["cards"])
+            contents = "".join(
+                f'<div class="page-card"><h4>{escape(cards[key].get("title", name))}</h4>'
+                f'{render(rows[spec["id"], key], resources, state, links)}</div>'
+                for key in spec["cards"]
+            )
             for theme, title in THEMES.items():
                 emit(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
                               f'{contents}</article>')

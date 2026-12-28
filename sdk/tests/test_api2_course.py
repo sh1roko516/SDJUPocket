@@ -19,7 +19,7 @@ def project(**changes):
 
 class Api2CourseTest(unittest.TestCase):
     def test_schema_and_cli_agree_on_supported_capabilities(self):
-        self.assertEqual(3, PROTOCOL["api"])
+        self.assertEqual(4, PROTOCOL["api"])
         self.assertEqual(PROTOCOL["api"], DEFS["Api"]["properties"]["min"]["maximum"])
         self.assertEqual({"academic.exams", "schedule.next"}, CAPABILITIES.keys())
         self.assertEqual(CAPABILITIES.keys(), DEFS["Requirements"]["properties"].keys())
@@ -28,7 +28,7 @@ class Api2CourseTest(unittest.TestCase):
         self.assertEqual({c["permission"] for c in CAPABILITIES.values()}, set(grants["items"]["enum"]))
 
     def test_api_range_and_capability_version_are_independent(self):
-        for low, high in ((1, 1), (1, 2), (1, 999), (2, 1), (4, 4)):
+        for low, high in ((1, 1), (1, 2), (1, 999), (2, 1), (5, 5)):
             with self.subTest(low=low, high=high), self.assertRaises(Invalid) as rejected:
                 project(api={"min": low, "max": high})
             self.assertEqual("INCOMPATIBLE", rejected.exception.code)
