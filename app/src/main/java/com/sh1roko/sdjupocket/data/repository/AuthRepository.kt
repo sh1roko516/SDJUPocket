@@ -12,6 +12,7 @@ import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import android.content.Context
+import android.webkit.CookieManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -91,6 +92,13 @@ class AuthRepository(
             epaySession.clearSession()
         }
         withContext(Dispatchers.Main.immediate) {
+            // A mounted study page owns its cleanup through AndroidView.onRelease.
+            val token = Any()
+            if (sessionStore.studyBrowser.acquire(token)) {
+                sessionStore.studyBrowser.clear(token) { done ->
+                    CookieManager.getInstance().removeAllCookies { done() }
+                }
+            }
             StationProfiles.clearAll()
         }
         val runtime = ImportedElectricityRuntime(context)
