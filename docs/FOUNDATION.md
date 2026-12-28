@@ -89,9 +89,20 @@
 
 ### 教务查询
 
+从概览上的两张「考试安排」卡片可以追到同一个读取过程。
+
+1. [AcademicRegistration](../features/academic/src/main/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicRegistration.kt) 声明账号阅读服务、两项页面及快捷动作、两个摘要键和各自打开的页面。它属于纯 JVM 模块，不引用 Android。目录枚举不解析账号服务。
+2. [AcademicBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/AcademicBindings.kt) 把声明映射到旧版路由、图标和 `OverviewItem`。[SummaryContent](../app/src/main/java/com/sh1roko/sdjupocket/modules/SummaryContent.kt) 在当前窗口绑定一次栏目，列表里的两个实例各自传入座位号、展示场次等设置。退出动画可以继续画上一次的状态，不再从已停用的模块取模型。
+3. [AcademicColumn](../app/src/main/java/com/sh1roko/sdjupocket/ui/viewmodel/AcademicColumn.kt) 管理该窗口的栏目状态。内置卡、详情和获准的考试投影可以共用它。另一个窗口有自己的状态，经同一个账号服务合并同时发生的读盘和联网。进入考试详情不预取成绩，切换到成绩栏才读取。
+4. [AcademicReader.load](../contracts/academic/src/main/kotlin/com/sh1roko/sdjupocket/contracts/academic/AcademicService.kt) 先在调用方协程交付本地快照，再更新在线数据。发起窗口离开时，仍有效的等待者可以接续尚未完成的请求。若写入已完成，等待者直接复用结果。`cached()` 可以共享读盘，不需要等在线操作完成。
+
+账号、来源和恢复分别在以下位置检查。
+
 - [AcademicHost](../app/src/main/java/com/sh1roko/sdjupocket/di/AcademicHost.kt) 接受独立的缓存和在线来源。移除在线来源后只读缓存。考试、成绩和培养方案各有独立的内存快照和在途刷新，同栏多个使用者共享成功或失败结果。生产适配器串行使用同一教务会话，读缓存不争用网络锁。
 - [SdjuAcademicSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSource.kt) 第一次在线查询才打开学校会话。菜单和考试、成绩、培养方案的解析在 JVM 适配器内完成。只有重用的会话失效时允许重新登录一次。宿主的 `JwglWeb` 负责统一认证和逐跳检查，不将账号密码、Cookie、票据或任意网络客户端交给适配器。
 - [AcademicLocalStore](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicLocalStore.kt) 在事务内核对账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
+- `AcademicReadGuard` 只随本次在线调用传递。适配器拿到会话锁、续登和分学期请求前要确认仍可读取。权限撤回、账号切换、停用或备份恢复都可能让旧请求失效。禁止把检查回调保存在会话对象里。它和栏目对象都不属于外部插件 API。
+- [AcademicQueriesTest](../features/academic/src/test/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicQueriesTest.kt) 使用可控的暂停点验证并发、写入与恢复。[AcademicColumnTest](../app/src/test/java/com/sh1roko/sdjupocket/ui/viewmodel/AcademicColumnTest.kt) 覆盖最后一个观察者离开、手动重试和授权变化。
 - [AcademicHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/AcademicHostTest.kt) 展示如何用内存存储替换 SQLite。联网和加密备份仍需单独验证。两个服务均不会向外部插件提供校园凭据、原始页面或任意网络访问。
 
 ## 从资讯页面追到账号服务
@@ -174,7 +185,7 @@ try {
 1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
 3. [PluginPageScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginPageScreen.kt) 用页面标识和安装包摘要重新查找声明。宿主提供标题栏、来源、管理入口和返回栈。页面和卡片同属一个插件。调用宿主考试页需有明确按钮和考试授权。
-4. [PluginProjections](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginProjections.kt) 根据实际可见的列表项共享课程读取。课程只用离线窗口。考试卡首次可见且缓存过期时，由宿主教务模块更新。滚动和返回不重复触发同一轮自动更新。内置考试卡仍沿用概览的数据加载策略。
+4. [PluginProjections](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginProjections.kt) 根据实际可见的列表项共享课程读取。课程只用离线窗口。只有跳转按钮的插件卡不触发读取。需要考试摘要的卡片首次可见时才尝试自动更新。仅插件需要的自动读取在最后一个可见使用者离开时取消，再次可见可以接续。显式刷新也覆盖已授权的屏外卡片。两条路径都要核对当前权限。无关插件变化不能触发失败登录重试。内置考试卡按当前工作区启用的内容读取。
 5. [PluginSettings](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginSettings.kt) 先匹配每张卡片的配置版本、字段和类型，再根据开关或单选保留可见部分。读取、刷新和跳转依据同一份可见内容。宿主校验整个包的所有分支，插件不能动态请求权限或读取用户填入的文本。
 6. 工作区 v1 保存卡片和快捷动作的标识。含插件设置时，私有工作区使用 v2，在概览按实例编号、在页面按页面和卡片的完整标识分别保存。公开模板仍为 v1。停用、移除、撤权或隔离时保留配置，停止展示。切换账号会销毁对应界面。恢复备份不包含插件文件、权限或授权状态。
 
