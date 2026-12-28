@@ -13,6 +13,7 @@ class SchoolScheduleDocument(
 ) {
     init {
         require(term.containsStart(index.semester.firstMonday))
+        SchedulePayload.checkSize(payload)
     }
 }
 

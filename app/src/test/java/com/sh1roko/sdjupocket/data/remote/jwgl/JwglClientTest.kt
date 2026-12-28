@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.JwglException
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
@@ -47,6 +48,24 @@ class JwglClientTest {
             val error = runCatching { client.fetchSchedulesRaw("school", month) }.exceptionOrNull()
             if (status in listOf(302, 401, 403)) assertTrue(error is ScheduleAuthExpiredException)
             else assertTrue(error is JwglException)
+        }
+    }
+
+    @Test fun boundedResponsesIncludeChunkedBodiesAndPermitTheExactLimit() = runBlocking {
+        val max = SchedulePayload.MAX_BYTES
+        val exact = "x".repeat(max)
+        assertEquals(exact, client { it.reply(200, exact) }.fetchSchedulesRaw("school", month))
+        val large = exact + "x"
+        val unknown = object : okhttp3.ResponseBody() {
+            private val buffer = okio.Buffer().writeUtf8(large)
+            override fun contentType() = null
+            override fun contentLength() = -1L
+            override fun source() = buffer
+        }
+        for (body in listOf(large.toResponseBody(), unknown)) {
+            val client = client { it.reply(200, "").newBuilder().body(body).build() }
+            val error = runCatching { client.fetchSchedulesRaw("school", month) }.exceptionOrNull()
+            assertTrue(error is JwglException && error.message.orEmpty().contains("1 MiB"))
         }
     }
 

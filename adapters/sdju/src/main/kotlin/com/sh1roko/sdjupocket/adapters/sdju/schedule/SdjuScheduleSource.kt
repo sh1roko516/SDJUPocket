@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.adapters.sdju.schedule
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleDocument
@@ -9,7 +10,9 @@ import com.sh1roko.sdjupocket.data.model.SchoolScheduleSource
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
 import java.time.YearMonth
+import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /** The authenticated host request accepts only a month. It never exposes tokens or an HTTP client. */
 class SdjuScheduleSource(private val readMonth: suspend (YearMonth) -> String) : SchoolScheduleSource {
@@ -23,18 +26,25 @@ class SdjuScheduleSource(private val readMonth: suspend (YearMonth) -> String) :
 
 /** The same school layout is used by the network response, SQLite, legacy preferences and backups. */
 object SdjuScheduleFormat : SchoolScheduleFormat {
-    override fun decode(term: AcademicTerm, payload: String): ScheduleIndex = parse(JSONObject(payload), term)
+    override fun decode(term: AcademicTerm, payload: String): ScheduleIndex = parse(readObject(payload), term)
 
     override fun acceptsBackup(term: AcademicTerm?, payload: String): Boolean {
-        val json = JSONObject(payload)
-        for (key in json.keys()) {
-            val items = json.optJSONArray(key) ?: continue
-            for (i in 0 until items.length()) {
-                val week = items.optJSONObject(i)?.optInt("weekIndex", 0) ?: continue
-                require(week in 0..60)
-            }
+        val json = try {
+            readObject(payload)
+        } catch (_: SchoolScheduleError) {
+            return false
         }
-        if (term == null) return true
+        // Opaque legacy keys have no target semester. Preserve the old archive's week checks.
+        if (term == null) {
+            for (key in json.keys()) {
+                val items = json.optJSONArray(key) ?: continue
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    require(item.week() in 0..60)
+                }
+            }
+            return true
+        }
         return try {
             parse(json, term)
             true
@@ -43,46 +53,81 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
         }
     }
 
-    private data class DatedItem(val firstMonday: LocalDate, val date: String, val item: JSONObject)
+    private fun readObject(payload: String): JSONObject {
+        // Existing snapshots may predate the byte limit. Only newly stored documents enforce it.
+        try {
+            SchedulePayload.checkJsonNesting(payload, maxDepth = 32)
+            val input = JSONTokener(payload)
+            val json = JSONObject(input)
+            require(input.nextClean() == '\u0000')
+            return json
+        } catch (_: JSONException) {
+            // JSON diagnostics can contain course details. Never forward them to UI or logs.
+            throw SchoolScheduleError("教务课表格式无效")
+        } catch (_: IllegalArgumentException) {
+            throw SchoolScheduleError("教务课表格式无效")
+        }
+    }
+
+    private class Calendar {
+        val weeks = mutableSetOf<Int>()
+        val lessons = mutableListOf<Lesson>()
+        var hasCourse = false
+    }
+
+    private class Lesson(
+        val date: String, val week: Int, val name: String, val place: String, val start: String, val end: String,
+    )
+
+    private fun JSONObject.week(): Int = if (isNull("weekIndex")) 0
+        else opt("weekIndex").toString().toIntOrNull() ?: -1
 
     private fun parse(root: JSONObject, term: AcademicTerm): ScheduleIndex {
-        val weeksByMonday = mutableMapOf<LocalDate, MutableSet<Int>>()
-        val lessons = mutableListOf<DatedItem>()
+        if (root.has("error") || root.has("msg")) throw SchoolScheduleError("课表接口异常")
+        val calendars = mutableMapOf<LocalDate, Calendar>()
         for (key in root.keys()) {
             val date = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
             val items = root.optJSONArray(key) ?: continue
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
-                val week = item.optInt("weekIndex")
-                if (week !in 1..60 || !item.optBoolean("teachingWeek", true)) continue
+                val week = item.week()
+                if (week !in 0..60) throw SchoolScheduleError("教务课表周次无效")
+                if (week == 0 || !item.optBoolean("teachingWeek", true)) continue
                 val monday = Semester.startOf(date, week)
                 if (!term.containsStart(monday)) continue
-                // type=0 carries calendar metadata even on days without a class.
-                weeksByMonday.getOrPut(monday) { mutableSetOf() }.add(week)
-                if (item.optInt("type", 1) != 0) lessons.add(DatedItem(monday, key, item))
+                val calendar = calendars.getOrPut(monday) { Calendar() }
+                calendar.weeks.add(week)
+                val type = item.optInt("type", -1)
+                if (type == 0) continue
+                val name = (item.opt("context") as? String)?.takeIf { it.isNotBlank() && it != "null" }
+                if (type == 1 || name != null) calendar.hasCourse = true
+                if (name == null) continue
+                val start = minute(item.optString("startTime")) ?: continue
+                val end = minute(item.optString("endTime"))?.takeIf { it >= start } ?: start
+                val place = item.optString("place").let { if (it == "null") "" else it }
+                calendar.lessons.add(Lesson(key, week, name, place, start, end))
             }
         }
-        val first = weeksByMonday.maxByOrNull { it.value.size }
+        // A calendar row and a real lesson can both claim to start week one. Never depend on
+        // JSONObject key order: Android and JVM may iterate these keys in different orders.
+        val ordered = calendars.entries.sortedWith(
+            compareByDescending<Map.Entry<LocalDate, Calendar>> { it.value.weeks.size }
+                .thenByDescending { it.value.lessons.size },
+        )
+        val (monday, calendar) = ordered.firstOrNull()
             ?: throw SchoolScheduleError("教务系统尚未返回该学期的教学日历")
-        val result = ScheduleIndex.Builder(Semester(first.key, first.value.max()))
-        for ((monday, date, item) in lessons) {
-            if (monday == first.key) result.addItem(date, item)
+        val other = ordered.getOrNull(1)?.value
+        if (other != null && other.weeks.size == calendar.weeks.size && other.lessons.size == calendar.lessons.size) {
+            throw SchoolScheduleError("教务系统返回的学期起始周冲突")
         }
-        val index = result.build()
-        if (index.size == 0 && lessons.any { it.firstMonday == first.key &&
-                it.item.optString("context").let { name -> name.isNotBlank() && name != "null" } }) {
-            throw SchoolScheduleError("教务系统返回的课程时间无法识别")
+        if (calendar.lessons.isEmpty() && calendars.values.any { it.hasCourse }) {
+            throw SchoolScheduleError("教务系统返回的课程信息无法识别")
         }
-        return index
-    }
-
-    private fun ScheduleIndex.Builder.addItem(date: String, item: JSONObject) {
-        val name = item.optString("context").takeIf { it.isNotBlank() && it != "null" } ?: return
-        val startTime = minute(item.optString("startTime")) ?: return
-        val endTime = minute(item.optString("endTime"))?.takeIf { it >= startTime } ?: startTime
-        val place = item.optString("place").let { if (it == "null") "" else it }
-        val weekIndex = item.optInt("weekIndex", 0)
-        add(date, weekIndex, name, place, startTime, endTime)
+        val result = ScheduleIndex.Builder(Semester(monday, calendar.weeks.max()))
+        for (lesson in calendar.lessons) with(lesson) {
+            result.add(date, week, name, place, start, end)
+        }
+        return result.build()
     }
 
     // 8:10 and 08:10:00 must match the same slot. Never feed invalid times to the

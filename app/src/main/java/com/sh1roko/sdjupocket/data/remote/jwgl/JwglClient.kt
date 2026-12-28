@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import com.sh1roko.sdjupocket.data.model.JwglException
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
@@ -66,15 +67,13 @@ class JwglClient(
             if (!response.isSuccessful) {
                 throw JwglException("课表接口失败（HTTP " + response.code + "）")
             }
-            val body = response.body?.string().orEmpty()
-            if (body.isBlank()) throw JwglException("课表接口返回空响应")
-            if (body.trimStart().startsWith("{")) {
-                val head = body.take(40)
-                if (head.contains("\"error\"") || head.contains("\"msg\"")) {
-                    throw JwglException("课表接口异常")
-                }
+            val body = response.body ?: throw JwglException("课表接口返回空响应")
+            val limit = SchedulePayload.MAX_BYTES.toLong()
+            // Bound decoded bytes too: content length is absent on chunked and gzip responses.
+            if (body.contentLength() > limit || body.source().request(limit + 1)) {
+                throw JwglException("课表数据超过 1 MiB，已保留原课表")
             }
-            body
+            body.string().ifBlank { throw JwglException("课表接口返回空响应") }
         }
     }
 

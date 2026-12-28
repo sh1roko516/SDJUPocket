@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.adapters.sdju.schedule
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
 import java.time.YearMonth
@@ -24,6 +25,44 @@ class SdjuScheduleSourceTest {
         assertThrows(SchoolScheduleError::class.java) { SdjuScheduleFormat.decode(autumn, raw) }
         val calendar = """{"2026-09-07":[{"weekIndex":1,"type":0}]}"""
         assertEquals(0, SdjuScheduleFormat.decode(autumn, calendar).size)
+    }
+
+    @Test fun tieUsesValidCoursesAndDoesNotDependOnKeyOrder() {
+        val empty = """"2026-09-07":[{"type":0,"weekIndex":1}]"""
+        val actual = """"2026-09-14":[{"type":1,"weekIndex":1,"context":" A  ","startTime":"8:10"}]"""
+        for (raw in listOf("{$empty,$actual}", "{$actual,$empty}")) {
+            val index = SdjuScheduleFormat.decode(autumn, raw)
+            assertEquals("2026-09-14", index.semester.firstMonday.toString())
+            assertEquals(" A  ", index.entriesOn("2026-09-14").single().name)
+            assertTrue(SdjuScheduleFormat.acceptsBackup(autumn, raw))
+        }
+    }
+
+    @Test fun malformedOrAmbiguousLessonDataCannotOverwriteAUsableTerm() {
+        val row = """[{"type":1,"weekIndex":1,"context":"A","startTime":"08:10"}]"""
+        val deep = "[".repeat(40) + "0" + "]".repeat(40)
+        for (payload in listOf(
+            """{"2026-09-07":$row,"2026-09-14":$row}""",
+            """{"2026-09-07":[{"weekIndex":1,"type":1,"startTime":"08:10"}]}""",
+            """{"2026-09-07":[{"weekIndex":1,"type":1,"context":null}]}""",
+            """{"2026-09-07":[{"weekIndex":1,"type":1,"context":true,"startTime":"11:10"}]}""",
+            """{"2026-09-07":$row,"2026-09-08":[{"weekIndex":4294967297}]}""",
+            """{"2026-09-07":$row,"extra":$deep}""",
+            """{"2026-09-07":$row,"msg":"sensitive"}""",
+            """{"2026-09-07":$row} {}""",
+            "{bad",
+        )) {
+            val failure = assertThrows(SchoolScheduleError::class.java) { SdjuScheduleFormat.decode(autumn, payload) }
+            assertFalse(failure.message.orEmpty().contains("sensitive"))
+            assertFalse(SdjuScheduleFormat.acceptsBackup(autumn, payload))
+        }
+    }
+
+    @Test fun oversizedLegacySnapshotsStayReadableButCannotBeNewDocuments() = runBlocking {
+        val text = "测".repeat(SchedulePayload.MAX_BYTES / 3)
+        val raw = """{"2026-09-07":[{"weekIndex":"1","context":"A","startTime":"08:10"}],"meta":"$text"}"""
+        assertEquals(1, SdjuScheduleFormat.decode(autumn, raw).size)
+        assertTrue(runCatching { SdjuScheduleSource { raw }.fetch(autumn) }.isFailure)
     }
 
     @Test fun validatesTimesBeforeOverviewAndWidgetProjection() {
