@@ -1,4 +1,4 @@
-package com.sh1roko.sdjupocket.data.remote.notices
+package com.sh1roko.sdjupocket.adapters.sdju.notice
 
 import com.sh1roko.sdjupocket.contracts.notice.Headline
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
@@ -11,8 +11,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NoticeParserTest {
-    private fun page(html: String, url: String = NoticeCategory.School.url) =
-        Page(url.toHttpUrl(), html.toByteArray(), "text/html")
+    private fun page(html: String, url: String = SdjuNoticeDirectory.categoryUrl(NoticeCategory.School)) =
+        SdjuNoticePage(url, html)
 
     private fun row(title: String, date: String, href: String = "/2026/a/page.htm") = """
         <li class="news n1">
@@ -33,7 +33,7 @@ class NoticeParserTest {
             </div>
             <ul class="news_list">$other</ul>
         """
-        val result = NoticeParser.published(page(html))
+        val result = NoticeParser.published(page(html), NoticeCategory.School)
         assertEquals(listOf("测试公告 & 附件", "链接"), result.items.map { it.title })
         assertEquals("2026-02-03", result.items.first().date)
         assertEquals("https://www.sdju.edu.cn/xwgg/list2.htm", result.next)
@@ -102,7 +102,7 @@ class NoticeParserTest {
     }
 
     @Test fun portalUsesZeroBasedPagesAndConvertsTimestampsInShanghai() {
-        val portal = page("""<script>var test={"portalContext":{"site":"sample"}}</script>""", NoticeCategory.Campus.url)
+        val portal = page("""<script>var test={"portalContext":{"site":"sample"}}</script>""", SdjuNoticeDirectory.categoryUrl(NoticeCategory.Campus))
         val endpoint = NoticeParser.campusEndpoint(portal, 0).toHttpUrl()
         assertEquals("0", endpoint.queryParameter("beginIndex"))
         assertEquals("50", endpoint.queryParameter("columnId"))
@@ -116,14 +116,14 @@ class NoticeParserTest {
     }
 
     @Test fun rejectLoginPagesAndNonSchoolLinksInsteadOfReplacingCache() {
-        assertThrows(NoticeError::class.java) { NoticeParser.published(page("<form>登录</form>")) }
+        assertThrows(NoticeError::class.java) { NoticeParser.published(page("<form>登录</form>"), NoticeCategory.School) }
         assertThrows(NoticeError::class.java) { NoticeParser.campusEndpoint(page("登录"), 0) }
         val invalid = row("外部链接", "", "https://www.sdju.edu.cn.example.org/path")
         assertThrows(NoticeError::class.java) {
-            NoticeParser.published(page("""<div class="col_news_list"><ul class="news_list">$invalid</ul></div>"""))
+            NoticeParser.published(page("""<div class="col_news_list"><ul class="news_list">$invalid</ul></div>"""), NoticeCategory.School)
         }
-        assertFalse("https://u@ehall.sdju.edu.cn/".toHttpUrl().isNoticeUrl())
-        assertFalse("http://www.sdju.edu.cn/".toHttpUrl().isNoticeUrl())
+        assertFalse("https://u@ehall.sdju.edu.cn/".toHttpUrl().isNoticeIndexUrl())
+        assertFalse("http://www.sdju.edu.cn/".toHttpUrl().isNoticeIndexUrl())
     }
 
     @Test fun indexAndExternalLinksCannotCarryAuthenticationParameters() {

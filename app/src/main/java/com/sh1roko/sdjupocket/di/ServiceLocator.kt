@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeDirectory
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
@@ -98,7 +100,8 @@ object ServiceLocator {
         sessionStore.loginName, sessionStore.generation, workspaces,
     )
 
-    internal fun noticeViewModel() = noticeModel(appContext, sessionStore, credentialStore)
+    internal val noticeDirectory: NoticeDirectory = SdjuNoticeDirectory
+    internal fun noticeViewModel() = noticeModel(appContext, sessionStore, credentialStore, noticeDirectory)
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 

@@ -60,6 +60,18 @@ class NoticeRequestsTest {
         assertEquals("text/html", page.type)
     }
 
+    @Test fun publicListingCannotEnterCampusLoginEvenWhenTheAccountHasAccess() = runBlocking {
+        for (target in listOf(privateLink, gateway, sso(privateLink))) {
+            var calls = 0
+            val chain = requests(guest = Transport { _, _ -> calls++; redirect(target) })
+            val failure = runCatching { chain.get(publicLink, 100, publicOnly = true) }.exceptionOrNull()
+            assertTrue(failure is NoticeError)
+            assertEquals(1, calls)
+        }
+        val guest = requests(guest = Transport { _, _ -> success() })
+        assertEquals("ok", guest.get(publicLink, 100, publicOnly = true).html())
+    }
+
     @Test fun invalidRedirectsCannotTriggerLoginOrForwardCredentials() = runBlocking {
         for (target in listOf(
             "https://other.test/", "http://$HALL/news", "https://$HALL:444/news", "https://user@$HALL/news",

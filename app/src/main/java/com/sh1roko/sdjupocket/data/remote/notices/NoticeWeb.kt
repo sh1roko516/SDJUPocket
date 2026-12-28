@@ -1,9 +1,12 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
-import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticePage
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeSession
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
-import com.sh1roko.sdjupocket.contracts.notice.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResourceKind
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
+import com.sh1roko.sdjupocket.core.network.Transport
 import com.sh1roko.sdjupocket.core.network.interceptor
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
@@ -13,7 +16,6 @@ import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
 import com.sh1roko.sdjupocket.data.remote.campusPolicy
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -38,42 +40,32 @@ internal class NoticeWeb(
     private val credentials: CredentialStore,
     private val generation: Long,
     allowCampus: Boolean,
-    private val checkModule: () -> Unit = {},
-    private val publish: (() -> Unit) -> Unit = { it() },
-) {
-    val owner = session.loginName
-    private val public = publicNotices()
-    private val privateHttp = authenticatedNotices(public)
-    private val cas = CasClient(privateHttp)
-    private val gateway = ATrustClient(privateHttp.newBuilder().followRedirects(true).build(), privateHttp, cas)
-    private val requests = NoticeRequests(
-        guest = BoundedTransport(public),
-        allowCampus = allowCampus,
-        campus = BoundedTransport(privateHttp),
-        checkOwner = ::checkOwner,
-        renew = {
-            val (user, password) = account()
-            gateway.login(user, password)
-        },
-        ticket = { service ->
-            val (user, password) = account()
-            cas.login(user, password, service.toString()).ticket
-        },
-    )
-
-    fun commit(write: () -> Unit) = session.accounts.commit(generation) {
-        publish {
-            checkOwner()
-            write()
-        }
+    private val checkOwner: () -> Unit,
+) : SdjuNoticeSession {
+    private val public by lazy { publicNotices() }
+    private val privateHttp by lazy { authenticatedNotices(public) }
+    private val protectedTransport by lazy { BoundedTransport(privateHttp) }
+    private val cas by lazy { CasClient(privateHttp) }
+    private val gateway by lazy {
+        ATrustClient(privateHttp.newBuilder().followRedirects(true).build(), privateHttp, cas)
     }
-
-    fun checkOwner() {
-        checkModule()
-        if (owner.isBlank() || session.loginName != owner || session.generation != generation) {
-            throw CancellationException("校园账号已变更")
-        }
+    private val requests by lazy {
+        NoticeRequests(
+            guest = BoundedTransport(public),
+            allowCampus = allowCampus,
+            campus = Transport { request, limit -> protectedTransport.fetch(request, limit) },
+            checkOwner = checkOwner,
+            renew = {
+                val (user, password) = account()
+                gateway.login(user, password)
+            },
+            ticket = { service ->
+                val (user, password) = account()
+                cas.login(user, password, service.toString()).ticket
+            },
+        )
     }
+    private val resources = NoticeResources({ url, limit -> requests.get(url, limit) }, checkOwner)
 
     // Read the credentials under the same gate used to publish a new login. Network I/O stays outside it.
     private fun account(): Pair<String, String> = session.accounts.commit(generation) {
@@ -82,13 +74,14 @@ internal class NoticeWeb(
             ?: throw NoticeError("请重新登录校园账号后查看校内通知")
     }
 
-    suspend fun get(link: String, limit: Int = 4 * 1024 * 1024): Page = withContext(Dispatchers.IO) {
-        requests.get(link, limit)
+    override suspend fun page(address: String, publicOnly: Boolean) = withContext(Dispatchers.IO) {
+        checkOwner()
+        if (!SdjuNoticeDirectory.acceptsHeadline(address)) throw NoticeError("该通知地址已失效")
+        val response = requests.get(address, 4 * 1024 * 1024, publicOnly)
+        // Do not pass the last redirect's ticket (or any other query parameters) into the parser.
+        val base = response.url.newBuilder().query(null).fragment(null).build()
+        SdjuNoticePage(base.toString(), response.html()).also { checkOwner() }
     }
 
-    suspend fun campus(index: Int): NoticeList {
-        val config = get(NoticeCategory.Campus.url)
-        val endpoint = NoticeParser.campusEndpoint(config, index)
-        return NoticeParser.campus(get(endpoint).html(), index)
-    }
+    override fun resource(address: String, kind: NoticeResourceKind) = resources.bind(address, kind)
 }

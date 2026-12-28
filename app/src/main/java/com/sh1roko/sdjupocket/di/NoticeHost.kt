@@ -1,19 +1,19 @@
 package com.sh1roko.sdjupocket.di
 
 import android.content.Context
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuCampusNotices
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuPublicNotices
 import com.sh1roko.sdjupocket.contracts.notice.*
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.NoticeCache
 import com.sh1roko.sdjupocket.data.local.SessionStore
-import com.sh1roko.sdjupocket.data.remote.notices.CampusNotices
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeIndexAdapter
+import com.sh1roko.sdjupocket.data.mapping.NoticeIndexAdapter
 import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
-import com.sh1roko.sdjupocket.data.remote.notices.PublicNotices
 import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.features.notice.NoticeModule
 import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,27 +26,32 @@ internal fun noticeModel(
     context: Context,
     session: SessionStore,
     credentials: CredentialStore,
+    directory: NoticeDirectory,
     campusEnabled: Boolean = true,
 ): NoticeViewModel {
     val accounts = session.accounts
     val generation = session.generation
+    val owner = session.loginName
     val modules = ModuleStore.get(context)
     val active = AtomicBoolean(true)
     fun checkAccess() {
         accounts.check(generation)
+        if (owner.isBlank() || owner != session.loginName) throw CancellationException("校园账号已变更")
         if (!active.get() || !modules.current.enabled(Builtin.Notice)) {
             throw CancellationException("资讯通知已停用")
         }
     }
     val web by lazy {
-        NoticeWeb(session, credentials, generation, campusEnabled, ::checkAccess) { commit ->
-            modules.withSnapshot { commit() }
-        }
+        NoticeWeb(session, credentials, generation, campusEnabled, ::checkAccess)
     }
     val host = NoticeHost(
-        publicSource = { PublicNotices(web) },
-        campusSource = if (campusEnabled) ({ CampusNotices(web) }) else null,
-        index = { NoticeIndexAdapter(NoticeCache(context, web.owner), web) },
+        publicSource = { SdjuPublicNotices(web) },
+        campusSource = if (campusEnabled) ({ SdjuCampusNotices(web) }) else null,
+        index = {
+            NoticeIndexAdapter(NoticeCache(context, owner), directory, ::checkAccess) { write ->
+                accounts.commit(generation) { modules.withSnapshot { write() } }
+            }
+        },
         checkOwner = ::checkAccess,
     )
     fun revoke() {
