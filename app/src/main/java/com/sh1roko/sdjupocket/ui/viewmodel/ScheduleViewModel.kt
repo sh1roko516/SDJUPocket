@@ -34,10 +34,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Distinct selections stay distinct even when a frame coalesces week 1 → 2 → 1. */
+class ScheduleWeekRequest internal constructor(val week: Int)
 
 data class ScheduleUiState(
     val loading: Boolean = false,
@@ -48,7 +52,7 @@ data class ScheduleUiState(
     val rules: ScheduleRules = ScheduleRules.Empty,
     val rulesReady: Boolean = false,
     val rulesError: String? = null,
-    val requestedWeek: Int? = null,
+    val weekRequest: ScheduleWeekRequest? = null,
     val term: AcademicTerm = AcademicTerm.current(),
     val origin: ScheduleOrigin = ScheduleOrigin.SCHOOL,
     val sourceRevision: Long = 0L,
@@ -58,11 +62,26 @@ data class ScheduleUiState(
     /** 是否展示的是本地缓存（离线数据） */
     val fromCache: Boolean = false,
 ) {
+    val requestedWeek: Int? get() = weekRequest?.week
     val semester: Semester get() = schedule.semester
     val totalWeeks get() = maxOf(schedule.totalWeeks, rules.lastWeek)
 
     internal fun weekToOpen(date: LocalDate): Int? = if (!loaded || !rulesReady) null
         else semester.weekOf(date).takeIf { it in 1..totalWeeks } ?: 1
+
+    // A previously composed pager can run after a calendar choice or a new term has arrived.
+    internal fun weekForPager(renderedTerm: AcademicTerm, request: ScheduleWeekRequest, pageCount: Int): Int? {
+        if (!loaded || !rulesReady || term != renderedTerm || weekRequest !== request || totalWeeks != pageCount) {
+            return null
+        }
+        return request.week.coerceIn(1, totalWeeks)
+    }
+
+    internal fun retainedWeek(previous: ScheduleUiState, visibleWeek: Int): Int? {
+        if (!previous.loaded || !previous.rulesReady || previous.term != term || previous.origin != origin ||
+            previous.semester.firstMonday != semester.firstMonday) return null
+        return (previous.requestedWeek ?: visibleWeek).coerceIn(1, totalWeeks)
+    }
 }
 
 /**
@@ -220,8 +239,21 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         }
     }
 
-    fun requestWeek(week: Int?) {
-        _uiState.update { it.copy(requestedWeek = week) }
+    fun requestWeek(week: Int) {
+        dateLookup?.cancel()
+        pendingDate = null
+        _uiState.update { it.copy(weekRequest = ScheduleWeekRequest(week)) }
+    }
+
+    internal fun takeWeekRequest(term: AcademicTerm, request: ScheduleWeekRequest, pageCount: Int): Int? {
+        while (true) {
+            val current = _uiState.value
+            val target = current.weekForPager(term, request, pageCount) ?: return null
+            if (_uiState.compareAndSet(current, current.copy(weekRequest = null))) {
+                visibleWeek = target
+                return target
+            }
+        }
     }
 
     private var pendingDate: LocalDate? = null
@@ -232,7 +264,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         val week = state.weekToOpen(pendingDate ?: LocalDate.now(campusTimeZone)) ?: return state
         visibleWeek = week
         pendingDate = null
-        return state.copy(requestedWeek = week)
+        return state.copy(weekRequest = ScheduleWeekRequest(week))
     }
 
     fun showToday(tomorrow: Boolean = false) {
@@ -246,6 +278,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
             } catch (_: Exception) {
                 AcademicTerm.current(date)
             }
+            ensureActive()
             openDate(target, date)
         }
     }
@@ -358,7 +391,13 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
             rules = rules, origin = result.origin, sourceRevision = result.sourceRevision,
             rulesReady = !school || allRules != null, rulesError = if (school) schoolRuleError else null,
         )
-        _uiState.value = if (reset) resolveWeek(next) else next
+        // A background update can extend or shorten the same term after a calendar selection.
+        val retained = if (reset && pendingDate == null) next.retainedWeek(state, visibleWeek) else null
+        _uiState.value = when {
+            !reset -> next
+            retained != null -> next.copy(weekRequest = ScheduleWeekRequest(retained))
+            else -> resolveWeek(next)
+        }
     }
 
     companion object {

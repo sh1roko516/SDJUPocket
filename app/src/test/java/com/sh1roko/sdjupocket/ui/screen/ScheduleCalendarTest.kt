@@ -1,11 +1,14 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleWeekRequest
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
@@ -14,6 +17,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleCalendarTest {
+    @Test fun stalePagerCannotConsumeANewerSelectionOrAnotherTerm() {
+        val autumn = AcademicTerm(2026, 1)
+        val last = ScheduleWeekRequest(1)
+        val current = ScheduleUiState(term = autumn, loaded = true, rulesReady = true, weekRequest = last)
+        val count = current.totalWeeks
+        assertNull(current.weekForPager(autumn, ScheduleWeekRequest(2), count))
+        assertNull(current.weekForPager(autumn, ScheduleWeekRequest(1), count))
+        assertNull(current.weekForPager(AcademicTerm(2026, 2), last, count))
+        assertNull(current.weekForPager(autumn, last, count + 1))
+        assertNull(current.copy(weekRequest = null).weekForPager(autumn, last, count))
+        assertEquals(1, current.weekForPager(autumn, last, count))
+    }
+
+    @Test fun pagerWaitsForRulesAndUsesTheCurrentWeekLimit() {
+        val request = ScheduleWeekRequest(60)
+        val state = ScheduleUiState(loaded = true, rulesReady = true, weekRequest = request)
+        val count = state.totalWeeks
+        assertNull(state.copy(rulesReady = false).weekForPager(state.term, request, count))
+        assertNull(state.copy(loaded = false).weekForPager(state.term, request, count))
+        assertEquals(count, state.weekForPager(state.term, request, count))
+    }
+
+    @Test fun aNewWeekCountKeepsTheSelectedOrVisibleWeekOnlyWithinTheSameCalendar() {
+        val first = Semester.Legacy.firstMonday
+        fun model(weeks: Int) = ScheduleUiState(
+            loaded = true, rulesReady = true, term = AcademicTerm(2026, 1),
+            schedule = ScheduleIndex.Builder(Semester(first, weeks)).build(),
+        )
+        val saved = model(16)
+        val more = model(18)
+        assertEquals(6, more.retainedWeek(saved.copy(weekRequest = ScheduleWeekRequest(6)), 3))
+        assertEquals(6, more.retainedWeek(saved, 6))
+        assertEquals(16, saved.retainedWeek(more, 18))
+        assertNull(more.retainedWeek(saved.copy(loaded = false), 6))
+        assertNull(more.retainedWeek(saved.copy(origin = ScheduleOrigin.MANUAL), 6))
+        assertNull(more.retainedWeek(saved.copy(term = AcademicTerm(2026, 2)), 6))
+        val shifted = ScheduleIndex.Builder(Semester(first.plusWeeks(1), 16)).build()
+        assertNull(more.retainedWeek(saved.copy(schedule = shifted), 6))
+    }
+
     @Test fun openingAWeekBeyondTheOfficialCalendarWaitsForLocalRules() {
         val extra = ScheduleRule(RuleKind.Add, weekday = 1, slot = 1, weeks = setOf(19), name = "实训")
         val state = ScheduleUiState(loaded = true, rulesReady = true, rules = ScheduleRules(listOf(extra)))
