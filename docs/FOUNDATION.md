@@ -132,3 +132,15 @@ try {
 - [模块存储](../app/src/main/java/com/sh1roko/sdjupocket/modules/ModuleStore.kt) 按安装保存手动停用集合。内置模块配置损坏时仅开放内置基础功能。确认操作携带用户预览时的快照，拒绝覆盖其他窗口刚保存的变更。先原子保存，再关闭准入、通知停止、发布可见快照并重新协调微件与续期。
 - 异步操作在启动前取得所属模块的激活标识。其他模块变化不使标识失效，先停后启会使旧标识失效。需要写缓存时先取得账号写入许可，再进入模块发布区。仅在最后一步同步写入，网络和解析留在锁外。已登录的界面按模块分配模型，概览汇总由课程数据、用电和校园卡三个数据源共同决定生命周期。
 - [来源选择器](../app/src/main/java/com/sh1roko/sdjupocket/modules/SourceSelection.kt) 以测试课表来源覆盖候选校验、试读、失败保留与缓存隔离。课表页按学期切换教务、手动和 ICS 数据，由宿主选择对应快照。当前没有面向所有能力的通用提供方切换菜单。
+
+## 声明式插件页面
+
+内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](../sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
+
+1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
+2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
+3. [PluginPageScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginPageScreen.kt) 用页面标识和安装包摘要重新查找声明。宿主提供标题栏、来源、管理入口和返回栈。页面和卡片同属一个插件。调用宿主考试页需有明确按钮和考试授权。
+4. [PluginProjections](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginProjections.kt) 根据实际可见的列表项共享课程读取。课程只用离线窗口。考试卡首次可见且缓存过期时，由宿主教务模块更新。滚动和返回不重复触发同一轮自动更新。内置考试卡仍沿用概览的数据加载策略。
+5. 工作区 v1 保存卡片和快捷动作的标识。停用、移除、撤权或隔离时保留配置，停止展示。切换账号会销毁对应界面。恢复备份不包含插件文件、权限或授权状态。
+
+外部能力和版本边界以 [SDK 兼容政策](../sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
