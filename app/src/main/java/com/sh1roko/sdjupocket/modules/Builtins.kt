@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
-import com.sh1roko.sdjupocket.contracts.notice.NoticeCapabilities
+import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.features.notice.NoticeModule
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.features.schedule.ScheduleModule

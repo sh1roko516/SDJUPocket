@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -13,7 +14,6 @@ import java.time.LocalTime
 import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 
 internal data class LocalSchedules(
     val active: ScheduleOrigin = ScheduleOrigin.SCHOOL,
@@ -55,11 +55,8 @@ internal object LocalSchedulesCodec {
 
     fun decode(term: AcademicTerm, raw: String): LocalSchedules = checked {
         SchedulePayload.checkSize(raw)
-        val fields = SchedulePayload.countJsonFields(raw, maxDepth = 4, includeNested = false)
-        val input = JSONTokener(raw)
-        val root = JSONObject(input)
-        require(root.length() == fields)
-        require(input.nextClean() == '\u0000' && root.get("term") == term.key)
+        val root = boundedJsonObject(raw, maxDepth = 4)
+        require(root.get("term") == term.key)
         require(root.keys().asSequence().all { it == "term" || it == "active" || it == "manual" || it == "ics" })
         LocalSchedules(
             active = ScheduleOrigin.valueOf(root.get("active") as String),

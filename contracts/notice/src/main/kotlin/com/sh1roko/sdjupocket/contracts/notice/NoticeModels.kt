@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.contracts.notice
 
-/** Names are part of the existing encrypted cache keys. School endpoints belong to the host. */
+/** Names are part of the existing encrypted cache keys. School endpoints belong to the source adapter. */
 enum class NoticeCategory(val label: String) {
     School("校务公告"),
     Week("一周安排"),

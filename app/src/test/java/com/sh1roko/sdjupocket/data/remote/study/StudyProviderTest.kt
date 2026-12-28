@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
-import com.sh1roko.sdjupocket.data.remote.webViewComponentOrNull
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame

@@ -52,10 +52,66 @@ class NoticeFeedTest {
         assertEquals(1, calls)
         assertEquals(list("Week"), feed.ui.value.list)
         assertFalse(feed.ui.value.warning.orEmpty().contains("sensitive"))
+        assertTrue(feed.ui.value.offerWebsite)
         assertFalse(feed.ui.value.loading)
         feed.load(Week)
         yield()
         assertEquals(NoticeState(Week, empty), feed.ui.value)
+    }
+
+    @Test fun reopeningAnOversizedLiveListRestoresTheLastCompletePageEvenWhenOffline() = runBlocking {
+        var calls = 0
+        val reader = Reader { _, _ ->
+            if (calls++ > 0) error("offline")
+            val rows = List(NoticeIndexStore.MAX_ITEMS + 1) { Headline("Row $it", "", "https://example.org/$it") }
+            NoticeList(rows, "page3", 1)
+        }
+        val feed = NoticeFeed(reader, this)
+        feed.open(Week)
+        yield()
+        assertEquals(NoticeIndexStore.MAX_ITEMS + 1, feed.ui.value.list?.items?.size)
+        feed.open(Week)
+        yield()
+        assertEquals(list("Week"), feed.ui.value.list)
+        assertFalse(feed.ui.value.loading)
+        assertNotNull(feed.ui.value.warning)
+    }
+
+    @Test fun reopeningEqualContentStillUpdatesTheIdentityForTheNextPage() = runBlocking {
+        var current = list("same")
+        val reader = object : NoticeReaderService {
+            override suspend fun snapshot(category: NoticeCategory) = current
+            override suspend fun refresh(category: NoticeCategory, previous: NoticeList?): NoticeRefresh {
+                if (previous == null) error("offline")
+                assertSame(current, previous)
+                return NoticeRefresh(list("second"))
+            }
+            override suspend fun article(category: NoticeCategory, item: Headline): Article = error("unused")
+        }
+        val feed = NoticeFeed(reader, this)
+        feed.open(Week)
+        yield()
+        current = current.copy()
+        feed.open(Week)
+        yield()
+        feed.load(Week, more = true)
+        yield()
+        assertEquals(list("second"), feed.ui.value.list)
+    }
+
+    @Test fun obsoletePageRestoresLatestHeadlinesInsteadOfRetryingTheOldCursor() = runBlocking {
+        val feed = NoticeFeed(Reader { _, previous ->
+            if (previous != null) throw NoticeListChanged()
+            list("old")
+        }, this)
+        feed.open(Week)
+        yield()
+        feed.load(Week, more = true)
+        yield()
+        assertEquals(list("Week"), feed.ui.value.list)
+        assertFalse(feed.ui.value.loadingMore)
+        assertNotNull(feed.ui.value.warning)
+        assertFalse(feed.ui.value.offerWebsite)
     }
 
     @Test fun staleFirstRequestCannotOverwriteNewVisitToSameCategory() = runBlocking {

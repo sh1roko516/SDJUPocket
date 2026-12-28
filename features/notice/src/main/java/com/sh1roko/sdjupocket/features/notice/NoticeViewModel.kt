@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.NoticeListChanged
 import com.sh1roko.sdjupocket.contracts.notice.NoticeReaderService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +31,7 @@ internal data class NoticeState(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val warning: String? = null,
+    val offerWebsite: Boolean = false,
 )
 
 /** Driven by one UI scope. A provider may ignore cancellation or return late after switching back. */
@@ -38,27 +41,44 @@ internal class NoticeFeed(private val reader: NoticeReaderService, private val s
     private var job: Job? = null
     private var revision = 0L
 
-    fun load(category: NoticeCategory, more: Boolean = false) {
+    fun open(category: NoticeCategory) = start(category, more = false, reopen = true)
+
+    fun load(category: NoticeCategory, more: Boolean = false) = start(category, more, reopen = false)
+
+    private fun start(category: NoticeCategory, more: Boolean, reopen: Boolean) {
         val current = state.value
-        val previous = current.list.takeIf { current.category == category }
-        if ((more && previous?.next == null) || (current.loading && current.category == category)) return
+        val discardTail = reopen && (current.list?.items?.size ?: 0) > NoticeIndexStore.MAX_ITEMS
+        val previous = current.list.takeIf { current.category == category && !discardTail }
+        if ((more && previous?.next == null) || (current.loading && current.category == category && !discardTail)) return
         val request = ++revision
         job?.cancel()
         state.value = NoticeState(category, previous, loading = true, loadingMore = more)
         job = scope.launch {
+            // StateFlow conflates equal lists, but pagination requires the exact published instance.
+            var displayed = previous
             try {
-                if (previous == null) {
+                if (previous == null || reopen) {
                     val cached = reader.snapshot(category)
                     ensureActive()
                     if (request != revision) return@launch
-                    state.value = state.value.copy(list = cached)
+                    displayed = cached ?: previous
+                    state.value = state.value.copy(list = displayed)
                 }
-                val fresh = reader.refresh(category, if (more) previous else null)
+                val fresh = try {
+                    reader.refresh(category, if (more) previous else null)
+                } catch (changed: NoticeListChanged) {
+                    val latest = reader.snapshot(category) ?: throw changed
+                    ensureActive()
+                    if (request == revision) {
+                        state.value = NoticeState(category, latest, warning = "列表已更新，已显示最新通知")
+                    }
+                    return@launch
+                }
                 ensureActive()
                 if (request != revision) return@launch
                 val warning = when {
                     fresh.saved -> null
-                    fresh.list.items.size > MAX_CACHED_ITEMS -> "本机仅保留前 500 条以内的完整分页"
+                    fresh.list.items.size > NoticeIndexStore.MAX_ITEMS -> "每个栏目最多离线保存 ${NoticeIndexStore.MAX_ITEMS} 条标题"
                     else -> "本次列表未能保存到本机"
                 }
                 state.value = NoticeState(category, fresh.list, warning = warning)
@@ -68,7 +88,8 @@ internal class NoticeFeed(private val reader: NoticeReaderService, private val s
             } catch (e: Exception) {
                 ensureActive()
                 if (request == revision) state.value = state.value.copy(
-                    loading = false, loadingMore = false,
+                    list = displayed, loading = false, loadingMore = false,
+                    offerWebsite = true,
                     warning = (e as? NoticeError)?.reason ?: "暂时无法更新，请检查网络后重试",
                 )
             }

@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.features.notice
 
-import com.sh1roko.sdjupocket.contracts.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.platform.api.Descriptor
 import com.sh1roko.sdjupocket.platform.api.Inputs
 import com.sh1roko.sdjupocket.platform.api.ModuleSession

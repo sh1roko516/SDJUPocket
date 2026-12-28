@@ -21,7 +21,7 @@ import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.Kind
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.ORIGIN
-import com.sh1roko.sdjupocket.data.remote.webViewComponentOrNull
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException

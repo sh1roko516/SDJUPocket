@@ -69,7 +69,9 @@ android {
 dependencies {
     implementation(project(":contracts:schedule"))
     implementation(project(":contracts:academic"))
+    implementation(project(":contracts:notice"))
     implementation(project(":contracts:study"))
+    implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:network"))
     implementation(project(":core:storage"))

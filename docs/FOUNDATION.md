@@ -11,6 +11,8 @@
                    ├─ implementation ──▶ :contracts:schedule
                    ├─ implementation ──▶ :contracts:study
                    ├─ implementation ──▶ :contracts:academic
+                   ├─ implementation ──▶ :contracts:notice
+                   ├─ implementation ──▶ :core:common
                    ├─ implementation ──▶ :core:designsystem
                    ├─ implementation ──▶ :core:network
                    ├─ implementation ──▶ :core:storage
@@ -20,7 +22,9 @@
                    ├─ implementation ──▶ :features:academic
                    └─ implementation ──▶ :features:schedule
 :adapters:sdju     ── api ─────────────▶ :contracts:academic
-                   └─ api ─────────────▶ :contracts:schedule
+                   ├─ api ─────────────▶ :contracts:notice
+                   ├─ api ─────────────▶ :contracts:schedule
+                   └─ implementation ──▶ :core:common
 :features:study    ── api ─────────────▶ :contracts:study
                    └─ api ─────────────▶ :platform:api
 :features:academic ── api ─────────────▶ :contracts:academic
@@ -29,13 +33,14 @@
                    └─ api ─────────────▶ :platform:api
 :platform:runtime  ── api ─────────────▶ :platform:api
 :features:notice   ── api ─────────────▶ :contracts:notice
+                   ├─ api ─────────────▶ :platform:api
+                   ├─ implementation ──▶ :core:common
                    └─ implementation ──▶ :core:designsystem
-:contracts:notice  ── api ─────────────▶ :platform:api
 ```
 
-课表、学习通和教务查询各自拆分为契约与业务服务两个 JVM 工程。`:adapters:sdju` 负责上海电机学院的教务查询、课表月份选择和字段解析。`:app` 管理账号凭据、已认证的传输、数据库和页面。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。以下注册表只接受随应用编译的 Kotlin 实现。用户导入的声明式插件不能直接解析这些内部接口。
+课表、学习通、教务和资讯各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。前三个服务是 JVM 工程，资讯服务与 Compose 阅读页同属一个 Android 库。`:adapters:sdju` 实现教务查询、课表月份选择和学校资讯解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
-依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。教务和课表的能力键在相应的业务服务中，因此 `:adapters:sdju` 只需要依赖 `:contracts:academic` 和 `:contracts:schedule`。提取资讯适配器前须先分开它的注册键和业务数据接口，避免经契约间接引用平台。
+依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
 ## 课表的来源、服务和使用者
 
@@ -92,31 +97,36 @@
 ## 从资讯页面追到账号服务
 
 1. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 通过 [AccountContent](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/AccountContent.kt) 按登录代次持有页面的 `ViewModelStore`。[NoticeRoute](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 在这个作用域里通过 `ServiceLocator.noticeViewModel()` 创建模型。页面使用 `NoticeViewModel`，模型只通过 [NoticeReaderService](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeServices.kt) 读取列表、快照和文章。外链由宿主校验后打开。
-2. [noticeModel 与 NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt) 捕获当前登录代次，为该模型创建 `ModuleRuntime` 和 `runtime.app.child()`。首次读取时，子作用域解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 提供的 `campus.notice.read`。注册本身不会触发联网。
-3. [学校适配器](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeAdapters.kt) 提供必需的公开来源 `sdju.notice.public`、账号索引 `campus.notice.index` 以及可选的校内来源 `sdju.notice.campus`。它们留在 `:app`，因为学校地址、认证跳转、旧索引的加密格式和按登录代次提交缓存都由宿主管理。
-4. [AccountLifetime](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AccountLifetime.kt) 切换身份时先使旧代次失效，再取消旧任务。账号任务结束或模型被清理都会关闭宿主。关闭标记立即生效，运行时异步释放。读取前后都要校验归属，已交给阅读器的图片和 PDF 句柄也受此约束。
+2. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 为本次登录及模块启用周期保留一组 `AccountServices`。每个模型使用独立的 [NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt)。首次读取时解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 的 `campus.notice.read`。窗口间共享各栏目的快照和互斥锁。清理一个模型只取消该窗口的调用及图片、PDF 读取。
+3. [能力声明](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeCapabilities.kt) 要求公开来源 `sdju.notice.public` 和本地索引 `campus.notice.index`，校内来源 `sdju.notice.campus` 可选。读取 [加密标题索引](../app/src/main/java/com/sh1roko/sdjupocket/data/mapping/NoticeIndexAdapter.kt) 不会创建网络客户端。旧数据经 [栏目地址规则](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt) 校验后使用。
+4. [学校来源](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt) 按栏目生成请求，解析列表并清理正文。[NoticeWeb](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeWeb.kt) 实现 `SdjuNoticeSession`，管理跳转、认证和资源大小。公开栏目列表全程走匿名客户端。用户点开标题后才允许处理学校跳转至受保护的正文。适配器拿到页面正文、移除查询参数的最终地址和延迟读取的附件，不接触密码、Cookie 或认证票据。
+5. [AccountLifetime](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AccountLifetime.kt) 切换身份时先使旧代次失效，再取消旧任务。停用后重新启用也会换一组服务。读取前后、写入时和读取延迟附件时都要核对当前访问权限。更换学校实现需同时提供相应的 `NoticeDirectory` 和来源，按账号及来源隔离索引。
 
 ### 替换公开来源
 
-在 `:app` 的挂起测试中，假设 `source` 实现 `PublicNoticeSource`，`store` 实现 `NoticeIndexStore`，`accounts` 为测试账号的 `AccountLifetime`。可直接装配没有校内来源的实例。
+在 `:app` 的挂起测试中，假设 `source` 实现 `PublicNoticeSource`，`store` 实现 `NoticeIndexStore`。下面的测试只注册公开来源，退出时释放整个测试账号的服务。
 
 ```kotlin
-val generation = accounts.generation
-val host = NoticeHost(
-    publicSource = { source },
-    campusSource = null,
-    index = { store },
-    checkOwner = { accounts.check(generation) },
-)
+val accounts = AccountLifetime()
+val modules = ModuleStore(ModuleSnapshot(), {})
+val readers = AccountServices(accounts, modules, Builtin.Notice, NoticeCapabilities.reader) {
+    noticeRuntime(publicSource = { source }, index = { store })
+}
 try {
-    val first = host.refresh(NoticeCategory.School).list
-    if (first.next != null) host.refresh(NoticeCategory.School, first)
+    NoticeHost(readers.current()).use { window ->
+        val first = window.refresh(NoticeCategory.School).list
+        if (first.next != null) window.refresh(NoticeCategory.School, first)
+    }
 } finally {
-    host.close()
+    accounts.rotate(accounts.generation) {}
 }
 ```
 
-翻页要传回同一账号、同一栏目最后返回的快照对象，复制后再传会被拒绝。生产装配若只启用公开来源，应在 `noticeModel` 传入 `campusEnabled = false`，同时关闭公开链接跳转至受保护站点的能力。替换来源时仍需校验地址、清理正文，并让取消信号向上传递。参见 [宿主测试](../app/src/test/java/com/sh1roko/sdjupocket/di/NoticeHostTest.kt) 和 [模块集成测试](../app/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeModuleIntegrationTest.kt)。
+翻页传回同一账号和栏目已发布的原始快照。新首页或成功保存的新分页会使旧游标失效。遇到 `NoticeListChanged` 时重新读取快照，避免旧窗口覆盖新结果。
+
+追加后超过 500 条时，额外标题只保留在浏览它们的窗口。其他窗口可以读取最后保存的完整分页。写入时若发生取消，下一次访问先核对磁盘中的索引。已知索引未变就恢复原窗口的翻页位置，索引已更新或无法核实时则作废旧游标。
+
+使用学校装配但只提供公开查询时，在 `noticeRuntime` 传入 `campusEnabled = false`，同时阻止文章跳转至受保护站点。参见 [宿主测试](../app/src/test/java/com/sh1roko/sdjupocket/di/NoticeHostTest.kt)、[模块集成测试](../app/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeModuleIntegrationTest.kt) 和 [分页测试](../features/notice/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeServiceTest.kt)。
 
 ## 宿主中保留的全局访问
 

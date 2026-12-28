@@ -61,15 +61,16 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | `data/remote/`、`data/session/` | 服务访问、解析、会话恢复和错误分类。各服务保有独立的授权数据 |
 | `data/local/`、`data/local/db/` | 本地凭据、偏好、壁纸、SQLite 表与迁移 |
 | `data/mapping/` | 教务缓存行与展示模型、资讯标题 JSON 与列表之间的双向转换 |
-| [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、标题、受限附件和能力契约 |
+| [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、地址规则、标题索引、受限附件和读取接口 |
 | [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) | 课表、显示规则、学期快照与本地读取契约 |
 | [`:contracts:study`](../contracts/study/build.gradle.kts) | 作业、考试、截止时间、只读会话和提醒摘要接口 |
-| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、网页结构、课表查询月份及字段映射。只依赖课表与教务契约，校方会话由宿主提供 |
+| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、课表查询月份、资讯栏目、网页结构及字段映射。依赖三组业务契约，由宿主提供各自的会话 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示，合并失效信号，协调续期和可选的本地提醒 |
 | [`:features:academic`](../features/academic/build.gradle.kts) | 分栏快照、重复刷新合并、成绩回填及恢复版本检查 |
 | [`:features:schedule`](../features/schedule/build.gradle.kts) | 账号级课表服务，装配本地来源和可选的联网刷新，按实际教学周读取相邻学期 |
-| [`:features:notice`](../features/notice/build.gradle.kts) | 独立资讯服务、列表与阅读器，使用账号作用域，校内来源可选 |
+| [`:features:notice`](../features/notice/build.gradle.kts) | 资讯能力注册、账号级分页服务、列表与正文阅读器，校内来源可选 |
+| [`:core:common`](../core/common/build.gradle.kts) | 共享的 JSON 结构检查、组件初始化失败处理。JVM 测试显式提供 `org.json`，Android 运行时使用系统实现 |
 | [`:core:designsystem`](../core/designsystem/build.gradle.kts) | Miuix 主题、卡片、设置行、模糊栏、返回动效与加载反馈，不读取账号和外观偏好 |
 | [`:core:network`](../core/network/build.gradle.kts) | 纯 JVM 模块。提供逐跳请求策略及可取消、限制响应大小的传输实现 |
 | [`:core:storage`](../core/storage/build.gradle.kts) | Android 库。提供 SQLite 事务、原子文件替换及设备密钥加解密 |
@@ -97,6 +98,12 @@ flowchart LR
     Academic --> School[上海电机学院教务适配器]
     School --> Transport[教务专用网页会话]
     Transport --> Campus
+    VM --> Notices[资讯阅读服务]
+    Notices --> NoticeCache[本机加密标题索引]
+    Notices --> NoticeSource[学校资讯适配器]
+    NoticeSource --> Guest[匿名公开列表]
+    NoticeSource --> Portal[校内资讯会话]
+    Portal --> Session
     VM --> Learning[学习通查询服务]
     Learning --> Study[学习通网页客户端]
     Learning --> Reminders[本地作业提醒摘要]
@@ -109,8 +116,8 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 ### 网络、存储与备份的边界
 
 - 在应用层选择网络配置。门户客户端使用持久化 Cookie 和登录代次检查，aTrust 使用单独的逐跳 Cookie 拦截器。手动 Cookie 仅对允许的 HTTPS 来源生效，网关可以为指定的业务站点写入会话。新增认证头时检查 `Http.kt` 中跨来源移除的字段，并扩展 `HttpProfileTest`。
-- `NoticeRoute` 在当前账号的 ViewModelStore 中创建 `NoticeViewModel`。`di/NoticeHost.kt` 为本次登录代次装配 `NoticeModule`、公共来源、可选校内来源和加密索引。注册时不读取数据。关闭宿主后先撤销访问，再异步释放运行时。更换来源只改装配，参见 `NoticeHostTest` 和 `NoticeModuleIntegrationTest`。
-- `NoticeParser` 只将登记过的文内引用交给阅读器。图片限 8 MiB，PDF 限 16 MiB。WebView 不启用 JavaScript、不读取文件，只有用户点击已登记的外链才由宿主打开。标题缓存保留原有键和格式，翻页必须传回当前服务在该栏目最后发出的快照。正文恢复仅从本账号栏目列表匹配地址摘要，不在系统恢复状态中保存标题、正文或 URL。
+- `NoticeRoute` 在账号的 `ViewModelStore` 中创建 `NoticeViewModel`。同一账号和模块启用周期内的模型通过各自的 `NoticeHost` 共用 `AccountServices` 中的阅读服务。先读本地标题，再异步刷新。释放窗口会取消该窗口的读取，退出、切换账号和停用模块会使全部旧请求和附件失效。参见[资讯装配示例](FOUNDATION.md#替换公开来源)。
+- `NoticeDirectory` 提供栏目入口及标题、游标、外链的校验规则。`SdjuPublicNotices` 和 `SdjuCampusNotices` 在学校适配器内解析列表和正文，宿主持有 `NoticeWeb` 和 `NoticeIndexAdapter`。正文恢复只从当前账号对应的栏目中匹配地址摘要，系统恢复状态中不保存标题、正文或 URL。
 - `NoticeWeb` 为每个账号会话分别装配公开和认证传输。`NoticeRequests` 逐跳检查来源，公开内容并行读取，首次进入校内站点或公开重定向入口时取得互斥锁，直到整条链结束。等待锁和请求返回后重新检查账号，凭据只在获取时短暂持有账号锁。用 `NoticeRequestsTest` 模拟跳转和过期续期，无需真实账号。
 - 资讯和地图通过 `BoundedTransport` 读取有限大小的正文。对没有长度头的响应也检查实际长度。持久化会话依赖调用线程上的登录代次，不能直接将这些同步调用改成 OkHttp 异步回调。`:core:network:test` 使用本机回环端口验证断流、超时、取消和超限。
 - 数据库仍由 `AppDatabase` 统一打开并升级。`writeTransaction` 复用调用方连接，事务块内不挂起，异常回滚，成功后再通知观察者。`replaceContents` 调用方负责串行化，输出流交给 AtomicFile 结束写入。设备密钥别名、关联数据和偏好键由各存储调用方决定。
@@ -181,9 +188,9 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 - 「更多 → 学校事务 → 座位预约」按 i 电机的空间预约入口接入学校 `zwyy.sdju.edu.cn`。`SeatClient` 使用统一认证，按校园账号及会话代次校验身份，只在页面生命周期内持有查询令牌。`space/pcTopFor`、`space/pick` 和 `Space/map` 提供开放日期、区域及固定时段，`Space/seat` 查询可选座位。研讨室由 `seminar/siftdate`、`index`、`list` 和 `seminar` 提供日期、场馆、分页列表和人数、开放时间等限制。按接口日期查询，不推断未来天数，时间轴按自午夜起的分钟数读取。
 - 当前预约取自 `index/subscribe`，只列座位和空间。历史和违约分别请求 `member/seat`、`member/seatRenege` 及 `seminar/books`、`seminar/reneges`。预约数据实时变化，不落盘、不进备份。错误与空结果分开处理。
 - `SeatForm` 使用一次性 WebView 配置文件。学校 H5 完成认证、到达首页后仅跳转一次，座位表单传区域、日期和可用座位编号，研讨室传场地和日期。学校最终时段、同行人、签到、预约或取消确认均由学校表单处理。不要以进入表单或关闭页面作为预约成功的依据。关闭后重新查询，失败时可用系统浏览器进入无凭据的学校链接。回归测试只读至确认页，不自动提交。
-- 「更多 → 学校事务 → 资讯通知」由 `NoticeViewModel` 管理栏目和分页。`NoticeCache` 按校园账号与栏目使用设备密钥加密保存列表，刷新或翻页失败时保留上次结果。缓存不写入账号备份。校务公告与一周安排只解析主栏 `.col_news_list .news_list`，兼容分开的年月日和完整日期。
-- 校内通知使用独立的内存会话。`NoticeWeb` 复用校园认证和校外访问客户端，读取学生门户 `site` 配置后获取站点 2、栏目 50 的通知。页码从 0 开始，每页 8 条，仅解析 JSONP 的数据部分。切换账号后旧请求失效。联调只记录数量和结构，禁止输出认证参数、会话或校内通知原文。
-- 正文由 `NoticeParser` 清理后交给禁用脚本的阅读页，校内图片走当前资讯会话。嵌入 PDF 在应用缓存目录临时打开，用完删除。预览限制为 16 MiB 文件、最多 12 页，达到图像预算即停止，完整文件可从附件或原文查看。回归覆盖三个栏目的分页、离线标题、打开正文再返回、图片及 PDF 缩放。
+- 「更多 → 学校事务 → 资讯通知」按校园账号和栏目读取 `notice_lists`，沿用原键和加密格式。标题、日期、地址、来源及分页信息留在设备上，正文按需读取，资讯缓存不写入账号备份。刷新失败保留现有标题。每栏目上限由 `NoticeIndexStore.MAX_ITEMS` 定义，追加后超过 500 条时沿用最后一次完整保存的分页及其游标。只有当前窗口保留额外内容。旧窗口遇到 `NoticeListChanged` 时重新取快照。
+- 校务公告与一周安排的列表只用匿名请求，校验最终地址和对应栏目，解析 `.col_news_list .news_list`。校内通知使用单独的内存会话。`SdjuCampusNotices` 读取学生门户的 `site` 配置，查询站点 2、栏目 50，每页 8 条，从第 0 页开始。接受直接 JSON 和约定的 JSONP 回调，仅解析数据部分。缺少必需字段、重复键、异常总数或会话失效不能当成空列表。联调只记录数量和结构。
+- `NoticeParser` 仅将登记过的图片和外链交给阅读器。WebView 禁用脚本与文件访问，外链需用户主动点击。图片限 8 MiB，PDF 限 16 MiB，通过临时文件渲染后立即清理，最多预览 12 页且受图像预算限制。系统网页组件不可用或渲染进程退出时改用简版文字和预览图。简版不加载网页图片或打开行内链接，完整内容从右上角「原文」进入。
 - 「更多 → 学校事务」的考试与成绩、培养方案共用当前校园会话的 `AcademicViewModel`。考试、成绩、培养方案分别按需加载，保留各自的加载、错误、上次结果和更新时间。切换校园账号或重建会话时销毁。底栏学习通内容继续由 `StudyViewModel` 管理。
 - `AcademicService` 按栏目合并并发刷新，缓存读取和在线查询使用独立接口。`AcademicLocalStore` 只负责本机快照。在线时 `SdjuAcademicSource` 串行访问同一账号的 `JwglWeb`，在 IO 线程完成网络与解析。仅读缓存时不会构造 `JwglWeb` 或访问凭据。请求前后校验登录名和会话代次。仅已建立的会话过期才自动重试一次。异常、日志和测试不得包含真实个人数据，缓存与备份只保存解析后的教务字段，不保存原始页面、票据或带内部编号的 URL。
 - `AcademicSection` 将考试、学期目录、每个学期的已公布成绩和培养方案分别编码到 SQLite。按校园账号和类别读取，缓存不等待网络互斥锁。页面首次打开先读本地再后台刷新，60 秒内重复打开已成功加载的栏目不自动重发请求。网络失败仍显示上次数据，存储失败仍展示在线结果。学期目录和成功学期在同一事务写入，失败学期沿用旧采集时间。单个学期记录损坏不影响其他学期。恢复备份按账号和栏目更新版本，刷新开始时的版本与当前不符就放弃写入并重读缓存。

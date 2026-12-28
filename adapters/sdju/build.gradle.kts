@@ -4,7 +4,9 @@ plugins {
 
 dependencies {
     api(project(":contracts:academic"))
+    api(project(":contracts:notice"))
     api(project(":contracts:schedule"))
+    implementation(project(":core:common"))
     implementation(libs.coroutines.core)
     implementation(libs.jsoup)
     implementation(libs.okhttp)

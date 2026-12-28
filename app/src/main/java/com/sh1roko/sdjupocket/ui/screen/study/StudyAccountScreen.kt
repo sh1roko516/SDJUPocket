@@ -40,7 +40,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.Kind
-import com.sh1roko.sdjupocket.data.remote.webViewComponentOrNull
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
