@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.contracts.academic.Grade
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.contracts.academic.byExamStatus
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.jsoup.Jsoup
@@ -30,15 +31,29 @@ internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal fun String.plainText(): String =
     if ('<' in this || '&' in this) Jsoup.parseBodyFragment(this).text() else this
 
-internal fun Document.scripts() = select("script:not([src])").joinToString("\n") { it.data() }
+internal fun Document.scripts() = select("script:not([src])").joinToString("\n;\n") { it.data() }
 
 internal fun String.jsValue(name: String): Any? {
     val start = Regex("""\b(?:var|let|const)\s+$name\s*=\s*""").find(this)?.range?.last ?: return null
     val rest = substring(start + 1)
-    return if (rest.startsWith("JSON.parse(")) {
-        val encoded = JSONTokener(rest.substringAfter('(')).nextValue() as String
-        JSONTokener(encoded).nextValue()
-    } else JSONTokener(rest).nextValue()
+    fun invalid(): Nothing = throw AcademicError("无法识别教务页面中的数据，请稍后刷新")
+    // A parsed prefix such as [] in [].concat(...) is not the value of the assignment.
+    val wrapped = rest.startsWith("JSON.parse(")
+    val source = JSONTokener(if (wrapped) rest.substringAfter('(') else rest)
+    return try {
+        val value = if (wrapped) {
+            val literal = JSONTokener(source.nextValue() as? String ?: invalid())
+            val decoded = literal.nextValue()
+            if (literal.nextClean() != '\u0000' || source.nextClean() != ')') invalid()
+            decoded
+        } else source.nextValue()
+        when (source.nextClean()) {
+            '\u0000', ';', ',', '}' -> value
+            else -> invalid()
+        }
+    } catch (_: JSONException) {
+        invalid()
+    }
 }
 
 internal object AcademicRecords {
@@ -106,8 +121,8 @@ internal object AcademicRecords {
             semesters[id] = label
             if (semesters.size > 128) throw AcademicError("成绩单学期数量异常")
         }
-        val select = doc.selectFirst("select#semester")
-        select?.select("option")?.forEach { option ->
+        val menus = doc.select("select#semester")
+        menus.select("option").forEach { option ->
             val id = option.attr("value").trim()
             val label = option.text().trim()
             if (label in placeholders && id in placeholderValues) return@forEach
@@ -115,7 +130,7 @@ internal object AcademicRecords {
         }
         if (semesters.isEmpty()) {
             when (val items = script.jsValue("semesters")) {
-                null -> if (select == null) throw AcademicError("未找到成绩单的学期列表")
+                null -> if (menus.isEmpty()) throw AcademicError("未找到成绩单的学期列表")
                 is JSONArray -> items.objects().forEach { add(it.value("id"), it.value("nameZh")) }
                 else -> throw AcademicError("无法识别成绩单的学期列表")
             }
@@ -136,7 +151,7 @@ internal object AcademicRecords {
                     is Int, is Long -> item.toString()
                     else -> return emptySet()
                 }
-                if (id.isBlank()) return emptySet()
+                if (id.isBlank() || id == "null") return emptySet()
                 add(id)
             }
         }

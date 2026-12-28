@@ -122,6 +122,31 @@ class AcademicRecordsTest {
         }
     }
 
+    @Test fun duplicateMenusCannotHideEarlierOrLaterTerms() {
+        fun menus(a: String, b: String) = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet/42", """<select id="semester">$a</select><select id="semester">$b</select>"""),
+        ).semesters
+        val autumn = """<option value="1">秋</option>"""
+        val spring = """<option value="2">春</option>"""
+        assertEquals(mapOf("1" to "秋"), menus("", autumn))
+        assertEquals(mapOf("1" to "秋", "2" to "春"), menus(autumn, autumn + spring))
+        assertThrows(AcademicError::class.java) { menus(autumn, """<option value="1">春</option>""") }
+    }
+
+    @Test fun onlyCompleteSemesterLiteralsCanRepresentAnEmptyTranscript() {
+        fun items(value: String) = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet/42", """<script>var semesters = $value</script><script>other()</script>"""),
+        ).semesters
+        assertTrue(items("[]").isEmpty())
+        assertTrue(items("JSON.parse('[]');").isEmpty())
+        for (value in listOf(
+            """[].concat([{"id":1}]);""", "JSON.parse('[]').concat(more)", "JSON.parse('[]'", "JSON.parse('[] !');",
+            """[{"id":1}] + other;""",
+        )) {
+            assertThrows(AcademicError::class.java) { items(value) }
+        }
+    }
+
     @Test fun scriptFallbackParsesOnlyData() {
         val page = SdjuAcademicPage(
             "/for-std/grade/sheet",

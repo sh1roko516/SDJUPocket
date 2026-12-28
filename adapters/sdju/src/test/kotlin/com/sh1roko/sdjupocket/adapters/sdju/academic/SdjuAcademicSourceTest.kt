@@ -154,7 +154,7 @@ class SdjuAcademicSourceTest {
         assertEquals(expected, labels("[1,2]"))
         assertEquals(expected, labels("""["1","2"]"""))
         assertEquals(expected, labels("""[1,"2"]"""))
-        for (invalid in listOf("[1,{}]", "[1,null]", "[1,false]", "[1,2.5]", "[]")) {
+        for (invalid in listOf("[1,{}]", "[1,null]", "[1,false]", "[1,2.5]", """[1," null "]""", "[]")) {
             assertEquals(listOf(null, null, null), labels(invalid))
         }
     }
