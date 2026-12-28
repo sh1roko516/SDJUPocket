@@ -35,7 +35,7 @@ class ScheduleSourcesTest {
         assertEquals(1, preview.manualCount)
         assertEquals(1, preview.icsCount)
         assertNull(preview.schoolCount)
-        val manual = LocalSnapshot(term, 1L, 10L, changed).result!!
+        val manual = LocalSnapshot(10L, changed).result!!
         assertEquals("自习二", manual.localRules.single().name)
         assertEquals(10L, manual.sourceRevision)
         assertEquals(0, manual.schedule.size)
@@ -46,11 +46,11 @@ class ScheduleSourcesTest {
         assertThrows(RuleConflict::class.java) {
             changed.withRule(ScheduleOrigin.MANUAL, ScheduleRuleEdit(initial, initial, remove = true))
         }
-        val imported = LocalSnapshot(term, 2L, 11L, other).result!!
+        val imported = LocalSnapshot(11L, other).result!!
         assertTrue(imported.localRules.isEmpty())
         assertEquals(1, imported.schedule.size)
         assertEquals(local, changed.withRule(ScheduleOrigin.MANUAL, remove))
-        assertNull(LocalSnapshot(term, 3L, 12L, other.copy(active = ScheduleOrigin.SCHOOL)).result)
+        assertNull(LocalSnapshot(12L, other.copy(active = ScheduleOrigin.SCHOOL)).result)
     }
 
     @Test fun anEditorCannotOverwriteAnotherWindowOrRestoreEvenWithAnEqualTimestamp() {
@@ -58,6 +58,9 @@ class ScheduleSourcesTest {
         val draft = original.copy(name = "草稿")
         val newer = original.copy(name = "已修改")
         val edit = ScheduleRuleEdit(original, draft)
+        edit.checkCalendar(semester.firstMonday)
+        assertThrows(RuleConflict::class.java) { edit.checkCalendar(null) }
+        assertThrows(RuleConflict::class.java) { edit.checkCalendar(semester.firstMonday.minusWeeks(1)) }
         assertEquals(draft.name, edit.resolve(original)?.name)
         assertThrows(RuleConflict::class.java) { edit.resolve(null) }
         assertThrows(RuleConflict::class.java) { edit.resolve(newer) }

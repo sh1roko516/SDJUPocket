@@ -85,7 +85,7 @@ internal class ScheduleRepository(
                 } catch (_: IllegalArgumentException) {
                     throw UnreadableCalendar(row.fetchedAt)
                 }
-                LocalSnapshot(term, key.second, row?.fetchedAt ?: 0L, data)
+                LocalSnapshot(row?.fetchedAt ?: 0L, data)
             }
         }
 
@@ -131,11 +131,17 @@ internal class ScheduleRepository(
             view: ModuleStore.Admission, term: AcademicTerm, origin: ScheduleOrigin, revision: Long, edit: ScheduleRuleEdit,
         ) {
             if (origin == ScheduleOrigin.SCHOOL) {
+                // A restored school document can move the first Monday without a local-source edit.
+                // Decode outside the commit gate. A newer publication inside the gate wins.
+                val before = changes.value[term]
+                val calendar = offline(term)
                 operation.commit(currentCoroutineContext()) {
                     view.commit {
                         val account = checkNotNull(resolveAccountId(owner))
                         synchronized(db) {
                             db.checkCalendarRevision(account, LocalSchedulesCodec.key(term), revision)
+                            val latest = memory.peek(owner, term.key) ?: calendar.takeIf { changes.value[term] === before }
+                            edit.checkCalendar(latest?.schedule?.semester?.firstMonday)
                             db.saveRule(account, edit)
                         }
                     }
@@ -154,21 +160,23 @@ internal class ScheduleRepository(
                 .map { it.removePrefix(LocalSchedulesCodec.PREFIX) }.distinct()
 
         override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? {
-            if (!readOnly) {
-                while (true) {
-                    operation.check(currentCoroutineContext())
+            // Do not migrate an old preference for a widget or a retired request. Both paths
+            // return the revision of the local selector they actually read, including SCHOOL.
+            while (true) {
+                operation.check(currentCoroutineContext())
+                val version = changes.value[term]
+                val selected = try {
                     val local = snapshot(term)
-                    val selected = local.result ?: school(term)?.copy(sourceRevision = local.revision)
-                    if (local.version == (changes.value[term]?.version ?: 0L)) return selected
+                    local.result ?: (if (readOnly) offline(term) else school(term))
+                        ?.copy(sourceRevision = local.revision)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // A damaged term must not mask the other day at a semester boundary.
+                    if (!readOnly) throw error
+                    null
                 }
-            }
-            // A missing/corrupt term must not mask the other day at a semester boundary.
-            return try {
-                snapshot(term).result ?: offline(term)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
+                if (version === changes.value[term]) return selected
             }
         }
 
