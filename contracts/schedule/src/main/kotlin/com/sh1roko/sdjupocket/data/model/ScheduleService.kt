@@ -50,8 +50,12 @@ class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
     val origin = result.origin
     val rules = ScheduleRules(if (origin == ScheduleOrigin.SCHOOL) rows else result.localRules, schedule.semester)
 
-    fun covers(date: LocalDate) =
-        schedule.semester.weekOf(date) in 1..maxOf(schedule.totalWeeks, rules.lastWeek)
+    val calendar = schedule.semester.let { semester ->
+        val weeks = maxOf(schedule.totalWeeks, rules.lastWeek).coerceAtMost(60)
+        if (weeks == semester.teachingWeeks) semester else semester.copy(teachingWeeks = weeks)
+    }
+
+    fun covers(date: LocalDate) = calendar.weekOf(date) in 1..calendar.teachingWeeks
 
     fun entriesOn(date: LocalDate) = rules.entriesOn(schedule, date).sortedBy { it.startTime }
 }
@@ -69,6 +73,7 @@ class ScheduleWindow(
         return terms.entries.firstOrNull { it.value.covers(date) }?.key ?: nominal
     }
 
+    fun rulesUnavailable(date: LocalDate) = termFor(date) in unavailable
     operator fun get(date: LocalDate): ScheduleProjection? = terms[termFor(date).takeUnless { it in unavailable }]
     fun entriesOn(date: LocalDate) = get(date)?.entriesOn(date)
 
