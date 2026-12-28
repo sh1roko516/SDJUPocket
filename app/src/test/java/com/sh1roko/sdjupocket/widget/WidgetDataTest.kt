@@ -78,6 +78,23 @@ class WidgetDataTest {
         return WidgetAgenda.from(window, monday.plusDays(day).atTime(LocalTime.parse(time)))
     }
 
+    @Test fun weeklyCellsBoundTheSizeOfOverlappingImportsAndRespectHiddenPlaces() {
+        val entry = agenda("08:09").next!!
+        assertEquals(WeekCellText("", ""), weekCellText(emptyList(), true))
+        val normal = entry.copy(name = "电机学", place = "临港 教学楼")
+        assertEquals(WeekCellText("电机学\n教学楼", "电机学 临港 教学楼"), weekCellText(listOf(normal), true))
+        assertEquals(WeekCellText("电机学", "电机学"), weekCellText(listOf(normal), false))
+
+        val many = List(120) { entry.copy(name = "课程号🔔" + "课".repeat(496), place = "教室".repeat(250)) }
+        val visible = weekCellText(many, true)
+        assertEquals("课程号🔔 +119", visible.label)
+        assertTrue(visible.description.endsWith("另有117门课"))
+        assertTrue(visible.description.length < 250)
+        assertTrue("教室" in visible.description)
+        assertFalse("教室" in weekCellText(many, false).description)
+        assertTrue(weekCellText(many.take(1), true).label.length < 80)
+    }
+
     @Test fun classStartsAndEndsAtTheActualMinute() {
         val before = agenda("08:09")
         assertEquals(monday.atTime(8, 10), before.nextChange())

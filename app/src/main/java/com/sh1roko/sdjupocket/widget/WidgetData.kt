@@ -118,3 +118,30 @@ internal data class WidgetData(
     val roomConfigured: Boolean = false,
     val hidden: String? = null,
 )
+
+internal data class WeekCellText(val label: String, val description: String)
+
+/**
+ * RemoteViews repeats each spanning lesson in every occupied slot. Keep the entire
+ * grid bounded even when an imported calendar contains hundreds of overlapping events.
+ */
+internal fun weekCellText(matches: List<ScheduleEntry>, showPlace: Boolean): WeekCellText {
+    val first = matches.firstOrNull() ?: return WeekCellText("", "")
+    val label = when {
+        matches.size > 1 -> first.name.prefix(4, "") + " +" + (matches.size - 1)
+        showPlace && first.place.isNotBlank() ->
+            first.name.prefix(40) + "\n" + first.place.trim().substringAfterLast(' ').prefix(30)
+        else -> first.name.prefix(40)
+    }
+    val spoken = 3
+    val description = matches.joinToString("，", limit = spoken, truncated = "另有${matches.size - spoken}门课") {
+        val name = it.name.prefix(40)
+        if (showPlace && it.place.isNotBlank()) name + " " + it.place.prefix(30) else name
+    }
+    return WeekCellText(label, description)
+}
+
+private fun String.prefix(limit: Int, suffix: String = "…"): String {
+    if (length <= limit || codePointCount(0, length) <= limit) return this
+    return substring(0, offsetByCodePoints(0, limit)) + suffix
+}

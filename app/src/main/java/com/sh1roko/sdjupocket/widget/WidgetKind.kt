@@ -224,17 +224,9 @@ internal enum class WidgetKind(
                     val matches = agenda.cell(day, index + 1)
                     val first = matches.firstOrNull()
                     val live = matches.any(agenda::ongoing)
-                    val label = when {
-                        first == null -> ""
-                        matches.size > 1 -> first.name.take(4) + " +" + (matches.size - 1)
-                        style[WidgetOption.WeekPlace] && first.place.isNotBlank() ->
-                            first.name + "\n" + first.place.trim().substringAfterLast(' ')
-                        else -> first.name
-                    }
-                    row.setTextViewText(id, label)
-                    row.setContentDescription(id, matches.joinToString("，") {
-                        if (style[WidgetOption.WeekPlace]) it.name + " " + it.place else it.name
-                    })
+                    val text = weekCellText(matches, style[WidgetOption.WeekPlace])
+                    row.setTextViewText(id, text.label)
+                    row.setContentDescription(id, text.description)
                     row.setInt(id, "setBackgroundResource", when {
                         live -> R.drawable.widget_active
                         first != null -> R.drawable.widget_tint
