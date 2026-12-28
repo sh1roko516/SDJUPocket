@@ -11,6 +11,7 @@ import com.sh1roko.sdjupocket.data.remote.notices.CampusNotices
 import com.sh1roko.sdjupocket.data.remote.notices.NoticeIndexAdapter
 import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
 import com.sh1roko.sdjupocket.data.remote.notices.PublicNotices
+import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.features.notice.NoticeModule
 import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
 import java.util.concurrent.atomic.AtomicBoolean

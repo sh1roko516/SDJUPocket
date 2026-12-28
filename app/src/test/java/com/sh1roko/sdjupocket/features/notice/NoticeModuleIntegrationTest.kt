@@ -2,7 +2,6 @@ package com.sh1roko.sdjupocket.features.notice
 
 import com.sh1roko.sdjupocket.contracts.notice.Article
 import com.sh1roko.sdjupocket.contracts.notice.Headline
-import com.sh1roko.sdjupocket.contracts.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore

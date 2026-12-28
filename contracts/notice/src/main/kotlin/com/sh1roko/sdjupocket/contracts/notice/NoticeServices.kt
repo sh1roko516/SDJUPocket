@@ -1,10 +1,5 @@
 package com.sh1roko.sdjupocket.contracts.notice
 
-import com.sh1roko.sdjupocket.platform.api.Key
-import com.sh1roko.sdjupocket.platform.api.Need
-import com.sh1roko.sdjupocket.platform.api.Offer
-import com.sh1roko.sdjupocket.platform.api.Version
-import com.sh1roko.sdjupocket.platform.api.VersionRange
 import java.io.IOException
 
 /** Only display fixed, safe failure messages. Never wrap cancellation as a source failure. */
@@ -48,20 +43,4 @@ interface NoticeReaderService {
 
     /** Resolve an article through the source that owns this category. */
     suspend fun article(category: NoticeCategory, item: Headline): Article
-}
-
-/** Stable typed capability identities. The account service accepts compatible 1.x providers. */
-object NoticeCapabilities {
-    const val MODULE_ID = "official.notice"
-    private val version = Version(1, 0, 0)
-    private val supported = VersionRange(version, Version(2, 0, 0))
-
-    val publicSource = Offer(Key("sdju.notice.public", PublicNoticeSource::class), version)
-    val campusSource = Offer(Key("sdju.notice.campus", CampusNoticeSource::class), version)
-    val indexStore = Offer(Key("campus.notice.index", NoticeIndexStore::class), version)
-    val reader = Offer(Key("campus.notice.read", NoticeReaderService::class), version)
-
-    val publicNeed = Need(publicSource.key, supported)
-    val campusNeed = Need(campusSource.key, supported)
-    val indexNeed = Need(indexStore.key, supported)
 }
