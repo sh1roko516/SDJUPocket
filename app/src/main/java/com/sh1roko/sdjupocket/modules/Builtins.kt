@@ -6,8 +6,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
-import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
-import com.sh1roko.sdjupocket.features.schedule.ScheduleModule
+import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
+import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration.View as WeekView
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.features.study.StudyModule
 import com.sh1roko.sdjupocket.platform.api.Offer
@@ -56,12 +56,13 @@ internal enum class Builtin(
     val summary: String,
     // A snapshot may be built on a worker. Resolve the vector only when its row is composed.
     val icon: () -> ImageVector,
+    val requires: List<Builtin> = emptyList(),
 ) {
     Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口", { MiuixIcons.GridView }),
     Clock("official.clock", "时钟", "概览时间、日期与表盘", { MiuixIcons.Recent }),
     Notice(NoticeRegistration.inbox),
-    ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据", { TabStudyIcon }),
-    ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑", { TabScheduleIcon }),
+    ScheduleData(ScheduleRegistration.id, ScheduleRegistration.title, ScheduleRegistration.description, { TabStudyIcon }),
+    ScheduleView(WeekView.id, WeekView.title, WeekView.description, { TabScheduleIcon }, requires = listOf(ScheduleData)),
     Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要", { MiuixIcons.Tasks }),
     Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
@@ -74,7 +75,6 @@ internal enum class Builtin(
         page.reader.module.descriptor.id, page.title, page.subtitle, page.icon,
     )
 
-    val requires: List<Builtin> get() = if (this == ScheduleView) listOf(ScheduleData) else emptyList()
     val pages get() = catalog.pages.filter { it.owner == this }
     val cards get() = catalog.cards.filter { it.owner == this }
     val settings get() = catalog.settings.filter { it.owner == this }
@@ -82,7 +82,7 @@ internal enum class Builtin(
     val tasks get() = catalog.tasks.filter { it.owner == this }
     val services get() = catalog.services.filter { it.owner == this }
     val widgets: List<String> get() = when (this) {
-        ScheduleData -> listOf("下一节课", "今日课表", "本周课表")
+        ScheduleData -> ScheduleRegistration.widgets
         Electricity -> listOf("宿舍电量")
         else -> emptyList()
     }
@@ -236,15 +236,21 @@ private val catalog: Catalog = Catalog().apply {
         noticeWindow(it)
     }
     with(Builtin.ScheduleData) {
-        card("day", OverviewItem.Schedule)
-        service(ScheduleModule(), ScheduleCapabilities.reader, "课程数据与规则投影")
+        val reader = ScheduleRegistration.reader
+        card(ScheduleRegistration.day, OverviewItem.Schedule)
+        service(reader.module, reader.offer, reader.title)
     }
     with(Builtin.ScheduleView) {
-        tab("$id/week", "课表", "Schedule", 40) { active, padding, calendar, cell ->
+        tab(WeekView.tab, WeekView.tabTitle, "Schedule", WeekView.position) { active, padding, calendar, cell ->
             ScheduleScreen(calendar, cell, contentPadding = padding, active = active)
         }
-        page("calendar", Destination.ScheduleCalendar, "教学日历", action = "open-calendar")
-        page("rules", Destination.ScheduleRules, "课程规则")
+        for (entry in WeekView.Page.entries) {
+            val destination = when (entry) {
+                WeekView.Page.Calendar -> Destination.ScheduleCalendar
+                WeekView.Page.Rules -> Destination.ScheduleRules
+            }
+            page(entry.key, destination, entry.title, action = entry.action)
+        }
     }
     with(Builtin.Study) {
         tab("$id/home", "学习", "Study", 20)

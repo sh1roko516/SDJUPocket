@@ -12,7 +12,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleService
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
-import com.sh1roko.sdjupocket.features.schedule.ScheduleModule
+import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import java.time.LocalDate
@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 
 internal fun scheduleRuntime(source: ScheduleSource, refresh: ScheduleRefresh? = null) =
     assembleModules(buildList {
-        add(ScheduleModule())
+        add(ScheduleRegistration.reader.module)
         add(provider(ScheduleCapabilities.source) { source })
         if (refresh != null) add(provider(ScheduleCapabilities.refresh) { refresh })
     })
@@ -92,7 +92,7 @@ internal class ScheduleHost(
     private suspend fun <T> read(block: suspend ScheduleService.() -> T): T = withContext(Dispatchers.IO) {
         checkActive()
         try {
-            val service = account.service(ScheduleCapabilities.MODULE_ID, ScheduleCapabilities.reader)
+            val service = account.service(ScheduleRegistration.id, ScheduleRegistration.reader.offer)
             checkActive()
             service.block()
         } finally {
