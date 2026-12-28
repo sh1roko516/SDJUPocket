@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -64,6 +65,8 @@ internal fun PluginScreen(
     applyChange: suspend (PluginChange) -> Unit,
     active: Boolean,
     onBack: () -> Unit,
+    onSaving: (Boolean) -> Unit,
+    onlyPluginId: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -73,6 +76,11 @@ internal fun PluginScreen(
     var reading by remember(active, state) { mutableStateOf<PluginRead?>(null) }
     var candidate by remember(active, state) { mutableStateOf<PluginCandidate?>(null) }
     var saving by remember { mutableStateOf(false) }
+    // Both the system back handler and every parent swipe container must respect this write.
+    if (active && saving) DisposableEffect(Unit) {
+        onSaving(true)
+        onDispose { onSaving(false) }
+    }
     var error by remember(active) { mutableStateOf<String?>(null) }
     val available = active && reading == null && choice == null && !saving
     val selected = state.plugins.find { it.pkg.id == selectedId }
@@ -128,7 +136,14 @@ internal fun PluginScreen(
         }
     }
     val request: (PluginPrompt) -> Unit = { if (available && pending == null) pending = it }
-    AnimatedDetailPage(
+    if (onlyPluginId != null) {
+        val item = state.plugins.find { it.pkg.id == onlyPluginId }
+        if (item == null) {
+            if (active && !saving) LaunchedEffect(onlyPluginId) { onBack() }
+        } else SubPageScaffold("插件详情", back) {
+            PluginDetails(item, state, available, request)
+        }
+    } else AnimatedDetailPage(
         target = target,
         contentKey = {
             when (it) {
@@ -250,20 +265,20 @@ private fun PluginList(
         if (reading == PluginDocument.Local) {
             SettingsRow("正在检查插件包…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else {
-            SettingNavRow("从文件安装", subtitle = "手动导入 .sdplugin，发布者身份未经验证。仅支持离线卡片。") {
+            SettingNavRow("从文件安装", subtitle = "手动导入 .sdplugin，发布者身份未经验证。支持离线卡片和页面。") {
                 if (interactive) pick(PluginDocument.Local)
             }
         }
         SettingsRowDivider()
         SettingSwitchRow(
             "暂停全部插件", checked = state.paused, enabled = interactive,
-            subtitle = if (state.paused) "已暂停，可逐个检查或移除插件。内置模块仍可用。" else "保留启用状态和授权，暂时隐藏全部插件卡片。",
+            subtitle = if (state.paused) "已暂停，可逐个检查或移除插件。内置模块仍可用。" else "保留启用状态和授权，暂时隐藏全部插件卡片、页面和快捷动作。",
             onCheckedChange = { pause ->
                 val action = if (pause) "暂停" else "恢复"
                 request(PluginPrompt(
                     "${action}全部插件？",
                     if (pause) "所有插件将停止显示数据。恢复时会沿用原有授权和启用状态。"
-                    else "已启用的插件将按原有授权重新显示卡片。未启用和已隔离的插件会继续停用。",
+                    else "已启用的插件将按原有授权恢复显示。未启用和已隔离的插件会继续停用。",
                     action, PluginChange.Pause(pause),
                 ))
             },

@@ -183,6 +183,26 @@ def unpack(files):
         label(text, LIMITS["stringUnits"], name, "$")
         resources[name] = text
 
+    pages = {}
+    page_cards = set()
+    if "pages" in manifest and api["min"] < 3:
+        raise Invalid(MANIFEST, "$.pages", "插件页面要求 api.min 至少为 3", "INCOMPATIBLE")
+    card_ids = {card["id"] for card in manifest["cards"]}
+    for i, page in enumerate(manifest.get("pages", [])):
+        path = f"$.pages[{i}]"
+        key = page["id"]
+        if key in pages:
+            raise Invalid(MANIFEST, path + ".id", "页面 ID 重复")
+        if len(manifest["id"] + "/page." + key) > 96:
+            raise Invalid(MANIFEST, path + ".id", "工作区动作标识不能超过 96 个字符", "LIMIT")
+        pages[key] = page
+        for j, ref in enumerate(page["cards"]):
+            if ref not in card_ids:
+                raise Invalid(MANIFEST, f"{path}.cards[{j}]", "页面只能引用本包已有卡片", "REFERENCE")
+            page_cards.add(ref)
+    # A view shared by two cards can be used on a page through either ID.
+    page_views = {c["view"] for c in manifest["cards"] if c["id"] in page_cards}
+
     referenced = set()
     used_capabilities = set()
     views = {}
@@ -192,6 +212,13 @@ def unpack(files):
         count += 1
         if count > LIMITS["nodes"] or depth > LIMITS["viewDepth"]:
             raise Invalid(file, path, "单棵视图超过 64 个节点或 16 层", "LIMIT")
+        if node["type"] == "openPage":
+            if api["min"] < 3:
+                raise Invalid(file, path, "页面入口要求 api.min 至少为 3", "INCOMPATIBLE")
+            if file in page_views:
+                raise Invalid(file, path, "页面中的卡片不能包含插件页面入口", "REFERENCE")
+            if node["page"] not in pages:
+                raise Invalid(file, path + ".page", "只能打开本包已声明的页面", "REFERENCE")
         key = NODE_CAPABILITIES.get(node["type"])
         if key:
             if key not in dependencies:

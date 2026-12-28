@@ -1,8 +1,8 @@
 # 口袋电机离线插件 SDK
 
-SDK 0.2.0 支持声明式插件 API 1 和 API 2。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
+SDK 0.3.0 支持声明式插件 API 1 至 3。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
 
-[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md) 和 [API 2 课程卡边界](compat/api2/README.md)。
+[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md)、[API 2 课程卡边界](compat/api2/README.md) 和 [API 3 页面用例](tests/test_api3_pages.py)。
 
 ## 单独使用 SDK
 
@@ -66,7 +66,35 @@ sdplugin inspect ./dist/course-card.sdplugin
 
 宿主按上海时间检查今天和明天的课表，跳过已经开始的课，仅显示一条形如「示例物理 · 1月4日 08:10」的文字。无课或本地课表缺失时显示提示。该组件没有动作，不读取教师、教室或备注，也不触发课表联网刷新。实际课表请在宿主中更新。
 
-## 四份示例
+## 把几张卡片组合成插件页面
+
+[课前手册](examples/campus-agenda)有 4 张卡片。`entry` 可放在概览，点击「打开插件页面 · 学习日程」后依次看到下一节课、近期考试和出门清单。在空目录执行以下命令。若未把 `sdplugin` 加入 PATH，可改用 `python /本机路径/sdk/sdplugin`。
+
+```text
+sdplugin create agenda --template campus-agenda
+sdplugin check ./agenda
+sdplugin dev ./agenda --replay courses-next,exams-empty,offline,revoked
+sdplugin build ./agenda
+sdplugin inspect ./dist/agenda.sdplugin
+```
+
+打开 `dist/agenda.preview.html`，在第一帧点击入口，检查卡片顺序，点「返回本帧卡片」回到概览。预览仅使用当前文件的锚点，不执行脚本。考试详情按钮在手机上才会打开。撤权帧不显示卡片或页面。预览展开后最多 8 MiB，遇到 `LIMIT` 可分批重放，不影响独立的打包检查。
+
+在 [manifest.json](examples/campus-agenda/manifest.json) 中将 `api` 设为 `{"min":3,"max":3}`，保留原来的 `cards` 和所需能力。下列字段指定了页面顺序以及每页的卡片顺序。
+
+```json
+{
+  "pages": [
+    {"id": "agenda", "title": "学习日程", "cards": ["lesson", "exam", "bag"]}
+  ]
+}
+```
+
+在 [entry.json](examples/campus-agenda/views/entry.json) 中用 `{"type":"openPage","page":"agenda"}` 作为一个节点。目标是本包的页面 ID。入口不能放进任何页面引用的卡片。只需从「更多」或工作区打开时，可以省略入口卡。
+
+每包可省略 `pages`，声明时有 1 至 4 页，每页有 1 至 8 个互不重复的本包卡片 ID。不同页面可以共享卡片。页面标题最多 32 个 UTF-16 码元。页面 ID 最长 48 个字符，以小写字母开头，后续可用小写字母、数字和分隔用的单个短横线。`插件ID/page.页面ID` 总长不超过 96。保持此标识稳定可让已保存的工作区继续识别快捷动作。
+
+## 五份示例
 
 在空目录中完成下列流程。对每个目录执行 `sdplugin check 目录`、`sdplugin dev 目录`、`sdplugin build 目录` 和 `sdplugin inspect ./dist/目录.sdplugin`。
 
@@ -75,16 +103,18 @@ sdplugin inspect ./dist/course-card.sdplugin
 | `sdplugin create hello --template hello-world` | 无权限，读取包内纯文本资源，展示标题和进度 |
 | `sdplugin create exam --template exam-countdown` | 声明唯一的考试读取权限，使用 `--fixture exams-next` 模拟授权后的显示 |
 | `sdplugin create course --template next-course` | 仅声明下一节课读取，使用 `--fixture courses-next` 模拟授权后的显示 |
+| `sdplugin create agenda --template campus-agenda` | 课程和考试分别授权。启用后在「更多」打开学习日程 |
 | `sdplugin create gpa --template gpa-summary` | 无权限，静态展示合成 GPA 3.70，计入两门课、共五学分 |
 
-GPA 示例只演示已投影成绩的展示。API 1 和 2 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
+GPA 示例只演示已投影成绩的展示。API 1 至 3 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
 
 ### 手动导入
 
 1. 将 `dist/` 中需要测试的 `.sdplugin` 文件复制到安装了兼容版本口袋电机的手机。进入「更多 → 个性化 → 插件管理」→「从文件安装」，分别选择文件。
 2. 核对来源标识、版本、卡片、联网目标和权限。包未签名，来源由作者填报。SHA-256 只标识整份文件的字节，不能证明作者身份。
 3. 安装后默认停用。Hello 与 GPA 无需数据授权即可启用。考试卡和课程卡需分别授权当前账号的考试读取和下一节课读取，再打开「启用插件」。考试按钮只打开宿主考试页。
-4. 撤销任一所需权限后检查插件是否停用、受保护卡片是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
+4. 启用课前手册后，打开「更多」底部的「学习日程」，点「查看考试安排」，返回时应留在原来的插件页面。「管理」打开当前插件详情。还可在「工作区 → 动作」添加页面，或在「工作区 → 卡片」添加课前速览。
+5. 撤销任一所需权限后检查插件是否停用、受保护卡片、页面和快捷动作是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
 
 ## 模拟时钟和重放
 
@@ -98,7 +128,7 @@ GPA 示例只演示已投影成绩的展示。API 1 和 2 均不能读取真实�
 | `courses-tomorrow` | 课表仅有 2027 年 1 月 5 日 10:00 的示例英语 |
 | `courses-empty` | 没有后续课程 |
 | `offline` | 设备离线，考试无缓存，仍可展示本地课程 |
-| `revoked` | 撤销授权，停用插件并隐藏卡片 |
+| `revoked` | 撤销授权，停用插件并隐藏卡片及页面 |
 | `cross-term` | 下一学期 2027 年 3 月 1 日 13:00 的考试 |
 | `long-title` | 合成考试与当天课程使用超长名称 |
 | `source-unavailable` | 数据来源不可用，无考试缓存或离线课表 |

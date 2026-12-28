@@ -13,9 +13,10 @@ export type Manifest = {
   "network": [];
   "resources"?: Array<ResourcePath>;
   "cards": Array<Card>;
+  "pages"?: Array<Page>;
 };
 
-/** 宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2 */
+/** 宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限 */
 export type Api = {
   "min": number;
   "max": number;
@@ -38,7 +39,7 @@ export type Card = {
 export type ResourcePath = string;
 
 /** 递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一 */
-export type View = Container | Label | Progress | NextExam | NextCourse | Button;
+export type View = Container | Label | Progress | NextExam | NextCourse | Button | OpenPage;
 
 /** 分组或列表 */
 export type Container = {
@@ -75,7 +76,7 @@ export type NextExam = {
   "type": "nextExam";
 };
 
-/** 仅 API 2，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态 */
+/** API 2 起，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态 */
 export type NextCourse = {
   "type": "nextCourse";
 };
@@ -102,4 +103,17 @@ export type Preview = {
   "exam"?: string;
   "courseResult"?: "ok" | "empty" | "denied";
   "course"?: string;
+};
+
+/** 在更多中提供的独立页面，用户可选择添加为工作区快捷动作 */
+export type Page = {
+  "id": string;
+  "title": string;
+  "cards": Array<string>;
+};
+
+/** API 3 起。概览卡可打开本插件声明的页面，按钮标题由宿主生成。不能指定网址、跨插件跳转或传递参数 */
+export type OpenPage = {
+  "type": "openPage";
+  "page": string;
 };

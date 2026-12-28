@@ -3,12 +3,14 @@
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from html import escape
+from io import BytesIO
 
 from .contract import COURSES, DEFS, EXAMS, PROTOCOL, Invalid, validate
 
 ZONE = timezone(timedelta(hours=8))
 DEFAULT_TIME = "2027-01-04T08:00:00+08:00"
 FIXTURES = DEFS["Preview"]["properties"]["fixture"]["enum"]
+MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 THEMES = {"light": "浅色", "dark": "深色", "large": "大字体"}
 EMPTY = "暂无待参加的考试"
 COURSE_EMPTY = "今天和明天暂无后续课程或缺少离线课表"
@@ -95,10 +97,10 @@ def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False):
     return state
 
 
-def render(node, resources, state):
+def render(node, resources, state, page_links=None):
     kind = node["type"]
     if kind in ("group", "list"):
-        items = [render(child, resources, state) for child in node["children"]]
+        items = [render(child, resources, state, page_links) for child in node["children"]]
         if kind == "group":
             return "<div>" + "".join(items) + "</div>"
         return "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
@@ -107,6 +109,10 @@ def render(node, resources, state):
         return f'<p class="accent">{escape(state.get("exam", fallback))}</p>'
     if kind == "nextCourse":
         return f'<p class="accent">{escape(state.get("course", COURSE_EMPTY))}</p>'
+    if kind == "openPage":
+        # Generated local anchors only. An authored string never becomes a URL.
+        anchor, title = page_links[node["page"]]
+        return f'<a href="#{anchor}">打开插件页面 · {escape(title)}</a>'
     text = escape(node["text"] if "text" in node else resources[node["resource"]])
     if kind == "progress":
         return f'<label>{text} · {node["percent"]}%<progress value="{node["percent"]}" max="100"></progress></label>'
@@ -130,6 +136,9 @@ button{color:inherit;font:inherit;border:1px solid;padding:.45em 1em;border-radi
 progress{display:block;width:100%;accent-color:var(--accent)}
 ul{padding:0}
 li+li{border-top:1px solid #9ea8b5}
+a{display:inline-block;padding:.5em 0;color:var(--accent,#235bbc)}
+.page-card{padding:.7em 0}
+.page-card+.page-card{border-top:1px solid #9ea8b5}
 """
 
 
@@ -138,13 +147,25 @@ def preview(project, fixtures, now):
     if not 1 <= len(fixtures) <= 16:
         raise Invalid("dev", "--replay", "重放帧数应为 1 至 16", "LIMIT")
     name = manifest.get("name", manifest["id"])
-    output = [
+    # Shared resources and cards can be repeated across four pages, themes and frames.
+    # Charge the actual UTF-8 output as we render, before building an oversized document.
+    output = BytesIO()
+
+    def emit(fragment):
+        data = fragment.encode("utf-8")
+        if output.tell() + len(data) + 1 > MAX_PREVIEW_BYTES:
+            raise Invalid("dev", "--replay", "离线预览超过 8 MiB，请减少帧数或页面内容", "LIMIT")
+        output.write(data)
+        output.write(b"\n")
+
+    for line in (
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>离线预览 · {escape(name)}</title><style>{STYLE}</style><body>",
-        "<h1>插件离线预览</h1><p>合成数据 · +08:00 · 每帧独立，按钮禁用。字体、截断、无障碍及宿主状态以 Android 实机为准。</p>",
-    ]
+        "<h1>插件离线预览</h1><p>合成数据 · +08:00 · 每帧独立，宿主操作禁用。字体、截断、无障碍及宿主状态以 Android 实机为准。</p>",
+    ):
+        emit(line)
     frames = []
     reads_exams = any(shows_exam(views[card["view"]]) for card in manifest["cards"])
     for i, fixture in enumerate(fixtures, 1):
@@ -154,17 +175,35 @@ def preview(project, fixtures, now):
         result = state["result"]
         if reads_exams and "courseResult" in state:
             result = f'考试 {result} · 课程 {state["courseResult"]}'
-        output.append(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {result}</p>')
+        emit(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {result}</p>')
         if state["result"] in ("offline", "unavailable"):
-            output.append(f'<p>{PROTOCOL["errors"][state["result"]][1]}。此场景无考试缓存。</p>')
+            emit(f'<p>{PROTOCOL["errors"][state["result"]][1]}。此场景无考试缓存。</p>')
         if state["authorization"] == "denied":
-            output.append("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")
+            emit("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")
             continue
+        pages = manifest.get("pages", [])
+        ambiguous = len({page["title"] for page in pages}) != len(pages)
+        links = {spec["id"]: (f"frame-{i}-page-{j}",
+                              f'{spec["title"]} · {spec["id"]}' if ambiguous else spec["title"])
+                 for j, spec in enumerate(pages, 1)}
+        if pages:
+            emit(f'<h3 id="frame-{i}-cards">概览卡片</h3>')
+        fragments = {}
         for card in manifest["cards"]:
-            content = render(views[card["view"]], resources, state)
-            output.append("<section>")
+            content = render(views[card["view"]], resources, state, links)
+            fragments[card["id"]] = f'<div class="page-card"><h4>{escape(card.get("title", name))}</h4>{content}</div>'
+            emit("<section>")
             for theme, title in THEMES.items():
-                output.append(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
+                emit(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
                               f'<h3>{escape(card.get("title", name))}</h3>{content}</article>')
-            output.append("</section>")
-    return "\n".join(output + ["</body></html>\n"]).encode("utf-8"), frames
+            emit("</section>")
+        for spec in pages:
+            anchor, heading = links[spec["id"]]
+            emit(f'<h3 id="{anchor}">插件页面 · {escape(heading)}</h3><section>')
+            contents = "".join(fragments[card_id] for card_id in spec["cards"])
+            for theme, title in THEMES.items():
+                emit(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
+                              f'{contents}</article>')
+            emit(f'</section><a href="#frame-{i}-cards">返回本帧卡片</a>')
+    emit("</body></html>")
+    return output.getvalue(), frames

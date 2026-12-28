@@ -19,7 +19,7 @@ def project(**changes):
 
 class Api2CourseTest(unittest.TestCase):
     def test_schema_and_cli_agree_on_supported_capabilities(self):
-        self.assertEqual(2, PROTOCOL["api"])
+        self.assertEqual(3, PROTOCOL["api"])
         self.assertEqual(PROTOCOL["api"], DEFS["Api"]["properties"]["min"]["maximum"])
         self.assertEqual({"academic.exams", "schedule.next"}, CAPABILITIES.keys())
         self.assertEqual(CAPABILITIES.keys(), DEFS["Requirements"]["properties"].keys())
@@ -28,11 +28,12 @@ class Api2CourseTest(unittest.TestCase):
         self.assertEqual({c["permission"] for c in CAPABILITIES.values()}, set(grants["items"]["enum"]))
 
     def test_api_range_and_capability_version_are_independent(self):
-        for low, high in ((1, 1), (1, 2), (1, 999), (2, 1), (3, 3)):
+        for low, high in ((1, 1), (1, 2), (1, 999), (2, 1), (4, 4)):
             with self.subTest(low=low, high=high), self.assertRaises(Invalid) as rejected:
                 project(api={"min": low, "max": high})
             self.assertEqual("INCOMPATIBLE", rejected.exception.code)
         project(api={"min": 2, "max": 3})
+        project(api={"min": 3, "max": 3})
         ranges = json.loads((ROOT / "compat/api1/schema.json").read_text("utf-8"))["x-compatibility"]["examRanges"]
         for bounds, result in ranges.items():
             with self.subTest(bounds=bounds):

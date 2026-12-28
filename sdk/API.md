@@ -1,10 +1,10 @@
-# 口袋电机声明式插件 API 1 与 API 2
+# 口袋电机声明式插件 API 1–3
 
-SDK 0.2.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
+SDK 0.3.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
 
 入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。
 
-API 1 和 2 均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。api.min 为 1 的包只能使用 API 1 能力，即使 api.max 为 2。实验消息仅限模拟器，暂无弃用字段。
+各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3。只提高 api.max 不会开启新功能。
 
 ## 能力目录
 
@@ -14,6 +14,7 @@ API 1 和 2 均执行封闭字段校验。省略可选字段使用默认值。�
 | View 1 | 1 | 稳定 | 静态组件无权限 | 单张卡。只允许内联树，无视图引用、循环、表达式、脚本和 HTML。按钮由宿主处理 | FIELD, REFERENCE, LIMIT |
 | academic.exams 1.0.0 | 1 | 稳定 | academic.exams.read | 当前账号与插件授权。nextExam 只显示宿主格式化的一场考试，openExams 只打开宿主考试页。无分页、轮询、缓存时间查询和原始记录导出。撤权时同时停用插件并隐藏所有卡片 | DEPENDENCY, INCOMPATIBLE, denied, offline, unavailable |
 | schedule.next 1.0.0 | 2 | 稳定 | schedule.next.read | 当前账号与插件授权。nextCourse 仅显示本地课表中下一节课的课程名和开始时间，无教师、地点、原始记录、联网或导航。撤权时停用插件并隐藏其卡片 | DEPENDENCY, INCOMPATIBLE, denied, empty |
+| pages 1 | 3 | 稳定 | 无新权限 | 本插件内的页面和概览入口。每包 1–4 个页面，每页按顺序复用 1–8 张不同卡片。页面中的卡片不可含 openPage。授权与停用对整个包生效 | FIELD, INCOMPATIBLE, REFERENCE, LIMIT |
 | Preview 1 | SDK 0.1.0 | 实验 | 无账号，纯合成数据 | 本地离线预览。按给定时钟重放至多 16 帧，无宿主消息接口。支持状态独立于授权状态 | denied, offline, unavailable, empty |
 
 当前不支持以下能力。
@@ -75,20 +76,21 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | `source` | `string` | 否 | 作者声明的来源标识，默认 local，不证明发布者身份 · `^[a-z][a-z0-9._-]{0,95}$` |
 | `version` | `string` | 是 | 三段非负整数，各段上限 2147483647，不允许多余前导零 · `^(0\|[1-9][0-9]{0,9})(\.(0\|[1-9][0-9]{0,9})){2}$` |
 | `kind` | `"declarative"` | 是 | 仅声明式 |
-| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2 |
+| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限 |
 | `requires` | `Requirements` | 是 | 能力范围，零权限时使用空对象 |
 | `permissions` | `Array<"academic.exams.read" \| "schedule.next.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–2 项 · 不可重复 |
 | `network` | `[]` | 是 | 固定为空数组 · 0–0 项 |
 | `resources` | `Array<ResourcePath>` | 否 | 可选，列出所有使用的文本资源 · 0–256 项 · 不可重复 |
 | `cards` | `Array<Card>` | 是 | 插件贡献的卡片 · 1–8 项 |
+| `pages` | `Array<Page>` | 否 | 可选的插件页面，要求 api.min 至少为 3 · 1–4 项 |
 
 ### Api
 
-宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2
+宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `min` | `number` | 是 | 包含下限 · 1–2 |
+| `min` | `number` | 是 | 包含下限 · 1–3 |
 | `max` | `number` | 是 | 包含上限 · 1–2147483647 |
 
 ### Requirements
@@ -122,7 +124,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一
 
-`Container | Label | Progress | NextExam | NextCourse | Button`
+`Container | Label | Progress | NextExam | NextCourse | Button | OpenPage`
 
 ### Container
 
@@ -164,7 +166,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 ### NextCourse
 
-仅 API 2，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态
+API 2 起，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
@@ -194,3 +196,22 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | `exam` | `string` | 否 | 合成考试显示文案，缺失时不保留旧文案 |
 | `courseResult` | `"ok" \| "empty" \| "denied"` | 否 | 仅在包内使用 nextCourse 时提供此项，独立于考试结果 |
 | `course` | `string` | 否 | 合成课程显示文案，缺失时不保留旧文案 |
+
+### Page
+
+在更多中提供的独立页面，用户可选择添加为工作区快捷动作
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `string` | 是 | 包内唯一的页面标识。插件ID/page.页面ID 总长不超过 96 个字符 · 最多 48 个 UTF-16 码元 · `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$` |
+| `title` | `string` | 是 | 页面标题，由宿主标明插件来源 · 最多 32 个 UTF-16 码元 |
+| `cards` | `Array<string>` | 是 | 按给定顺序展示已有卡片，不能包含打开插件页面的组件 · 1–8 项 · 不可重复 |
+
+### OpenPage
+
+API 3 起。概览卡可打开本插件声明的页面，按钮标题由宿主生成。不能指定网址、跨插件跳转或传递参数
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"openPage"` | 是 | 组件类型 |
+| `page` | `string` | 是 | 目标页面的局部 ID · 最多 48 个 UTF-16 码元 · `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$` |

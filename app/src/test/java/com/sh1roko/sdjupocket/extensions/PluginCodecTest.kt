@@ -38,6 +38,59 @@ class PluginCodecTest {
         )
     }
 
+    private val agenda = """{"id":"day-plan","title":"今天","cards":["hello"]}"""
+    private val launch = """{"type":"openPage","page":"day-plan"}"""
+
+    private fun pagePackage(
+        pages: String = "[$agenda]",
+        link: String = launch,
+        content: String = plain,
+        min: Int = 3,
+        owner: String = "community.hello",
+    ): ByteArray {
+        val root = manifest.replace("community.hello", owner)
+            .replace("\"min\":1,\"max\":1", "\"min\":$min,\"max\":3")
+            .replace("[$card]", """[$card,{"id":"start","view":"views/open.json"}],"pages":$pages""")
+        return pack(root, content, "views/open.json" to link.toByteArray())
+    }
+
+    @Test fun pagesReferenceOnlyLocalCardsAndUseStableWorkspaceKeys() {
+        val pkg = PluginCodec.parse(pagePackage())
+        val page = pkg.pages.single()
+        assertEquals("community.hello/page.day-plan", page.id)
+        assertEquals("今天", page.title)
+        assertEquals(listOf("community.hello/hello"), page.cardIds)
+        assertEquals(PluginNode.OpenPage(page), pkg.cards.last().root)
+        assertTrue(pkg.permissions.isEmpty())
+        assertTrue(PluginCodec.parse(pack()).pages.isEmpty())
+        val ordered = PluginCodec.parse(pagePackage(
+            pages = "[${agenda.replace("[\"hello\"]", "[\"start\",\"hello\"]")}]",
+            link = plain,
+        ))
+        assertEquals(ordered.cards.map { it.id }.reversed(), ordered.pages.single().cardIds)
+    }
+
+    @Test fun olderApisCannotSmugglePagesAndPageLinksAreBounded() {
+        for (min in listOf(1, 2)) rejects(pagePackage(min = min))
+        rejects(pack(manifest, launch))
+        rejects(pagePackage(link = """{"type":"openPage","page":"other.app/page.day-plan"}"""))
+        rejects(pagePackage(link = """{"type":"openPage","page":"day-plan","url":"https://example.org"}"""))
+        rejects(pagePackage(content = group(listOf(group(listOf(launch))))))
+        rejects(pagePackage(content = launch, link = plain))
+        rejects(pagePackage(pages = "[$agenda,$agenda]"))
+        rejects(pagePackage(pages = "[]"))
+        rejects(pagePackage(pages = (1..5).joinToString(",", "[", "]") { agenda.replace("day-plan", "day-$it") }, link = plain))
+        for (value in listOf("missing", "other.app/card", "host.home", "../hello", "official.study/home")) {
+            rejects(pagePackage(pages = "[${agenda.replace("hello", value)}]", link = plain))
+        }
+        rejects(pagePackage(pages = """[{"id":"to--day","title":"日","cards":["hello"]}]""", link = plain))
+        rejects(pagePackage(pages = """[{"id":"day","title":" ","cards":["hello"]}]""", link = plain))
+        rejects(pagePackage(pages = """[{"id":"day","title":"日","cards":[]}]""", link = plain))
+        rejects(pagePackage(pages = """[{"id":"day","title":"日","cards":["hello","hello"]}]""", link = plain))
+        rejects(pagePackage(pages = """[{"id":"day","title":"日","cards":["hello"],"params":{}}]""", link = plain))
+        rejects(pagePackage(owner = "community." + "x".repeat(82)))
+    }
+
     @Test fun storedPackageSupportsPlainTextResourcesAndNoPermissions() {
         val view = """
             {"type":"list","children":[

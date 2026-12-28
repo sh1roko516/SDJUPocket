@@ -36,7 +36,7 @@
     "name": "wrong-api",
     "valid": false,
     "files": {
-      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
       "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
     }
   },
@@ -320,6 +320,149 @@
     "files": {
       "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
       "views/main.json": "{\"type\":\"list\",\"children\":[{\"type\":\"nextCourse\"},{\"type\":\"button\",\"text\":\"open\",\"action\":\"openExams\"}]}"
+    }
+  },
+  {
+    "name": "page-overview",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-no-entry",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\",\"launcher\"]}]}",
+      "views/main.json": "{\"type\":\"text\",\"text\":\"示例\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-api2",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-unknown-card",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"gone\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-duplicate-card",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\",\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-duplicate-page",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-missing-target",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-foreign-target",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"other.app/page.today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-extra-parameters",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\",\"params\":{}}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-nested",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"group\",\"children\":[{\"type\":\"openPage\",\"page\":\"today\"}]}"
+    }
+  },
+  {
+    "name": "page-shared-view",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/main.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}"
+    }
+  },
+  {
+    "name": "page-oversized-action",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-max-action",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-reserved-label",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"x‮data\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-max-count",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-0\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-1\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-2\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "page-too-many",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-0\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-1\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-2\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-3\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
+      "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
+      "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
     }
   }
 ]

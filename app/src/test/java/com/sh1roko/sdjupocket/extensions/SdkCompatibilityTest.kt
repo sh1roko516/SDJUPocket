@@ -17,6 +17,7 @@ class SdkCompatibilityTest {
         assertTrue(names.containsAll(listOf(
             "button-only-authorized-manifest", "button-only-missing-permission", "next-course",
             "next-course-mixed", "api1-to-2-next-course", "next-course-no-button",
+            "page-overview", "page-api2", "page-nested", "page-shared-view",
         )))
         for (index in 0 until cases.length()) {
             val case = cases.getJSONObject(index)
@@ -32,6 +33,12 @@ class SdkCompatibilityTest {
             val valid = try {
                 val pkg = PluginCodec.parse(output.toByteArray())
                 when (case.getString("name")) {
+                    "page-overview" -> {
+                        val page = pkg.pages.single()
+                        assertEquals("community.demo/page.today", page.id)
+                        assertEquals(listOf("community.demo/summary"), page.cardIds)
+                        assertEquals(PluginNode.OpenPage(page), pkg.cards.first().root)
+                    }
                     "next-course" -> {
                         assertEquals(setOf(PluginCodec.COURSE_READ), pkg.permissions)
                         assertEquals(PluginNode.NextCourse, pkg.cards.single().root)

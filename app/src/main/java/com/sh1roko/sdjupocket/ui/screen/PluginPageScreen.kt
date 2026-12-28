@@ -1,0 +1,166 @@
+package com.sh1roko.sdjupocket.ui.screen
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.sh1roko.sdjupocket.extensions.PluginChange
+import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.SettingNavRow
+import com.sh1roko.sdjupocket.ui.component.SettingsRow
+import com.sh1roko.sdjupocket.ui.component.SettingsSection
+import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private enum class PageChild { Manage, Exams }
+
+/** Only the host chooses a destination. Restored routes never select new bytes with an old ID. */
+@Composable
+internal fun PluginPageScreen(
+    id: String?,
+    digest: String?,
+    state: PluginState,
+    modules: ModuleSnapshot,
+    active: Boolean,
+    onBack: () -> Unit,
+    onSaving: (Boolean) -> Unit,
+    applyChange: suspend (PluginChange) -> Unit,
+) {
+    val surface = LocalPlugins.current
+    val page = surface.resolvePage(id, digest)
+    val owner = id?.substringBefore('/')
+    val current = state.plugins.find { it.pkg.id == owner }
+    val installed = current?.takeIf { it.pkg.sha256 == digest }
+    var child by rememberSaveable(id, digest) { mutableStateOf<PageChild?>(null) }
+    val canShowExams = page != null && modules.enabled(Builtin.Academic) &&
+        page.cards.any { surface.opensExams(it, modules) }
+    val shown = when (child) {
+        PageChild.Exams -> PageChild.Exams.takeIf { canShowExams }
+        PageChild.Manage -> PageChild.Manage.takeIf { installed != null }
+        null -> null
+    }
+    LaunchedEffect(shown, child) { if (child != shown) child = null }
+    var saving by remember { mutableStateOf(false) }
+    val close = { if (!saving) child = null }
+    AnimatedDetailPage(
+        target = shown, isDetail = { it != null }, previousPage = { null }, retainBase = true,
+        active = active && !saving, label = "plugin page", onBack = close,
+    ) { target ->
+        when (target) {
+            null -> if (page == null) {
+                // Never retain an outgoing plugin or a previous account's rendered data.
+                SubPageScaffold("插件页面", onBack) {
+                    SettingsSection("页面暂不可用") {
+                        when {
+                            state.paused -> SettingsRow("全部插件已暂停", subtitle = "在「更多 → 插件管理」解除暂停后重试。")
+                            owner in state.quarantined -> SettingsRow("插件已隔离", subtitle = "请在「插件管理」核对安装文件。")
+                            current == null -> SettingsRow("插件已移除", subtitle = "重新安装并启用插件后，原来的快捷动作会恢复。")
+                            installed == null -> SettingsRow("插件已更新", subtitle = "请从「更多」重新打开新版页面。")
+                            else -> {
+                                val reason = when {
+                                    installed.blocked -> "插件已隔离，请核对版本或来源。"
+                                    !installed.ready -> "缺少所需权限，请核对授权后重新启用插件。"
+                                    !installed.enabled -> "此插件已停用，重新启用后可以继续查看。"
+                                    else -> "当前版本未提供此页面，请核对安装信息。"
+                                }
+                                SettingNavRow("管理当前插件", subtitle = reason) {
+                                    if (active && child == null && surface.current()) child = PageChild.Manage
+                                }
+                            }
+                        }
+                    }
+                }
+            } else key(page.spec.id, page.install.pkg.sha256) {
+                PageCards(page, modules, active && shown == null, onBack) { requested ->
+                    if (active && child == null && surface.canOpen(page)) child = requested
+                }
+            }
+            PageChild.Manage -> if (installed != null) {
+                PluginScreen(
+                    state, applyChange, active && shown == target, close,
+                    onSaving = {
+                        saving = it
+                        onSaving(it)
+                    },
+                    onlyPluginId = installed.pkg.id,
+                )
+            }
+            PageChild.Exams -> if (canShowExams) {
+                CompositionLocalProvider(LocalViewModelStoreOwner provides moduleOwner(Builtin.Academic)) {
+                    modules.detail(Destination.ExamsAndGrades)?.invoke(active && shown == target, close)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageCards(
+    page: PluginPageBinding,
+    modules: ModuleSnapshot,
+    active: Boolean,
+    onBack: () -> Unit,
+    navigate: (PageChild) -> Unit,
+) {
+    val scroll = rememberLazyListState()
+    val rows = remember(page) { page.cards.associateBy { it.card.id } }
+    val data = rememberPluginProjections(active, rows, modules, scroll)
+    val clock = rememberCampusClock(data.examVisible)
+    InkScaffold(
+        title = "插件页面", onBack = onBack,
+        actions = { TopBarAction("管理", enabled = active) { navigate(PageChild.Manage) } },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = scroll,
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp,
+                bottom = padding.calculateBottomPadding() + 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item("source") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(page.title, style = MiuixTheme.textStyles.title2, modifier = Modifier.semantics { heading() })
+                    Text(
+                        "本地插件 · ${page.install.pkg.name} · ${page.install.pkg.version}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+            items(page.cards, key = { it.card.id }) { card ->
+                ExtensionSummary(
+                    card, modules, clock, data.course, data.academic, showManage = false,
+                    open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
+                )
+            }
+        }
+    }
+}

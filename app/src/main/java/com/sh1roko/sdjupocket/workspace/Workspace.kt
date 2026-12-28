@@ -60,17 +60,22 @@ internal data class Workspace(
     val actions: List<String> = emptyList(),
     val start: String = HOME,
 ) {
-    fun usesPluginCards(): Boolean = cards.any { it.visible && it.supported && it.item == null }
+    fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && it.item == null } ||
+        actions.any { it.substringAfter('/').startsWith("page.") }
 
     fun availableTabs(modules: ModuleSnapshot): List<String> = tabs.filter(modules::allowsTab)
 
     fun safeStart(modules: ModuleSnapshot): String =
         start.takeIf { it in tabs && modules.allowsTab(it) } ?: HOME
 
-    fun missing(modules: ModuleSnapshot, installed: Set<String> = emptySet()): List<String> = buildSet {
+    fun missing(
+        modules: ModuleSnapshot,
+        installed: Set<String> = emptySet(),
+        pages: Set<String> = emptySet(),
+    ): List<String> = buildSet {
         addAll(tabs.filterNot(modules::allowsTab))
         cards.filterNot { it.available(modules, installed) }.forEach { add(it.type) }
-        addAll(actions.filter { modules.resolveAction(it) == null })
+        addAll(actions.filter { modules.resolveAction(it) == null && it !in pages })
     }.toList()
 
     fun duplicate(name: String): Workspace = copy(

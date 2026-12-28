@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
+import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
@@ -99,6 +100,124 @@ class PluginSurfaceTest {
         val permissions = setOf(PluginCodec.COURSE_READ)
         val pkg = PluginPackage("demo.course", "课程", "1.0.0", "demo", permissions, listOf(data, other), "digest", 2, 2)
         return InstalledPlugin(pkg, true, permissions, false)
+    }
+
+    private fun withPage(): InstalledPlugin {
+        val original = coursePlugin()
+        val page = PluginPageSpec("demo.course/page.daily", "今日", original.pkg.cards.map { it.id }.reversed())
+        val launcher = PluginCard("demo.course/start", "入口", PluginNode.OpenPage(page))
+        val exams = PluginCard("demo.course/exams", "考试", PluginNode.NextExam)
+        val grants = original.grants + PluginCodec.EXAMS_READ
+        val pkg = original.pkg.copy(
+            apiMin = 3, apiMax = 3, pages = listOf(page), cards = original.pkg.cards + launcher + exams, permissions = grants,
+        )
+        return original.copy(pkg = pkg, grants = grants)
+    }
+
+    @Test fun aPageCanOnlyOpenExamsFromAnExplicitButton() {
+        val base = withPage()
+        val button = PluginCard("demo.course/detail", "详情", PluginNode.Items(listOf(PluginNode.Button("考试"))))
+        val plugin = base.copy(pkg = base.pkg.copy(cards = base.pkg.cards + button))
+        val modules = ModuleSnapshot()
+        var active = true
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { active }
+        val action = surface.cards.getValue(button.id)
+        val data = surface.cards.getValue("demo.course/exams")
+        assertTrue(surface.opensExams(action, modules))
+        assertFalse(surface.readsExams(action, modules))
+        assertFalse(surface.opensExams(data, modules))
+        assertTrue(surface.readsExams(data, modules))
+        val page = surface.pages.values.single()
+        assertFalse(page.cards.any { surface.opensExams(it, modules) || surface.readsExams(it, modules) })
+        active = false
+        assertFalse(surface.opensExams(action, modules))
+    }
+
+    @Test fun shortcutsDistinguishDuplicateTitlesAndPluginNames() {
+        fun installed(id: String, name: String, ids: List<String> = listOf("daily")): InstalledPlugin {
+            val sample = withPage()
+            val card = PluginCard("$id/body", "内容", PluginNode.Text("示例"))
+            val pages = ids.map { PluginPageSpec("$id/page.$it", "今日", listOf(card.id)) }
+            return sample.copy(pkg = sample.pkg.copy(id = id, name = name, pages = pages, cards = listOf(card)))
+        }
+        val one = installed("demo.one", "课程")
+        val others = listOf(
+            installed("demo.two", "课程"), installed("demo.three", "考试"),
+            installed("demo.four", "日程", listOf("a", "b")),
+        )
+        val surface = PluginSurface(PluginState(others + one))
+        val labels = surface.pages.values.map { surface.pageLabel(it, compact = true) }
+        assertEquals(5, labels.toSet().size)
+        assertTrue(labels.any { "考试" in it })
+        assertTrue(labels.any { "demo.two" in it })
+        val imitator = installed("demo.five", "手册").let {
+            it.copy(pkg = it.pkg.copy(pages = listOf(it.pkg.pages.single().copy(title = "今日 · 课程"))))
+        }
+        val collision = PluginSurface(PluginState(listOf(one, others[1], imitator)))
+        assertEquals(3, collision.pages.values.map { collision.pageLabel(it, compact = true) }.toSet().size)
+        val group = installed("demo.six", "笔记", listOf("a", "b", "c")).pkg
+        val pages = group.pages.take(2) + group.pages.last().copy(title = "今日 · a")
+        val trio = group.copy(pages = pages)
+        assertEquals(3, pages.map(trio::pageTitle).toSet().size)
+        val single = PluginSurface(PluginState(listOf(one)))
+        assertEquals("今日", single.pageLabel(single.pages.values.single(), compact = true))
+    }
+
+    @Test fun pageLinksRecheckCatalogIdentityOwnerAndExactPackage() {
+        val plugin = withPage()
+        val state = PluginState(listOf(plugin))
+        val modules = ModuleSnapshot()
+        var live = true
+        val surface = PluginSurface(state, { modules }) { live }
+        val spec = plugin.pkg.pages.single()
+        val page = surface.pages.getValue(spec.id)
+        val entry = surface.cards.getValue("demo.course/start")
+        assertEquals(spec.cardIds, page.cards.map { it.card.id })
+        assertSame(page, surface.resolvePage(spec.id, "digest"))
+        assertNull(surface.resolvePage(spec.id, "replacement"))
+        assertSame(page, surface.link(entry, spec))
+        assertNull(surface.link(entry, spec.copy()))
+        assertNull(surface.link(page.cards.first(), spec))
+        val newSurface = PluginSurface(state.copy(revision = 2), { modules }) { true }
+        assertFalse(newSurface.canOpen(page))
+        assertNull(newSurface.link(entry, spec))
+        live = false
+        assertFalse(surface.canOpen(page))
+        assertNull(surface.resolvePage(spec.id, "digest"))
+        assertNull(surface.link(entry, spec))
+    }
+
+    @Test fun pageRequiresEveryGrantAndEveryCardInTheSameActiveInstallation() {
+        val plugin = withPage()
+        val state = PluginState(listOf(plugin))
+        val id = plugin.pkg.id
+        val disabled = listOf(
+            plugin.copy(blocked = true), plugin.copy(enabled = false),
+            plugin.copy(grants = setOf(PluginCodec.COURSE_READ)),
+            plugin.copy(pkg = plugin.pkg.copy(cards = plugin.pkg.cards.drop(1))),
+        )
+        for (other in disabled) assertTrue(PluginSurface(PluginState(listOf(other))).pages.isEmpty())
+        assertTrue(PluginSurface(state.copy(paused = true)).pages.isEmpty())
+        assertTrue(PluginSurface(state.copy(quarantined = setOf(id))).pages.isEmpty())
+        assertTrue(PluginSurface().pages.isEmpty())
+        val foreign = coursePlugin().let { it.copy(pkg = it.pkg.copy(id = "other.plugin")) }
+        assertTrue(PluginSurface(PluginState(listOf(plugin, foreign))).pages.isEmpty())
+    }
+
+    @Test fun examGrantIsBoundToTheCurrentCatalogAndAcademicActivation() {
+        var modules = ModuleSnapshot()
+        val previous = modules
+        val plugin = withPage()
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { true }
+        val card = surface.cards.getValue("demo.course/exams")
+        assertTrue(surface.readsExams(card, previous))
+        assertFalse(surface.readsExams(card.copy(), previous))
+        modules = modules.changed(Builtin.Academic, false)
+        assertFalse(surface.readsExams(card, previous))
+        assertFalse(surface.readsExams(card, modules))
+        modules = modules.changed(Builtin.Academic, true)
+        assertFalse(surface.readsExams(card, previous))
+        assertTrue(surface.readsExams(card, modules))
     }
 
     @Test fun courseCardDependsOnlyOnScheduleDataAndRejectsStaleAndDisabledReads() = runBlocking {

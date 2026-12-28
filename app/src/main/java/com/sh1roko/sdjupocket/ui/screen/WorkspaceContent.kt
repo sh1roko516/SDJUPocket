@@ -29,6 +29,9 @@ internal fun workspaceLabel(id: String): String =
     catalog.tabs.find { it.id == id }?.title ?: catalog.actions.find { it.id == id }?.title
     ?: catalog.cards.find { it.id == id }?.title ?: id
 
+internal fun PluginSurface.actionLabel(id: String): String =
+    pages[id]?.let { "插件 · ${pageLabel(it)}" } ?: workspaceLabel(id)
+
 internal val WorkspaceCard.label: String
     get() = if (offset == 1) "明日课表" else item?.title ?: type
 
@@ -37,7 +40,10 @@ internal fun WorkspaceLinks(
     workspace: Workspace, modules: ModuleSnapshot, tabs: Boolean, scroll: ScrollState,
     padding: PaddingValues, change: (Workspace) -> Unit,
 ) {
+    val plugins = LocalPlugins.current
     val ids = if (tabs) workspace.tabs else workspace.actions
+    val pluginOptions = if (tabs) emptyList() else plugins.pages.values.filterNot { it.spec.id in ids }
+    fun title(id: String) = if (tabs) workspaceLabel(id) else plugins.actionLabel(id)
     val choices = (if (tabs) modules.tabs else modules.actions).filterNot { it.id in ids }
     val limit = if (tabs) Workspace.MAX_TABS else Workspace.MAX_ACTIONS
     val start = workspace.safeStart(modules)
@@ -49,9 +55,9 @@ internal fun WorkspaceLinks(
         if (tabs) "建议保留 3 至 5 项。点名称设为起始页，拖动或点按手柄排序。概览和更多始终保留。"
         else "快捷动作会在概览打开对应页面。拖动或点按手柄排序。",
     )
-    WorkspaceOrder(ids, scroll, padding, { it }, ::workspaceLabel, ::update) { id ->
-        val enabled = if (tabs) modules.allowsTab(id) else modules.resolveAction(id) != null
-        val label = workspaceLabel(id) + when {
+    WorkspaceOrder(ids, scroll, padding, { it }, ::title, ::update) { id ->
+        val enabled = if (tabs) modules.allowsTab(id) else modules.resolveAction(id) != null || id in plugins.pages
+        val label = title(id) + when {
             !enabled -> " · 暂不可用"
             tabs && id == start -> " · 起始页"
             else -> ""
@@ -74,7 +80,14 @@ internal fun WorkspaceLinks(
         choices.forEach { option ->
             SettingActionRow(option.title, { update(ids + option.id) }, trailingText = "添加")
         }
-    } else if (ids.isEmpty()) WorkspaceHint("暂无可用动作，可在模块管理中启用相关模块。")
+    } else if (ids.isEmpty() && pluginOptions.isEmpty()) WorkspaceHint("暂无可用动作，可在模块管理中启用相关模块。")
+    if (ids.size < limit && pluginOptions.isNotEmpty()) SettingsSection("添加插件页面") {
+        pluginOptions.forEach { page ->
+            SettingActionRow(plugins.pageLabel(page), {
+                if (plugins.canOpen(page)) update(ids + page.spec.id)
+            }, trailingText = "添加")
+        }
+    }
 }
 
 @Composable
@@ -107,7 +120,7 @@ internal fun WorkspaceCards(
             val extension = external[current.type]?.takeIf { current.supported }
             if (extension != null) {
                 SettingsRow(extension.install.pkg.name, subtitle = "插件提供的卡片")
-                PluginCardPreview(extension.card)
+                PluginCardPreview(extension.install.pkg, extension.card)
             } else if (kind == null) {
                 SettingsRow("组件暂不可用", subtitle = "已保留位置和配置，组件可用后自动恢复。")
             } else {

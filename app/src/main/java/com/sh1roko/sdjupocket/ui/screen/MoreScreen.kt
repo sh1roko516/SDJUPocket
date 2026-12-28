@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -45,11 +46,14 @@ internal fun MoreScreen(
     contentPadding: PaddingValues,
     workspaceName: String,
     onOpen: (Destination) -> Unit,
+    onOpenPlugin: (PluginPageBinding) -> Unit,
     scrollUnderTopBar: Boolean = false,
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by settingsViewModel.settings.collectAsState()
     val modules by ModuleStore.get(LocalContext.current).state.collectAsState()
+    val surface = LocalPlugins.current
+    val pageGroups = remember(surface) { surface.pages.values.groupBy { it.install.pkg.id } }
     // Render whole sections on demand so cards keep their corners and internal dividers.
     LazyColumn(
         modifier = Modifier.fillMaxSize()
@@ -85,6 +89,22 @@ internal fun MoreScreen(
                                 entry.title, subtitle = subtitle, value = value,
                                 leading = { FeatureIcon(target.moreIcon) },
                             ) { onOpen(target) }
+                        }
+                    }
+                }
+            }
+        }
+        // Keep built-in entries stable as the local catalog becomes available. Up to four rows per plugin.
+        for ((id, pages) in pageGroups) {
+            item(key = "plugin/$id") {
+                SettingsSection("插件页面 · ${pages.first().install.pkg.name}") {
+                    pages.forEachIndexed { index, page ->
+                        key(page.spec.id) {
+                            if (index > 0) SettingsRowDivider(startInset = 64.dp)
+                            SettingNavRow(
+                                page.title, subtitle = "${page.cards.size} 张卡片 · $id",
+                                leading = { FeatureIcon(MiuixIcons.Link) },
+                            ) { onOpenPlugin(page) }
                         }
                     }
                 }

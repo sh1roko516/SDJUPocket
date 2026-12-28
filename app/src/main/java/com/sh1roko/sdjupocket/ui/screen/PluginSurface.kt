@@ -13,6 +13,8 @@ import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
+import com.sh1roko.sdjupocket.extensions.PluginPackage
+import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
@@ -26,15 +28,31 @@ import java.time.format.DateTimeFormatter
 
 internal data class CardBinding(val install: InstalledPlugin, val card: PluginCard) {
     val showsExam = card.root.containsExam()
-    val showsCourse = card.root.containsNode(PluginNode.NextCourse)
+    val linksExams = card.root.anyNode { it is PluginNode.Button }
+    val showsCourse = card.root.anyNode { it == PluginNode.NextCourse }
 }
 
-internal fun PluginNode.containsExam(): Boolean = containsNode(PluginNode.NextExam)
+/** Page and card bindings are owned by exactly one account/catalog snapshot. */
+internal class PluginPageBinding(
+    val install: InstalledPlugin,
+    val spec: PluginPageSpec,
+    val cards: List<CardBinding>,
+) {
+    val title = install.pkg.pageTitle(spec)
+    val label = "$title · ${install.pkg.name}"
+}
 
-private fun PluginNode.containsNode(target: PluginNode): Boolean = when (this) {
-    is PluginNode.Group -> children.any { it.containsNode(target) }
-    is PluginNode.Items -> children.any { it.containsNode(target) }
-    else -> this == target
+internal fun PluginPackage.pageTitle(page: PluginPageSpec): String =
+    if (pages.distinctBy { it.title }.size != pages.size) {
+        "${page.title} · ${page.id.substringAfter("/page.")}"
+    } else page.title
+
+internal fun PluginNode.containsExam(): Boolean = anyNode { it == PluginNode.NextExam }
+
+private fun PluginNode.anyNode(matches: (PluginNode) -> Boolean): Boolean = when (this) {
+    is PluginNode.Group -> children.any { it.anyNode(matches) }
+    is PluginNode.Items -> children.any { it.anyNode(matches) }
+    else -> matches(this)
 }
 
 internal class PluginSurface(
@@ -51,14 +69,61 @@ internal class PluginSurface(
         }
     }
 
+    val pages = buildMap<String, PluginPageBinding> {
+        if (state == null || state.paused) return@buildMap
+        for (plugin in state.plugins) {
+            // Only already admitted cards may compose a page. An incomplete page is never offered.
+            if (plugin.pkg.apiMin < 3) continue
+            for (spec in plugin.pkg.pages) {
+                val bindings = spec.cardIds.mapNotNull(cards::get)
+                if (bindings.isNotEmpty() && bindings.size == spec.cardIds.size && bindings.all { it.install === plugin }) {
+                    put(spec.id, PluginPageBinding(plugin, spec, bindings))
+                }
+            }
+        }
+    }
+
+    // Compare the final user-facing strings too. A title can contain the same separator
+    // that we add between a page name and a plugin name. Qualified IDs are always unique.
+    private val labels = pageLabels(compact = false)
+    private val shortcuts = pageLabels(compact = true)
+
+    private fun pageLabels(compact: Boolean): Map<String, String> {
+        val counts = pages.values.groupingBy { it.title }.eachCount()
+        val names = pages.mapValues { (_, page) ->
+            if (compact && counts[page.title] == 1) page.title else page.label
+        }
+        if (names.values.toSet().size == names.size) return names
+        return pages.mapValues { (id, page) -> "${page.label} · $id" }
+    }
+
+    fun pageLabel(page: PluginPageBinding, compact: Boolean = false): String =
+        (if (compact) shortcuts else labels).getValue(page.spec.id)
+
+    fun canOpen(page: PluginPageBinding): Boolean = current() && pages[page.spec.id] === page
+
+    fun resolvePage(id: String?, digest: String?): PluginPageBinding? = pages[id]?.takeIf {
+        it.install.pkg.sha256 == digest && canOpen(it)
+    }
+
+    fun link(binding: CardBinding, page: PluginPageSpec): PluginPageBinding? = pages[page.id]?.takeIf {
+        it.spec === page && cards[binding.card.id] === binding && it.install === binding.install &&
+            binding.card.root.anyNode { it is PluginNode.OpenPage && it.page === page } && canOpen(it)
+    }
+
+    private fun permits(binding: CardBinding, modules: ModuleSnapshot, owner: Builtin, permission: String): Boolean =
+        cards[binding.card.id] === binding && modules.enabled(owner) && current() &&
+            currentModules()?.activation(owner) === modules.activation(owner) &&
+            state?.allows(binding.install.pkg, permission) == true
+
     fun readsExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        modules.enabled(Builtin.Academic) && current() &&
-            state?.allows(binding.install.pkg, PluginCodec.EXAMS_READ) == true
+        binding.showsExam && permits(binding, modules, Builtin.Academic, PluginCodec.EXAMS_READ)
+
+    fun opensExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
+        binding.linksExams && permits(binding, modules, Builtin.Academic, PluginCodec.EXAMS_READ)
 
     fun readsCourse(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.showsCourse && cards[binding.card.id] === binding && modules.enabled(Builtin.ScheduleData) &&
-            currentModules()?.activation(Builtin.ScheduleData) === modules.activation(Builtin.ScheduleData) &&
-            current() && state?.allows(binding.install.pkg, PluginCodec.COURSE_READ) == true
+        binding.showsCourse && permits(binding, modules, Builtin.ScheduleData, PluginCodec.COURSE_READ)
 
     suspend fun courseText(binding: CardBinding, modules: ModuleSnapshot, now: LocalDateTime): String? {
         if (!readsCourse(binding, modules)) return null
@@ -104,14 +169,17 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
 @Composable
 internal fun ExtensionSummary(
     binding: CardBinding, modules: ModuleSnapshot, clock: State<Instant>,
-    course: State<String?>?, academic: AcademicViewModel, open: (Destination) -> Unit,
+    course: State<String?>?, academic: AcademicViewModel?, open: (Destination) -> Unit,
+    openPage: ((PluginPageBinding) -> Unit)? = null,
+    showManage: Boolean = true,
 ) {
     val surface = LocalPlugins.current
-    val permitted = surface.readsExams(binding, modules)
+    if (!surface.current() || surface.cards[binding.card.id] !== binding) return
     val text = when {
         !binding.showsExam -> null
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
-        !permitted -> "未授权"
+        !surface.readsExams(binding, modules) -> "未授权"
+        academic == null -> "正在读取考试安排"
         else -> {
             val exams by academic.exams.collectAsState()
             val now by clock
@@ -134,10 +202,12 @@ internal fun ExtensionSummary(
     if (!surface.current()) return
     PluginSummary(
         binding.install, binding.card, text, courseText,
-        onExams = if (!permitted) null else ({
-            if (surface.readsExams(binding, modules)) open(Destination.ExamsAndGrades)
-            else open(Destination.Plugins)
+        onExams = if (!surface.opensExams(binding, modules)) null else ({
+            if (surface.opensExams(binding, modules)) open(Destination.ExamsAndGrades)
         }),
-        onManage = { open(Destination.Plugins) },
+        onManage = if (showManage) ({ if (surface.current()) open(Destination.Plugins) }) else null,
+        onPage = openPage?.let { navigate ->
+            { spec -> surface.link(binding, spec)?.let(navigate) }
+        },
     )
 }

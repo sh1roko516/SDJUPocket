@@ -38,9 +38,9 @@ class PluginRecoveryTest {
         store.activate("A")
         val observed = store.observe("A")
         val before = observed.value
-        val surface = PluginSurface(before) { observed.value === before && accounts.generation == generation }
-        val binding = surface.cards.values.single()
         val modules = ModuleSnapshot()
+        val surface = PluginSurface(before, { modules }) { observed.value === before && accounts.generation == generation }
+        val binding = surface.cards.values.single()
         assertTrue(surface.readsExams(binding, modules))
         val update = PluginChange.Install(archive("2.0.0"), pkg.sha256)
         assertThrows(CancellationException::class.java) {

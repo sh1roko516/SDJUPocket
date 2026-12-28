@@ -84,14 +84,15 @@ internal fun WorkspaceTemplates(
     }
     preview?.let { incoming ->
         WorkspaceDialog("导入“${incoming.name}”", { preview = null }) {
-            val missing = incoming.missing(modules, LocalPlugins.current.cards.keys)
+            val plugins = LocalPlugins.current
+            val missing = incoming.missing(modules, plugins.cards.keys, plugins.pages.keys)
             val start = incoming.safeStart(modules)
             val next = incoming.copy(start = start)
             SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = incoming.tabs.joinToString("、", transform = ::workspaceLabel))
             SettingsRow("新增 ${incoming.cards.size} 张独立卡片", subtitle = incoming.cards.joinToString("、") {
                 it.label + if (!it.visible) "（隐藏）" else ""
             })
-            SettingsRow("快捷动作", subtitle = incoming.actions.joinToString("、", transform = ::workspaceLabel).ifEmpty { "无" })
+            SettingsRow("快捷动作", subtitle = incoming.actions.joinToString("、", transform = plugins::actionLabel).ifEmpty { "无" })
             if (missing.isNotEmpty()) SettingsRow(
                 "缺失或已停用 · 保留位置", subtitle = missing.joinToString("、", transform = ::workspaceLabel),
             )

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "口袋电机声明式插件 API 1 与 API 2",
+  "title": "口袋电机声明式插件 API 1–3",
   "description": "入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。",
   "$ref": "#/$defs/Manifest",
   "x-protocol": {
-    "sdk": "0.2.0",
-    "api": 2,
+    "sdk": "0.3.0",
+    "api": 3,
     "kind": "declarative",
-    "compatibility": "API 1 和 2 均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。api.min 为 1 的包只能使用 API 1 能力，即使 api.max 为 2。实验消息仅限模拟器，暂无弃用字段。",
+    "compatibility": "各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3。只提高 api.max 不会开启新功能。",
     "limits": {
       "archiveBytes": 4194304,
       "expandedBytes": 8388608,
@@ -81,6 +81,21 @@
           "INCOMPATIBLE",
           "denied",
           "empty"
+        ]
+      },
+      {
+        "id": "pages",
+        "version": "1",
+        "since": "3",
+        "status": "稳定",
+        "permission": "无新权限",
+        "scope": "本插件内的页面和概览入口",
+        "limits": "每包 1–4 个页面，每页按顺序复用 1–8 张不同卡片。页面中的卡片不可含 openPage。授权与停用对整个包生效",
+        "errors": [
+          "FIELD",
+          "INCOMPATIBLE",
+          "REFERENCE",
+          "LIMIT"
         ]
       },
       {
@@ -195,7 +210,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "description": "考试读取或下一节课读取，后者要求 api.min 为 2",
+            "description": "考试读取或下一节课读取，后者要求 api.min 至少为 2",
             "enum": [
               "academic.exams.read",
               "schedule.next.read"
@@ -229,6 +244,15 @@
           "minItems": 1,
           "maxItems": 8,
           "description": "插件贡献的卡片"
+        },
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/Page"
+          },
+          "description": "可选的插件页面，要求 api.min 至少为 3"
         }
       },
       "required": [
@@ -245,12 +269,12 @@
     },
     "Api": {
       "type": "object",
-      "description": "宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2",
+      "description": "宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限",
       "properties": {
         "min": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 2,
+          "maximum": 3,
           "description": "包含下限"
         },
         "max": {
@@ -337,6 +361,9 @@
         },
         {
           "$ref": "#/$defs/Button"
+        },
+        {
+          "$ref": "#/$defs/OpenPage"
         }
       ]
     },
@@ -474,7 +501,7 @@
     },
     "NextCourse": {
       "type": "object",
-      "description": "仅 API 2，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态",
+      "description": "API 2 起，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态",
       "properties": {
         "type": {
           "type": "string",
@@ -601,6 +628,67 @@
         "at",
         "authorization",
         "result"
+      ],
+      "additionalProperties": false
+    },
+    "Page": {
+      "type": "object",
+      "description": "在更多中提供的独立页面，用户可选择添加为工作区快捷动作",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "maxLength": 48,
+          "description": "包内唯一的页面标识。插件ID/page.页面ID 总长不超过 96 个字符"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "x-plain": true,
+          "description": "页面标题，由宿主标明插件来源"
+        },
+        "cards": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "description": "本包内卡片的局部 ID",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "uniqueItems": true,
+          "description": "按给定顺序展示已有卡片，不能包含打开插件页面的组件"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "cards"
+      ],
+      "additionalProperties": false
+    },
+    "OpenPage": {
+      "type": "object",
+      "description": "API 3 起。概览卡可打开本插件声明的页面，按钮标题由宿主生成。不能指定网址、跨插件跳转或传递参数",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "openPage"
+          ],
+          "description": "组件类型"
+        },
+        "page": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "maxLength": 48,
+          "description": "目标页面的局部 ID"
+        }
+      },
+      "required": [
+        "type",
+        "page"
       ],
       "additionalProperties": false
     }
