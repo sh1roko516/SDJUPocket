@@ -47,8 +47,8 @@ internal class ScheduleRepository(
     }
 
     fun selectedTerm(owner: String): AcademicTerm {
-        val current = AcademicTerm.current()
-        return AcademicTerm.restore(current, cacheStore.selectedTerm(owner, current.key))
+        val today = java.time.LocalDate.now(campusTimeZone)
+        return AcademicTerm.restore(today, cacheStore.selectedTerm(owner, AcademicTerm.current(today).key))
     }
 
     /** The host checks the captured generation and activation again after constructing this adapter. */

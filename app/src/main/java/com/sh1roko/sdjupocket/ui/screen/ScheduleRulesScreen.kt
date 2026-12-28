@@ -3,10 +3,14 @@ package com.sh1roko.sdjupocket.ui.screen
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.model.*
@@ -62,7 +66,16 @@ internal fun ScheduleRulesScreen(
     onBack: () -> Unit,
     model: ScheduleViewModel = viewModel(),
 ) {
-    val state by model.uiState.collectAsState()
+    // Capture a specific schedule for the editor and its asynchronous save, even after a refresh.
+    val state = model.uiState.collectAsState().value
+    val binding = "${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"
+    var editingScope by rememberSaveable(cellKey) { mutableStateOf<String?>(null) }
+    var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val stillActive by rememberUpdatedState(active)
+    if (active && cellKey != null && state.loaded && editingScope == null) SideEffect { editingScope = binding }
     if (!state.loaded || !state.rulesReady) {
         SubPageScaffold("课表规则", onBack) {
             if (state.rulesError != null) {
@@ -73,9 +86,11 @@ internal fun ScheduleRulesScreen(
         }
         return
     }
-    val scope = rememberCoroutineScope()
+    if (active && !busy && editingScope != null && editingScope != binding) {
+        SubPageScaffold("课表规则", onBack) { RuleHint("学期或课表已变更，请返回课表重新打开。") }
+        return
+    }
     val context = LocalContext.current
-    val stillActive by rememberUpdatedState(active)
     val date = remember(cellKey) { cellKey?.substringBefore('/')?.let(LocalDate::parse) }
     val slot = cellKey?.substringAfter('/')?.substringBefore('/')?.toInt() ?: 1
     val quickAdd = cellKey?.endsWith("/add") == true
@@ -84,10 +99,7 @@ internal fun ScheduleRulesScreen(
         SubPageScaffold("课表规则", onBack) { RuleHint("所选日期已不在本学期课表中") }
         return
     }
-    var busy by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf<Confirmation?>(null) }
-    var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var editing by rememberSaveable { mutableStateOf(false) }
+    var confirm by remember(binding, active) { mutableStateOf<Confirmation?>(null) }
     val initial = rememberSaveable {
         ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
             weeks = setOf(week), name = "新课程").let(ScheduleRuleCodec::encode)
@@ -96,11 +108,17 @@ internal fun ScheduleRulesScreen(
     fun open(rule: ScheduleRule) {
         if (busy || !active) return
         if (rule.target.length > 512) {
-            Toast.makeText(context, "教务课程名过长，无法设置规则", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "课程名过长，无法设置规则", Toast.LENGTH_SHORT).show()
             return
         }
+        editingScope = binding
         editorTarget = ScheduleRuleCodec.encode(rule)
         editing = true
+    }
+
+    fun closeEditor() {
+        editing = false
+        if (cellKey == null) editingScope = null
     }
 
     fun commit(rule: ScheduleRule, remove: Boolean = false, close: Boolean = true) {
@@ -108,9 +126,9 @@ internal fun ScheduleRulesScreen(
         busy = true
         scope.launch {
             try {
-                model.saveRule(rule, remove)
+                model.saveRule(rule, remove, state)
                 if (close && stillActive) {
-                    if (date != null) onBack() else editing = false
+                    if (date != null) onBack() else closeEditor()
                 }
                 val message = when {
                     remove -> "规则已删除"
@@ -135,14 +153,14 @@ internal fun ScheduleRulesScreen(
     }
 
     fun remove(rule: ScheduleRule) {
-        confirm = Confirmation("删除规则？", "${rule.label}\n${rule.rangeText()}\n只删除本地规则，教务课表不受影响。") {
+        confirm = Confirmation("删除规则？", "${rule.label}\n${rule.rangeText()}\n仅删除当前课表的这条规则。") {
             commit(rule, remove = true)
         }
     }
 
     AnimatedDetailPage(
         target = editing, isDetail = { it }, label = "schedule rule editor",
-        previousPage = { false }, active = active, onBack = { editing = false },
+        previousPage = { false }, active = active, onBack = ::closeEditor,
     ) { nested ->
         val bytes = if (quickAdd) initial else editorTarget
         if ((nested || quickAdd) && bytes != null) {
@@ -150,7 +168,7 @@ internal fun ScheduleRulesScreen(
             key(rule.id) {
                 ScheduleRuleEditor(
                     rule, state, week, busy,
-                    onBack = { if (quickAdd) onBack() else editing = false },
+                    onBack = { if (quickAdd) onBack() else closeEditor() },
                     onSave = { commit(it) },
                     onRemove = { remove(rule) },
                 )
@@ -184,19 +202,26 @@ private fun RuleList(
     state: ScheduleUiState, busy: Boolean, onBack: () -> Unit,
     onAdd: () -> Unit, onEdit: (ScheduleRule) -> Unit, onToggle: (ScheduleRule) -> Unit,
 ) {
-    var picking by rememberSaveable { mutableStateOf(false) }
+    var picking by rememberSaveable(state.origin, state.term) { mutableStateOf(false) }
+    val manual = state.origin == ScheduleOrigin.MANUAL
+    val imported = state.origin == ScheduleOrigin.ICS
     val rules = state.rules.items
     SubPageScaffold("课表规则", onBack) {
-        SettingsSection("${state.term.label} · 添加规则") {
+        SettingsSection("${state.term.label} · ${state.origin.title}") {
             SettingNavRow("添加自定义课程", "也可以点击课表空格，自动带入时间", onClick = onAdd)
-            SettingsRowDivider()
-            SettingNavRow("按课程设置", if (picking) "收起课程列表" else "隐藏或修改本学期的同名课程") { picking = !picking }
+            if (!manual) {
+                SettingsRowDivider()
+                SettingNavRow("按课程设置", if (picking) "收起课程列表" else "隐藏或修改本学期的同名课程") { picking = !picking }
+            }
         }
-        SettingsReveal(picking) {
+        SettingsReveal(picking && !manual) {
             val names = remember(state.schedule) { state.schedule.courseNames() }
-            SettingsSection("选择教务课程") {
-                if (names.isEmpty()) SettingsRow("暂无教务课程", subtitle = "请先刷新课表")
-                names.forEachIndexed { i, name ->
+            SettingsSection(if (imported) "选择 ICS 课程" else "选择教务课程") {
+                if (names.isEmpty()) {
+                    if (imported) SettingsRow("暂无 ICS 课程", subtitle = "请在教学日历中检查课表来源")
+                    else SettingsRow("暂无教务课程", subtitle = "请先刷新课表")
+                }
+                PagedRuleRows(names) { i, name ->
                     if (i != 0) SettingsRowDivider()
                     SettingsRow(name, trailing = {
                         Row {
@@ -212,8 +237,12 @@ private fun RuleList(
             }
         }
         SettingsSection("本学期 · 已启用 ${rules.count { it.enabled }} / ${rules.size}") {
-            if (rules.isEmpty()) SettingsRow("暂无规则", subtitle = "规则只影响本机课表和今日课表，刷新教务数据后仍然有效。")
-            rules.forEachIndexed { i, rule ->
+            if (rules.isEmpty()) SettingsRow("暂无规则", subtitle = when (state.origin) {
+                ScheduleOrigin.SCHOOL -> "规则只影响本机课表，刷新教务数据后仍然有效。"
+                ScheduleOrigin.MANUAL -> "添加自定义课程后，可在这里修改时间、调整周次或停用课程。"
+                ScheduleOrigin.ICS -> "规则只作用于本学期的 ICS 课表。重新导入会清空这些规则。"
+            })
+            PagedRuleRows(rules) { i, rule ->
                 key(rule.id) {
                     if (i != 0) SettingsRowDivider()
                     SettingsRow(rule.label, subtitle = rule.rangeText(), onClick = { onEdit(rule) }, trailing = {
@@ -225,8 +254,42 @@ private fun RuleList(
                 }
             }
         }
-        RuleHint("点规则可编辑或删除。隐藏优先于修改，单次修改优先于整门课修改。规则随同账号的加密备份迁移。")
+        val precedence = if (manual) "" else "隐藏优先于修改，单次修改优先于整门课修改。"
+        RuleHint("点规则可编辑或删除。${precedence}规则随同账号的加密备份迁移。")
     }
+}
+
+/** Bound the number of cards even after browsing a large imported schedule to the end. */
+@Composable
+private fun <T> PagedRuleRows(items: List<T>, pageSize: Int = 24, row: @Composable (Int, T) -> Unit) {
+    if (items.size <= pageSize) {
+        for (index in items.indices) row(index, items[index])
+        return
+    }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val current = page.coerceAtMost(items.lastIndex / pageSize)
+    val first = current * pageSize
+    val end = minOf(first + pageSize, items.size)
+    val header = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    fun move(to: Int) {
+        page = to
+        scope.launch { header.bringIntoView() }
+    }
+    val controls: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TopBarAction("上一页", first > 0) { move(current - 1) }
+            Text(
+                "${first + 1}–$end / ${items.size}",
+                modifier = Modifier.weight(1f), textAlign = TextAlign.Center,
+                style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            TopBarAction("下一页", end < items.size) { move(current + 1) }
+        }
+    }
+    controls(Modifier.bringIntoViewRequester(header))
+    for (index in first until end) row(index - first, items[index])
+    controls(Modifier)
 }
 
 @Composable
@@ -245,24 +308,46 @@ private fun CourseDetails(
         state.schedule.weekDays(week, state.rules)[date.dayOfWeek.value - 1].cells
             .firstOrNull { slot in it.slot until it.slot + it.span }?.entries.orEmpty()
     }
+    // The cell already fixes the week and weekday. Single-occurrence rules use the original
+    // title and starting slot, ignoring actual times, place and span. Additions have their own ID.
+    val ambiguous = remember(state.origin, entries) {
+        if (state.origin != ScheduleOrigin.ICS) emptySet() else entries.asSequence()
+            .filter { it.customId == null }
+            .groupingBy { it.originalName to it.slot }
+            .eachCount().filterValues { it > 1 }.keys
+    }
     SubPageScaffold("课程详情", onBack) {
         if (entries.isEmpty()) {
             if (state.refreshing) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
             else RuleHint("这节课已不在当前课表中")
         }
-        if (entries.size > 1) RuleHint("这个时段有 ${entries.size} 门课程重叠，已全部列出。")
-        for (entry in entries) {
+        if (entries.size > 1) RuleHint("这一格有 ${entries.size} 次课，实际时间见下方。")
+        PagedRuleRows(entries, pageSize = 4) { _, entry ->
             val custom = entry.customId?.let { id -> state.rules.items.find { it.customId == id } }
+            val imported = custom == null && state.origin == ScheduleOrigin.ICS
+            val singleAllowed = !imported || (entry.originalName to entry.slot) !in ambiguous
             val weeks = remember(state.schedule, entry, custom) {
                 custom?.weeks ?: state.schedule.weeksOf(entry.originalName, date.dayOfWeek.value, entry.slot)
             }
-            SettingsSection(if (custom == null) "教务课程" else "自定义课程") {
+            val source = when {
+                custom != null -> "自定义课程"
+                imported -> "ICS 课程"
+                else -> "教务课程"
+            }
+            SettingsSection(source) {
                 SettingsRow(entry.name, subtitle = "$date  ${ruleDays[date.dayOfWeek.value - 1]} · 第${week}周")
                 SettingsRowDivider()
-                SettingsRow("上课时间", subtitle = "${slotText(entry.slot, entry.span)}   ${entry.startTime} – ${entry.endTime}")
+                SettingsRow("上课时间", subtitle = "${entry.startTime} – ${entry.endTime} · ${slotText(entry.slot, entry.span)}")
                 SettingsRow("上课地点", subtitle = entry.place.ifBlank { "未填写" })
-                SettingsRow(if (custom == null) "教务安排 · 同一时段" else "上课周次", subtitle = weekText(weeks))
-                if (entry.originalName != entry.name) SettingsRow("教务名称", subtitle = entry.originalName)
+                val arrangement = when {
+                    custom != null -> "上课周次"
+                    imported -> "ICS 周次 · 同名、同星期和起始节次"
+                    else -> "教务安排 · 同一时段"
+                }
+                SettingsRow(arrangement, subtitle = weekText(weeks))
+                if (entry.originalName != entry.name) {
+                    SettingsRow(if (imported) "ICS 原名" else "教务名称", subtitle = entry.originalName)
+                }
                 if (entry.teacher.isNotBlank()) SettingsRow("教师", subtitle = entry.teacher)
                 if (entry.note.isNotBlank()) SettingsRow("备注", subtitle = entry.note)
             }
@@ -272,15 +357,24 @@ private fun CourseDetails(
                     SettingsRowDivider()
                     SettingActionRow("本周不显示", { onSkip(custom) })
                 } else {
+                    if (!singleAllowed) {
+                        SettingsRow(
+                            "无法单独编辑或隐藏这次课",
+                            subtitle = "当天有多次同名课程排在第${entry.slot}节，单次规则无法区分。整门课程操作会影响本学期全部同名课程。",
+                        )
+                    }
                     for (whole in listOf(false, true)) {
+                        if (!whole && !singleAllowed) continue
                         val edit = ScheduleRule.forCourse(entry, RuleKind.Edit, whole)
                         if (whole) SettingsRowDivider()
                         SettingNavRow(if (whole) "编辑整门课程" else "编辑本次课程", edit.rangeText()) {
                             onEdit(state.rules.items.find { it.id == edit.id } ?: edit)
                         }
                     }
-                    SettingsRowDivider()
-                    SettingActionRow("仅隐藏这一次", { onHide(ScheduleRule.forCourse(entry, RuleKind.Hide, false)) })
+                    if (singleAllowed) {
+                        SettingsRowDivider()
+                        SettingActionRow("仅隐藏这一次", { onHide(ScheduleRule.forCourse(entry, RuleKind.Hide, false)) })
+                    }
                     SettingsRowDivider()
                     SettingActionRow("隐藏整门课程", { onHide(ScheduleRule.forCourse(entry, RuleKind.Hide, true)) })
                 }

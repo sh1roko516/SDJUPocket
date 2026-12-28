@@ -91,6 +91,16 @@ data class AcademicTerm(val startYear: Int, val number: Int) {
             return AcademicTerm(start.toInt(), number.toInt())
         }
 
+        // August may already contain the first weeks of the upcoming school year.
+        fun choices(today: LocalDate, cachedKeys: List<String>): List<AcademicTerm> =
+            listOfNotNull(earlyAutumn(today)) + choices(current(today), cachedKeys)
+
+        fun restore(today: LocalDate, selection: String): AcademicTerm =
+            earlyAutumn(today)?.takeIf { it.key == selection } ?: restore(current(today), selection)
+
+        private fun earlyAutumn(today: LocalDate) =
+            if (today.monthValue == 8) AcademicTerm(today.year, 1) else null
+
         fun choices(current: AcademicTerm, cachedKeys: List<String>): List<AcademicTerm> =
             (cachedKeys.mapNotNull(::parseKey).filter { it.startYear < current.startYear } +
                 listOf(current.copy(number = 1), current.copy(number = 2)))

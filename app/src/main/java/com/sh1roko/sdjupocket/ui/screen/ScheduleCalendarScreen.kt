@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -83,13 +84,15 @@ private val columnLabels = listOf("周次", "一", "二", "三", "四", "五", "
 @Composable
 internal fun ScheduleCalendarScreen(
     state: ScheduleUiState,
+    active: Boolean,
     selectedWeek: Int,
     onSelectTerm: (AcademicTerm) -> Unit,
+    onOpenSources: () -> Unit,
     retry: () -> Unit,
     onBack: () -> Unit,
     onSelectWeek: (Int) -> Unit,
 ) {
-    val clock = rememberCampusClock(active = true, tickMillis = 60_000L)
+    val clock = rememberCampusClock(active, tickMillis = 60_000L)
     val today by remember(clock) {
         derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }
     }
@@ -100,7 +103,7 @@ internal fun ScheduleCalendarScreen(
         title = "教学日历",
         onBack = onBack,
         actions = {
-            TermMenu(state.term, AcademicTerm.current(today), state.cachedTermKeys, onSelectTerm)
+            TermMenu(state.term, today, state.cachedTermKeys, onSelectTerm)
         },
     ) { insets ->
         InkScrollPane(
@@ -110,20 +113,36 @@ internal fun ScheduleCalendarScreen(
                 val status = when {
                     !state.loaded -> ""
                     state.refreshing -> " · 更新中"
-                    state.fromCache -> " · 离线"
+                    state.fromCache && state.origin == ScheduleOrigin.SCHOOL -> " · 离线"
                     else -> ""
                 }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "$year–${year + 1} 学年" +
-                            if (state.loaded) " · 共 ${state.totalWeeks} 周$status" else "",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.weight(1f).padding(start = 8.dp).busyShine(state.loaded && state.refreshing),
-                    )
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = active, role = Role.Button, onClickLabel = "管理课表来源", onClick = onOpenSources)
+                            .heightIn(min = 48.dp).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (state.loaded) "课表来源 · ${state.origin.title}" else "课表来源",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp), tint = MiuixTheme.colorScheme.primary)
+                        }
+                        Text(
+                            text = "$year–${year + 1} 学年" +
+                                if (state.loaded) " · 共 ${state.totalWeeks} 周$status" else "",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.busyShine(state.loaded && state.refreshing),
+                        )
+                    }
                     if (state.loaded && thisWeek in 1..state.totalWeeks) {
                         TopBarAction("回到本周") { onSelectWeek(thisWeek) }
                     }
@@ -132,11 +151,13 @@ internal fun ScheduleCalendarScreen(
         ) { padding ->
             AnimatedContent(
                 targetState = state,
-                contentKey = { it.term to (it.loaded && it.rulesReady) },
+                contentKey = { Triple(it.term, it.origin to it.sourceRevision, it.loaded && it.rulesReady) },
                 transitionSpec = { fadeIn(tween(180, 55)) togetherWith fadeOut(tween(115)) },
                 label = "calendar term",
             ) { shown ->
-                Box(Modifier.fillMaxSize().pageInteraction(shown.term == state.term && shown.loaded == state.loaded)) {
+                val current = active && shown.term == state.term && shown.loaded == state.loaded &&
+                    shown.rulesReady == state.rulesReady && shown.origin == state.origin && shown.sourceRevision == state.sourceRevision
+                Box(Modifier.fillMaxSize().pageInteraction(current)) {
                     if (shown.loaded && shown.rulesReady) {
                         CalendarMonths(shown, selectedWeek, today, padding, onSelectWeek)
                     } else if (shown.error == null && shown.rulesError == null) {
@@ -154,7 +175,7 @@ internal fun ScheduleCalendarScreen(
 }
 
 @Composable
-private fun TermMenu(selected: AcademicTerm, current: AcademicTerm, cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit) {
+private fun TermMenu(selected: AcademicTerm, today: LocalDate, cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var height by remember { mutableIntStateOf(0) }
     val angle by animateFloatAsState(if (expanded) -90f else 90f, label = "term menu arrow")
@@ -173,8 +194,8 @@ private fun TermMenu(selected: AcademicTerm, current: AcademicTerm, cachedKeys: 
             Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp).rotate(angle), tint = colors.primary)
         }
         TopBarMenu(expanded, height, onDismiss = { expanded = false }) {
-            val terms = remember(selected, current, cachedKeys) {
-                AcademicTerm.choices(current, cachedKeys + selected.key)
+            val terms = remember(selected, today, cachedKeys) {
+                AcademicTerm.choices(today, cachedKeys + selected.key)
             }
             Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
                 LazyColumn(
