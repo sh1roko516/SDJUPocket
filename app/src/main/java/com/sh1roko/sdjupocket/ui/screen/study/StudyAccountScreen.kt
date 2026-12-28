@@ -62,6 +62,9 @@ internal fun StudyAccountScreen(
     active: Boolean = true,
 ) {
     SecureWindow()
+    androidx.compose.runtime.DisposableEffect(viewModel) {
+        onDispose { viewModel.cancelSignIn() }
+    }
     val state by viewModel.state.collectAsState()
     AnimatedDetailPage(
         target = state.signingIn,

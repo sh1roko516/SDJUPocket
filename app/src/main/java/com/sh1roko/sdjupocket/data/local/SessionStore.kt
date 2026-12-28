@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.local
 
+import com.sh1roko.sdjupocket.data.session.StudyBrowserGate
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
@@ -41,6 +42,7 @@ class SessionStore(context: Context) {
 
     // A different learning identity can be bound without changing the campus login.
     // Token renewal for the same credentials deliberately keeps this revision.
+    internal val studyBrowser = StudyBrowserGate()
     private val studyChanges = MutableStateFlow(0L)
     internal val studyRevisions = studyChanges.asStateFlow()
 
@@ -73,15 +75,18 @@ class SessionStore(context: Context) {
     }
 
     @Synchronized
-    internal fun setStudyLinked(linked: Boolean, owner: String, expectedGeneration: Long, revision: Long): Boolean {
+    internal fun replaceStudyWebSession(
+        cookies: String?, owner: String, expectedGeneration: Long, revision: Long,
+    ): Boolean {
+        if (cookies != null && (cookies.isBlank() || !isLoggedIn)) return false
         if (revision != studyChanges.value) return false
         if (expectedGeneration != generation || owner.isBlank() || owner != loginName) return false
         prefs.edit {
             clearStudyReminders()
             remove(KEY_STUDY_PASSWORD)
             remove(KEY_STUDY_PAUSED)
-            remove(KEY_IMPORTED_STUDY)
-            if (linked) putString(KEY_STUDY_OWNER, owner) else remove(KEY_STUDY_OWNER)
+            putString(KEY_IMPORTED_STUDY, cookies)
+            if (cookies != null) putString(KEY_STUDY_OWNER, owner) else remove(KEY_STUDY_OWNER)
         }
         studyChanges.value++
         CampusDataChanges.notifyChanged()
@@ -157,11 +162,12 @@ class SessionStore(context: Context) {
     }
 
     @Synchronized
-    internal fun pauseStudyRenewal(owner: String, expectedGeneration: Long, revision: Long) {
-        if (revision != studyChanges.value) return
-        if (owner == loginName && expectedGeneration == generation && hasStudyPassword) {
-            prefs.edit { putBoolean(KEY_STUDY_PAUSED, true) }
+    internal fun pauseStudyRenewal(owner: String, expectedGeneration: Long, revision: Long): Boolean {
+        if (revision != studyChanges.value || owner != loginName || expectedGeneration != generation || !hasStudyPassword) {
+            return false
         }
+        prefs.edit { putBoolean(KEY_STUDY_PAUSED, true) }
+        return true
     }
 
     @Synchronized

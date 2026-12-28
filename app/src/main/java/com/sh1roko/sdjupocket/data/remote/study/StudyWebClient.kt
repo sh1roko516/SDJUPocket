@@ -38,18 +38,19 @@ internal class StudyWebClient(
         }
     }
 
-    // A restored session is scoped to these exact requests. Never install it as a global WebView cookie.
+    // Resolve one verified snapshot per round. Do not decrypt the same session for each
+    // concurrent endpoint. Older manual sessions may still use the default WebView profile.
+    private val cookies by lazy {
+        checkSession()
+        candidate ?: session.importedStudy?.let { openSession(it, owner) } ?: run {
+            if (!session.studyLinked) throw StudySignInRequired()
+            capture(CookieManager.getInstance())
+        }
+    }
+
     private fun cookieFor(url: HttpUrl): String {
         checkSession()
-        val imported = session.importedStudy
-        val value = if (candidate != null) {
-            candidate.getOrNull(ENDPOINTS.indexOf(url))
-        } else if (imported == null) {
-            if (!session.studyLinked) throw StudySignInRequired()
-            CookieManager.getInstance().getCookie(url.toString())
-        } else {
-            openSession(imported, owner).getOrNull(ENDPOINTS.indexOf(url))
-        }
+        val value = cookies.getOrNull(ENDPOINTS.indexOf(url))
         checkSession()
         return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
     }

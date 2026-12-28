@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.data.session.StudyAccountAccess
 import com.sh1roko.sdjupocket.contracts.study.StudyRenewal
 import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
@@ -56,6 +57,8 @@ class StudyViewModel : ViewModel() {
     private var revision = session.studyRevisions.value
     private val owner = session.loginName
     private val generation = session.generation
+    private val access = StudyAccountAccess(session.accounts, modules, generation)
+    private val browserToken = Any()
     private val mutableState = MutableStateFlow(accountState())
     val state = mutableState.asStateFlow()
     private var refreshJob: Job? = null
@@ -74,6 +77,7 @@ class StudyViewModel : ViewModel() {
                 if (revision == now || !isCampusOwner()) return@collect
                 refreshJob?.cancel()
                 accountJob?.cancel()
+                session.studyBrowser.release(browserToken)
                 revision = now
                 loaded = false
                 mutableState.value = accountState()
@@ -128,7 +132,7 @@ class StudyViewModel : ViewModel() {
             if (batch == null || batch.bothListsExpired) {
                 val pause = result?.pauseRenewal == true
                 if (pause || result?.renewal == StudyRenewal.RETRY_LATER) {
-                    if (!session.expireStudy(owner, generation, revision, pause)) return@launchFor
+                    if (!access.commit { session.expireStudy(owner, generation, revision, pause) }) return@launchFor
                 }
                 if (pause) {
                     revision++
@@ -144,7 +148,7 @@ class StudyViewModel : ViewModel() {
             }
             loaded = true
             if (result.pauseRenewal && session.canRenewStudy) {
-                session.pauseStudyRenewal(owner, generation, revision)
+                if (!access.commit { session.pauseStudyRenewal(owner, generation, revision) }) return@launchFor
                 mutableState.value = mutableState.value.copy(
                     accountMessage = renewalMessage ?: "部分学习通服务仍要求验证，自动登录已暂停",
                 )
@@ -230,11 +234,16 @@ class StudyViewModel : ViewModel() {
             credentials.seal(owner) to StudyWebClient.sealSession(cookies, owner)
         }
         val replaceWebLogin = session.studyLinked && session.importedStudy == null
-        if (!session.saveStudyLogin(owner, generation, revision, password, encrypted, renewing)) {
-            throw CancellationException()
-        }
+        val saved = access.commit { session.saveStudyLogin(owner, generation, revision, password, encrypted, renewing) }
+        if (!saved) throw CancellationException()
         if (!renewing) revision++
-        if (replaceWebLogin) CookieManager.getInstance().removeAllCookies(null)
+        if (replaceWebLogin && session.studyBrowser.acquire(browserToken)) {
+            try {
+                CookieManager.getInstance().removeAllCookies(null)
+            } finally {
+                session.studyBrowser.release(browserToken)
+            }
+        }
     }
 
     private fun Throwable.loginMessage() = when (this) {
@@ -248,20 +257,39 @@ class StudyViewModel : ViewModel() {
     fun signOut() = resetConnection(openLogin = false)
 
     fun cancelSignIn() {
+        if (!session.studyBrowser.owns(browserToken)) return
         accountJob?.cancel()
-        if (mutableState.value.signingIn) mutableState.value = accountState()
+        session.studyBrowser.release(browserToken)
+        mutableState.value = accountState()
+    }
+
+    override fun onCleared() {
+        session.studyBrowser.release(browserToken)
     }
 
     fun verifySignIn(onConnected: () -> Unit) {
-        if (!mutableState.value.signingIn || accountJob?.isActive == true) return
+        if (!mutableState.value.signingIn || accountJob?.isActive == true ||
+            !isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return
         mutableState.value = mutableState.value.copy(accountBusy = true, accountMessage = null)
         accountJob = viewModelScope.launch {
-            val result = attempt { StudyWebClient(session, StudyWebClient.capture(CookieManager.getInstance()), revision).courses() }
-            if (!isCurrentOwner()) return@launch
-            if (result.isSuccess && session.setStudyLinked(true, owner, generation, revision)) {
+            val result = attempt {
+                val manager = CookieManager.getInstance()
+                val candidate = StudyWebClient.capture(manager)
+                val count = StudyWebClient(session, candidate, revision).courses().size
+                val sealed = withContext(Dispatchers.IO) { StudyWebClient.sealSession(candidate, owner) }
+                // Never validate account A and then bind a different live WebView session.
+                if (candidate != StudyWebClient.capture(manager)) throw StudySignInRequired()
+                count to sealed
+            }
+            if (!isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return@launch
+            val verified = result.getOrNull()
+            if (verified != null && access.commit {
+                    session.replaceStudyWebSession(verified.second, owner, generation, revision)
+                }) {
                 revision++
+                session.studyBrowser.release(browserToken)
                 CookieManager.getInstance().flush()
-                mutableState.value = StudyUiState(connected = true, courseCount = result.getOrThrow().size)
+                mutableState.value = StudyUiState(connected = true, courseCount = verified.first)
                 refresh()
                 onConnected()
             } else {
@@ -273,28 +301,42 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun resetConnection(openLogin: Boolean) {
-        if (!isCurrentOwner()) return
+        if (!isCurrentOwner() || mutableState.value.accountBusy) return
+        if (!session.studyBrowser.acquire(browserToken)) {
+            mutableState.value = mutableState.value.copy(accountMessage = "请先在另一窗口结束学习通网页登录")
+            return
+        }
         accountJob?.cancel()
         refreshJob?.cancel()
         loaded = false
         if (!openLogin || !session.hasStudyPassword) {
-            if (!session.setStudyLinked(false, owner, generation, revision)) return
+            if (!access.commit { session.replaceStudyWebSession(null, owner, generation, revision) }) {
+                session.studyBrowser.release(browserToken)
+                return
+            }
             revision++
         }
         mutableState.value = StudyUiState(accountBusy = true)
         accountJob = viewModelScope.launch {
-            // Only manual learning sign-in uses the default WebView profile.
-            suspendCancellableCoroutine { continuation ->
-                CookieManager.getInstance().removeAllCookies {
-                    if (continuation.isActive) continuation.resume(Unit)
+            val result = attempt {
+                suspendCancellableCoroutine { continuation ->
+                    CookieManager.getInstance().removeAllCookies {
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
                 }
+                CookieManager.getInstance().flush()
             }
-            CookieManager.getInstance().flush()
-            if (isCurrentOwner()) mutableState.value = StudyUiState(signingIn = openLogin)
+            if (!isCurrentOwner() || !session.studyBrowser.owns(browserToken)) return@launch
+            if (openLogin && result.isSuccess) {
+                mutableState.value = StudyUiState(signingIn = true)
+            } else {
+                session.studyBrowser.release(browserToken)
+                mutableState.value = accountState(if (result.isFailure) "无法清理网页登录状态，请检查系统 WebView" else null)
+            }
         }
     }
 
-    private fun isCurrentOwner() = revision == session.studyRevisions.value && isCampusOwner()
+    private fun isCurrentOwner() = access.current() && revision == session.studyRevisions.value && isCampusOwner()
 
     private fun isCampusOwner() = generation == session.generation && owner.isNotBlank() && owner == session.loginName
 
