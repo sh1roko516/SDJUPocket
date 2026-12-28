@@ -68,6 +68,41 @@ class StudyQueriesTest {
         }
     }
 
+    @Test fun examsCanClearOldResultsWhileHomeworkIsStillPending() = runBlocking {
+        val allowHomework = CompletableDeferred<Unit>()
+        val first = CompletableDeferred<StudyProgress>()
+        queryWork = { allowHomework.await(); listOf(work) }
+        queryExams = { assertEquals(courses, it); emptyList() }
+        val batch = async {
+            service.refresh(true, true, { error("no login") }) { first.complete(it) }
+        }
+        withTimeout(5_000) {
+            val update = first.await()
+            assertEquals(emptyList<StudyExam>(), update.exams)
+            assertNull(update.homework)
+            assertNull(update.fetchedAt)
+            assertFalse(batch.isCompleted)
+            assertTrue(saved.isEmpty())
+            allowHomework.complete(Unit)
+            assertEquals(listOf(work), batch.await().batch!!.homework.getOrThrow())
+        }
+    }
+
+    @Test fun usableExamsArePublishedBeforeRetryingAnExpiredSibling() = runBlocking {
+        var published: List<StudyExam>? = null
+        queryWork = { throw StudySignInRequired() }
+        val response = service.refresh(true, true, {
+            assertEquals(listOf(exam), published)
+            queryWork = { listOf(work) }
+            queryExams = { throw IOException() }
+            StudyRenewal.SUCCESS
+        }) { update -> update.exams?.let { published = it } }
+        assertEquals(listOf(exam), published)
+        assertTrue(response.batch!!.homework.isSuccess)
+        assertTrue(response.batch!!.exams.isFailure)
+        assertFalse(response.pauseRenewal)
+    }
+
     @Test fun homeworkFailureInvalidatesRemindersButKeepsOtherResults() = runBlocking {
         queryWork = { throw IOException() }
         val result = service.refresh(true, true, { error("no login") }) {

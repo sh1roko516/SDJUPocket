@@ -23,11 +23,12 @@ class StudyBatch(
     val expired get() = listOf(homework, courses, exams).any { it.exceptionOrNull() is StudySignInRequired }
 }
 
-/** Progress may arrive before course names, and never waits for the exam fallback. */
+/** A null list has not arrived in this update. A successful empty list clears old rows. */
 class StudyProgress(
     val homework: List<StudyAssignment>?,
     val courses: Map<String, String>?,
     val fetchedAt: Instant?,
+    val exams: List<StudyExam>? = null,
 ) {
     fun assignments(previous: List<StudyAssignment>?): List<StudyAssignment>? {
         val items = homework ?: previous

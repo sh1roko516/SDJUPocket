@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -78,12 +79,23 @@ internal class StudyQueries(
         ensureActive()
         val requests = source.open()
         val ticket = attempt { reminders?.begin() }.getOrNull()
+        val homeworkCall = async { attempt { requests.assignments() } }
         val courses = async { attempt { requests.courses() } }
         val exams = async {
             val names = courses.await().getOrDefault(emptyMap())
             attempt { requests.exams(names) }
         }
-        val homework = attempt { requests.assignments() }
+        // Emit from the collecting coroutine only. Concurrent client callbacks must not
+        // overwrite each other's UI state when the caller uses a multi-thread dispatcher.
+        val earlyExams = select<List<StudyExam>?> {
+            homeworkCall.onAwait { null }
+            exams.onAwait { it.getOrNull() }
+        }
+        if (earlyExams != null) {
+            ensureActive()
+            progress(StudyProgress(null, null, null, exams = earlyExams))
+        }
+        val homework = homeworkCall.await()
         val now = clock()
         val fetchedAt = now.takeIf { homework.isSuccess }
         ensureActive()
@@ -95,7 +107,14 @@ internal class StudyQueries(
         val courseResult = courses.await()
         ensureActive()
         progress(StudyProgress(homework.getOrNull(), courseResult.getOrNull(), fetchedAt))
-        StudyBatch(homework, courseResult, exams.await())
+        val batch = StudyBatch(homework, courseResult, exams.await())
+        // An expired sibling may trigger a second round. Preserve good exams even if
+        // that retry fails, just as we keep already published homework.
+        if (earlyExams == null && batch.expired) {
+            ensureActive()
+            batch.exams.getOrNull()?.let { progress(StudyProgress(null, null, null, exams = it)) }
+        }
+        batch
     }
 
     private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {

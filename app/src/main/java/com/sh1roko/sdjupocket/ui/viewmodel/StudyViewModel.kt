@@ -182,6 +182,8 @@ class StudyViewModel : ViewModel() {
         val previous = mutableState.value
         mutableState.value = previous.copy(
             assignments = progress.assignments(previous.assignments),
+            exams = progress.exams ?: previous.exams,
+            examError = if (progress.exams != null) null else previous.examError,
             courseCount = progress.courses?.size ?: previous.courseCount,
             assignmentsUpdatedAt = progress.fetchedAt ?: previous.assignmentsUpdatedAt,
             assignmentError = if (progress.homework != null) null else previous.assignmentError,
