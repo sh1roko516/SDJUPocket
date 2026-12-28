@@ -68,7 +68,7 @@ private fun <T : Any> Summary.bind(
         },
         manual = {
             val feed = column()
-            SummaryRefresh(feed.state.collectAsState().value.loading, feed::refresh)
+            SummaryRefresh(feed.state.collectAsState().value.loading, feed::refreshIf)
         },
     )
     return SummaryContent(page.destination, source, usesClock) { input ->

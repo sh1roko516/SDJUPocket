@@ -24,8 +24,8 @@ internal class AcademicViewModel : ViewModel() {
         current = service::current,
         revisions = revisions,
         launch = { viewModelScope.launchFor(modules, Builtin.Academic, it) },
-        read = { version, localOnly, onCached ->
-            service.read { if (localOnly) section().cached() else section().load(version, onCached) }
+        read = { version, localOnly, onlineAllowed, onCached ->
+            service.read { if (localOnly) section().cached() else section().load(version, onlineAllowed, onCached) }
         },
     )
 }

@@ -16,7 +16,7 @@ internal class SummaryInput(
     val open: (() -> Unit)?,
 )
 
-internal class SummaryRefresh(val loading: Boolean, val request: () -> Unit)
+internal class SummaryRefresh(val loading: Boolean, val request: (stillAllowed: () -> Boolean) -> Unit)
 
 /** Optional account data. Invoke the observer once per configured kind, not once per row. */
 internal class SummarySource(

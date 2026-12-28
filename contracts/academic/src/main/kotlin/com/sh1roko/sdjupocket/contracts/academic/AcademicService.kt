@@ -51,9 +51,11 @@ interface AcademicReader<T : Any> {
      * Share the cache lookup and refresh. Supply [expectedRevision] when an asynchronous
      * service lookup separates the user's action from this call. Superseded actions can
      * only read the latest local snapshot. Publish interim data in the caller's context.
+     * Recheck [onlineAllowed] there before starting or taking over an online request.
      */
     suspend fun load(
         expectedRevision: Long? = null,
+        onlineAllowed: () -> Boolean = { true },
         onCached: (AcademicSnapshot<T>) -> Unit,
     ): AcademicSnapshot<T>?
 }

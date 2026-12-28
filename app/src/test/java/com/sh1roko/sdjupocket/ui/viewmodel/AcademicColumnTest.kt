@@ -27,6 +27,7 @@ class AcademicColumnTest {
         var cached: AcademicSnapshot<String>? = null
         var local = 0
         var online = 0
+        var beforeNetwork: suspend () -> Unit = {}
         var network: suspend () -> AcademicSnapshot<String> = {
             AcademicSnapshot("updated", System.currentTimeMillis(), AcademicOrigin.SYNCED)
         }
@@ -34,19 +35,21 @@ class AcademicColumnTest {
             current = { active },
             revisions = { subscriptions++; changes },
             launch = { scope.launch(start = CoroutineStart.UNDISPATCHED, block = it) },
-            read = { _, localOnly, publish ->
+            read = { _, localOnly, allowed, publish ->
                 if (localOnly) {
                     local++
                     cached
                 } else {
-                    online++
                     cached?.let(publish)
+                    beforeNetwork()
+                    if (!allowed()) throw CancellationException()
+                    online++
                     network()
                 }
             },
         )
-        fun show(automatic: Boolean = true) =
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { column.observe(automatic) }
+        fun show(automatic: Boolean = true, allowed: (() -> Boolean)? = null) =
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { column.observe(automatic, allowed) }
         suspend fun waitFor(text: String) {
             withTimeout(3_000) { column.state.first { !it.loading && it.data == text } }
         }
@@ -145,6 +148,54 @@ class AcademicColumnTest {
         card.cancelAndJoin()
         assertEquals(1, win.online)
         assertEquals(1, win.local)
+    }
+
+    @Test fun manualOffscreenGrantMustStillBeValidAfterDiskRead() = runBlocking {
+        val win = Window(this)
+        val gate = CompletableDeferred<Unit>()
+        win.beforeNetwork = { gate.await() }
+        var allowed = true
+        win.column.refreshIf { allowed }
+        allowed = false
+        gate.complete(Unit)
+        withTimeout(3_000) { win.column.state.first { !it.loading } }
+        assertEquals(0, win.online)
+        assertNull(win.column.state.value.error)
+        win.column.refreshIf { allowed }
+        assertFalse(win.column.state.value.loading)
+    }
+
+    @Test fun losingLastProjectionCancelsAndSubsequentVisibilityCanRestart() = runBlocking {
+        val win = Window(this)
+        val gate = CompletableDeferred<Unit>()
+        win.beforeNetwork = { gate.await() }
+        val plugin = win.show { true }
+        plugin.cancelAndJoin()
+        assertFalse(win.column.state.value.loading)
+        assertEquals(0, win.online)
+        gate.complete(Unit)
+        val again = win.show(automatic = false) { true }
+        win.waitFor("updated")
+        assertEquals(1, win.online)
+        again.cancelAndJoin()
+    }
+
+    @Test fun newConsumerCanAdoptTheSamePendingRead() = runBlocking {
+        for (builtin in listOf(true, false)) {
+            val win = Window(this)
+            val gate = CompletableDeferred<Unit>()
+            win.beforeNetwork = { gate.await() }
+            var granted = true
+            val first = win.show { granted }
+            val second = if (builtin) win.show() else win.show { true }
+            granted = false
+            first.cancelAndJoin()
+            assertTrue(win.column.state.value.loading)
+            gate.complete(Unit)
+            win.waitFor("updated")
+            assertEquals(1, win.online)
+            second.cancelAndJoin()
+        }
     }
 
     @Test fun invalidBindingDropsLateReplyAndCannotStartAnotherRead() = runBlocking {

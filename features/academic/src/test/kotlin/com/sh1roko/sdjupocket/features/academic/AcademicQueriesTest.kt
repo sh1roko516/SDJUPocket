@@ -153,6 +153,35 @@ class AcademicQueriesTest {
         assertEquals(2, exams.reads)
     }
 
+    @Test fun revokeBetweenEmptyDiskReadAndNetworkStopsOnlyTheRevokedWindow() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        exams.beforeRead = { gate.await() }
+        var allowed = true
+        var calls = 0
+        examRead = { calls++; emptyList() }
+        val owner = async(start = CoroutineStart.UNDISPATCHED) {
+            reader.exams.load(onlineAllowed = { allowed }) {}
+        }
+        val other = async(start = CoroutineStart.UNDISPATCHED) { reader.exams.refresh() }
+        allowed = false
+        gate.complete(Unit)
+        assertTrue(runCatching { owner.await() }.exceptionOrNull() is CancellationException)
+        assertEquals(200L, other.await()?.fetchedAt)
+        assertEquals(1, calls)
+        assertEquals(1, exams.writes)
+    }
+
+    @Test fun soleConsumerLosesPermissionDuringLookupWithoutStartingNetwork() = runBlocking {
+        var allowed = true
+        var calls = 0
+        exams.beforeRead = { allowed = false }
+        examRead = { calls++; emptyList() }
+        val attempt = runCatching { reader.exams.load(onlineAllowed = { allowed }) {} }
+        assertTrue(attempt.exceptionOrNull() is CancellationException)
+        assertEquals(0, calls)
+        assertEquals(0, exams.writes)
+    }
+
     @Test fun restoreWhileResolvingTheServiceCannotAdmitANewRefresh() = runBlocking {
         val admitted = exams.revision
         exams.revision++

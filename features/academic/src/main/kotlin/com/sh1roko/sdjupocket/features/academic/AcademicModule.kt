@@ -118,6 +118,7 @@ private class SectionReader<T : Any>(
 
     override suspend fun load(
         expectedRevision: Long?,
+        onlineAllowed: () -> Boolean,
         onCached: (AcademicSnapshot<T>) -> Unit,
     ): AcademicSnapshot<T>? {
         val remote = source ?: return cached()
@@ -158,7 +159,9 @@ private class SectionReader<T : Any>(
                 if (revision != cache.revision) return@runCatching cached()
                 local?.let(onCached)
                 currentCoroutineContext().ensureActive()
-                if (revision != cache.revision) cached() else refreshFrom(remote, request, local)
+                if (revision != cache.revision) return@runCatching cached()
+                if (!onlineAllowed()) throw CancellationException("当前请求已失效")
+                refreshFrom(remote, request, local)
             }
             pending.compareAndSet(request, null)
             result.onSuccess { request.result.complete(it) }.onFailure { failure ->

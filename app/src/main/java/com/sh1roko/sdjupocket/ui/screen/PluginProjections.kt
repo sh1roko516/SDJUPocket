@@ -77,7 +77,7 @@ internal fun rememberPluginProjections(
                     if (shown && allowed()) {
                         val automatic = firstVisible
                         firstVisible = false
-                        column.observe(automatic)
+                        column.observe(automatic) { allowed() }
                     }
                 }
             }

@@ -31,47 +31,82 @@ internal class AcademicColumn<T : Any>(
     revisions: () -> StateFlow<Long>,
     private val launch: (suspend CoroutineScope.() -> Unit) -> Job,
     private val read: suspend (
-        version: Long, localOnly: Boolean, onCached: (AcademicSnapshot<T>) -> Unit,
+        version: Long, localOnly: Boolean, onlineAllowed: () -> Boolean, onCached: (AcademicSnapshot<T>) -> Unit,
     ) -> AcademicSnapshot<T>?,
 ) {
     private val changes by lazy(revisions)
     private val mutable = MutableStateFlow(AcademicState<T>())
     val state = mutable.asStateFlow()
     private var seen: Long? = null
-    private var request: Job? = null
+    private class Request(var direct: (() -> Boolean)?) {
+        var job: Job? = null
+    }
+    private var request: Request? = null
+    private val projections = mutableMapOf<Any, () -> Boolean>()
+    private var interrupted = false
 
-    /** Observe only while this column is in use. A restore wins without another online read. */
-    suspend fun observe(automatic: Boolean = true) {
-        if (!current()) return
-        val restored = seen != null && seen != changes.value
-        if (!restored && automatic && state.value.needsRefresh()) refresh()
-        changes.collect { revision ->
-            if (seen != null && seen != revision) start(localOnly = true)
+    /** A plugin-only load lasts while at least one visible projection can still read this column. */
+    suspend fun observe(automatic: Boolean = true, allowed: (() -> Boolean)? = null) {
+        if (!current() || allowed?.invoke() == false) return
+        val observer = Any()
+        if (allowed == null) request?.direct = always else projections[observer] = allowed
+        try {
+            val restored = seen != null && seen != changes.value
+            if (!restored && (automatic || interrupted) && state.value.needsRefresh()) {
+                start(localOnly = false, direct = if (allowed == null) always else null)
+            }
+            changes.collect { revision ->
+                if (seen != null && seen != revision) start(localOnly = true, direct = always)
+            }
+        } finally {
+            projections.remove(observer)
+            val pending = request
+            if (pending != null && pending.direct == null && projections.isEmpty()) {
+                // Retire before cancelling. A newly visible card may start again in the same frame.
+                request = null
+                interrupted = true
+                finish(null)
+                pending.job?.cancel()
+            }
         }
     }
 
-    fun refresh() = start(localOnly = false)
+    fun refresh() = refreshIf(always)
+    fun refreshIf(allowed: () -> Boolean) {
+        if (allowed()) start(localOnly = false, direct = allowed)
+    }
 
-    private fun start(localOnly: Boolean) {
+    private fun start(localOnly: Boolean, direct: (() -> Boolean)?) {
         if (!current()) return
         val version = changes.value
-        if (seen == version && state.value.loading) return
+        if (seen == version && state.value.loading) {
+            if (direct != null && request?.direct == null) request?.direct = direct
+            return
+        }
         val previous = state.value.takeIf { seen == version }
         seen = version
-        request?.cancel()
-        fun valid() = current() && version == changes.value
+        interrupted = false
+        val old = request
+        val call = Request(direct)
+        request = call
+        old?.job?.cancel()
+        fun valid() = request === call && current() && version == changes.value
+        fun permitted() = valid() && (call.direct?.invoke() == true || projections.values.any { it() })
         mutable.value = AcademicState(previous?.data, loading = true, updated = previous?.updated, fetchedAt = previous?.fetchedAt ?: 0)
-        request = launch {
+        call.job = launch {
             try {
                 if (!valid()) return@launch
-                val result = read(version, localOnly) { cached ->
+                val result = read(version, localOnly, ::permitted) { cached ->
                     if (valid() && (previous == null || cached.data !== previous.data || cached.fetchedAt != previous.fetchedAt)) {
                         mutable.value = cached.display(loading = true)
                     }
                 } ?: throw AcademicError("暂无本地记录")
                 if (valid()) mutable.value = result.display(loading = false)
             } catch (cancelled: CancellationException) {
-                if (valid()) finish(null)
+                if (valid()) {
+                    interrupted = true
+                    finish(null)
+                }
                 throw cancelled
             } catch (failure: Exception) {
                 if (valid()) finish(when (failure) {
@@ -82,7 +117,10 @@ internal class AcademicColumn<T : Any>(
             } finally {
                 // Manual refresh includes authorized offscreen cards with no active observer.
                 // Leave seen unchanged so the next observer still reads the restored snapshot.
-                if (seen == version && changes.value != version) mutable.value = AcademicState()
+                if (request === call) {
+                    request = null
+                    if (changes.value != version) mutable.value = AcademicState()
+                }
             }
         }
     }
@@ -99,6 +137,7 @@ internal class AcademicColumn<T : Any>(
     }
 
     private companion object {
+        val always: () -> Boolean = { true }
         val format: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }

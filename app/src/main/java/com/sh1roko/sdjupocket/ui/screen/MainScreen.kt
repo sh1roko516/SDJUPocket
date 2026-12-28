@@ -838,7 +838,9 @@ private fun RowScope.TopBarActions(
                 val current = refreshSources() ?: return@RefreshAction
                 overview.refresh(current)
                 if (OverviewItem.Homework in current) studyViewModel.refresh()
-                for ((item, handle) in summaries) if (item in current) handle.request()
+                for ((item, handle) in summaries) {
+                    if (item in current) handle.request { refreshSources()?.contains(item) == true }
+                }
                 if (OverviewItem.Station in current) station?.refresh()
             }
         }
