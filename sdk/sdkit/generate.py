@@ -81,7 +81,7 @@ def reference():
     for code, (retry, message) in PROTOCOL["errors"].items():
         lines.append(f"| {code} | {'是' if retry else '否'} | {message} |")
     lines.extend(["", "## 类型", "",
-                  "所有文案为非空单行纯文本，不接受尖括号、控制符、格式控制符和 Unicode 行段分隔符。", ""])
+                  "所有文案为非空单行纯文本，不接受尖括号、控制符、格式控制符（按 Unicode 16.0 的 Cf 集合）和 Unicode 行段分隔符。", ""])
     for key, node in DEFS.items():
         lines.extend([f"### {key}", "", node["description"], ""])
         if "properties" not in node:

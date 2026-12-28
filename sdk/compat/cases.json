@@ -608,5 +608,37 @@
       "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"},{\"type\":\"text\",\"id\":\"note\",\"label\":\"显示 \",\"default\":\"示例\"}]}}]}",
       "views/main.json": "{\"type\":\"group\",\"children\":[{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]},{\"type\":\"settingText\",\"field\":\"note\"}]}"
     }
+  },
+  {
+    "name": "settings-u13439",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":2147483647,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"\\u5907\\u6ce8\",\"default\":\"memo\\ud80d\\udc39\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "settings-u1343f",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":2147483647,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"\\u5907\\u6ce8\",\"default\":\"memo\\ud80d\\udc3f\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "settings-u13440",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":2147483647,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"\\u5907\\u6ce8\",\"default\":\"memo\\ud80d\\udc40\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "settings-u0890",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":2147483647,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"\\u5907\\u6ce8\",\"default\":\"memo\\u0890\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
   }
 ]
