@@ -151,16 +151,17 @@ internal fun MainScreen(
         // Load the module registry and layout on the same IO pass as session admission.
         // AccountContent checks the generation again before publishing the window.
         admittedOwner = { expected ->
-            store.admittedOwner(expected)?.let { owner ->
+            store.admittedWindow(expected)?.let { identity ->
                 val modules = ServiceLocator.modules
                 if (modules.current.enabled(Builtin.Electricity)) ServiceLocator.readElectricityRoom()
-                SignedInWindow(owner, modules, ServiceLocator.workspaces.observe(owner))
+                SignedInWindow(identity.owner, identity.restorationId, modules, ServiceLocator.workspaces.observe(identity.owner))
             }
         },
+        windowKey = { it.restorationKey },
         login = { admit -> LoginScreen(onLoggedIn = admit, modifier = modifier) },
         exiting = loggingOut,
     ) { generation, window ->
-        key(window.storageKey, recovery) {
+        key(recovery) {
             SignedInScreen(modifier, entryRequest, onEntryHandled, recovery, window, generation) {
                 if (!loggingOut && generation == store.generation) {
                     loggingOut = true
@@ -181,10 +182,11 @@ internal fun MainScreen(
 
 private class SignedInWindow(
     val account: String,
+    restorationId: String,
     val modules: com.sh1roko.sdjupocket.modules.ModuleStore,
     val workspaces: StateFlow<WorkspaceState>,
 ) {
-    val storageKey = WorkspaceStore.storageKey(account)
+    val restorationKey = WorkspaceStore.storageKey(account) + "/" + restorationId
 }
 
 @Composable
