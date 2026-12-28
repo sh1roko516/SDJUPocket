@@ -37,6 +37,11 @@
         android:theme="@style/Theme.SDJUPocket">
 
         <service
+            android:name=".data.remote.study.StudyLoginService"
+            android:process=":studyLogin"
+            android:exported="false" />
+
+        <service
             android:name=".data.runtime.RuntimeService"
             android:process="github.ryf5584.weappdev"
             android:exported="false" />

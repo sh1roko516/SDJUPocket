@@ -30,7 +30,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
-private const val UPDATE_STUDY_BROWSER = "请更新系统 WebView，或使用网页登录"
+private const val UPDATE_STUDY_BROWSER = "此设备无法隔离密码登录，请使用网页登录或更新系统 WebView"
 private const val VERIFY_STUDY_LOGIN = "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
 
 data class StudyUiState(
