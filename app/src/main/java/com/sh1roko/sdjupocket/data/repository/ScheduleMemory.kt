@@ -8,6 +8,9 @@ import kotlinx.coroutines.CompletableDeferred
 internal class ScheduleMemory {
     private val entries = ConcurrentHashMap<Pair<String, String>, Entry>()
 
+    /** Offline readers may reuse a published document, but must never migrate or publish one. */
+    fun peek(owner: String, term: String) = entries[owner to term]?.cached()
+
     fun entry(owner: String, term: String): Entry {
         val key = owner to term
         return entries.getOrPut(key) { Entry(key) }
