@@ -2,7 +2,6 @@ package com.sh1roko.sdjupocket.data.remote.study
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebMessage
@@ -17,6 +16,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
+import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.Kind
+import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.ORIGIN
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -80,12 +81,12 @@ internal class StudyLogin(private val context: Context) {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
-                val uri = request.url
-                if (sent && uri.isPortal()) {
+                val page = StudyLoginPage.identify(request.url.toString())
+                if (sent && page == Kind.PORTAL) {
                     result.complete(Unit)
                     return true
                 }
-                if (!sent && uri.isForm()) return false
+                if (!sent && page == Kind.FORM) return false
                 reject()
                 return true
             }
@@ -96,13 +97,13 @@ internal class StudyLogin(private val context: Context) {
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (result.isCompleted || sent) return
-                if (!url.toUri().isForm()) {
+                if (StudyLoginPage.identify(url) != Kind.FORM) {
                     reject()
                     return
                 }
                 view.evaluateJavascript(ARM_FORM) { ready ->
                     if (result.isCompleted || sent) return@evaluateJavascript
-                    if (ready != "true" || !current() || !view.url.orEmpty().toUri().isForm()) {
+                    if (ready != "true" || !current() || StudyLoginPage.identify(view.url) != Kind.FORM) {
                         reject()
                         return@evaluateJavascript
                     }
@@ -121,7 +122,7 @@ internal class StudyLogin(private val context: Context) {
             }
         }
         try {
-            web.loadUrl(LOGIN)
+            web.loadUrl(StudyLoginPage.URL)
             while (!result.isCompleted) {
                 delay(350)
                 if (sent && !result.isCompleted) {
@@ -135,15 +136,7 @@ internal class StudyLogin(private val context: Context) {
         }
     }
 
-    private fun Uri.isForm() = scheme == "https" && authority == "passport2.chaoxing.com" && path == "/login"
-    private fun Uri.isPortal() = scheme == "https" && (
-        (authority == "i.mooc.chaoxing.com" && path == "/space/index") ||
-            (authority == "i.chaoxing.com" && path == "/base")
-        )
-
     private companion object {
-        private const val ORIGIN = "https://passport2.chaoxing.com"
-        const val LOGIN = "$ORIGIN/login?refer=https%3A%2F%2Fi.mooc.chaoxing.com%2Fspace%2Findex"
         const val ARM_FORM = """
             (() => {
                 const trusted = () => window === top && location.origin === '$ORIGIN' && location.pathname === '/login';

@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen.study
 
 import android.annotation.SuppressLint
-import android.net.Uri
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -33,8 +32,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.net.toUri
-import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.data.remote.USER_AGENT
+import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage
+import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.Kind
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -208,7 +208,7 @@ private fun StudySignIn(
             if (pageError || validationMessage != null) {
                 StudyNotice(if (pageError) "学习通登录页加载失败，请重试" else validationMessage.orEmpty()) {
                     if (pageError) {
-                        TopBarAction("重新加载") { browser?.loadUrl(StudyWebClient.PORTAL) }
+                        TopBarAction("重新加载") { browser?.loadUrl(StudyLoginPage.URL) }
                     }
                 }
             }
@@ -217,6 +217,8 @@ private fun StudySignIn(
                 factory = { context ->
                     WebView(context).apply {
                         browser = this
+                        // The mobile form sizes itself in physical pixels on high-density WebViews.
+                        settings.userAgentString = USER_AGENT
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
@@ -228,17 +230,13 @@ private fun StudySignIn(
                         settings.displayZoomControls = false
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                request.isForMainFrame && !request.url.isChaoxingPage()
+                                request.isForMainFrame && StudyLoginPage.identify(request.url.toString()) == Kind.BLOCKED
 
                             override fun onPageFinished(view: WebView, url: String) {
-                                val uri = url.toUri()
-                                if (!uri.isChaoxingPage()) return
-                                if (uri.host == "passport2.chaoxing.com" && uri.path == "/login") {
-                                    view.makeLoginScrollable()
-                                }
-                                if ((uri.host == "i.mooc.chaoxing.com" && uri.path == "/space/index") ||
-                                    (uri.host == "i.chaoxing.com" && uri.path == "/base")) {
-                                    onVerify()
+                                when (StudyLoginPage.identify(url)) {
+                                    Kind.FORM -> view.makeLoginScrollable()
+                                    Kind.PORTAL -> if (StudyLoginPage.identify(view.url) == Kind.PORTAL) onVerify()
+                                    else -> Unit
                                 }
                             }
 
@@ -250,7 +248,7 @@ private fun StudySignIn(
                                 pageError = false
                             }
                         }
-                        loadUrl(StudyWebClient.PORTAL)
+                        loadUrl(StudyLoginPage.URL)
                     }
                 },
                 onRelease = {
@@ -278,8 +276,15 @@ private fun WebView.makeLoginScrollable() {
             .lg-container .main { max-width: 540px; }
             .lg-container .default-login { width: 100%; height: auto; }
             .lg-container .default-login .left, .lg-container .main-def-w {
-                width: 100%; height: auto; float: none; padding: 28px clamp(16px, 6vw, 44px);
+                width: 100%; height: auto; float: none;
+                padding: 28px 16px; padding-inline: clamp(16px, 6vw, 44px);
             }
+            .lg-container .main form, .lg-container .main .lg-item, .lg-container .main .btns-box,
+            .lg-container .main input, .lg-container .main .err-txt, .lg-container .main .btn-big-blue {
+                box-sizing: border-box; max-width: 100%;
+            }
+            .lg-container .main .item-tel .ipt-focus { width: calc(100% - 112px); padding: 0 12px; }
+            .lg-container .main .tipsCon { min-width: 0; width: 200px; max-width: calc(100vw - 156px); }
             .lg-container .default-login .right {
                 position: static; width: 100%; height: auto; padding: 20px 16px;
                 border-left: 0; border-top: 1px solid #f2f2f2;
@@ -291,7 +296,7 @@ private fun WebView.makeLoginScrollable() {
     evaluateJavascript(
         """
         (() => {
-            if (location.origin !== 'https://passport2.chaoxing.com' || location.pathname !== '/login') return;
+            if (window !== top || location.origin !== '${StudyLoginPage.ORIGIN}' || location.pathname !== '/login') return;
             if (document.getElementById('sdju-login-layout')) return;
             const viewport = document.querySelector('meta[name="viewport"]') || document.createElement('meta');
             viewport.name = 'viewport';
@@ -305,10 +310,4 @@ private fun WebView.makeLoginScrollable() {
         """.trimIndent(),
         null,
     )
-}
-
-private fun Uri.isChaoxingPage(): Boolean {
-    val domain = host.orEmpty()
-    return scheme == "https" && (port == -1 || port == 443) &&
-        (domain == "chaoxing.com" || domain.endsWith(".chaoxing.com"))
 }
