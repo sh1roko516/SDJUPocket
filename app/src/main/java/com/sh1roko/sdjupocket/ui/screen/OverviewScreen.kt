@@ -270,6 +270,10 @@ internal fun TodayScheduleCard(
 ) {
     val entries = if (tomorrow) state.tomorrowCourses else state.todayCourses
     OverviewCard(if (tomorrow) "明日课表" else "今日课表", TabScheduleIcon, onOpen) {
+        if (state.scheduleRulesUnavailable) {
+            OverviewDetail("课程规则读取失败，请刷新重试")
+            return@OverviewCard
+        }
         val adjacent = tomorrow && state.adjacentTerm
         if (adjacent && state.adjacentUpdatedAt == null) {
             OverviewDetail("暂无新学期课表")

@@ -12,18 +12,13 @@ import android.content.res.Configuration
 import android.util.Log
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
-import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.WidgetOption
-import com.sh1roko.sdjupocket.data.local.db.scheduleRules
-import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import java.time.Instant
 import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -135,28 +130,18 @@ internal object WidgetUpdates {
         val data = privacyMessage()?.let { WidgetData(hidden = it) } ?: runCatching {
             if (active.isEmpty()) return@runCatching WidgetData()
             val db = ServiceLocator.appDatabase
-            val accountId = db.findAccount(owner)?.id
+            val accountId = if (WidgetKind.Power in active) db.findAccount(owner)?.id else null
             val agenda = if (active.any { it != WidgetKind.Power } && modules.current === snapshot) runCatching {
-                // A launcher tick must never initialize authentication, start a migration or upsert an account.
-                val term = AcademicTerm.current(now.toLocalDate())
-                val index = runCatching {
-                    val raw = accountId?.let { db.loadCourseCache(it, term.key)?.payloadJson }
-                        ?: JwglCacheStore(context).run {
-                            val saved = Instant.ofEpochMilli(scheduleSavedAt).atZone(campusTimeZone).toLocalDate()
-                            scheduleRaw.takeIf { scheduleAccount == owner && AcademicTerm.current(saved) == term && it.isNotBlank() }
-                        }
-                    raw?.let { ScheduleParser.cachedIndex(accountId ?: -1L, it, term) }
-                }.getOrNull()
-                val rows by lazy(LazyThreadSafetyMode.NONE) { accountId?.let { db.scheduleRules(it) }.orEmpty() }
-                val rules = index?.let { ScheduleRules(rows, it.semester) } ?: ScheduleRules.Empty
-                WidgetAgenda.from(index, rules, now) { adjacent, date ->
-                    // Each term remains usable if the other cache is missing or unreadable.
-                    if (accountId == null || WidgetKind.Next !in active || !appearance[WidgetOption.Tomorrow]) null else runCatching {
-                        db.loadCourseCache(accountId, adjacent.key)?.payloadJson?.let { payload ->
-                            val next = ScheduleParser.cachedIndex(accountId, payload, adjacent)
-                            ScheduleRules(rows, next.semester).entriesOn(next, date)
-                        }
-                    }.getOrNull()
+                val date = now.toLocalDate()
+                val window = ServiceLocator.schedule.localWindow(
+                    date, includeTomorrow = WidgetKind.Next in active && appearance[WidgetOption.Tomorrow],
+                )
+                val current = window[date]
+                WidgetAgenda.from(
+                    current?.schedule, current?.rules ?: ScheduleRules.Empty, now,
+                    separateTomorrow = window.termFor(date) != window.termFor(date.plusDays(1)),
+                ) { _, adjacent ->
+                    window.entriesOn(adjacent)
                 }
             }.getOrNull() else null
             val power = if (WidgetKind.Power in active && accountId != null && room.isNotBlank() &&

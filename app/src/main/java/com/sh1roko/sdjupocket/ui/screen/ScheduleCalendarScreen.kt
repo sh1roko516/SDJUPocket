@@ -139,11 +139,11 @@ internal fun ScheduleCalendarScreen(
                 Box(Modifier.fillMaxSize().pageInteraction(shown.term == state.term && shown.loaded == state.loaded)) {
                     if (shown.loaded && shown.rulesReady) {
                         CalendarMonths(shown, selectedWeek, today, padding, onSelectWeek)
-                    } else if (shown.error == null) {
+                    } else if (shown.error == null && shown.rulesError == null) {
                         QueryPlaceholder("正在读取${shown.term.label}课表…", Modifier.padding(padding))
                     } else {
                         AppCard(Modifier.fillMaxWidth().padding(padding), insideMargin = PaddingValues(16.dp)) {
-                            Text(shown.error)
+                            Text(shown.rulesError ?: shown.error.orEmpty())
                             TopBarAction("重试", onClick = retry)
                         }
                     }

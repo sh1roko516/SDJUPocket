@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.automation.ReminderKind
+import com.sh1roko.sdjupocket.automation.sourceModule
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
@@ -187,6 +189,7 @@ private fun ModuleDetail(
                 "设置" to module.settings.map { it.title },
                 "快捷操作" to module.actions.map { it.title },
                 "后台任务" to module.tasks.map { it.title },
+                "本地提醒" to ReminderKind.entries.filter { it.sourceModule == module }.map { it.title },
                 "提供的服务" to module.services.map { it.title },
             ).filter { it.second.isNotEmpty() }
         }
@@ -201,7 +204,7 @@ private fun ModuleDetail(
     }
 }
 
-private fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): String {
+internal fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): String {
     val others = affected(module, enable)
     val changed = listOf(module) + others
     return buildList {
@@ -209,9 +212,9 @@ private fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): Str
             val action = if (enable) "同时启用" else "同时暂停"
             add(action + others.joinToString("、") { "“${it.title}”" } + "。")
         }
-        val entries = changed.flatMap { it.pages + it.cards + it.actions }.map { it.title }.distinct()
+        val entries = changed.flatMap { it.pages + it.cards + it.actions + it.settings }.map { it.title }.distinct()
         if (entries.isNotEmpty()) {
-            add((if (enable) "恢复入口和卡片" else "隐藏入口和卡片") + "\n" + entries.joinToString("、"))
+            add((if (enable) "恢复入口、卡片和设置" else "隐藏入口、卡片和设置") + "\n" + entries.joinToString("、"))
         }
         val widgets = changed.flatMap { it.widgets }.distinct()
         if (widgets.isNotEmpty()) {
@@ -220,6 +223,13 @@ private fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): Str
         val tasks = changed.flatMap { it.tasks }.map { it.title }.distinct()
         if (tasks.isNotEmpty()) {
             add((if (enable) "恢复后台任务" else "暂停后台任务") + "\n" + tasks.joinToString("、"))
+        }
+        val reminders = ReminderKind.entries.filter { it.sourceModule in changed }
+        if (reminders.isNotEmpty()) {
+            val effect = if (enable) "按原有规则恢复本地提醒" else "暂停相关本地提醒"
+            add(effect + "\n" + reminders.joinToString("、") { it.title })
+        } else if (!enable && module == Builtin.ScheduleView) {
+            add("上课提醒仍按原有规则运行。点按通知可前往模块管理。")
         }
         add(if (enable) "将沿用原有设置。" else "本机所有账号都会受影响。已有数据和布局将保留。")
     }.joinToString("\n\n")

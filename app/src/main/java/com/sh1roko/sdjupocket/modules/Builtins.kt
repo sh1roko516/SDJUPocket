@@ -6,6 +6,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCapabilities
+import com.sh1roko.sdjupocket.features.notice.NoticeModule
+import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
+import com.sh1roko.sdjupocket.features.schedule.ScheduleModule
+import com.sh1roko.sdjupocket.platform.api.Offer
+import com.sh1roko.sdjupocket.platform.api.PocketModule
+import com.sh1roko.sdjupocket.platform.api.Scope
 import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
 import com.sh1roko.sdjupocket.ui.screen.NoticeRoute
@@ -26,8 +33,8 @@ internal typealias SummaryContent = @Composable (Boolean, OverviewUiState, Overv
 internal enum class Builtin(val id: String, val title: String, val summary: String) {
     Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口"),
     Clock("official.clock", "时钟", "概览时间、日期与表盘"),
-    Notice("official.notice", "资讯通知", "校务公告、一周安排与校内通知"),
-    ScheduleData("official.schedule", "课程数据", "共享课表、课程规则、今日课程与桌面课表数据"),
+    Notice(NoticeCapabilities.MODULE_ID, "资讯通知", "校务公告、一周安排与校内通知"),
+    ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据"),
     ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑"),
     Study("official.study", "学习通", "作业、考试和待交作业摘要"),
     Academic("official.academic", "教务查询", "考试安排、学科成绩与培养方案"),
@@ -96,6 +103,12 @@ private class Catalog {
     val destinations = mutableMapOf<Destination, Contribution>()
     val overview = mutableMapOf<OverviewItem, Contribution>()
     private val positions = mutableMapOf<String, Int>()
+
+    fun Builtin.service(module: PocketModule, offer: Offer<*>, title: String) {
+        val descriptor = module.descriptor
+        require(descriptor.id == id && descriptor.scope == Scope.ACCOUNT && offer in descriptor.provides)
+        this@Catalog.services += Contribution(this, offer.key.id, title)
+    }
 
     fun Builtin.tab(id: String, title: String, legacy: String, position: Int, content: TabContent? = null) {
         if (content != null) tabContent[legacy] = content
@@ -173,11 +186,11 @@ private val catalog: Catalog = Catalog().apply {
         page("inbox", Destination.Notices, title, Section.School, 30, summary, "open") {
             active, back -> NoticeRoute(active, back)
         }
-        this@apply.services += Contribution(this, "campus.notice.read", "资讯列表与正文")
+        service(NoticeModule(), NoticeCapabilities.reader, "资讯列表与正文")
     }
     with(Builtin.ScheduleData) {
         card("day", OverviewItem.Schedule)
-        this@apply.services += Contribution(this, "campus.schedule.read", "课程数据与规则投影")
+        service(ScheduleModule(), ScheduleCapabilities.reader, "课程数据与规则投影")
     }
     with(Builtin.ScheduleView) {
         tab("$id/week", "课表", "Schedule", 40) { active, padding, calendar, cell ->

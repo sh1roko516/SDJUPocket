@@ -65,7 +65,10 @@ internal fun ScheduleRulesScreen(
     val state by model.uiState.collectAsState()
     if (!state.loaded || !state.rulesReady) {
         SubPageScaffold("课表规则", onBack) {
-            if (state.refreshing || !state.rulesReady) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
+            if (state.rulesError != null) {
+                Text(state.rulesError.orEmpty())
+                TopBarAction("重试") { model.load() }
+            } else if (state.refreshing || !state.rulesReady) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
             else Text("请先在教学日历中选择可用学期")
         }
         return

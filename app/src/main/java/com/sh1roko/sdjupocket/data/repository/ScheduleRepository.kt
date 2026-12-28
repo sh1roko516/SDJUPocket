@@ -1,137 +1,102 @@
 package com.sh1roko.sdjupocket.data.repository
 
-import com.sh1roko.sdjupocket.data.session.AccountOperation
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.local.db.saveRule
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.session.JwglSession
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
-import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
-import com.sh1roko.sdjupocket.data.session.SessionManager
-import java.time.Instant
+import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.data.session.AccountOperation
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
+import java.time.Instant
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * 课表仓库（M7 离线可用）：
- * - 原始 JSON 落 SQLite（accountId+term 唯一，**不设 TTL**），登出不清除；
- * - 读取顺序：内存 -> SQLite（无论多旧先给）-> 网络；
- * - 网络失败但有缓存时返回缓存（fromCache=true + error 原因），页面展示「离线数据 · 更新于 xx」；
- * - 会话过期由 SessionManager 静默续期（task-10），续期成功后再刷新。
- */
-class ScheduleRepository internal constructor(
-    private val jwglClient: JwglClient,
+/** Android storage and JWGL adapter. Only an explicit foreground refresh resolves authentication. */
+internal class ScheduleRepository(
     private val cacheStore: JwglCacheStore,
     private val sessionStore: SessionStore,
     private val db: AppDatabase,
-    private val jwgl: JwglSession,
-    private val session: SessionManager,
     private val modules: ModuleStore,
+    private val fetch: suspend (Long, AcademicTerm) -> String,
 ) {
-
-    /** Each view model binds to the current login, even if a delayed write outlives the page. */
-    inner class RuleSession internal constructor() {
-        private val owner = sessionStore.loginName
-        private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
-        private val generation = operation.generation
-        private fun active() = owner.isNotBlank() && owner == sessionStore.loginName && generation == sessionStore.generation
-
-        val rules = db.ruleChanges.map {
-            val id = if (active()) db.findAccount(owner)?.id else null
-            val rows = id?.let { db.scheduleRules(it) }.orEmpty()
-            if (active()) rows else emptyList()
-        }.flowOn(Dispatchers.IO)
-
-        suspend fun save(rule: ScheduleRule, remove: Boolean = false) = withContext(Dispatchers.IO) {
-            operation.commit(coroutineContext) {
-                check(active())
-                val account = checkNotNull(resolveAccountId(owner))
-                db.saveRule(account, rule.copy(updatedAt = maxOf(System.currentTimeMillis(), rule.updatedAt + 1)), remove)
-            }
-        }
-    }
-
-    private val mutex = Mutex()
     private val memory = ScheduleMemory()
+    val ruleChanges get() = db.ruleChanges
 
     init {
         sessionStore.onIdentityChanged { memory.clear() }
     }
 
-    fun selectedTerm(): AcademicTerm {
+    fun selectedTerm(owner: String): AcademicTerm {
         val current = AcademicTerm.current()
-        return AcademicTerm.restore(current, cacheStore.selectedTerm(sessionStore.loginName, current.key))
+        return AcademicTerm.restore(current, cacheStore.selectedTerm(owner, current.key))
     }
 
-    fun rememberTerm(term: AcademicTerm) {
-        cacheStore.selectTerm(sessionStore.loginName, AcademicTerm.current().key, term.key)
-    }
+    /** The host checks the captured generation and activation again after constructing this adapter. */
+    inner class Source(private val owner: String) : ScheduleSource {
+        private val mutex = Mutex()
+        private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
+        private val generation = operation.generation
 
-    /** A queued read belongs to the account and module activation that requested it. */
-    private suspend fun <T> withSchedule(block: suspend CoroutineScope.(String, AccountOperation) -> T): T {
-        val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
-        val owner = sessionStore.loginName
-        return withContext(Dispatchers.IO) {
-            operation.check(coroutineContext)
-            block(owner, operation).also { operation.check(coroutineContext) }
+        fun rememberTerm(term: AcademicTerm) = operation.commit(EmptyCoroutineContext) {
+            cacheStore.selectTerm(owner, AcademicTerm.current().key, term.key)
         }
-    }
 
-    suspend fun cachedTermKeys(): List<String> = withSchedule { owner, _ ->
-        db.findAccount(owner)?.let { db.courseCacheTerms(it.id) }.orEmpty()
-    }
-
-    /** Never make a cached term wait behind a different semester's network request. */
-    suspend fun loadCached(term: AcademicTerm = AcademicTerm.current()): ScheduleLoadResult? =
-        withSchedule { owner, operation -> cached(owner, term, operation) }
-
-    suspend fun refresh(term: AcademicTerm = AcademicTerm.current()): ScheduleLoadResult = withSchedule { account, operation ->
-        val generation = operation.generation
-        fun checkOwner() {
-            if (account.isBlank() || account != sessionStore.loginName || generation != sessionStore.generation) {
-                throw CancellationException("校园账号已切换")
+        suspend fun save(rule: ScheduleRule, remove: Boolean) = withContext(Dispatchers.IO) {
+            operation.commit(coroutineContext) {
+                val account = checkNotNull(resolveAccountId(owner))
+                db.saveRule(account, rule.copy(updatedAt = maxOf(System.currentTimeMillis(), rule.updatedAt + 1)), remove)
             }
         }
-        mutex.withLock {
-            checkOwner()
-            val (accountId, entry) = operation.commit(coroutineContext) {
-                resolveAccountId(account) to memory.entry(account, term.key)
+
+        override suspend fun rules(): List<ScheduleRule> =
+            db.findAccount(owner)?.let { db.scheduleRules(it.id) }.orEmpty()
+
+        override suspend fun cachedTermKeys(): List<String> =
+            db.findAccount(owner)?.let { db.courseCacheTerms(it.id) }.orEmpty()
+
+        override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? {
+            if (!readOnly) return cached(owner, term, operation)
+            // A missing/corrupt term must not mask the other day at a semester boundary.
+            return try {
+                readSnapshot(owner, term, operation, snapshot = null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        suspend fun refresh(term: AcademicTerm): ScheduleLoadResult = mutex.withLock {
+            val (accountId, entry) = operation.commit(currentCoroutineContext()) {
+                resolveAccountId(owner) to memory.entry(owner, term.key)
             }
             try {
-                val raw = session.run(SessionManager.Scope.JWGL, generation) {
-                    jwglClient.fetchSchedulesRaw(jwgl.token(generation), term.queryMonth)
-                }
+                val raw = fetch(generation, term)
                 val parsed = ScheduleParser.cachedIndex(accountId ?: -1L, raw, term)
-                currentCoroutineContext().ensureActive()
-                checkOwner()
                 val result = ScheduleLoadResult(parsed, System.currentTimeMillis(), fromCache = false)
-                val published = operation.commit(coroutineContext) {
+                val published = operation.commit(currentCoroutineContext()) {
                     entry.publish(result) {
                         if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
                     }
                 }
-                published ?: cached(account, term, operation) ?: error("恢复后的课表不可用")
+                published ?: cached(owner, term, operation) ?: error("恢复后的课表不可用")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                checkOwner()
-                cached(account, term, operation)?.copy(error = ErrorMessages.friendly(error, cached = true)) ?: throw error
+                cached(owner, term, operation)?.copy(error = ErrorMessages.friendly(error, cached = true)) ?: throw error
             }
         }
     }
@@ -150,20 +115,23 @@ class ScheduleRepository internal constructor(
         account: String,
         term: AcademicTerm,
         operation: AccountOperation,
-        snapshot: ScheduleMemory.Entry,
+        snapshot: ScheduleMemory.Entry?,
     ): ScheduleLoadResult? {
-        snapshot.cached()?.let { return it }
-        val row = db.findAccount(account)?.let { db.loadCourseCache(it.id, term.key) }
-        // Pre-SQLite caches must not masquerade as another semester.
-        if (row == null && (cacheStore.scheduleAccount != account ||
-                !term.containsStartOfCache(cacheStore.scheduleSavedAt))) return null
-        val raw = row?.payloadJson ?: cacheStore.scheduleRaw
-        val parsed = runCatching { ScheduleParser.cachedIndex(row?.accountId ?: -1L, raw, term) }.getOrNull() ?: return null
-        val result = ScheduleLoadResult(parsed, row?.fetchedAt ?: cacheStore.scheduleSavedAt, fromCache = true)
+        snapshot?.cached()?.let { return it }
+        val id = db.findAccount(account)?.id
+        val row = id?.let { db.loadCourseCache(it, term.key) }
+        val cached = row ?: run {
+            // Pre-SQLite caches must not masquerade as another semester.
+            val saved = cacheStore.scheduleSavedAt
+            if (cacheStore.scheduleAccount != account || !term.containsStartOfCache(saved)) return null
+            CourseCacheRow(-1L, term.key, saved, cacheStore.scheduleRaw)
+        }
+        val result = cached.asSchedule(if (row == null) -1L else checkNotNull(id), term) ?: return null
+        if (snapshot == null) return result
         return operation.commit(currentCoroutineContext()) {
             snapshot.publish(result) {
-                if (row == null) resolveAccountId(account)?.let { id ->
-                    db.saveCourseCache(id, term.key, raw, legacyTimestamp = result.updatedAt)
+                if (row == null) resolveAccountId(account)?.let { target ->
+                    db.saveCourseCache(target, term.key, cached.payloadJson, legacyTimestamp = result.updatedAt)
                 }
             }
         }
@@ -184,4 +152,15 @@ class ScheduleRepository internal constructor(
         memory.invalidate(owner, terms)
     }
 
+}
+
+internal fun CourseCacheRow.asSchedule(ownerId: Long, semester: AcademicTerm): ScheduleLoadResult? {
+    if (accountId != ownerId || term != semester.key) return null
+    return try {
+        ScheduleLoadResult(ScheduleParser.cachedIndex(ownerId, payloadJson, semester), fetchedAt, fromCache = true)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 }
