@@ -163,6 +163,24 @@ class NoticeServiceTest {
         assertTrue(public.requests.isEmpty())
     }
 
+    @Test fun pagingPastTheEndKeepsTheActualSaveStatusWithoutAnotherReadOrWrite() = runBlocking {
+        public.load = { first.copy(next = null) }
+        writeFailure = IOException()
+        val unsaved = service.refresh(School)
+        assertFalse(unsaved.saved)
+        writeFailure = null
+        assertFalse(service.refresh(School, unsaved.list).saved)
+        assertTrue(cache.isEmpty())
+
+        public.load = { NoticeList((1..501).map(::headline), null, 200) }
+        val overflow = service.refresh(School)
+        val savedPart = checkNotNull(service.snapshot(School))
+        assertFalse(service.refresh(School, overflow.list).saved)
+        assertTrue(service.refresh(School, savedPart).saved)
+        assertEquals(2, public.requests.size)
+        assertEquals(1, reads)
+    }
+
     @Test fun overflowPreservesTheLastWholePageAndItsCursor() = runBlocking {
         val whole = NoticeList((1..499).map(::headline), "second", 100)
         cache[Week] = whole

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.contracts.notice.NoticeListChanged
 import com.sh1roko.sdjupocket.contracts.notice.NoticeReaderService
@@ -46,7 +47,7 @@ internal class NoticeFeed(private val reader: NoticeReaderService, private val s
 
     private fun start(category: NoticeCategory, more: Boolean, reopen: Boolean) {
         val current = state.value
-        val discardTail = reopen && (current.list?.items?.size ?: 0) > MAX_CACHED_ITEMS
+        val discardTail = reopen && (current.list?.items?.size ?: 0) > NoticeIndexStore.MAX_ITEMS
         val previous = current.list.takeIf { current.category == category && !discardTail }
         if ((more && previous?.next == null) || (current.loading && current.category == category && !discardTail)) return
         val request = ++revision
@@ -77,7 +78,7 @@ internal class NoticeFeed(private val reader: NoticeReaderService, private val s
                 if (request != revision) return@launch
                 val warning = when {
                     fresh.saved -> null
-                    fresh.list.items.size > MAX_CACHED_ITEMS -> "本机仅保留前 500 条以内的完整分页"
+                    fresh.list.items.size > NoticeIndexStore.MAX_ITEMS -> "每个栏目最多离线保存 ${NoticeIndexStore.MAX_ITEMS} 条标题"
                     else -> "本次列表未能保存到本机"
                 }
                 state.value = NoticeState(category, fresh.list, warning = warning)

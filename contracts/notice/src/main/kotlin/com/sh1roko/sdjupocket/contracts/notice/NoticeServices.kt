@@ -25,6 +25,11 @@ interface CampusNoticeSource : NoticeSource
 
 /** Local index scoped to one account generation. Reads and writes must reject a revoked owner. */
 interface NoticeIndexStore {
+    companion object {
+        /** Maximum headlines per account and category in one persisted snapshot. */
+        const val MAX_ITEMS = 500
+    }
+
     /** Return null for a cache miss. Do not start a network request. */
     suspend fun read(category: NoticeCategory): NoticeList?
 

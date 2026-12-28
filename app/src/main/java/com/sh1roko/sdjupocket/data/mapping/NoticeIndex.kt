@@ -3,14 +3,13 @@ package com.sh1roko.sdjupocket.data.mapping
 import com.sh1roko.sdjupocket.contracts.notice.Headline
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeDirectory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.local.NoticeCache
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
-
-private const val MAX_HEADLINES = 500
 
 internal fun NoticeCache.read(category: NoticeCategory, directory: NoticeDirectory): NoticeList? {
     return try {
@@ -27,7 +26,7 @@ internal fun NoticeCache.prepareWrite(
     list: NoticeList,
     directory: NoticeDirectory,
 ): () -> Unit {
-    require(list.items.size <= MAX_HEADLINES)
+    require(list.items.size <= NoticeIndexStore.MAX_ITEMS)
     require(list.items.all { it.title.isNotBlank() && directory.acceptsHeadline(it.url) })
     require(list.next?.let { directory.acceptsCursor(category, it) } != false)
     return prepareWrite(category.name, encodeIndex(list))
@@ -42,7 +41,7 @@ internal fun encodeIndex(list: NoticeList): String {
 internal fun decodeIndex(category: NoticeCategory, payload: String, directory: NoticeDirectory): NoticeList {
     val obj = boundedJsonObject(payload, maxDepth = 3)
     val rows = obj.getJSONArray("items")
-    require(rows.length() <= MAX_HEADLINES)
+    require(rows.length() <= NoticeIndexStore.MAX_ITEMS)
     val items = List(rows.length()) {
         val row = rows.getJSONArray(it)
         require(row.length() == 4)

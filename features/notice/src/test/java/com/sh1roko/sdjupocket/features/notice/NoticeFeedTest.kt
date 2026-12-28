@@ -63,13 +63,13 @@ class NoticeFeedTest {
         var calls = 0
         val reader = Reader { _, _ ->
             if (calls++ > 0) error("offline")
-            val rows = List(MAX_CACHED_ITEMS + 1) { Headline("Row $it", "", "https://example.org/$it") }
+            val rows = List(NoticeIndexStore.MAX_ITEMS + 1) { Headline("Row $it", "", "https://example.org/$it") }
             NoticeList(rows, "page3", 1)
         }
         val feed = NoticeFeed(reader, this)
         feed.open(Week)
         yield()
-        assertEquals(MAX_CACHED_ITEMS + 1, feed.ui.value.list?.items?.size)
+        assertEquals(NoticeIndexStore.MAX_ITEMS + 1, feed.ui.value.list?.items?.size)
         feed.open(Week)
         yield()
         assertEquals(list("Week"), feed.ui.value.list)

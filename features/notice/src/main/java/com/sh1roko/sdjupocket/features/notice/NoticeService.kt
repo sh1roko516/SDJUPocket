@@ -25,8 +25,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal const val MAX_CACHED_ITEMS = 500
-
 internal class NoticeService(
     private val publicSource: PublicNoticeSource,
     private val campusSource: CampusNoticeSource?,
@@ -42,6 +40,8 @@ internal class NoticeService(
         private var persisted = false
         private val tails = mutableListOf<WeakReference<NoticeList>>()
 
+        fun isSaved(page: NoticeList) = persisted && page === retained
+
         fun accepts(page: NoticeList) = page === retained || tails.any { it.get() === page }
 
         fun restore(page: NoticeList) {
@@ -56,8 +56,8 @@ internal class NoticeService(
         }
 
         fun publish(previous: NoticeList?, page: NoticeList, saved: Boolean) {
-            if (previous == null || page.items.size <= MAX_CACHED_ITEMS) invalidate()
-            if (page.items.size <= MAX_CACHED_ITEMS) {
+            if (previous == null || page.items.size <= NoticeIndexStore.MAX_ITEMS) invalidate()
+            if (page.items.size <= NoticeIndexStore.MAX_ITEMS) {
                 retained = page
                 persisted = saved
             } else {
@@ -109,7 +109,7 @@ internal class NoticeService(
             // saved page, never at a cursor past omitted items.
             feed.retained?.let { return@withLock it }
             try {
-                val cached = index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }
+                val cached = index.read(category)?.takeIf { it.items.size <= NoticeIndexStore.MAX_ITEMS }
                 currentCoroutineContext().ensureActive()
                 cached?.snapshotAfter()?.also(feed::restore)
             } catch (e: CancellationException) {
@@ -127,7 +127,7 @@ internal class NoticeService(
             val provider = source(category)
             if (previous != null) {
                 if (!feed.accepts(previous)) throw NoticeListChanged()
-                if (previous.next == null) return@withLock NoticeRefresh(previous)
+                if (previous.next == null) return@withLock NoticeRefresh(previous, saved = feed.isSaved(previous))
             }
             val page = provider.list(category, previous?.next)
             currentCoroutineContext().ensureActive()
@@ -147,10 +147,10 @@ internal class NoticeService(
 
     private suspend fun save(category: NoticeCategory, fresh: NoticeList, previous: NoticeList?): Boolean {
         val snapshot = when {
-            fresh.items.size <= MAX_CACHED_ITEMS -> fresh
+            fresh.items.size <= NoticeIndexStore.MAX_ITEMS -> fresh
             // Keep the last complete page and its cursor. A truncated page cannot advertise its successor.
             previous != null -> return false
-            else -> fresh.copy(items = fresh.items.take(MAX_CACHED_ITEMS), next = null)
+            else -> fresh.copy(items = fresh.items.take(NoticeIndexStore.MAX_ITEMS), next = null)
         }
         currentCoroutineContext().ensureActive()
         return try {
