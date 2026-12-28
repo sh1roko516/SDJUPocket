@@ -19,7 +19,7 @@ class ScheduleRevisionsTest {
         assertTrue(ScheduleRevisions.Issued(back).current(back, first))
     }
 
-    @Test fun firstViewIsIsolatedByPageTermAndRestoreGeneration() {
+    @Test fun firstViewIsIsolatedByWindowPageTermAndRestoreGeneration() {
         val fall = AcademicTerm(2026, 1)
         val spring = AcademicTerm(2026, 2)
         val detail = ScheduleRevisions.RestoredTerms()
@@ -29,6 +29,9 @@ class ScheduleRevisionsTest {
         assertFalse(detail.firstView(first, fall))
         assertFalse(detail.firstView(first, spring))
         assertTrue(overview.firstView(first, fall))
+        val secondWindow = ScheduleRevisions.RestoredTerms()
+        assertTrue(secondWindow.firstView(first, fall))
+        assertFalse(secondWindow.firstView(first, fall))
         val other = first.record(setOf(spring.key), restored = true)
         assertFalse(detail.firstView(other, fall))
         assertTrue(detail.firstView(other, spring))

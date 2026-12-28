@@ -112,12 +112,6 @@ internal class ScheduleHost(
     suspend fun cachedTermKeys() = read { cachedTermKeys() }
     val sourceChanges get() = repository.sourceChanges
     val ruleChanges get() = repository.ruleChanges
-    // A restore rebuilds both ViewModel stores. Preserve each landing page's first local read.
-    private val timetableRestores = ScheduleRevisions.RestoredTerms()
-    private val overviewRestores = ScheduleRevisions.RestoredTerms()
-
-    fun keepRestoredTimetable(term: AcademicTerm) = timetableRestores.firstView(sourceChanges.value, term)
-    fun keepRestoredOverview(term: AcademicTerm) = overviewRestores.firstView(sourceChanges.value, term)
 
     suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true) =
         readWindow { localWindow(date, includeTomorrow) }
@@ -173,9 +167,17 @@ internal class ScheduleHost(
         }
 
         /** Only the most recent explicit choice across all windows may change the next launch. */
-        fun chooseTerm(): (AcademicTerm) -> Unit {
+        fun chooseTerm(): ((AcademicTerm) -> Unit)? {
+            val token = admission ?: return null
+            if (!current()) return null
             val choice = Any()
-            latestChoice = choice
+            // A late gesture from a retired window must not supersede a valid pending
+            // selection in another window, even if the stale save will itself be rejected.
+            try {
+                token.commit { latestChoice = choice }
+            } catch (_: CancellationException) {
+                return null
+            }
             return { term ->
                 if (latestChoice === choice) source.rememberTerm(view(), term)
             }

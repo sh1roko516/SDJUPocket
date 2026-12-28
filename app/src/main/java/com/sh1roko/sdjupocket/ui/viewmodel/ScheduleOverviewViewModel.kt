@@ -64,6 +64,8 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
         val online: Boolean = false,
         val error: String? = null,
     )
+    // Each open window gets its own first read. Another window cannot consume it.
+    private val restoredTerms = ScheduleRevisions.RestoredTerms()
     private val attempts = mutableMapOf<AcademicTerm, Attempt>()
     private val pending = mutableMapOf<AcademicTerm, ScheduleRevisions>()
     private val redraw = MutableStateFlow(0L)
@@ -186,7 +188,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 for (term in schoolTerms) {
                     if (selection.changedSince(issued, term)) continue
                     if (explicit == null) {
-                        if (host.keepRestoredOverview(term)) {
+                        if (restoredTerms.firstView(selection, term)) {
                             attempts[term] = Attempt(selection[term], documents[term])
                             continue
                         }

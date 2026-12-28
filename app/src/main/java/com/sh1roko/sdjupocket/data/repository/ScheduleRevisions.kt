@@ -25,7 +25,7 @@ internal class ScheduleRevisions private constructor(
         companion object Key : CoroutineContext.Key<Issued>
     }
 
-    /** One per entry point and account activation. Explicit refreshes never go through this guard. */
+    /** One per page and signed-in window. Explicit refreshes never go through this guard. */
     class RestoredTerms {
         private val shown = mutableMapOf<AcademicTerm, Change>()
 

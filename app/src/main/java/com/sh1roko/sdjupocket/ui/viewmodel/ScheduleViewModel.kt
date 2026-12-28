@@ -92,6 +92,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     constructor() : this(ServiceLocator.schedule)
 
     private val editor = schedule.Editor()
+    private val restoredTerms = ScheduleRevisions.RestoredTerms()
     private val _uiState = MutableStateFlow(ScheduleUiState(term = schedule.selectedTerm()))
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
     private var allRules: List<ScheduleRule>? = null
@@ -258,7 +259,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         cancelDate()
         if (_uiState.value.loaded) {
             saveChoice = null
-            val remember = editor.chooseTerm()
+            val remember = editor.chooseTerm() ?: return
             val term = _uiState.value.term
             viewModelScope.launch { remember(term) }
         }
@@ -310,10 +311,10 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     }
 
     fun showDate(date: LocalDate) {
+        val choice = editor.chooseTerm() ?: return
         cancelDate()
         opened = true
         saveChoice = null
-        val choice = editor.chooseTerm()
         _uiState.update { it.copy(locating = true) }
         dateLookup = viewModelScope.launch {
             val target = if (adjacentTerm(date) == null) AcademicTerm.current(date) else try {
@@ -340,9 +341,10 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     }
 
     fun selectTerm(term: AcademicTerm) {
+        val choice = editor.chooseTerm() ?: return
         cancelDate()
         opened = true
-        saveChoice = editor.chooseTerm()
+        saveChoice = choice
         if (term != _uiState.value.term) changeTerm(term)
         else if (_uiState.value.loaded) viewModelScope.launch { rememberChoice(term) }
         else load()
@@ -373,7 +375,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         if (state.locating || state.refreshing) return
         val mode = when {
             forceRefresh -> Load.Refresh
-            !state.loaded && schedule.keepRestoredTimetable(state.term) -> Load.Restore
+            !state.loaded && restoredTerms.firstView(schedule.sourceChanges.value, state.term) -> Load.Restore
             else -> Load.Open
         }
         load(mode)
