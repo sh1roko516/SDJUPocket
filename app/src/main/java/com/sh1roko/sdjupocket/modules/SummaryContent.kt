@@ -18,16 +18,12 @@ internal class SummaryInput(
 
 internal class SummaryRefresh(val loading: Boolean, val request: (stillAllowed: () -> Boolean) -> Unit)
 
-/** Optional account data. Invoke the observer once per configured kind, not once per row. */
-internal class SummarySource(
-    val observe: @Composable () -> Unit,
-    val manual: @Composable () -> SummaryRefresh,
-)
+internal typealias SummaryRenderer = @Composable (SummaryInput) -> Unit
 
 /** Only functions and static metadata are retained by the catalog. */
 internal class SummaryContent(
     val destination: Destination? = null,
-    val source: SummarySource? = null,
+    val manual: (@Composable () -> SummaryRefresh)? = null,
     val usesClock: Boolean = false,
-    val render: @Composable (SummaryInput) -> Unit,
+    val bind: @Composable (active: Boolean) -> SummaryRenderer,
 )

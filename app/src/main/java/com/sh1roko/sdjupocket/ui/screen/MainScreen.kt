@@ -826,8 +826,8 @@ private fun RowScope.TopBarActions(
             val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
             val state by overview.uiState.collectAsState()
             val summaries = cards.mapNotNull { item ->
-                val source = modules.summary(item)?.source ?: return@mapNotNull null
-                item to key(source) { source.manual() }
+                val manual = modules.summary(item)?.manual ?: return@mapNotNull null
+                item to key(item) { manual() }
             }
             val station = if (OverviewItem.Station in cards) viewModel<StationCountModel>(moduleOwner(Builtin.Station)) else null
             val refreshing = state.loading ||

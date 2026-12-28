@@ -229,8 +229,8 @@ private val catalog: Catalog = Catalog().apply {
         page("about", Destination.About, "关于", Section.App, 40, icon = { MiuixIcons.Info })
         page("study-account", Destination.StudyAccount, "学习通账号")
     }
-    Builtin.Clock.card("time", OverviewItem.Clock, SummaryContent(usesClock = true) { input ->
-        ClockSummary(input.inView, input.semester, input.options)
+    Builtin.Clock.card("time", OverviewItem.Clock, SummaryContent(usesClock = true) { _ ->
+        { input -> ClockSummary(input.inView, input.semester, input.options) }
     })
     Builtin.Notice.readerPage(Destination.Notices, Section.School, NoticeRegistration.inbox) {
         noticeWindow(it)

@@ -106,13 +106,14 @@ internal fun OverviewScreen(
         actions.filter { id -> modules.resolveAction(id) != null || id in surface.pages }
     }
     val scroll = rememberLazyListState()
-    val summaries = remember(visible, modules) { visible.mapNotNull(modules::summary) }
-    val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
-    val clock = rememberCampusClock(active && (summaries.any { it.usesClock } || data.examVisible ||
-        OverviewItem.Homework in visible || OverviewItem.Schedule in visible))
-    if (active) {
-        for (summary in summaries) key(summary) { summary.source?.observe?.invoke() }
+    val summaries = remember(cards, modules) {
+        cards.mapNotNull { it.item?.let(modules::summary) }.distinct()
     }
+    val renderers = summaries.associateWith { summary -> key(summary) { summary.bind(active) } }
+    val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
+    val clock = rememberCampusClock(active && (data.examVisible || visible.any {
+        it == OverviewItem.Homework || it == OverviewItem.Schedule || modules.summary(it)?.usesClock == true
+    }))
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
         onPauseOrDispose { viewModel.onScreenHidden() }
@@ -218,9 +219,10 @@ internal fun OverviewScreen(
                     }
                     else -> {
                         val summary = modules.summary(card)
-                        if (summary != null) {
+                        val render = renderers[summary]
+                        if (summary != null && render != null) {
                             val open = summary.destination?.let { target -> { onOpen(target) } }
-                            summary.render(SummaryInput(active && inView, state.semester, clock, options, open))
+                            render(SummaryInput(active && inView, state.semester, clock, options, open))
                         } else OverviewDetail("暂时无法展示该卡片")
                     }
                 }

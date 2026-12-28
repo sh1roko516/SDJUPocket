@@ -61,17 +61,19 @@ private fun <T : Any> Summary.bind(
     val column: @Composable () -> AcademicColumn<T> = {
         select(viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic)))
     }
-    val source = SummarySource(
-        observe = {
-            val feed = column()
-            LaunchedEffect(feed) { feed.observe() }
-        },
+    return SummaryContent(
+        destination = page.destination,
+        usesClock = usesClock,
         manual = {
             val feed = column()
             SummaryRefresh(feed.state.collectAsState().value.loading, feed::refreshIf)
         },
-    )
-    return SummaryContent(page.destination, source, usesClock) { input ->
-        display(column().state.collectAsState().value, input)
+    ) { active ->
+        val feed = column()
+        if (active) LaunchedEffect(feed) { feed.observe() }
+        // Exiting lazy rows must not resolve a new owner after the module was disabled.
+        val state = feed.state
+        val render: SummaryRenderer = { input -> display(state.collectAsState().value, input) }
+        render
     }
 }

@@ -67,15 +67,15 @@ class AcademicRegistrationTest {
         for ((item, page) in cards) {
             val registration = requireNotNull(active.summary(item))
             assertEquals(page, registration.destination)
-            assertNotNull(registration.source)
+            assertNotNull(registration.manual)
             assertEquals(item == OverviewItem.Exams, registration.usesClock)
             assertNull(off.summary(item))
             assertSame(registration, restored.summary(item))
         }
-        assertNotSame(active.summary(OverviewItem.Exams)?.source, active.summary(OverviewItem.Plan)?.source)
+        assertNotSame(active.summary(OverviewItem.Exams)?.manual, active.summary(OverviewItem.Plan)?.manual)
         val clock = requireNotNull(active.summary(OverviewItem.Clock))
         assertTrue(clock.usesClock)
-        assertNull(clock.source)
+        assertNull(clock.manual)
         assertNull(clock.destination)
     }
 
