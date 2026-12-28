@@ -27,6 +27,25 @@ class ScheduleWindowTest {
         override suspend fun rules() = rules.invoke()
     }
 
+    @Test fun localWindowUsesItsOwnRulesEvenWhenSchoolRulesFail() = runBlocking {
+        val hide = ScheduleRule(RuleKind.Hide, target = "第一节")
+        val local = object : ScheduleSource by source({ error("school rules") }, { null }) {
+            override suspend fun cached(term: AcademicTerm, readOnly: Boolean) =
+                ScheduleLoadResult(cache, 1, true, origin = ScheduleOrigin.ICS, localRules = listOf(hide))
+        }
+        val window = readScheduleWindow(local, monday, true)
+        assertEquals("第二节", window.entriesOn(monday)!!.single().name)
+        assertEquals(ScheduleOrigin.ICS, window[monday]!!.origin)
+    }
+
+    @Test fun twoCalendarsWithIdenticalCourseNamesKeepIndependentRules() {
+        val hide = ScheduleRule(RuleKind.Hide, target = "第二节")
+        val school = ScheduleLoadResult(cache, 1, true)
+        val local = school.copy(origin = ScheduleOrigin.MANUAL)
+        assertEquals(1, ScheduleProjection(school, listOf(hide)).entriesOn(monday).size)
+        assertEquals(2, ScheduleProjection(local, listOf(hide)).entriesOn(monday).size)
+    }
+
     @Test fun emptyWindowDoesNotFetchRulesOrScanOtherSemesters() = runBlocking {
         val queries = mutableListOf<AcademicTerm>()
         val source = source({ error("Unexpected rules") }) { queries += it; null }

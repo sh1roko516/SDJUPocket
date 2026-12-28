@@ -43,13 +43,17 @@ data class ScheduleEntry(
             "17:30" to "19:05",
         )
 
-        /** 用开始时间匹配节次；匹配不到时退化为 1，保证不丢课 */
+        /** 非标准时间放到所在时段，课间开始则放到下一节。详情始终保留原始时间。 */
         internal fun slotOf(startTime: String): Int {
             val normalized = startTime.trim().take(5)
             TIME_SLOTS.forEachIndexed { index, (start, _) ->
                 if (start == normalized) return index + 1
             }
-            return 1
+            if (normalized.length != 5 || normalized[2] != ':' ||
+                normalized.take(2).toIntOrNull() !in 0..23 || normalized.takeLast(2).toIntOrNull() !in 0..59
+            ) return 1
+            val next = TIME_SLOTS.indexOfFirst { normalized < it.second }
+            return if (next < 0) TIME_SLOTS.size else next + 1
         }
 
         /** 覆盖 startTime 的节数（endTime 落在后面的时段时返回 >1） */
@@ -57,9 +61,9 @@ data class ScheduleEntry(
             val startSlot = slotOf(startTime)
             val normalizedEnd = endTime.trim().take(5)
             var lastSlot = startSlot
-            TIME_SLOTS.forEachIndexed { index, (_, end) ->
+            TIME_SLOTS.forEachIndexed { index, (start, _) ->
                 val slotNo = index + 1
-                if (slotNo >= startSlot && normalizedEnd >= end) lastSlot = maxOf(lastSlot, slotNo)
+                if (slotNo >= startSlot && normalizedEnd > start) lastSlot = maxOf(lastSlot, slotNo)
             }
             return lastSlot - startSlot + 1
         }

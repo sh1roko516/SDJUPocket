@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.features.schedule
 
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleProjection
@@ -79,6 +80,6 @@ suspend fun readScheduleWindow(source: ScheduleSource, date: LocalDate, includeT
         if (index != null && index.semester.weekOf(day) in 1..index.totalWeeks) continue
         if (terms.add(adjacent)) source.cached(adjacent, readOnly = true)?.let { loaded[adjacent] = it }
     }
-    val rows = if (loaded.isEmpty()) emptyList() else source.rules()
+    val rows = if (loaded.values.any { it.origin == ScheduleOrigin.SCHOOL }) source.rules() else emptyList()
     return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, rows) })
 }
