@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import android.content.ContentValues
 import android.database.Cursor
 import com.sh1roko.sdjupocket.data.local.db.values
@@ -7,12 +8,12 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
-import java.util.concurrent.TimeUnit
 
 /** Mapping only. The caller owns account checks, row limits, conflict handling and the transaction. */
 internal interface ScheduleArchive {
     fun readCourse(row: Cursor): CourseBackup
     fun preflight(courses: List<CourseBackup>): List<CourseBackup>
+    fun preflightRules(rules: List<ScheduleRule>): List<ScheduleRule>
     fun courseValues(course: CourseBackup): ContentValues
     fun ruleValues(rule: ScheduleRule): ContentValues
 }
@@ -21,9 +22,9 @@ internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : 
     override fun readCourse(row: Cursor) = CourseBackup(row.getString(0), row.getLong(1), row.getString(2))
 
     override fun preflight(courses: List<CourseBackup>): List<CourseBackup> {
-        // Allow device clock drift without letting a far-future revision win every subsequent merge.
-        val latest = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)
+        val latest = ScheduleTimestamps.latest()
         return courses.mapNotNull { course ->
+            if (course.fetchedAt !in 1L..latest) return@mapNotNull null
             if (course.term.startsWith(LocalSchedulesCodec.PREFIX)) {
                 return@mapNotNull localCourse(course, latest)
             }
@@ -31,8 +32,12 @@ internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : 
         }
     }
 
+    override fun preflightRules(rules: List<ScheduleRule>): List<ScheduleRule> {
+        val latest = ScheduleTimestamps.latest()
+        return rules.filter { it.updatedAt in 1L..latest }
+    }
+
     private fun localCourse(course: CourseBackup, latest: Long): CourseBackup? {
-        if (course.fetchedAt !in 1L..latest) return null
         val term = AcademicTerm.parseKey(course.term.removePrefix(LocalSchedulesCodec.PREFIX)) ?: return null
         return try {
             val data = LocalSchedulesCodec.decode(term, course.payload)

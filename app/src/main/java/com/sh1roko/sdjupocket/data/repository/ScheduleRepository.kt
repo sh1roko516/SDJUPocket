@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
@@ -117,7 +118,7 @@ internal class ScheduleRepository(
         suspend fun save(
             term: AcademicTerm, origin: ScheduleOrigin, revision: Long, rule: ScheduleRule, remove: Boolean,
         ) = withContext(Dispatchers.IO) {
-            val edit = rule.copy(updatedAt = maxOf(System.currentTimeMillis(), Math.addExact(rule.updatedAt, 1L)))
+            val edit = if (remove) rule else rule.copy(updatedAt = ScheduleTimestamps.next(rule.updatedAt))
             if (origin == ScheduleOrigin.SCHOOL) {
                 operation.commit(coroutineContext) {
                     val account = checkNotNull(resolveAccountId(owner))

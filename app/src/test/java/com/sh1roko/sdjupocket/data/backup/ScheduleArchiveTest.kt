@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
@@ -69,6 +70,23 @@ class ScheduleArchiveTest {
             legacy,
         )
         assertEquals(listOf(valid, legacy), archive.preflight(candidates))
+    }
+
+    @Test fun futureSchoolDataCannotMaskTheLocalSemesterOrRuleForever() {
+        val valid = CourseBackup("2026-2027-1", 1, """{"2026-09-07":[{"type":0,"weekIndex":1}]}""")
+        val rule = ScheduleRule(RuleKind.Hide, target = "A", updatedAt = 1L)
+        assertEquals(listOf(valid), archive.preflight(listOf(valid, valid.copy(fetchedAt = Long.MAX_VALUE))))
+        assertEquals(listOf(rule), archive.preflightRules(listOf(rule, rule.copy(updatedAt = Long.MAX_VALUE))))
+        val report = RestoreReport(MergeResult(0, 0, 1, invalidRuleTimes = 1))
+        assertTrue(report.message.contains("已跳过 1 条时间异常的课表规则"))
+    }
+
+    @Test fun legacyBadRevisionsCanBeReplacedWithoutBreakingNormalOrdering() {
+        val now = 2_000_000L
+        assertEquals(now, ScheduleTimestamps.next(Long.MAX_VALUE, now))
+        assertEquals(now, ScheduleTimestamps.next(now - 1, now))
+        assertEquals(now + 1, ScheduleTimestamps.next(now, now))
+        assertEquals(now + 61_001, ScheduleTimestamps.next(now + 61_000, now))
     }
 
     @Test fun localRevisionsAndInactiveRulesCannotIntroduceFarFutureTimestamps() {

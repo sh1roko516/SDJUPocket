@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.local.db
 
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import android.content.ContentValues
 import android.content.Context
@@ -201,7 +202,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         writableDatabase.replaceOrThrow("course_cache", null, ContentValues().apply {
             put("accountId", accountId)
             put("term", key)
-            put("fetchedAt", maxOf(System.currentTimeMillis(), Math.addExact(expected, 1L)))
+            put("fetchedAt", ScheduleTimestamps.next(expected))
             put("payloadJson", payload)
         })
     }
