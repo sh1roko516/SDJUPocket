@@ -115,6 +115,10 @@ object ServiceLocator {
 
     private val schedules by lazy { ScheduleSessions(sessionStore, modules, scheduleRepository) }
     internal val schedule get() = schedules.current()
+    internal fun openCalendar(uri: android.net.Uri): java.io.InputStream {
+        require(uri.scheme == "content") { "请从系统文件选择器选择日历文件" }
+        return checkNotNull(appContext.contentResolver.openInputStream(uri))
+    }
 
     val authRepository: AuthRepository by lazy {
         AuthRepository(

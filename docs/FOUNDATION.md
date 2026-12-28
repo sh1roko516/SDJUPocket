@@ -38,9 +38,13 @@
 
 [ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt)在首次后台读取时组装服务。每个登录代次和课程模块启用周期共享一个账号作用域。停用、重新启用或切换账号后，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
 
-离线窗口按上海日期查今天和明天，同一学期最多读一次，规则按实际教学周投影。遇到一月、二月、八月或九月的学期交界，若名义学期不覆盖当天，再尝试相邻学期。上课提醒拒绝未来或满七天的时间戳。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
+宿主按账号和学期读取教务、手动或 ICS 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
 
-[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。此样例只解析测试中固定格式的 VEVENT，应用未开放 ICS 导入。内置目录登记课表和资讯时核对模块 ID、账号作用域和实际提供的接口。其他业务仍由宿主直接装配。
+[LocalSchedulesCodec](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/LocalSchedules.kt) 限制单个学期记录为 1 MiB，每份课表最多 4096 个课次和 4096 条规则。修改时在账号和模块提交锁内核对该行的 `fetchedAt`，整行替换并通知各读取方。备份独立校验本地记录，按学期取较新的完整行，不跨来源合并规则。保留空记录可防止旧备份复活已删除的来源。遇到坏记录必须由用户确认重置，重置仍要校验原版本。
+
+离线窗口按上海日期查今天和明天，同一学期最多读一次，规则按实际教学周投影。名义学期不覆盖当天时，在可能跨学期的月份尝试相邻学期。最多 30 周的本地学期可能延续至 5 月或 11 月。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
+
+[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。内置目录登记课表和资讯时核对模块 ID、账号作用域和实际提供的接口。其他业务仍由宿主直接装配。
 
 ## 从资讯页面追到账号服务
 

@@ -243,6 +243,7 @@ private fun SignedInScreen(
     }
     var guardWorkspace by remember { mutableStateOf(false) }
     var guardReminder by remember { mutableStateOf(false) }
+    var savingSource by remember { mutableStateOf(false) }
     var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { destination = null }
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
@@ -301,7 +302,7 @@ private fun SignedInScreen(
             installed.value === catalog && session.generation == generation && session.loginName == account
         }
     }
-    val editing = route == Destination.OverviewSettings || route == Destination.Reminders
+    val editing = route == Destination.OverviewSettings || route == Destination.Reminders || savingSource
     LaunchedEffect(entryRequest, backup.busy, sessionOwner, modules, editing) {
         val request = entryRequest ?: return@LaunchedEffect
         if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
@@ -332,7 +333,7 @@ private fun SignedInScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
-            active = !backup.busy && !(route == Destination.OverviewSettings && guardWorkspace) &&
+            active = !backup.busy && !savingSource && !(route == Destination.OverviewSettings && guardWorkspace) &&
                 !(route == Destination.Reminders && guardReminder),
             retainBase = true,
             previousPage = { null },
@@ -370,18 +371,31 @@ private fun SignedInScreen(
                     Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
                     Destination.ScheduleCalendar -> {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
-                        val state by schedule.uiState.collectAsState()
-                        ScheduleCalendarScreen(
-                            state = state,
-                            selectedWeek = state.requestedWeek ?: schedule.visibleWeek,
-                            onSelectTerm = schedule::selectTerm,
-                            retry = { schedule.load(true) },
-                            onBack = back,
-                            onSelectWeek = { week ->
-                                schedule.requestWeek(week)
-                                back()
-                            },
-                        )
+                        var sources by rememberSaveable { mutableStateOf(false) }
+                        val closeSources = { sources = false }
+                        AnimatedDetailPage(
+                            target = sources, isDetail = { it }, previousPage = { false }, label = "schedule sources",
+                            active = active && !savingSource, retainBase = true, onBack = closeSources,
+                        ) { showSources ->
+                            if (showSources) {
+                                ScheduleSourcesScreen(schedule, active && sources, closeSources, onSaving = { savingSource = it })
+                            } else {
+                                val state by schedule.uiState.collectAsState()
+                                ScheduleCalendarScreen(
+                                    state = state,
+                                    active = active && !sources,
+                                    selectedWeek = state.requestedWeek ?: schedule.visibleWeek,
+                                    onSelectTerm = schedule::selectTerm,
+                                    onOpenSources = { sources = true },
+                                    retry = { schedule.load(true) },
+                                    onBack = back,
+                                    onSelectWeek = { week ->
+                                        schedule.requestWeek(week)
+                                        back()
+                                    },
+                                )
+                            }
+                        }
                     }
                     Destination.DadaStyle -> DadaStyleScreen(back)
                     Destination.Plugins -> when {

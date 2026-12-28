@@ -22,6 +22,15 @@ class AcademicTermTest {
         assertEquals("2026-2027学年第2学期", spring.fullLabel)
     }
 
+    @Test fun earlyAutumnCanBeCreatedAndRestoredOnlyFromAugust() {
+        val upcoming = AcademicTerm(2027, 1)
+        val august = LocalDate.of(2027, 8, 1)
+        assertEquals(listOf(upcoming, spring, autumn), AcademicTerm.choices(august, listOf(upcoming.key)))
+        assertEquals(upcoming, AcademicTerm.restore(august, upcoming.key))
+        assertEquals(spring, AcademicTerm.restore(august.minusDays(1), upcoming.key))
+        assertEquals(spring, AcademicTerm.restore(august, AcademicTerm(2027, 2).key))
+    }
+
     @Test fun selectionRestoresLegacyNumbersAndFullYearKeys() {
         val earlier = AcademicTerm(2025, 2)
         assertEquals(spring, AcademicTerm.restore(autumn, "2"))

@@ -33,6 +33,9 @@ class ScheduleIndexTest {
         assertEquals(listOf("08:10-09:40", "10:00-11:30", "12:30-14:00", "14:20-15:50", "17:30-19:05"),
             ScheduleEntry.TIME_SLOTS.map { (start, end) -> "$start-$end" })
         assertEquals(1, ScheduleEntry.slotOf("09:05"))
+        assertEquals(4, ScheduleEntry.slotOf("14:15"))
+        assertEquals(5, ScheduleEntry.slotOf("20:00"))
+        assertEquals(2, ScheduleEntry.spanOf("13:00", "14:50"))
         assertEquals(2, ScheduleEntry.slotOf(" 10:00:00 "))
         assertEquals(3, ScheduleEntry.spanOf("12:30", "19:05:00"))
     }

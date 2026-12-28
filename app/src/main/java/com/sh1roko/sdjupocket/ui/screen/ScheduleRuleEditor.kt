@@ -141,7 +141,7 @@ internal fun ScheduleRuleEditor(
                     SettingsRow("删除规则", onClick = onRemove)
                 }
             }
-            RuleHint(problem ?: "仅在本地生效，不会修改教务系统的原课表。")
+            RuleHint(problem ?: "仅对当前课表来源生效，不会修改原始课程。")
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.data.repository.LocalTimetable
+import com.sh1roko.sdjupocket.features.schedule.IcsImport
 import com.sh1roko.sdjupocket.automation.courseReminders
 import com.sh1roko.sdjupocket.data.model.*
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
@@ -9,8 +11,6 @@ import com.sh1roko.sdjupocket.modules.SourceSelection
 import com.sh1roko.sdjupocket.widget.WidgetAgenda
 import com.sh1roko.sdjupocket.platform.runtime.Problem
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,26 +39,18 @@ class ScheduleHostTest {
         END:VCALENDAR
     """.trimIndent()
 
-    /** Test adapter for floating campus-local VEVENTs. The application never accepts arbitrary ICS input. */
+    /** Use the same parser and local index as the document picker. Null models an empty calendar. */
     private class Fixture(
-        calendar: String,
+        calendar: String?,
         private val semester: Semester = Semester.Legacy,
         private val rows: List<ScheduleRule> = emptyList(),
     ) : ScheduleSource {
         val reads = mutableListOf<Pair<AcademicTerm, Boolean>>()
         var ruleQueries = 0
         val term = AcademicTerm.current(semester.firstMonday)
-        private val dateTime = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss")
-        val data = ScheduleIndex.Builder(semester).apply {
-            for (event in calendar.split("BEGIN:VEVENT").drop(1)) {
-                val fields = event.substringBefore("END:VEVENT").trim().lines()
-                    .associate { it.substringBefore(':') to it.substringAfter(':') }
-                val start = LocalDateTime.parse(fields.getValue("DTSTART"), dateTime)
-                val end = LocalDateTime.parse(fields.getValue("DTEND"), dateTime)
-                add(start.toLocalDate().toString(), semester.weekOf(start.toLocalDate()),
-                    fields.getValue("SUMMARY"), "", start.toLocalTime().toString(), end.toLocalTime().toString())
-            }
-        }.build()
+        val data = LocalTimetable(
+            semester, calendar?.let { IcsImport.parse(it, semester).lessons }.orEmpty(),
+        ).index()
         override suspend fun rules() = rows.also { ruleQueries++ }
         override suspend fun cachedTermKeys() = listOf(term.key)
         override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? {
@@ -187,7 +179,7 @@ class ScheduleHostTest {
 
     @Test fun replacingSourceDoesNotShareAccountResultsOrCallRefreshInBackground() = runBlocking {
         val first = Fixture(cache)
-        val second = Fixture("BEGIN:VCALENDAR\nEND:VCALENDAR")
+        val second = Fixture(null)
         var requests = 0
         useReader(first, ScheduleRefresh { requests++; ScheduleLoadResult(first.data, 123L, false) }) {
             assertNotNull(localWindow(monday).nextCourse(monday.atStartOfDay()))

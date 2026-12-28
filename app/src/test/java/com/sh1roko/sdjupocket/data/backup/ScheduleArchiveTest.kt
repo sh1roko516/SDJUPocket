@@ -1,8 +1,18 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.RuleKind
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.repository.LocalSchedules
+import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
+import com.sh1roko.sdjupocket.data.repository.LocalTimetable
+import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleArchiveTest {
@@ -25,5 +35,44 @@ class ScheduleArchiveTest {
                 LocalScheduleArchive.preflight(listOf(term(1), term(week)))
             }
         }
+    }
+
+    private fun localCourse(ruleTime: Long = 1L): CourseBackup {
+        val fall = AcademicTerm(2026, 1)
+        val rule = ScheduleRule(
+            RuleKind.Add, name = "自习", weekday = 1, slot = 1, weeks = setOf(1), updatedAt = ruleTime,
+        )
+        val lesson = ImportedLesson(
+            Semester.Legacy.firstMonday, "实验", "A", LocalTime.of(9, 15), LocalTime.of(9, 55),
+        )
+        val data = LocalSchedules(
+            ScheduleOrigin.ICS,
+            manual = LocalTimetable(Semester.Legacy, rules = listOf(rule)),
+            ics = LocalTimetable(Semester.Legacy, listOf(lesson)),
+        )
+        return CourseBackup(LocalSchedulesCodec.key(fall), 2L, LocalSchedulesCodec.encode(fall, data))
+    }
+
+    @Test fun normalizesLocalRecordsAndSkipsOnlyMalformedCopiesBeforeMerge() {
+        val valid = localCourse()
+        val newer = valid.copy(fetchedAt = 3L)
+        val legacy = term(1)
+        val candidates = listOf(
+            valid.copy(payload = "  " + valid.payload + "\n"),
+            newer.copy(payload = "{"),
+            newer.copy(payload = newer.payload.replace("09:15", "10:15")),
+            newer.copy(term = LocalSchedulesCodec.key(AcademicTerm(2026, 2))),
+            newer.copy(term = LocalSchedulesCodec.PREFIX + "invalid"),
+            legacy,
+        )
+        assertEquals(listOf(valid, legacy), LocalScheduleArchive.preflight(candidates))
+    }
+
+    @Test fun localRevisionsAndInactiveRulesCannotIntroduceFarFutureTimestamps() {
+        val valid = localCourse().copy(fetchedAt = System.currentTimeMillis() + 60_000L)
+        val candidates = listOf(
+            valid, valid.copy(fetchedAt = 0L), valid.copy(fetchedAt = Long.MAX_VALUE), localCourse(Long.MAX_VALUE),
+        )
+        assertEquals(listOf(valid), LocalScheduleArchive.preflight(candidates))
     }
 }

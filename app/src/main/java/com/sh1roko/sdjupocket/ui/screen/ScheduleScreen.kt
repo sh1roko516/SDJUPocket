@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -221,6 +222,8 @@ fun ScheduleScreen(
             // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
             val cacheHint = when {
                 state.loaded && state.refreshing -> "正在刷新…"
+                state.origin == ScheduleOrigin.MANUAL -> "手动课表 · 点击空白格添加课程"
+                state.origin == ScheduleOrigin.ICS -> "ICS 课表 · 课程详情中可查看实际时间"
                 state.fromCache && state.updatedAt > 0L ->
                     "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.updatedAt)
                 else -> null
@@ -475,8 +478,11 @@ private fun CourseCell(entry: ScheduleEntry, count: Int, modifier: Modifier) {
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
+        if (entry.startTime != ScheduleEntry.TIME_SLOTS[entry.slot - 1].first) {
+            Text(entry.startTime, fontSize = 9.sp, color = titleColor, maxLines = 1)
+        }
         if (count > 1 || entry.customId != null) {
-            Text(if (count > 1) "共${count}门" else "自定义", fontSize = 9.sp, color = colors.primary)
+            Text(if (count > 1) "共${count}次" else "自定义", fontSize = 9.sp, color = colors.primary)
         }
         if (entry.place.isNotEmpty()) {
             Text(

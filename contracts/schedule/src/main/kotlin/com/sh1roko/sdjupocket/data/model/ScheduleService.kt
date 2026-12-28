@@ -5,6 +5,8 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeParseException
 
+enum class ScheduleOrigin(val title: String) { SCHOOL("教务系统"), MANUAL("手动课表"), ICS("ICS 课表") }
+
 /**
  * 一次课表读取的结果。
  *
@@ -16,6 +18,9 @@ data class ScheduleLoadResult(
     val updatedAt: Long,
     val fromCache: Boolean,
     val error: String? = null,
+    val origin: ScheduleOrigin = ScheduleOrigin.SCHOOL,
+    val localRules: List<ScheduleRule> = emptyList(),
+    val sourceRevision: Long = 0L,
 )
 
 /** A single account's cache. readOnly consumers must not migrate, create accounts or sign in. */
@@ -40,7 +45,8 @@ interface ScheduleService {
 class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
     val schedule = result.schedule
     val updatedAt = result.updatedAt
-    val rules = ScheduleRules(rows, schedule.semester)
+    val origin = result.origin
+    val rules = ScheduleRules(if (origin == ScheduleOrigin.SCHOOL) rows else result.localRules, schedule.semester)
 
     fun covers(date: LocalDate) =
         schedule.semester.weekOf(date) in 1..maxOf(schedule.totalWeeks, rules.lastWeek)
@@ -49,7 +55,10 @@ class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
 }
 
 /** Keep an unavailable semester distinct from a cached day without classes. */
-class ScheduleWindow(terms: Map<AcademicTerm, ScheduleProjection>) {
+class ScheduleWindow(
+    terms: Map<AcademicTerm, ScheduleProjection>,
+    private val unavailable: Set<AcademicTerm> = emptySet(),
+) {
     private val terms = terms.toMap()
 
     fun termFor(date: LocalDate): AcademicTerm {
@@ -58,7 +67,7 @@ class ScheduleWindow(terms: Map<AcademicTerm, ScheduleProjection>) {
         return terms.entries.firstOrNull { it.value.covers(date) }?.key ?: nominal
     }
 
-    operator fun get(date: LocalDate): ScheduleProjection? = terms[termFor(date)]
+    operator fun get(date: LocalDate): ScheduleProjection? = terms[termFor(date).takeUnless { it in unavailable }]
     fun entriesOn(date: LocalDate) = get(date)?.entriesOn(date)
 
     /** Only future starts, in campus time. A class already in progress belongs to the widget's own view. */

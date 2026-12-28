@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.features.schedule
 
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleProjection
@@ -9,6 +10,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.platform.api.*
 import java.time.LocalDate
+import java.util.concurrent.CancellationException
 
 object ScheduleCapabilities {
     const val MODULE_ID = "official.schedule"
@@ -59,12 +61,12 @@ class ScheduleModule : PocketModule {
     }
 }
 
-/** Calendars can start in late August or January. Only consult a neighbour when needed. */
+/** Include a late start plus up to 30 teaching weeks, as well as early August/January starts. */
 fun adjacentTerm(date: LocalDate): AcademicTerm? = when (date.monthValue) {
     1 -> AcademicTerm(date.year - 1, 2)
-    2 -> AcademicTerm(date.year - 1, 1)
+    in 2..5 -> AcademicTerm(date.year - 1, 1)
     8 -> AcademicTerm(date.year, 1)
-    9 -> AcademicTerm(date.year - 1, 2)
+    in 9..11 -> AcademicTerm(date.year - 1, 2)
     else -> null
 }
 
@@ -79,6 +81,15 @@ suspend fun readScheduleWindow(source: ScheduleSource, date: LocalDate, includeT
         if (index != null && index.semester.weekOf(day) in 1..index.totalWeeks) continue
         if (terms.add(adjacent)) source.cached(adjacent, readOnly = true)?.let { loaded[adjacent] = it }
     }
-    val rows = if (loaded.isEmpty()) emptyList() else source.rules()
+    val school = loaded.filterValues { it.origin == ScheduleOrigin.SCHOOL }.keys
+    val rows = try {
+        if (school.isEmpty()) emptyList() else source.rules()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        if (school.size == loaded.size) throw error
+        // Keep coverage for term selection, but never reveal a school day without its hide rules.
+        return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, emptyList()) }, unavailable = school)
+    }
     return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, rows) })
 }
