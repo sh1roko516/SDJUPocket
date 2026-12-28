@@ -14,6 +14,30 @@ internal data class SettingValue(val kind: SettingKind, val value: String) {
     override fun toString() = "SettingValue(${kind.wire})"
 }
 
+/** An author label alone cannot identify an installation. A file update keeps the first
+ * settings-capable digest through confirmed upgrades. A catalog uses its signing identity. */
+internal data class SettingsOrigin(val source: String, val digest: String, val issuer: String = "file:$digest") {
+    fun accepts(other: SettingsOrigin): Boolean =
+        source == other.source && (issuer == other.issuer ||
+            (issuer.startsWith("file:") && other.issuer.startsWith("file:") && digest == other.digest))
+
+    fun validate() {
+        require(PluginCodec.validSource(source) && sha256.matches(digest))
+        require(issuer.substringBefore(':') in setOf("file", "catalog") && sha256.matches(issuer.substringAfter(':')))
+    }
+
+    private companion object {
+        val sha256 = Regex("[a-f0-9]{64}")
+    }
+}
+
+internal data class SavedCardPreferences(val origin: SettingsOrigin, val choices: CardPreferences) {
+    fun validate() {
+        origin.validate()
+        choices.validate()
+    }
+}
+
 /** Durable user choices. Validate even when the package is not installed, e.g. during restore. */
 internal data class CardPreferences(val version: Int, val values: Map<String, SettingValue>) {
     fun validate() {

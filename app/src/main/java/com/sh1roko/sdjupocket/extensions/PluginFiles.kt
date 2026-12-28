@@ -42,12 +42,18 @@ internal data class PluginRecord(
     val origin: CatalogOrigin? = null,
     val previousOrigin: CatalogOrigin? = null,
     val previousPackage: PluginPackage? = null,
+    val settingsAnchor: String? = null,
 ) {
     fun installed(index: CatalogSnapshot?): InstalledPlugin {
         val blocked = origin?.blocks(index, pkg) == true
         val canRollback = previousPackage != null && previousOrigin?.blocks(index, previousPackage) != true
+        val issuer = when {
+            origin != null -> "catalog:${origin.fingerprint}"
+            settingsAnchor != null -> "file:$settingsAnchor"
+            else -> null
+        }
         return InstalledPlugin(
-            pkg, enabled && !blocked, if (blocked) emptySet() else grants, canRollback, origin?.channel, blocked,
+            pkg, enabled && !blocked, if (blocked) emptySet() else grants, canRollback, origin?.channel, blocked, issuer,
         )
     }
 }
@@ -226,7 +232,9 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         // Provenance is set by the host, never by manifest.source. A signed catalog must
         // use its own provenance and verified publisher identity. Unknown origins stay isolated.
         val signed = fields[0] == SIGNED
-        require((fields.size == 5 && fields[0] == LOCAL) || (fields.size == 7 && signed))
+        val anchored = fields[0] == LOCAL_SETTINGS
+        require((fields.size == 5 && fields[0] == LOCAL) || (fields.size == 7 && signed) ||
+            (fields.size == 6 && anchored && DIGEST.matches(fields[4])))
         val pkg = archive(id, fields[1])
         val previous = fields[2].takeUnless { it == "-" }
         require(previous == null || DIGEST.matches(previous))
@@ -240,6 +248,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             },
             origin = if (signed) origin(fields[4]) else null,
             previousOrigin = if (signed && previous != null) origin(fields[5]) else null,
+            settingsAnchor = if (anchored) fields[4] else null,
         )
         require(raw == encode(record))
         require(pkg.permissions.containsAll(record.grants))
@@ -270,8 +279,10 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             }
         }
         val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
-        val payload = if (record.origin == null) "$LOCAL $common" else {
-            "$SIGNED $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"
+        val payload = when {
+            record.origin != null -> "$SIGNED $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"
+            record.settingsAnchor != null -> "$LOCAL_SETTINGS $common ${record.settingsAnchor}"
+            else -> "$LOCAL $common"
         }
         // Corruption check, bound to the account directory and plugin ID.
         val input = "${dir.name} ${record.pkg.id} $payload"
@@ -302,6 +313,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
 
     private companion object {
         const val LOCAL = "local-v1"
+        const val LOCAL_SETTINGS = "local-v2"
         const val SIGNED = "catalog-v1"
         const val CHECKSUM_SIZE = 32
         const val ID = """([a-z][a-z0-9.]{1,95})"""

@@ -35,8 +35,10 @@ import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
 import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
+import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import com.sh1roko.sdjupocket.workspace.PageCardKey
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
@@ -342,8 +344,12 @@ class BackupCodecTest {
     @Test fun v12PreservesPrivateCardSettingsOnlyInsideTheCorrectAccountsBackup() {
         val base = WorkspaceState.migrate()
         val key = PageCardKey("demo.focus/page.today", "demo.focus/focus")
-        val onPage = CardPreferences(2, mapOf("note" to SettingValue(SettingKind.Text, "page-note")))
-        val onOverview = CardPreferences(1, mapOf("note" to SettingValue(SettingKind.Text, "only-overview")))
+        fun preferences(text: String) = SavedCardPreferences(
+            SettingsOrigin("demo", "a".repeat(64)),
+            CardPreferences(1, mapOf("note" to SettingValue(SettingKind.Text, text))),
+        )
+        val onPage = preferences("page-note")
+        val onOverview = preferences("only-overview")
         val card = WorkspaceCard(base.active.cards.first().instance, key.card, preferences = onOverview)
         val workspace = base.copy(workspaces = listOf(base.active.copy(cards = listOf(card)))).configurePage(key, onPage)
         val crop = temp.newFile().apply { writeText("wallpaper") }

@@ -24,6 +24,7 @@ internal object PluginCodec {
     private val cardId = Regex("[a-z][a-z0-9_-]{0,47}")
     private val pageId = Regex("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
     private val sourceId = Regex("[a-z][a-z0-9._-]{0,95}")
+    internal fun validSource(value: String): Boolean = sourceId.matches(value)
     private val component = Regex("0|[1-9][0-9]{0,9}")
 
     /** The caller owns the stream. Probe exactly one byte past the limit, even for unknown lengths. */
@@ -57,7 +58,7 @@ internal object PluginCodec {
         }
         val name = if ("name" in manifest) label(manifest.string("name"), 64) else id
         val source = if ("source" in manifest) manifest.string("source") else "local"
-        require(sourceId.matches(source)) { "插件来源标识无效" }
+        require(validSource(source)) { "插件来源标识无效" }
         val release = manifest.string("version")
         version(release)
         require(manifest.string("kind") == "declarative") { "仅支持声明式插件，脚本已关闭" }

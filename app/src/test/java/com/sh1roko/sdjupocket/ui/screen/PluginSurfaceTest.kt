@@ -1,8 +1,5 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.extensions.PluginSettings
-import com.sh1roko.sdjupocket.extensions.SettingField
-import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.contracts.academic.Exam
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -18,7 +15,11 @@ import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
+import com.sh1roko.sdjupocket.extensions.PluginSettings
 import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingField
+import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -221,9 +222,12 @@ class PluginSurfaceTest {
         var current = true
         val surface = PluginSurface(PluginState(listOf(plugin)), { modules }, { reads++; null }) { current }
         val hidden = surface.cards.getValue(test.id)
-        val shown = hidden.configured(schema.save(mapOf("show" to "on")))
-        val stale = hidden.configured(schema.save(schema.defaults).copy(version = 2))
-        for (blocked in listOf(hidden, stale, CardBinding(plugin, test).configured(schema.save(mapOf("show" to "on"))))) {
+        val selected = SavedCardPreferences(plugin.settingsOrigin, schema.save(mapOf("show" to "on")))
+        val shown = hidden.configured(selected)
+        val stale = hidden.configured(selected.copy(choices = selected.choices.copy(version = 2)))
+        val other = hidden.configured(selected.copy(origin = selected.origin.copy(source = "another")))
+        val copy = CardBinding(plugin, test).configured(selected)
+        for (blocked in listOf(hidden, stale, other, copy)) {
             assertNull(surface.courseText(blocked, modules, local))
             assertFalse(surface.readsExams(blocked, modules))
             assertFalse(surface.opensExams(blocked, modules))

@@ -2,8 +2,10 @@ package com.sh1roko.sdjupocket.workspace
 
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
 import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
+import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,11 +13,13 @@ import org.junit.Test
 class WorkspacePluginSettingsTest {
     private val initial = WorkspaceState.migrate()
     private val key = PageCardKey("community.note/page.today", "community.note/post_it")
-    private fun choices(text: String) = CardPreferences(2, mapOf(
-        "first" to SettingValue(SettingKind.Choice, "exam"),
-        "lesson" to SettingValue(SettingKind.Toggle, "off"),
-        "note" to SettingValue(SettingKind.Text, text),
-    ))
+    private fun choices(text: String) = SavedCardPreferences(
+        SettingsOrigin("demo", "a".repeat(64)), CardPreferences(2, mapOf(
+            "first" to SettingValue(SettingKind.Choice, "exam"),
+            "lesson" to SettingValue(SettingKind.Toggle, "off"),
+            "note" to SettingValue(SettingKind.Text, text),
+        )),
+    )
     private val overview = initial.active.copy(cards = initial.active.cards.take(2).mapIndexed { index, card ->
         WorkspaceCard(card.instance, key.card, preferences = choices("private-$index 📚 / \\ \""))
     })
@@ -58,10 +62,28 @@ class WorkspacePluginSettingsTest {
         assertTrue(disk.getValue(keyA).contains("<bad>"))
     }
 
+    @Test fun largeCopiesAreBoundedByCombinedUtf8BytesAndCanStillBeExportedAsTemplates() {
+        val field = choices("字".repeat(80))
+        val long = field.copy(choices = CardPreferences(1, (1..8).associate {
+            "note_$it" to field.choices.values.getValue("note")
+        }))
+        val pageSettings = (1..160).associate { key.copy(page = "community.note/page.test-$it") to long }
+        val bulk = overview.copy(pageSettings = pageSettings)
+        val single = WorkspaceState(bulk.id, listOf(bulk))
+        assertEquals(single, WorkspaceCodec.decodeBackup(WorkspaceCodec.encode(single)))
+        val pair = single.copy(workspaces = single.workspaces + bulk.duplicate("第二份"))
+        assertEquals(pair, WorkspaceCodec.decodeBackup(WorkspaceCodec.encode(pair)))
+        val multiple = pair.copy(workspaces = pair.workspaces + bulk.duplicate("第三份"))
+        assertThrows(IllegalArgumentException::class.java) { WorkspaceCodec.encode(multiple) }
+        assertFalse(WorkspaceCodec.importTemplate(WorkspaceCodec.exportTemplate(bulk)).hasPluginSettings)
+    }
+
     @Test fun publicTemplatesStayAtV1AndRejectPrivatePayloads() {
         val exported = WorkspaceCodec.exportTemplate(state.active)
         assertFalse(exported.contains("private-"))
         assertFalse(exported.contains("lesson"))
+        assertFalse(exported.contains("issuer"))
+        assertFalse(exported.contains("a".repeat(64)))
         assertFalse(exported.contains("pageSettings"))
         val template = JSONObject(exported)
         assertEquals(1, template.getInt("schema"))
@@ -90,6 +112,8 @@ class WorkspacePluginSettingsTest {
             assertThrows(IllegalArgumentException::class.java) { WorkspaceCodec.decode(root.toString()) }
         }
         reject { _, card -> card.put("configVersion", 9) }
+        reject { _, card -> card.getJSONObject("config").put("issuer", "unverified") }
+        reject { _, card -> card.getJSONObject("config").put("source", "x/a") }
         reject { _, card -> card.put("type", "host.private/custom") }
         reject { _, card -> card.getJSONObject("config").put("version", "2") }
         reject { _, card -> card.getJSONObject("config").put("version", 0) }

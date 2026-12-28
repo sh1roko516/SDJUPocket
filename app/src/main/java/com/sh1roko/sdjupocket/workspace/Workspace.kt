@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.workspace
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
-import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.util.UUID
 
@@ -41,7 +41,7 @@ internal data class WorkspaceCard(
     val options: OverviewOptions = OverviewOptions(),
     val offset: Int = 0,
     val configVersion: Int = VERSION,
-    val preferences: CardPreferences? = null,
+    val preferences: SavedCardPreferences? = null,
 ) {
     val supported: Boolean get() = configVersion == VERSION
     val item: OverviewItem? get() = cardTypes[type]
@@ -77,7 +77,7 @@ internal data class Workspace(
     val cards: List<WorkspaceCard> = emptyList(),
     val actions: List<String> = emptyList(),
     val start: String = HOME,
-    val pageSettings: Map<PageCardKey, CardPreferences> = emptyMap(),
+    val pageSettings: Map<PageCardKey, SavedCardPreferences> = emptyMap(),
 ) {
     val hasPluginSettings: Boolean get() = pageSettings.isNotEmpty() || cards.any { it.preferences != null }
 
@@ -153,7 +153,7 @@ internal data class WorkspaceState(
     val hasPluginSettings: Boolean get() = workspaces.any { it.hasPluginSettings }
 
     /** Page edits bypass the workspace draft, so they also advance its revision for restore/merge. */
-    fun configurePage(slot: PageCardKey, preferences: CardPreferences?): WorkspaceState {
+    fun configurePage(slot: PageCardKey, preferences: SavedCardPreferences?): WorkspaceState {
         val original = active
         if (original.pageSettings[slot] == preferences) return this
         val updated = if (preferences == null) original.pageSettings - slot

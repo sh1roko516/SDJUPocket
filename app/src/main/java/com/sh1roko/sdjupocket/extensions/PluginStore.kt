@@ -21,7 +21,9 @@ internal data class InstalledPlugin(
     val canRollback: Boolean,
     val channel: String? = null,
     val blocked: Boolean = false,
+    val settingsIssuer: String? = null,
 ) {
+    val settingsOrigin = SettingsOrigin(pkg.source, pkg.sha256, settingsIssuer ?: "file:${pkg.sha256}")
     val ready get() = grants == pkg.permissions
 }
 
@@ -183,7 +185,8 @@ internal class PluginStore(
                     val old = record(change.id)
                     val previous = files.previous(old)
                     checkAllowed(previous, old.previousOrigin)
-                    save(PluginRecord(previous, origin = old.previousOrigin), publish)
+                    val anchor = old.settingsAnchor?.takeUnless { it == previous.sha256 }
+                    save(PluginRecord(previous, origin = old.previousOrigin, settingsAnchor = anchor), publish)
                 }
                 is PluginChange.Enable -> {
                     val old = record(change.id)
@@ -275,8 +278,10 @@ internal class PluginStore(
                 }
             }
             // An author's source label never carries trust or permissions across a replacement.
+            val anchor = if (old == null || origin != null) null else old.settingsAnchor
+                ?: old.pkg.sha256.takeIf { old.pkg.cards.any { it.settings != null } }
             val next = PluginRecord(
-                pkg, previousDigest = old?.pkg?.sha256, origin = origin,
+                pkg, previousDigest = old?.pkg?.sha256, origin = origin, settingsAnchor = anchor,
                 previousOrigin = old?.origin, previousPackage = old?.pkg,
             )
             save(next, if (index == null) publish else whileFresh(index, publish), bytes)

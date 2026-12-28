@@ -24,13 +24,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.extensions.CardPreferences
-import com.sh1roko.sdjupocket.extensions.PluginDisplay
-import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.extensions.PluginCard
+import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
+import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import top.yukonga.miuix.kmp.basic.Button
@@ -72,9 +71,12 @@ internal fun PluginSummary(
 }
 
 @Composable
-internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard, preferences: CardPreferences? = null) {
+internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) = PluginCardPreview(pkg, card.display())
+
+@Composable
+internal fun PluginCardPreview(pkg: PluginPackage, display: PluginDisplay) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        PluginDisplayContent(pkg, card.display(preferences), "授权后显示下一场考试和倒计时", null, null)
+        PluginDisplayContent(pkg, display, "授权后显示下一场考试和倒计时", null, null)
     }
 }
 

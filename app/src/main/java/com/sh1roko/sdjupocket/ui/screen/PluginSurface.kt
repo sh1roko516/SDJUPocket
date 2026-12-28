@@ -1,7 +1,5 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.extensions.CardPreferences
-import com.sh1roko.sdjupocket.extensions.display
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -14,10 +12,13 @@ import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
+import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -33,17 +34,19 @@ internal class CardBinding private constructor(
     val install: InstalledPlugin,
     val card: PluginCard,
     base: CardBinding?,
-    preferences: CardPreferences?,
+    preferences: SavedCardPreferences?,
 ) {
     constructor(install: InstalledPlugin, card: PluginCard) : this(install, card, null, null)
 
     val origin = base ?: this
-    val display = card.display(preferences)
+    val display = if (preferences != null && !install.settingsOrigin.accepts(preferences.origin)) {
+        PluginDisplay(null, review = true)
+    } else card.display(preferences?.choices)
     val showsExam = display.root?.containsExam() == true
     val linksExams = display.root?.anyNode { it is PluginNode.Button } == true
     val showsCourse = display.root?.anyNode { it == PluginNode.NextCourse } == true
 
-    fun configured(saved: CardPreferences?): CardBinding =
+    fun configured(saved: SavedCardPreferences?): CardBinding =
         if (saved == null) origin else CardBinding(install, card, origin, saved)
 }
 

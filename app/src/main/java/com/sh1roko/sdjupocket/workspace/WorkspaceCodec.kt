@@ -1,10 +1,12 @@
 package com.sh1roko.sdjupocket.workspace
 
-import com.sh1roko.sdjupocket.extensions.CardPreferences
-import com.sh1roko.sdjupocket.extensions.SettingKind
-import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingKind
+import com.sh1roko.sdjupocket.extensions.SettingValue
+import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -18,12 +20,24 @@ internal object WorkspaceCodec {
 
     fun encode(state: WorkspaceState): String {
         state.validate()
-        return JSONObject()
-            .put("schema", if (state.hasPluginSettings) PRIVATE_SETTINGS else SCHEMA)
-            .put("migrated", true)
-            .put("activeId", state.activeId)
-            .put("workspaces", JSONArray(state.workspaces.map { it.toJson(template = false) }))
-            .toString().bounded(MAX_BYTES)
+        val schema = if (state.hasPluginSettings) PRIVATE_SETTINGS else SCHEMA
+        // Duplicating a large plan must not build 32 complete JSON trees before hitting the limit.
+        // The active ID has already been constrained to an ASCII UUID by WorkspaceState.validate.
+        return buildString {
+            append("""{"schema":$schema,"migrated":true,"activeId":"${state.activeId}","workspaces":[""")
+            var remaining = MAX_BYTES - length - 2
+            for ((index, workspace) in state.workspaces.withIndex()) {
+                if (index > 0) {
+                    append(',')
+                    remaining--
+                }
+                val item = workspace.toJson(template = false).toString()
+                remaining -= item.toByteArray().size
+                require(remaining >= 0)
+                append(item)
+            }
+            append("]}")
+        }
     }
 
     /** Local reading can repair an individual card. Structural damage must reach the snapshot fallback. */
@@ -97,14 +111,18 @@ internal object WorkspaceCodec {
         }))
     }
 
-    private fun CardPreferences.toJson(): JSONObject = JSONObject()
-        .put("version", version)
-        .put("values", JSONArray(values.map { (id, selection) ->
+    private fun SavedCardPreferences.toJson(): JSONObject = JSONObject()
+        .put("source", origin.source)
+        .put("digest", origin.digest)
+        .put("issuer", origin.issuer)
+        .put("version", choices.version)
+        .put("values", JSONArray(choices.values.map { (id, selection) ->
             JSONObject().put("id", id).put("type", selection.kind.wire).put("value", selection.value)
         }))
 
-    private fun JSONObject.preferences(): CardPreferences {
-        allowOnly("version", "values")
+    private fun JSONObject.preferences(): SavedCardPreferences {
+        allowOnly("source", "digest", "issuer", "version", "values")
+        val origin = SettingsOrigin(string("source"), string("digest"), string("issuer"))
         val selections = list("values", CardPreferences.MAX_FIELDS) {
             val field = it.obj()
             field.allowOnly("id", "type", "value")
@@ -112,10 +130,11 @@ internal object WorkspaceCodec {
         }
         val unique = selections.toMap()
         require(selections.size == unique.size)
-        return CardPreferences(requireNotNull(opt("version") as? Int), unique).also { it.validate() }
+        val choices = CardPreferences(requireNotNull(opt("version") as? Int), unique)
+        return SavedCardPreferences(origin, choices).also { it.validate() }
     }
 
-    private fun JSONObject.pageSettings(): Map<PageCardKey, CardPreferences> {
+    private fun JSONObject.pageSettings(): Map<PageCardKey, SavedCardPreferences> {
         if (!has("pageSettings")) return emptyMap()
         val entries = list("pageSettings", Workspace.MAX_PAGE_SETTINGS) {
             val record = it.obj()
