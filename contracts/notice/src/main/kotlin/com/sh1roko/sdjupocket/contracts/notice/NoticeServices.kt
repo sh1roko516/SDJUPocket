@@ -3,7 +3,10 @@ package com.sh1roko.sdjupocket.contracts.notice
 import java.io.IOException
 
 /** Only display fixed, safe failure messages. Never wrap cancellation as a source failure. */
-class NoticeError(val reason: String) : IOException()
+open class NoticeError(val reason: String) : IOException()
+
+/** Another window replaced the first page. Read the current snapshot before paging again. */
+class NoticeListChanged : NoticeError("列表已更新，请重新刷新")
 
 /** Main-safe, cancellable operations. Implementations validate the category, cursor and address. */
 interface NoticeSource {

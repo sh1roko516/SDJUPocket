@@ -127,6 +127,19 @@ class NoticeServiceTest {
         assertTrue(runCatching { service.refresh(School) }.exceptionOrNull() is CancellationException)
     }
 
+    @Test fun cancelledReturnFromStorageInvalidatesThePreCommitCursor() = runBlocking {
+        val old = service.refresh(School).list
+        val committed = NoticeList(listOf(headline(2)), "next", 200)
+        public.load = { committed }
+        writeFailure = CancellationException()
+        assertTrue(runCatching { service.refresh(School) }.exceptionOrNull() is CancellationException)
+        // Reproduce a local write that finished before cancellation reached the awaiting caller.
+        cache[School] = committed
+        writeFailure = null
+        assertTrue(runCatching { service.refresh(School, old) }.exceptionOrNull() is NoticeError)
+        assertEquals(committed, service.snapshot(School))
+    }
+
     @Test fun missingCampusSourceDoesNotRedirectToThePublicProvider() = runBlocking {
         cache[Campus] = first
         val offline = NoticeService(public, null, store)

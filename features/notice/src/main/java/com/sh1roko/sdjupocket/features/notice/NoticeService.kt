@@ -7,12 +7,14 @@ import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.NoticeListChanged
 import com.sh1roko.sdjupocket.contracts.notice.NoticeReaderService
 import com.sh1roko.sdjupocket.contracts.notice.NoticeRefresh
 import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
 import com.sh1roko.sdjupocket.contracts.notice.NoticeSource
 import com.sh1roko.sdjupocket.contracts.notice.PublicNoticeSource
 import com.sh1roko.sdjupocket.contracts.notice.append
+import java.lang.ref.WeakReference
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -33,7 +35,17 @@ internal class NoticeService(
     private val lifetime = Job()
     private class Feed {
         val lock = Mutex()
-        var latest: NoticeList? = null
+        // A live window owns its longer, unsaved tail. The shared account graph must not retain it.
+        @Volatile var retained: NoticeList? = null
+            private set
+        private var longList: WeakReference<NoticeList>? = null
+        var latest: NoticeList?
+            get() = retained ?: longList?.get()
+            set(value) {
+                val oversized = value != null && value.items.size > MAX_CACHED_ITEMS
+                longList = if (oversized) WeakReference(value) else null
+                retained = value.takeUnless { oversized }
+            }
     }
 
     // append already copies and deduplicates the merged rows. Freeze either path before saving.
@@ -69,11 +81,13 @@ internal class NoticeService(
 
     override suspend fun snapshot(category: NoticeCategory): NoticeList? = request {
         val feed = feeds.getValue(category)
+        // Another window may be refreshing this category. A known snapshot is already immutable.
+        feed.retained?.let { return@request it }
         feed.lock.withLock {
             // Reuse in-budget pages even after a write failure. A longer live result only
             // belongs to the current view. Reopening must resume at the last complete
             // saved page, never at a cursor past omitted items.
-            feed.latest?.takeIf { it.items.size <= MAX_CACHED_ITEMS }?.let { return@withLock it }
+            feed.retained?.let { return@withLock it }
             try {
                 val cached = index.read(category)?.takeIf { it.items.size <= MAX_CACHED_ITEMS }
                 currentCoroutineContext().ensureActive()
@@ -92,14 +106,20 @@ internal class NoticeService(
         feed.lock.withLock {
             val provider = source(category)
             if (previous != null) {
-                if (previous !== feed.latest) throw NoticeError("列表已更新，请重新刷新")
+                if (previous !== feed.latest) throw NoticeListChanged()
                 if (previous.next == null) return@withLock NoticeRefresh(previous)
             }
             val page = provider.list(category, previous?.next)
             currentCoroutineContext().ensureActive()
             val fresh = page.snapshotAfter(previous)
-            val saved = save(category, fresh, previous)
-            currentCoroutineContext().ensureActive()
+            val saved = try {
+                save(category, fresh, previous).also { currentCoroutineContext().ensureActive() }
+            } catch (cancelled: CancellationException) {
+                // A synchronous preferences commit may already have succeeded when its caller was
+                // cancelled on the way back from IO. Re-read disk before accepting an older cursor.
+                feed.latest = null
+                throw cancelled
+            }
             feed.latest = fresh
             NoticeRefresh(fresh, saved = saved)
         }

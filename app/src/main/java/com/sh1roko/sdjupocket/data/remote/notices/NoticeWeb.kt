@@ -37,7 +37,7 @@ internal fun authenticatedNotices(public: OkHttpClient) = public.newBuilder()
 /** A separate in-memory session per logged-in user. Never pass a portal cookie to the public site. */
 internal class NoticeWeb(
     private val session: SessionStore,
-    private val credentials: CredentialStore,
+    private val credentials: () -> CredentialStore,
     private val generation: Long,
     allowCampus: Boolean,
     private val checkOwner: () -> Unit,
@@ -70,7 +70,7 @@ internal class NoticeWeb(
     // Read the credentials under the same gate used to publish a new login. Network I/O stays outside it.
     private fun account(): Pair<String, String> = session.accounts.commit(generation) {
         checkOwner()
-        credentials.load()?.takeIf { it.first == session.username }
+        credentials().load()?.takeIf { it.first == session.username }
             ?: throw NoticeError("请重新登录校园账号后查看校内通知")
     }
 

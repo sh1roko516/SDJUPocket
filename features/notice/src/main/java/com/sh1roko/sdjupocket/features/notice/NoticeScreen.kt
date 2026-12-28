@@ -47,7 +47,7 @@ fun NoticeScreen(
         var selected by remember { mutableStateOf<Headline?>(null) }
         val category = state.category
         LaunchedEffect(active, feed) {
-            if (active) feed.load(preferred)
+            if (active) feed.open(preferred)
         }
         LaunchedEffect(active, category, state.list, state.loading) {
             val key = savedKey ?: return@LaunchedEffect
