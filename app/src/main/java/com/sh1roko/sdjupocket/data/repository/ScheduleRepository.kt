@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -231,10 +232,17 @@ internal class ScheduleRepository(
         }
         val result = cached.asSchedule(if (row == null) -1L else checkNotNull(id), term, responses) ?: return null
         if (snapshot == null) return result
-        return operation.commit(currentCoroutineContext()) {
+        // Do not move an unexportable legacy row into SQLite. Its original remains readable.
+        val migrate = row == null && SchedulePayload.fits(cached.payloadJson)
+        val context = currentCoroutineContext()
+        return operation.commit(context) {
             snapshot.publish(result) {
-                if (row == null) resolveAccountId(account)?.let { target ->
-                    db.saveCourseCache(target, term.key, cached.payloadJson, legacyTimestamp = result.updatedAt)
+                if (migrate) synchronized(db) {
+                    context.ensureActive()
+                    resolveAccountId(account)?.let { target ->
+                        context.ensureActive()
+                        db.saveCourseCache(target, term.key, cached.payloadJson, legacyTimestamp = result.updatedAt)
+                    }
                 }
             }
         }

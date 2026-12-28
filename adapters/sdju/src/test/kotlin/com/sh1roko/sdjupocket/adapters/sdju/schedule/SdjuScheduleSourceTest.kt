@@ -65,6 +65,22 @@ class SdjuScheduleSourceTest {
         assertTrue(runCatching { SdjuScheduleSource { raw }.fetch(autumn) }.isFailure)
     }
 
+    @Test fun decimalWeeksAreExactAndDuplicateDatesAreRejected() {
+        for (week in listOf("1", "1.0", "\"1.0\"", "1e0")) {
+            val lesson = """[{"weekIndex":$week,"context":"A: [ }","startTime":"08:10"}]"""
+            val raw = """{"2026-09-14":$lesson}"""
+            assertEquals(1, SdjuScheduleFormat.decode(autumn, raw).size)
+            assertTrue(SdjuScheduleFormat.acceptsBackup(null, """{"courses":$lesson}"""))
+        }
+        val row = """[{"weekIndex":1,"type":0}]"""
+        for (bad in listOf(
+            """{"2026-09-14":$row,"2026-09-14":$row}""",
+            """{"2026-09-14":$row,"2026-09-1\u0034":$row}""",
+            """{"2026-09-14":[{"weekIndex":1.9,"type":0}]}""",
+            """{"2026-09-14":[{"weekIndex":"1.1","type":0}]}""",
+        )) assertFalse(SdjuScheduleFormat.acceptsBackup(autumn, bad))
+    }
+
     @Test fun validatesTimesBeforeOverviewAndWidgetProjection() {
         val rows = SdjuScheduleFormat.decode(autumn, sample).entriesOn("2026-09-07")
         assertEquals(listOf("08:10", "11:15"), rows.map { it.startTime })

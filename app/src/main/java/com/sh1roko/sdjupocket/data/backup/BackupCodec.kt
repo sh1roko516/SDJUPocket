@@ -36,7 +36,13 @@ import javax.crypto.spec.SecretKeySpec
 import org.json.JSONObject
 import org.json.JSONTokener
 
-internal data class CourseBackup(val term: String, val fetchedAt: Long, val payload: String)
+internal data class CourseBackup(
+    val term: String,
+    val fetchedAt: Long,
+    val payload: String,
+    /** For the local export summary only. The archive wire format stays unchanged. */
+    val compacted: Boolean = false,
+)
 
 // Keep the password out of generated toString() and saved UI state.
 internal class AccountBackup(

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import android.content.ContentValues
 import android.database.Cursor
@@ -12,6 +13,7 @@ import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
 /** Mapping only. The caller owns account checks, row limits, conflict handling and the transaction. */
 internal interface ScheduleArchive {
     fun readCourse(row: Cursor): CourseBackup
+    fun forExport(course: CourseBackup): CourseBackup
     fun preflight(courses: List<CourseBackup>): List<CourseBackup>
     fun preflightRules(rules: List<ScheduleRule>): List<ScheduleRule>
     fun courseValues(course: CourseBackup): ContentValues
@@ -20,6 +22,25 @@ internal interface ScheduleArchive {
 
 internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : ScheduleArchive {
     override fun readCourse(row: Cursor) = CourseBackup(row.getString(0), row.getLong(1), row.getString(2))
+
+    override fun forExport(course: CourseBackup): CourseBackup {
+        // Short strings fit even at three UTF-8 bytes per UTF-16 unit. Local records have
+        // always had a size limit and cannot be interpreted as school documents.
+        if (course.payload.length <= SchedulePayload.MAX_BYTES / 3 || SchedulePayload.fits(course.payload)) return course
+        val term = AcademicTerm.parseKey(course.term)
+            ?: throw BackupFailure("旧课表超过单项备份上限，原始数据仍保留在本机")
+        val compacted = try {
+            school.compactLegacy(term, course.payload)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (compacted == null || !SchedulePayload.fits(compacted)) {
+            throw BackupFailure("${term.fullLabel}课表过大且无法完整导出，请刷新该学期后重试")
+        }
+        return course.copy(payload = compacted, compacted = true)
+    }
 
     override fun preflight(courses: List<CourseBackup>): List<CourseBackup> {
         val latest = ScheduleTimestamps.latest()

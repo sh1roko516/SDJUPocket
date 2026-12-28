@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.data.model.SchoolScheduleSource
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
 import java.time.YearMonth
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -53,12 +54,43 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
         }
     }
 
+    override fun compactLegacy(term: AcademicTerm, payload: String): String? {
+        // This only runs for legacy rows over the backup size limit. The seven-month response
+        // may include unrelated semesters and server metadata. Keep each displayed field.
+        val before = decode(term, payload)
+        val json = JSONObject()
+        val days = (1..before.totalWeeks).flatMap { before.semester.datesOf(it) }.map { it.toString() }
+        val lastMonday = before.semester.mondayOf(before.totalWeeks).toString()
+        for (date in days) {
+            val classes = before.entriesOn(date)
+            if (classes.isEmpty() && date != lastMonday) continue
+            val items = JSONArray()
+            if (date == lastMonday) {
+                items.put(JSONObject().put("weekIndex", before.totalWeeks).put("type", 0))
+            }
+            for (course in classes) {
+                items.put(JSONObject().put("weekIndex", course.weekIndex).put("type", 1)
+                    .put("context", course.name).put("place", course.place)
+                    .put("startTime", course.startTime).put("endTime", course.endTime))
+            }
+            json.put(date, items)
+        }
+        val raw = json.toString()
+        if (!SchedulePayload.fits(raw)) return null
+        val after = decode(term, raw)
+        return raw.takeIf {
+            before.semester == after.semester && before.size == after.size &&
+                days.all { before.entriesOn(it) == after.entriesOn(it) }
+        }
+    }
+
     private fun readObject(payload: String): JSONObject {
         // Existing snapshots may predate the byte limit. Only newly stored documents enforce it.
         try {
-            SchedulePayload.checkJsonNesting(payload, maxDepth = 32)
+            val fields = SchedulePayload.countRootFields(payload, maxDepth = 32)
             val input = JSONTokener(payload)
             val json = JSONObject(input)
+            require(json.length() == fields)
             require(input.nextClean() == '\u0000')
             return json
         } catch (_: JSONException) {
@@ -79,8 +111,20 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
         val date: String, val week: Int, val name: String, val place: String, val start: String, val end: String,
     )
 
-    private fun JSONObject.week(): Int = if (isNull("weekIndex")) 0
-        else opt("weekIndex").toString().toIntOrNull() ?: -1
+    private fun JSONObject.week(): Int {
+        if (isNull("weekIndex")) return 0
+        val raw = opt("weekIndex")
+        if (raw is Int) return raw
+        val text = raw.toString().trim()
+        text.toIntOrNull()?.let { return it }
+        // Some cached school responses use 1.0 or "1.0". Never truncate fractions or wrap longs.
+        if (text.length > 32) return -1
+        return try {
+            text.toBigDecimalOrNull()?.intValueExact() ?: -1
+        } catch (_: ArithmeticException) {
+            -1
+        }
+    }
 
     private fun parse(root: JSONObject, term: AcademicTerm): ScheduleIndex {
         if (root.has("error") || root.has("msg")) throw SchoolScheduleError("课表接口异常")

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -87,6 +88,28 @@ class ScheduleArchiveTest {
         assertEquals(now, ScheduleTimestamps.next(now - 1, now))
         assertEquals(now + 1, ScheduleTimestamps.next(now, now))
         assertEquals(now + 61_001, ScheduleTimestamps.next(now + 61_000, now))
+    }
+
+    @Test fun anOversizedLegacyRowExportsWithoutChangingAnyLessonsOrShorteningTheSemester() {
+        val term = AcademicTerm(2026, 1)
+        val schedule = """{"2026-09-14":[
+            {"type":1,"weekIndex":1,"context":" A ","place":"南楼","startTime":"8:10","endTime":"11:30"},
+            {"type":1,"weekIndex":1,"context":"B","place":"C208","startTime":"12:30"}],
+            "2026-09-21":[{"type":0,"weekIndex":2}],"extra":"${"x".repeat(SchedulePayload.MAX_BYTES)}"}"""
+        val original = CourseBackup(term.key, 5L, schedule)
+        val reduced = archive.forExport(original)
+        assertTrue(reduced.compacted)
+        assertTrue(SchedulePayload.fits(reduced.payload))
+        val a = SdjuScheduleFormat.decode(term, schedule)
+        val b = SdjuScheduleFormat.decode(term, reduced.payload)
+        assertEquals(a.semester, b.semester)
+        assertEquals(a.entriesOn("2026-09-14"), b.entriesOn("2026-09-14"))
+        assertEquals(reduced, archive.forExport(reduced))
+        assertEquals(listOf(reduced), archive.preflight(listOf(reduced)))
+        assertThrows(BackupFailure::class.java) {
+            archive.forExport(original.copy(term = "opaque"))
+        }
+        assertTrue(original.payload.length > SchedulePayload.MAX_BYTES)
     }
 
     @Test fun localRevisionsAndInactiveRulesCannotIntroduceFarFutureTimestamps() {

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -32,34 +34,48 @@ internal fun AppDatabase.snapshot(
     schedule: ScheduleArchive,
     workspace: WorkspaceState? = null,
     reminders: ReminderSettings? = null,
-): AccountBackup = synchronized(this) {
-    val id = findAccount(owner)?.id ?: -1L
-    var remaining = BackupCodec.MAX_ROWS
-    fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
-        val sql = "SELECT $columns FROM $table WHERE accountId = ? ORDER BY id LIMIT " + (remaining + 1)
-        return readableDatabase.rawQuery(sql, arrayOf(id.toString())).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    if (--remaining < 0) throw BackupFailure("单次备份最多支持 10 万条记录")
-                    add(cursor.row())
+): AccountBackup {
+    val readings: List<ElecReading>
+    val transactions: List<CardTx>
+    val balances: List<BalanceSnapshot>
+    val courses: List<CourseBackup>
+    val academic: List<AcademicRow>
+    val rules: List<ScheduleRule>
+    synchronized(this) {
+        val id = findAccount(owner)?.id ?: -1L
+        var remaining = BackupCodec.MAX_ROWS
+        fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
+            val sql = "SELECT $columns FROM $table WHERE accountId = ? ORDER BY id LIMIT " + (remaining + 1)
+            return readableDatabase.rawQuery(sql, arrayOf(id.toString())).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        if (--remaining < 0) throw BackupFailure("单次备份最多支持 10 万条记录")
+                        add(cursor.row())
+                    }
                 }
             }
         }
+        readings = read("elec_reading", "roomId,date,usage,balance") {
+            ElecReading(getString(0), getString(1), getDouble(2), if (isNull(3)) null else getDouble(3))
+        }
+        transactions = read("card_tx", "txId,time,merchant,amount,type") {
+            CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
+        }
+        balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) }
+        courses = read("course_cache", "term,fetchedAt,payloadJson") { schedule.readCourse(this) }
+        academic = academicRows(id)
+        rules = scheduleRules(id)
     }
-    val readings = read("elec_reading", "roomId,date,usage,balance") {
-        ElecReading(getString(0), getString(1), getDouble(2), if (isNull(3)) null else getDouble(3))
-    }
-    AccountBackup(
+    // Compact exceptional legacy responses only after releasing the database lock.
+    return AccountBackup(
         owner = owner,
         room = room.takeIf { it.matches(Regex("[0-9]{6}")) && readings.any { row -> row.roomId == room } }.orEmpty(),
         readings = readings,
-        transactions = read("card_tx", "txId,time,merchant,amount,type") {
-            CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
-        },
-        balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) },
-        courses = read("course_cache", "term,fetchedAt,payloadJson") { schedule.readCourse(this) },
-        academic = academicRows(id),
-        rules = scheduleRules(id),
+        transactions = transactions,
+        balances = balances,
+        courses = courses.map(schedule::forExport),
+        academic = academic,
+        rules = rules,
         appearance = appearance,
         workspace = workspace,
         reminders = reminders,
