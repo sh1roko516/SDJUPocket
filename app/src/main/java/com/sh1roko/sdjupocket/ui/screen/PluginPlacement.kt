@@ -29,13 +29,6 @@ internal fun Workspace.pluginSlot(type: String): CardSlot {
     return CardSlot(Placement.Add)
 }
 
-// Qualify all titles if any collide, including titles that already look like a qualified label.
-internal fun CardBinding.placementLabel(): String {
-    val cards = install.pkg.cards
-    return if (cards.distinctBy { it.title }.size == cards.size) card.title
-        else "${card.title} · ${card.id.substringAfter('/')}"
-}
-
 internal class PlacementPrompt(
     val state: WorkspaceState,
     val binding: CardBinding,
@@ -43,8 +36,8 @@ internal class PlacementPrompt(
 ) : PluginConfirmation(
     if (slot.action == Placement.Restore) "显示已有卡片？" else "添加到概览？",
     if (slot.action == Placement.Restore)
-        "在「${state.active.name}」原来的位置显示「${binding.placementLabel()}」，保留这张卡片的设置。"
-    else "将「${binding.placementLabel()}」放在「${state.active.name}」的卡片列表首位。之后可在工作区调整顺序。",
+        "在「${state.active.name}」原来的位置显示「${binding.title}」，保留这张卡片的设置。"
+    else "将「${binding.title}」放在「${state.active.name}」的卡片列表首位。之后可在工作区调整顺序。",
     if (slot.action == Placement.Restore) "显示" else "添加",
 ) {
     private val original = slot.existing
@@ -107,7 +100,7 @@ internal fun PluginPlacements(
                 else -> null
             }
             SettingsRow(
-                title = binding.placementLabel(),
+                title = binding.title,
                 subtitle = detail,
                 onClick = if (action == null || !interactive) null else {
                     {

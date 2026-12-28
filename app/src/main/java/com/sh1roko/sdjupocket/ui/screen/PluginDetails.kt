@@ -313,7 +313,7 @@ internal fun ExpandLabel(open: Boolean) {
 @Composable
 private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean) {
     if (pkg.pages.isNotEmpty()) {
-        val titles = remember(pkg) { pkg.cards.associate { it.id to it.title } }
+        val titles = remember(pkg) { pkg.cards.associate { it.id to pkg.cardTitle(it) } }
         SettingsSection("插件页面 · 启用后显示在「更多」") {
             pkg.pages.forEachIndexed { index, page ->
                 if (index > 0) SettingsRowDivider()

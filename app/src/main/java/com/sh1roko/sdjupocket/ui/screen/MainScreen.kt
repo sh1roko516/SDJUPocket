@@ -246,6 +246,7 @@ private fun SignedInScreen(
     }
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
     var pageDigest by rememberSaveable { mutableStateOf<String?>(null) }
+    var managedDigest by rememberSaveable { mutableStateOf<String?>(null) }
     var guardWorkspace by remember { mutableStateOf(false) }
     var guardReminder by remember { mutableStateOf(false) }
     var savingSource by remember { mutableStateOf(false) }
@@ -268,6 +269,7 @@ private fun SignedInScreen(
         if (moduleStore.current !== modules) return
         if (!modules.allows(page)) return explainDisabled()
         if (page == Destination.ScheduleRules) cellKey = null
+        if (page == Destination.Plugins) managedDigest = null
         destination = page
     }
     LaunchedEffect(modules, tabs) {
@@ -317,6 +319,13 @@ private fun SignedInScreen(
         pageId = page.spec.id
         pageDigest = page.install.pkg.sha256
         open(Destination.PluginPage)
+    }
+    fun managePlugin(binding: CardBinding) {
+        if (recovery || destination != null || effectiveTab != MainTab.Overview || !extensions.current() ||
+            extensions.cards[binding.card.id] !== binding.origin || window.workspaces.value !== workspaceState
+        ) return
+        open(Destination.Plugins)
+        if (destination == Destination.Plugins) managedDigest = binding.install.pkg.sha256
     }
     suspend fun applyPluginChange(expected: PluginState, change: PluginChange) = withContext(Dispatchers.IO) {
         ServiceLocator.plugins.change(account, expected, change) { publish ->
@@ -407,6 +416,7 @@ private fun SignedInScreen(
                             onSelect = ::selectTab,
                             onOpen = ::open,
                             onOpenPlugin = ::openPluginPage,
+                            onManagePlugin = ::managePlugin,
                             onOpenCell = {
                                 open(Destination.ScheduleRules)
                                 if (destination == Destination.ScheduleRules) cellKey = it
@@ -462,9 +472,11 @@ private fun SignedInScreen(
                                 applyChange = { applyPluginChange(catalog, it) },
                             )
                         }
-                        catalog != null -> PluginScreen(catalog, applyChange = { change ->
-                            applyPluginChange(catalog, change)
-                        }, active = active, onBack = back, onSaving = { savingPlugin = it }, overview = pluginOverview())
+                        catalog != null -> PluginScreen(
+                            catalog, applyChange = { applyPluginChange(catalog, it) },
+                            active = active, onBack = back, onSaving = { savingPlugin = it },
+                            onlyDigest = managedDigest, overview = pluginOverview(),
+                        )
                         readFailure -> LaunchedEffect(Unit) {
                             readFailure = false
                             Toast.makeText(context, "无法读取扩展目录，请检查存储空间", Toast.LENGTH_SHORT).show()
@@ -564,6 +576,7 @@ private fun HomeScreen(
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenPlugin: (PluginPageBinding) -> Unit,
+    onManagePlugin: (CardBinding) -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
     active: Boolean,
@@ -724,6 +737,7 @@ private fun HomeScreen(
                                                 modules = modules,
                                                 onOpen = onOpen,
                                                 onOpenPlugin = onOpenPlugin,
+                                                onManagePlugin = onManagePlugin,
                                                 onOpenSchedule = { tomorrow ->
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {

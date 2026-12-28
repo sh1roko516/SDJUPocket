@@ -85,6 +85,7 @@ internal fun OverviewScreen(
     modules: ModuleSnapshot,
     onOpen: (Destination) -> Unit,
     onOpenPlugin: (PluginPageBinding) -> Unit,
+    onManagePlugin: (CardBinding) -> Unit,
     modifier: Modifier = Modifier,
     focus: OverviewFocus? = null,
     academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
@@ -194,7 +195,7 @@ internal fun OverviewScreen(
                     val binding = pluginRows[instance.instance] ?: return@items
                     ExtensionSummary(
                         binding, modules, clock, data, onOpen,
-                        rowKey = instance.instance, openPage = onOpenPlugin,
+                        rowKey = instance.instance, openPage = onOpenPlugin, manage = { onManagePlugin(binding) },
                     )
                     return@items
                 }

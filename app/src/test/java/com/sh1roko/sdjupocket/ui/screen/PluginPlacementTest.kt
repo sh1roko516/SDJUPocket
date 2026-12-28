@@ -85,9 +85,9 @@ class PluginPlacementTest {
         ))
         val item = installed.copy(pkg = pkg.copy(cards = copies))
         val labels = copies.map { CardBinding(item, it) }
-        assertEquals(3, labels.distinctBy { it.placementLabel() }.size)
+        assertEquals(3, labels.distinctBy { it.title }.size)
         assertEquals(3, labels.distinctBy { PlacementPrompt(state(), it, plan.pluginSlot(it.card.id)).message }.size)
-        assertEquals(card.title, binding.placementLabel())
+        assertEquals(card.title, binding.title)
     }
 
     @Test fun pendingActionCannotFollowAChangedPlanAccountOrPackage() {

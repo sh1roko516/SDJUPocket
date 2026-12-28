@@ -62,7 +62,7 @@ internal fun PluginScreen(
     active: Boolean,
     onBack: () -> Unit,
     onSaving: (Boolean) -> Unit,
-    onlyPluginId: String? = null,
+    onlyDigest: String? = null,
     overview: PluginOverview? = null,
 ) {
     val context = LocalContext.current
@@ -142,10 +142,10 @@ internal fun PluginScreen(
         }
     }
     val request: (PluginConfirmation) -> Unit = { if (available && pending == null) pending = it }
-    if (onlyPluginId != null) {
-        val item = state.plugins.find { it.pkg.id == onlyPluginId }
+    if (onlyDigest != null) {
+        val item = state.plugins.singleOrNull { it.pkg.sha256 == onlyDigest }
         if (item == null) {
-            if (active && !saving) LaunchedEffect(onlyPluginId) { onBack() }
+            if (active && !saving) LaunchedEffect(onlyDigest) { onBack() }
         } else SubPageScaffold("插件详情", back) {
             PluginDetails(item, state, available, overview, request)
         }

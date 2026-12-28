@@ -114,7 +114,7 @@ internal fun PluginPageScreen(
                         saving = it
                         onSaving(it)
                     },
-                    onlyPluginId = installed.pkg.id,
+                    onlyDigest = installed.pkg.sha256,
                     overview = overview,
                 )
             }
@@ -171,7 +171,7 @@ private fun PageCards(
             }
             items(page.cards, key = { it.card.id }) { card ->
                 ExtensionSummary(
-                    rows.getValue(card.card.id), modules, clock, data, showManage = false,
+                    rows.getValue(card.card.id), modules, clock, data,
                     open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
                 )
             }
