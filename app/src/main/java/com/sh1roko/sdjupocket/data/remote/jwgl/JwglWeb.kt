@@ -32,23 +32,26 @@ internal class JwglWeb(private val session: SessionStore, private val credential
     val ownerName = session.userName
     private val generation = session.generation
     private val cookies = mutableListOf<Cookie>()
-    private val http = OkHttpClient.Builder()
-        .followRedirects(false)
-        .retryOnConnectionFailure(false)
-        .callTimeout(18, TimeUnit.SECONDS)
-        .cookieJar(object : CookieJar {
-            override fun loadForRequest(url: HttpUrl): List<Cookie> =
-                cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+    // Opening an offline snapshot does not need a network stack.
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .cookieJar(object : CookieJar {
+                override fun loadForRequest(url: HttpUrl): List<Cookie> =
+                    cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
 
-            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                for (cookie in cookies) {
-                    this@JwglWeb.cookies.removeAll {
-                        it.name == cookie.name && it.path == cookie.path && it.domain == cookie.domain
+                override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                    for (cookie in cookies) {
+                        this@JwglWeb.cookies.removeAll {
+                            it.name == cookie.name && it.path == cookie.path && it.domain == cookie.domain
+                        }
+                        this@JwglWeb.cookies.add(cookie)
                     }
-                    this@JwglWeb.cookies.add(cookie)
                 }
-            }
-        }).build()
+            }).build()
+    }
 
     fun <T> commit(write: () -> T): T = session.accounts.commit(generation) {
         checkOwner()

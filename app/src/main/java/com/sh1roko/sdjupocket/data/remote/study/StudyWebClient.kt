@@ -1,12 +1,12 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
-import com.sh1roko.sdjupocket.contracts.study.StudyRequests
-import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import android.webkit.CookieManager
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.contracts.study.StudyExam
 import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
+import com.sh1roko.sdjupocket.contracts.study.StudyRequests
 import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
+import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import com.sh1roko.sdjupocket.core.storage.DeviceCipher
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
@@ -48,9 +48,10 @@ internal class StudyWebClient(
         }
     }
 
-    private fun cookieFor(url: HttpUrl): String {
+    private fun cookieFor(endpoint: HttpUrl, url: HttpUrl): String {
         checkSession()
-        val value = cookies.getOrNull(ENDPOINTS.indexOf(url))
+        if (!sameStudyEndpoint(endpoint, url)) throw StudyPageChangedException()
+        val value = cookies.getOrNull(ENDPOINTS.indexOf(endpoint))
         checkSession()
         return value?.takeIf(String::isNotBlank) ?: throw StudySignInRequired()
     }
@@ -97,7 +98,7 @@ internal class StudyWebClient(
             ensureActive()
             if (url.host in LOGIN_HOSTS) throw StudySignInRequired()
             if (!url.isHttps || url.port != 443 || url.host !in READ_HOSTS) throw StudyPageChangedException()
-            val cookie = cookieFor(url)
+            val cookie = cookieFor(startUrl, url)
             val request = Request.Builder().url(url)
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", PORTAL)
@@ -160,3 +161,9 @@ internal class StudyWebClient(
         private const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
     }
 }
+
+/** Query parameters can change in a redirect. A different origin or path must never inherit a cookie. */
+internal fun sameStudyEndpoint(endpoint: HttpUrl, target: HttpUrl) =
+    endpoint.isHttps && target.isHttps && endpoint.port == 443 && target.port == 443 &&
+        target.username.isEmpty() && target.password.isEmpty() &&
+        endpoint.host == target.host && endpoint.encodedPath == target.encodedPath

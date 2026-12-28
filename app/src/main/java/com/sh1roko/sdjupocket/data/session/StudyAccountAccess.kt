@@ -11,6 +11,17 @@ internal class StudyBrowserGate {
     fun acquire(token: Any) = holder.compareAndSet(null, token)
     fun owns(token: Any) = holder.get() === token
     fun release(token: Any) { holder.compareAndSet(token, null) }
+
+    /** Keep another window from touching the profile until Android calls back. */
+    fun clear(token: Any, clearCookies: (done: () -> Unit) -> Unit) {
+        val cleanup = Any()
+        if (!holder.compareAndSet(token, cleanup)) return
+        try {
+            clearCookies { release(cleanup) }
+        } catch (_: Exception) {
+            release(cleanup)
+        }
+    }
 }
 
 /**

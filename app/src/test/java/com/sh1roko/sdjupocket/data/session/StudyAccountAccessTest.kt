@@ -21,6 +21,23 @@ class StudyAccountAccessTest {
         assertFalse(gate.owns(first))
     }
 
+    @Test fun delayedCookieCleanupOwnsTheGateAndCannotReleaseANewerWindow() {
+        val gate = StudyBrowserGate()
+        val first = Any()
+        val second = Any()
+        lateinit var finish: () -> Unit
+        assertTrue(gate.acquire(first))
+        gate.clear(first) { finish = it }
+        gate.release(first)
+        assertFalse(gate.acquire(second))
+        finish()
+        assertTrue(gate.acquire(second))
+        finish()
+        assertTrue(gate.owns(second))
+        gate.clear(second) { throw IllegalStateException("WebView unavailable") }
+        assertTrue(gate.acquire(first))
+    }
+
     @Test fun obsoleteLoginCannotPublishAfterModuleOrCampusChanges() = runBlocking {
         val accounts = AccountLifetime()
         val modules = ModuleStore(ModuleSnapshot(), {})
