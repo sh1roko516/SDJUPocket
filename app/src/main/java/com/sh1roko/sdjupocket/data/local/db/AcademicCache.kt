@@ -4,6 +4,19 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import com.sh1roko.sdjupocket.core.storage.writeTransaction
 
+/** Readers check without taking a database lock. Record changes after commit under the DB monitor. */
+internal class AcademicRestores {
+    private val versions = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
+
+    fun version(owner: String, section: String) = versions[owner to section] ?: 0L
+
+    fun record(owner: String, keys: Set<String>) {
+        keys.mapTo(mutableSetOf()) { if (it.startsWith("grade:")) "grades" else it }.forEach { section ->
+            versions[owner to section] = version(owner, section) + 1
+        }
+    }
+}
+
 internal class AcademicRow(val key: String, val fetchedAt: Long, val payload: ByteArray) {
     companion object {
         const val MAX_BYTES = 1024 * 1024
@@ -38,7 +51,7 @@ internal fun AppDatabase.saveAcademic(
     owner: String, name: String, rows: List<AcademicRow>, checkOwner: () -> Unit, expectedRevision: Long,
 ) = synchronized(this) {
     checkOwner()
-    if (academicRestoreRevision != expectedRevision) return@synchronized
+    if (academicRestores.version(owner, rows.first().key) != expectedRevision) return@synchronized false
     writeTransaction { db ->
         val id = upsertAccount(owner, name)
         check(id >= 0)
@@ -47,4 +60,5 @@ internal fun AppDatabase.saveAcademic(
         }
         checkOwner()
     }
+    true
 }

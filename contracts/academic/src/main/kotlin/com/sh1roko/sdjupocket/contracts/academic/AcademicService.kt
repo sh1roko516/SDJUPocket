@@ -15,8 +15,11 @@ interface AcademicCache<T : Any> {
     val revision: Long get() = 0L
     suspend fun read(): AcademicSnapshot<T>?
 
-    /** The host must recheck the revision inside the transaction and skip a superseded write. */
-    suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long)
+    /**
+     * Recheck the revision under the write lock. Skip superseded writes. Invoke [committed]
+     * synchronously on success, before returning to a dispatcher that may have been cancelled.
+     */
+    suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit)
 }
 
 class AcademicStorage(

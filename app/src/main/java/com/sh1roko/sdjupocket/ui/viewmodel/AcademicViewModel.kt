@@ -61,9 +61,10 @@ internal class AcademicViewModel : ViewModel() {
             try {
                 service.read {
                     val reader = section()
-                    if (old.data == null) {
-                        reader.cached()?.let {
-                            if (!service.current()) return@read
+                    // Another window can restore a backup while this page still has a result.
+                    reader.cached()?.let {
+                        if (!service.current()) return@read
+                        if (it.data !== old.data || it.fetchedAt != old.fetchedAt) {
                             state.value = AcademicState(it.data, true, updated(it.fetchedAt), fetchedAt = it.fetchedAt)
                         }
                     }

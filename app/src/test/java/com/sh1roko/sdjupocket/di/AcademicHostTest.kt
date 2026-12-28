@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.data.local.db.AcademicRestores
 import com.sh1roko.sdjupocket.contracts.academic.*
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
@@ -16,7 +17,7 @@ import org.junit.Test
 class AcademicHostTest {
     private class Local<T : Any>(val data: T? = null) : AcademicCache<T> {
         override suspend fun read() = data?.let { AcademicSnapshot(it, 12L) }
-        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long) = error("must remain offline")
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) = error("must remain offline")
     }
 
     private val accounts = AccountLifetime()
@@ -86,9 +87,10 @@ class AcademicHostTest {
         val memory = object : AcademicCache<List<GradeTerm>> {
             var full = true
             override suspend fun read() = cache.restore(rows.values.toList())
-            override suspend fun save(data: List<GradeTerm>, fetchedAt: Long, expectedRevision: Long) {
+            override suspend fun save(data: List<GradeTerm>, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
                 if (full) throw java.io.IOException("full")
                 cache.encode(data, fetchedAt).forEach { rows[it.key] = it }
+                committed()
             }
         }
         val source = object : AcademicSource {
@@ -112,6 +114,18 @@ class AcademicHostTest {
         } finally {
             runtime.app.close()
         }
+    }
+
+    @Test fun recoveryOnlyInvalidatesTheAffectedCampusAccountAndSection() {
+        val revisions = AcademicRestores()
+        revisions.record("A", setOf("grades", "grade:1", "grade:2"))
+        revisions.record("A", setOf("grade:2"))
+        revisions.record("B", setOf("plan"))
+        assertEquals(2L, revisions.version("A", "grades"))
+        assertEquals(0L, revisions.version("B", "grades"))
+        assertEquals(0L, revisions.version("A", "plan"))
+        assertEquals(0L, revisions.version("A", "exams"))
+        assertEquals(1L, revisions.version("B", "plan"))
     }
 
     @Test fun damagedTermDoesNotHideOtherGradesOrPassArchiveValidation() {

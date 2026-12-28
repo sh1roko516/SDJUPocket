@@ -14,6 +14,7 @@ class AcademicQueriesTest {
     private class Memory<T : Any>(var snapshot: AcademicSnapshot<T>? = null) : AcademicCache<T> {
         override var revision = 0L
         var beforeSave: () -> Unit = {}
+        var afterSave: suspend () -> Unit = {}
         var readFailure: Exception? = null
         var saveFailure: Exception? = null
         var writes = 0
@@ -22,12 +23,14 @@ class AcademicQueriesTest {
             return snapshot
         }
 
-        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long) {
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
             beforeSave()
             if (revision != expectedRevision) return
             saveFailure?.let { throw it }
             writes++
             snapshot = AcademicSnapshot(data, fetchedAt)
+            committed()
+            afterSave()
         }
     }
 
@@ -115,6 +118,28 @@ class AcademicQueriesTest {
         assertSame(restored, reader.exams.refresh())
         assertSame(restored, reader.exams.cached())
         assertEquals(1, exams.writes)
+    }
+
+    @Test fun closingAWindowAfterCommitDoesNotMaskTheWriteWithAnOldSnapshot() = runBlocking {
+        exams.snapshot = AcademicSnapshot(emptyList(), 1L)
+        assertEquals(1L, reader.exams.cached()!!.fetchedAt)
+        val committed = CompletableDeferred<Unit>()
+        exams.afterSave = { committed.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        val owner = async { reader.exams.refresh() }
+        committed.await()
+        owner.cancel()
+        owner.join()
+        assertEquals(200L, reader.exams.cached()!!.fetchedAt)
+    }
+
+    @Test fun failedRefreshAfterRestoreUsesTheRestoredValue() = runBlocking {
+        reader.exams.refresh()
+        examRead = {
+            exams.revision++
+            exams.snapshot = AcademicSnapshot(emptyList(), 300L)
+            throw IOException()
+        }
+        assertEquals(300L, reader.exams.refresh()!!.fetchedAt)
     }
 
     @Test fun partialGradesReuseOnlyMatchingTermsAndKeepTheirIssueFlag() = runBlocking {

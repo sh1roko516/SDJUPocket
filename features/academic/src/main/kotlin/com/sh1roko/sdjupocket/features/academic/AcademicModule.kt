@@ -109,16 +109,28 @@ private class SectionReader<T : Any>(
 
     private suspend fun refreshFrom(remote: AcademicSource): AcademicSnapshot<T>? {
         val revision = cache.revision
-        val result = remote.load(::cached)
+        val result = try {
+            remote.load(::cached)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (revision != cache.revision) return cached()
+            throw failure
+        }
         currentCoroutineContext().ensureActive()
         if (revision != cache.revision) return cached()
         val now = clock()
-        val saved = optionalCache { cache.save(result, now, revision) }
+        val synced = AcademicSnapshot(result, now, AcademicOrigin.SYNCED)
+        var persisted = false
+        optionalCache {
+            cache.save(result, now, revision) {
+                latest.set(Local(revision, synced))
+                persisted = true
+            }
+        }
         if (revision != cache.revision) return cached()
-        val origin = if (saved == null) AcademicOrigin.UNSAVED else AcademicOrigin.SYNCED
-        val snapshot = AcademicSnapshot(result, now, origin)
-        latest.set(Local(revision, snapshot))
-        return snapshot
+        if (persisted) return synced
+        return AcademicSnapshot(result, now, AcademicOrigin.UNSAVED).also { latest.set(Local(revision, it)) }
     }
 }
 

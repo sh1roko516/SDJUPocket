@@ -36,10 +36,10 @@ internal class AcademicRepository(
     val storage = AcademicStorage(cache(AcademicSection.Exams), cache(AcademicSection.Grades), cache(AcademicSection.Plan))
 
     private fun <T : Any> cache(section: AcademicSection<T>) = object : AcademicCache<T> {
-        override val revision get() = db.academicRestoreRevision
+        override val revision get() = db.academicRestores.version(web.owner, section.key)
         override suspend fun read() = cached(section)
-        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long) {
-            save(section, data, fetchedAt, expectedRevision)
+        override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
+            save(section, data, fetchedAt, expectedRevision, committed)
         }
     }
 
@@ -52,7 +52,7 @@ internal class AcademicRepository(
     }
 
     private suspend fun <T : Any> save(
-        section: AcademicSection<T>, value: T, time: Long, expectedRevision: Long,
+        section: AcademicSection<T>, value: T, time: Long, expectedRevision: Long, committed: () -> Unit,
     ) = withContext(Dispatchers.IO) {
         val rows = section.encode(value, time)
         currentCoroutineContext().ensureActive()
@@ -60,7 +60,7 @@ internal class AcademicRepository(
         web.commit {
             owner.commit {
                 coroutineContext.ensureActive()
-                db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner, expectedRevision)
+                if (db.saveAcademic(web.owner, web.ownerName, rows, web::checkOwner, expectedRevision)) committed()
             }
         }
     }

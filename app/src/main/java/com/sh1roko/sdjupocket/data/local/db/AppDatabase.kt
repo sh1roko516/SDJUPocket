@@ -34,10 +34,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     DB_VERSION,
 ) {
 
-    // Modified under the database monitor only after a successful restore transaction.
-    @Volatile internal var academicRestoreRevision = 0L
-        private set
-    internal fun academicRestored() { academicRestoreRevision++ }
+    internal val academicRestores = AcademicRestores()
 
     private val ruleRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     internal val ruleChanges: kotlinx.coroutines.flow.StateFlow<Long> = ruleRevision
