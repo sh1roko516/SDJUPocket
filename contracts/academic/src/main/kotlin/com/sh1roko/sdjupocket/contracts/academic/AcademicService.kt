@@ -45,13 +45,17 @@ interface AcademicReader<T : Any> {
     suspend fun cached(): AcademicSnapshot<T>?
 
     /** Offline-only hosts return a local snapshot or null. Online failures propagate to the caller. */
-    suspend fun refresh(): AcademicSnapshot<T>?
+    suspend fun refresh(): AcademicSnapshot<T>? = load {}
 
-    /** One load, including the cache lookup. Publish any interim snapshot in the caller's context. */
-    suspend fun load(onCached: (AcademicSnapshot<T>) -> Unit): AcademicSnapshot<T>? {
-        cached()?.let(onCached)
-        return refresh()
-    }
+    /**
+     * Share the cache lookup and refresh. Supply [expectedRevision] when an asynchronous
+     * service lookup separates the user's action from this call. Superseded actions can
+     * only read the latest local snapshot. Publish interim data in the caller's context.
+     */
+    suspend fun load(
+        expectedRevision: Long? = null,
+        onCached: (AcademicSnapshot<T>) -> Unit,
+    ): AcademicSnapshot<T>?
 }
 
 interface AcademicService {

@@ -205,9 +205,18 @@ class AcademicHostTest {
 
     @Test fun recoveryOnlyInvalidatesTheAffectedCampusAccountAndSection() {
         val revisions = AcademicRestores()
+        val a = AcademicUpdates("A") { revisions }
+        val b = AcademicUpdates("B") { revisions }
+        val gradeCatalog = a.grades
+        val exams = a.exams
+        val otherPlan = b.plan
         revisions.record("A", setOf("grades", "grade:1", "grade:2"))
         revisions.record("A", setOf("grade:2"))
         revisions.record("B", setOf("plan"))
+        assertEquals(2L, gradeCatalog.value)
+        assertEquals(0L, exams.value)
+        assertEquals(1L, otherPlan.value)
+        assertEquals(0L, b.grades.value)
         assertEquals(2L, revisions.version("A", "grades"))
         assertEquals(0L, revisions.version("B", "grades"))
         assertEquals(0L, revisions.version("A", "plan"))

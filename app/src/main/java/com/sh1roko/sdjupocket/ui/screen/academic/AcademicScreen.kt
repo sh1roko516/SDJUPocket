@@ -98,22 +98,22 @@ private fun <T> StateFlow<AcademicState<T>>.collectSection(shown: Boolean): Acad
     if (shown) collectAsStateWithLifecycle().value else remember { AcademicState<T>() }
 
 @Composable
-internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicViewModel = viewModel()) {
-    val exams = model.exams.collectSection(!plan)
-    val grades = model.grades.collectSection(!plan)
-    val training = model.plan.collectSection(plan)
+internal fun AcademicScreen(plan: Boolean, active: Boolean, onBack: () -> Unit, model: AcademicViewModel = viewModel()) {
+    val exams = model.exams.state.collectSection(!plan)
+    val grades = model.grades.state.collectSection(!plan)
+    val training = model.plan.state.collectSection(plan)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val state = when {
         plan -> training
         tab == 0 -> exams
         else -> grades
     }
-    val refresh = when {
-        plan -> model::loadPlan
-        tab == 0 -> model::loadExams
-        else -> model::loadGrades
+    val column = when {
+        plan -> model.plan
+        tab == 0 -> model.exams
+        else -> model.grades
     }
-    LaunchedEffect(model, plan, tab) { if (state.needsRefresh()) refresh() }
+    if (active) LaunchedEffect(column) { column.observe() }
     val examScroll = rememberLazyListState()
     val gradeScroll = rememberLazyListState()
     val examRows = remember { mutableStateMapOf<Any, Boolean>() }
@@ -141,7 +141,7 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
     InkScaffold(
         title = if (plan) "培养方案" else "考试与成绩",
         onBack = onBack,
-        actions = { RefreshAction(state.loading, onClick = refresh) },
+        actions = { RefreshAction(state.loading, enabled = active, onClick = column::refresh) },
     ) { insets ->
         InkScrollPane(insets, Modifier.pageWidth(), header = {
             if (!plan) {
@@ -177,7 +177,10 @@ internal fun AcademicScreen(plan: Boolean, onBack: () -> Unit, model: AcademicVi
                             RecordCard(modifier = Modifier.animateItem().padding(bottom = 12.dp)) {
                                 Text(pageState.error)
                                 pageState.updated?.let { Meta("当前数据更新于 $it") }
-                                TopBarAction("重试", enabled = !pageState.loading, onClick = refresh)
+                                TopBarAction(
+                                    "重试", enabled = active && page == tab && !pageState.loading,
+                                    onClick = column::refresh,
+                                )
                             }
                         }
                     }

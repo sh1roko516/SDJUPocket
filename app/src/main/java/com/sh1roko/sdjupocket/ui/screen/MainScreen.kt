@@ -821,15 +821,15 @@ private fun RowScope.TopBarActions(
             val station = if (OverviewItem.Station in cards) viewModel<StationCountModel>(moduleOwner(Builtin.Station)) else null
             val refreshing = state.loading ||
                 (OverviewItem.Homework in cards && studyViewModel.state.collectAsState().value.refreshing) ||
-                (OverviewItem.Exams in cards && academic?.exams?.collectAsState()?.value?.loading == true) ||
-                (OverviewItem.Plan in cards && academic?.plan?.collectAsState()?.value?.loading == true)
+                (OverviewItem.Exams in cards && academic?.exams?.state?.collectAsState()?.value?.loading == true) ||
+                (OverviewItem.Plan in cards && academic?.plan?.state?.collectAsState()?.value?.loading == true)
             RefreshAction(refreshing) {
                 // Recheck plugin permissions at the actual click, not only at composition.
                 val current = refreshSources()
                 overview.refresh(current)
                 if (OverviewItem.Homework in current) studyViewModel.refresh()
-                if (OverviewItem.Exams in current) academic?.loadExams()
-                if (OverviewItem.Plan in current) academic?.loadPlan()
+                if (OverviewItem.Exams in current) academic?.exams?.refresh()
+                if (OverviewItem.Plan in current) academic?.plan?.refresh()
                 station?.refresh()
             }
         }

@@ -3,16 +3,24 @@ package com.sh1roko.sdjupocket.data.local.db
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import com.sh1roko.sdjupocket.core.storage.writeTransaction
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /** Readers check without taking a database lock. Record changes after commit under the DB monitor. */
 internal class AcademicRestores {
-    private val versions = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
+    private val versions = ConcurrentHashMap<Pair<String, String>, MutableStateFlow<Long>>()
 
-    fun version(owner: String, section: String) = versions[owner to section] ?: 0L
+    private fun counter(owner: String, section: String) =
+        versions.getOrPut(owner to section) { MutableStateFlow(0L) }
+
+    fun observe(owner: String, section: String): StateFlow<Long> = counter(owner, section)
+    fun version(owner: String, section: String) = versions[owner to section]?.value ?: 0L
 
     fun record(owner: String, keys: Set<String>) {
         keys.mapTo(mutableSetOf()) { if (it.startsWith("grade:")) "grades" else it }.forEach { section ->
-            versions[owner to section] = version(owner, section) + 1
+            counter(owner, section).update { it + 1 }
         }
     }
 }

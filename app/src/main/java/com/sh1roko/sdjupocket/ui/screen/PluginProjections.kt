@@ -17,10 +17,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import java.time.Instant
@@ -28,15 +30,15 @@ import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
 internal class PluginProjections(
     val course: State<String?>?,
-    val academic: AcademicViewModel?,
+    val exams: StateFlow<AcademicState<List<ExamGroup>>>?,
     val examVisible: Boolean,
     val assignment: AssignmentReader?,
 )
@@ -48,7 +50,6 @@ internal fun rememberPluginProjections(
     rows: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
-    sharedAcademic: AcademicViewModel? = null,
     automaticExams: Boolean = true,
     automaticAssignments: Boolean = true,
 ): PluginProjections {
@@ -58,26 +59,32 @@ internal fun rememberPluginProjections(
     val course = rememberVisibleCourse(active, courses, modules, scroll)
     val assignments = remember(surface, rows, modules) { rows.filterValues { surface.readsAssignments(it, modules) } }
     val reader = rememberVisibleAssignments(active, automaticAssignments, assignments, modules, scroll)
-    val academic = if (exams.isEmpty()) null else sharedAcademic ?: viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
+    val column = if (exams.isEmpty()) null else viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic)).exams
     val visible by remember(scroll, surface, exams) {
         derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { exams[it.key] } }
     }
-    if (automaticExams && academic != null) {
+    if (automaticExams && column != null) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         // A changed catalog must recheck the grant without automatically retrying a failed
         // login. Only resume or a new academic session restarts this visibility gate.
         val allowed by rememberUpdatedState(newValue = {
             active && visible?.let { surface.readsExams(it, modules) } == true
         })
-        LaunchedEffect(academic, modules.activation(Builtin.Academic), lifecycle) {
+        LaunchedEffect(column, lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                snapshotFlow { allowed() }.first { it }
-                if (allowed() && academic.exams.value.needsRefresh()) academic.loadExams()
+                var firstVisible = true
+                snapshotFlow { allowed() }.collectLatest { shown ->
+                    if (shown && allowed()) {
+                        val automatic = firstVisible
+                        firstVisible = false
+                        column.observe(automatic)
+                    }
+                }
             }
         }
     }
-    val inView = active && academic != null && visible != null
-    return remember(course, academic, inView, reader) { PluginProjections(course, academic, inView, reader) }
+    val inView = active && column != null && visible != null
+    return remember(course, column, inView, reader) { PluginProjections(course, column?.state, inView, reader) }
 }
 
 internal class AssignmentReader(

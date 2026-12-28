@@ -126,6 +126,20 @@ class AcademicQueriesTest {
         assertEquals(1, exams.reads)
     }
 
+    @Test fun restoreWhileResolvingTheServiceCannotAdmitANewRefresh() = runBlocking {
+        val admitted = exams.revision
+        exams.revision++
+        exams.snapshot = AcademicSnapshot(emptyList(), 25L)
+        var calls = 0
+        examRead = { calls++; emptyList() }
+        val restored = reader.exams.load(admitted) { fail("old window") }
+        assertEquals(25L, restored?.fetchedAt)
+        assertEquals(0, calls)
+        assertEquals(0, exams.writes)
+        assertEquals(200L, reader.exams.load(exams.revision) {}?.fetchedAt)
+        assertEquals(1, calls)
+    }
+
     @Test fun interveningRestoreDuringColdReadNeverStartsAnOnlineUpdate() = runBlocking {
         val cold = CompletableDeferred<Unit>()
         exams.beforeRead = { cold.await() }

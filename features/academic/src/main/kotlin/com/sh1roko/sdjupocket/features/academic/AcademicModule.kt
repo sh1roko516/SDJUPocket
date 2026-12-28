@@ -89,12 +89,13 @@ private class SectionReader<T : Any>(
         }
     }
 
-    override suspend fun refresh() = load {}
-
-    override suspend fun load(onCached: (AcademicSnapshot<T>) -> Unit): AcademicSnapshot<T>? {
+    override suspend fun load(
+        expectedRevision: Long?,
+        onCached: (AcademicSnapshot<T>) -> Unit,
+    ): AcademicSnapshot<T>? {
         val remote = source ?: return cached()
         // One admission spans the first disk read, a possible handover, and delivery to this window.
-        val revision = cache.revision
+        val revision = expectedRevision ?: cache.revision
         while (true) {
             currentCoroutineContext().ensureActive()
             val other = pending.get()

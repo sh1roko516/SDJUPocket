@@ -5,7 +5,9 @@ import com.sh1roko.sdjupocket.contracts.academic.AcademicSource
 import com.sh1roko.sdjupocket.contracts.academic.AcademicStorage
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.local.db.AcademicRestores
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.repository.AcademicLocalStore
 import com.sh1roko.sdjupocket.data.session.AcademicAccount
@@ -30,4 +32,11 @@ internal fun academicRuntime(
     val account = AcademicAccount(session, modules)
     val local = AcademicLocalStore(account, db)
     return academicRuntime(local.storage, SdjuAcademicSource { JwglWeb(session, credentials(), account) })
+}
+
+/** Observe restores for this login only. Resolving a column never opens the SQLite database. */
+internal class AcademicUpdates(private val owner: String, private val restores: () -> AcademicRestores) {
+    val exams get() = restores().observe(owner, AcademicSection.Exams.key)
+    val grades get() = restores().observe(owner, AcademicSection.Grades.key)
+    val plan get() = restores().observe(owner, AcademicSection.Plan.key)
 }

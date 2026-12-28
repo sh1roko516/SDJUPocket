@@ -255,10 +255,10 @@ private val catalog: Catalog = Catalog().apply {
     }
     with(Builtin.Academic) {
         page("results", Destination.ExamsAndGrades, "考试与成绩", Section.School, 10, "教务考试安排与已公布成绩", "open-results") {
-            _, back -> AcademicScreen(plan = false, onBack = back)
+            active, back -> AcademicScreen(plan = false, active = active, onBack = back)
         }
         page("plan", Destination.TrainingPlan, "培养方案", Section.School, 20, "学分进度与课程完成情况", "open-plan", icon = { TabStudyIcon }) {
-            _, back -> AcademicScreen(plan = true, onBack = back)
+            active, back -> AcademicScreen(plan = true, active = active, onBack = back)
         }
         card("exams", OverviewItem.Exams)
         card("progress", OverviewItem.Plan)

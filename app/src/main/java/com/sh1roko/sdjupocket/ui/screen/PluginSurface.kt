@@ -212,14 +212,14 @@ internal fun ExtensionSummary(
 ) {
     val surface = LocalPlugins.current
     if (!surface.current() || surface.cards[binding.card.id] !== binding.origin) return
-    val academic = data.academic
+    val examState = data.exams
     val text = when {
         !binding.showsExam -> null
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
         !surface.readsExams(binding, modules) -> "未授权"
-        academic == null -> "正在读取考试安排"
+        examState == null -> "正在读取考试安排"
         else -> {
-            val exams by academic.exams.collectAsState()
+            val exams by examState.collectAsState()
             val now by clock
             when {
                 exams.data != null -> {

@@ -124,6 +124,7 @@ object ServiceLocator {
         }
     }
     internal val academic get() = academics.current()
+    internal val academicUpdates get() = AcademicUpdates(sessionStore.loginName) { appDatabase.academicRestores }
 
     private val scheduleRepository by lazy {
         ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules, SdjuScheduleFormat) { generation ->

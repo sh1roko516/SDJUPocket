@@ -169,6 +169,7 @@ private fun AcademicStatus(state: AcademicState<*>) {
         state.data == null && state.error == null -> LoadingHint("正在读取教务数据")
         state.data == null -> OverviewDetail(state.error.orEmpty())
         state.error != null -> OverviewDetail(state.error + " · " + state.updated.orEmpty())
+        state.loading && state.updated != null -> OverviewDetail("更新中 · 缓存于 ${state.updated}")
     }
 }
 

@@ -88,7 +88,6 @@ internal fun OverviewScreen(
     onManagePlugin: (CardBinding, String) -> Unit,
     modifier: Modifier = Modifier,
     focus: OverviewFocus? = null,
-    academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: (Boolean) -> Unit = {},
@@ -106,9 +105,12 @@ internal fun OverviewScreen(
         actions.filter { id -> modules.resolveAction(id) != null || id in surface.pages }
     }
     val scroll = rememberLazyListState()
-    val officialExams = remember(cards) { cards.any { it.item == OverviewItem.Exams } }
+    val officialExams = OverviewItem.Exams in visible
+    val academic = if (officialExams || OverviewItem.Plan in visible) {
+        viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
+    } else null
     val data = rememberPluginProjections(
-        active, pluginRows, modules, scroll, academic, automaticExams = !officialExams,
+        active, pluginRows, modules, scroll, automaticExams = !officialExams,
         automaticAssignments = OverviewItem.Homework !in visible,
     )
     val clock = rememberCampusClock(active && (officialExams || data.examVisible || visible.any {
@@ -121,13 +123,12 @@ internal fun OverviewScreen(
     if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
         studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
     }
-    LaunchedEffect(active, visible, viewModel, academic, officialExams) {
-        if (!active) return@LaunchedEffect
-        if (officialExams && academic.exams.value.needsRefresh()) academic.loadExams()
-        if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
-        if (OverviewItem.Schedule in visible || OverviewItem.Clock in visible) {
-            snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
-        }
+    if (active && academic != null) {
+        if (officialExams) LaunchedEffect(academic.exams) { academic.exams.observe() }
+        if (OverviewItem.Plan in visible) LaunchedEffect(academic.plan) { academic.plan.observe() }
+    }
+    if (active && (OverviewItem.Schedule in visible || OverviewItem.Clock in visible)) {
+        LaunchedEffect(clock, viewModel) { snapshotFlow { clock.value }.collect { viewModel.onClockTick() } }
     }
     // A single visible instance owns the WebView. All copies observe the same count.
     val stationLeader by remember(cards, scroll) {
@@ -212,10 +213,10 @@ internal fun OverviewScreen(
                     }
                     card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, { onOpenSchedule(instance.offset == 1) }, instance.offset == 1)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
-                    card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock, options) {
+                    card == OverviewItem.Exams -> ExamSummary(requireNotNull(academic).exams.state.collectAsState().value, clock, options) {
                         onOpen(Destination.ExamsAndGrades)
                     }
-                    card == OverviewItem.Plan -> PlanSummaryCard(academic.plan.collectAsState().value, options) {
+                    card == OverviewItem.Plan -> PlanSummaryCard(requireNotNull(academic).plan.state.collectAsState().value, options) {
                         onOpen(Destination.TrainingPlan)
                     }
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
