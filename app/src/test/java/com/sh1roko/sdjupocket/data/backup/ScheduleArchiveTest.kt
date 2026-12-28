@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -16,6 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleArchiveTest {
+    private val archive = LocalScheduleArchive(SdjuScheduleFormat)
+
     private fun term(week: Int) = CourseBackup("2026-$week", 1L, """{"courses":[{"weekIndex":$week}]}""")
 
     @Test fun unreadableNewerTermCannotDisplaceAnExistingCalendar() {
@@ -24,15 +29,15 @@ class ScheduleArchiveTest {
             """{"2026-09-07":[{"weekIndex":1,"context":"测试","startTime":"25:20"}]}""")
         val wrongTerm = valid.copy(term = "2026-2027-2")
         val legacy = term(0)
-        assertEquals(listOf(valid, legacy), LocalScheduleArchive.preflight(listOf(valid, bad, wrongTerm, legacy)))
+        assertEquals(listOf(valid, legacy), archive.preflight(listOf(valid, bad, wrongTerm, legacy)))
         assertTrue(RestoreReport(MergeResult(1, 0, 2, 2)).message.contains("已跳过 2 份"))
     }
 
     @Test fun checksAllTermsBeforeMergeAndKeepsLegacyWeekBounds() {
-        LocalScheduleArchive.preflight(listOf(term(0), term(60)))
+        archive.preflight(listOf(term(0), term(60)))
         for (week in listOf(-1, 61)) {
             assertThrows(IllegalArgumentException::class.java) {
-                LocalScheduleArchive.preflight(listOf(term(1), term(week)))
+                archive.preflight(listOf(term(1), term(week)))
             }
         }
     }
@@ -65,7 +70,46 @@ class ScheduleArchiveTest {
             newer.copy(term = LocalSchedulesCodec.PREFIX + "invalid"),
             legacy,
         )
-        assertEquals(listOf(valid, legacy), LocalScheduleArchive.preflight(candidates))
+        assertEquals(listOf(valid, legacy), archive.preflight(candidates))
+    }
+
+    @Test fun futureSchoolDataCannotMaskTheLocalSemesterOrRuleForever() {
+        val valid = CourseBackup("2026-2027-1", 1, """{"2026-09-07":[{"type":0,"weekIndex":1}]}""")
+        val rule = ScheduleRule(RuleKind.Hide, target = "A", updatedAt = 1L)
+        assertEquals(listOf(valid), archive.preflight(listOf(valid, valid.copy(fetchedAt = Long.MAX_VALUE))))
+        assertEquals(listOf(rule), archive.preflightRules(listOf(rule, rule.copy(updatedAt = Long.MAX_VALUE))))
+        val report = RestoreReport(MergeResult(0, 0, 1, invalidRuleTimes = 1))
+        assertTrue(report.message.contains("已跳过 1 条时间异常的课表规则"))
+    }
+
+    @Test fun legacyBadRevisionsCanBeReplacedWithoutBreakingNormalOrdering() {
+        val now = 2_000_000L
+        assertEquals(now, ScheduleTimestamps.next(Long.MAX_VALUE, now))
+        assertEquals(now, ScheduleTimestamps.next(now - 1, now))
+        assertEquals(now + 1, ScheduleTimestamps.next(now, now))
+        assertEquals(now + 61_001, ScheduleTimestamps.next(now + 61_000, now))
+    }
+
+    @Test fun anOversizedLegacyRowExportsWithoutChangingAnyLessonsOrShorteningTheSemester() {
+        val term = AcademicTerm(2026, 1)
+        val schedule = """{"2026-09-14":[
+            {"type":1,"weekIndex":1,"context":" A ","place":"南楼","startTime":"8:10","endTime":"11:30"},
+            {"type":1,"weekIndex":1,"context":"B","place":"C208","startTime":"12:30"}],
+            "2026-09-21":[{"type":0,"weekIndex":2}],"extra":"${"x".repeat(SchedulePayload.MAX_BYTES)}"}"""
+        val original = CourseBackup(term.key, 5L, schedule)
+        val reduced = archive.forExport(original)
+        assertTrue(reduced.compacted)
+        assertTrue(SchedulePayload.fits(reduced.payload))
+        val a = SdjuScheduleFormat.decode(term, schedule)
+        val b = SdjuScheduleFormat.decode(term, reduced.payload)
+        assertEquals(a.semester, b.semester)
+        assertEquals(a.entriesOn("2026-09-14"), b.entriesOn("2026-09-14"))
+        assertEquals(reduced, archive.forExport(reduced))
+        assertEquals(listOf(reduced), archive.preflight(listOf(reduced)))
+        assertThrows(BackupFailure::class.java) {
+            archive.forExport(original.copy(term = "opaque"))
+        }
+        assertTrue(original.payload.length > SchedulePayload.MAX_BYTES)
     }
 
     @Test fun localRevisionsAndInactiveRulesCannotIntroduceFarFutureTimestamps() {
@@ -73,6 +117,6 @@ class ScheduleArchiveTest {
         val candidates = listOf(
             valid, valid.copy(fetchedAt = 0L), valid.copy(fetchedAt = Long.MAX_VALUE), localCourse(Long.MAX_VALUE),
         )
-        assertEquals(listOf(valid), LocalScheduleArchive.preflight(candidates))
+        assertEquals(listOf(valid), archive.preflight(candidates))
     }
 }

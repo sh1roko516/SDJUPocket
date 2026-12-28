@@ -1,7 +1,8 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -72,9 +73,12 @@ internal class ScheduleHost(
     // Build the graph on the first IO read, never in a ViewModel constructor or during application startup.
     private val account by lazy {
         val parent = session.accounts.scope(generation).coroutineContext.job
-        val runtime = scheduleRuntime(source, ScheduleRefresh(source::refresh))
-        val handle = runtime.app.child()
         val lifetime = SupervisorJob(parent)
+        val refresh = source.refresher(CoroutineScope(lifetime + Dispatchers.IO)) { term ->
+            writes.update { it.record(setOf(term.key)) }
+        }
+        val runtime = scheduleRuntime(source, refresh)
+        val handle = runtime.app.child()
         val registration = modules.watch(Builtin.ScheduleData) { lifetime.cancel() }
         lifetime.invokeOnCompletion {
             registration.close()
@@ -99,17 +103,21 @@ internal class ScheduleHost(
     suspend fun loadCached(term: AcademicTerm) = read { loadCached(term) }
     // A refresh started on a previous visit may publish after a new overview has read its cache.
     // Keep this independent of sourceChanges, which may itself trigger a foreground refresh.
-    private val writes = MutableStateFlow(0L)
+    private val writes = MutableStateFlow(ScheduleRevisions.Empty)
     val schoolWrites = writes.asStateFlow()
 
-    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }.also {
-        if (it.origin == ScheduleOrigin.SCHOOL && !it.fromCache) writes.update { n -> n + 1 }
-    }
+    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }
     suspend fun cachedTermKeys() = read { cachedTermKeys() }
     val sourceChanges get() = repository.sourceChanges
+    // A restore rebuilds both ViewModel stores. Preserve each landing page's first local read.
+    private val timetableRestores = ScheduleRevisions.RestoredTerms()
+    private val overviewRestores = ScheduleRevisions.RestoredTerms()
+
+    fun keepRestoredTimetable(term: AcademicTerm) = timetableRestores.firstView(sourceChanges.value, term)
+    fun keepRestoredOverview(term: AcademicTerm) = overviewRestores.firstView(sourceChanges.value, term)
 
     suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true) = read {
-        var seen: Long
+        var seen: ScheduleRevisions
         var window: ScheduleWindow
         do {
             checkActive()

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
@@ -10,40 +12,48 @@ import com.sh1roko.sdjupocket.data.local.db.saveRule
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleRefresh
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleSource
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import java.time.Instant
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/** Android storage and JWGL adapter. Only an explicit foreground refresh resolves authentication. */
+/** Owns storage and source selection. Only an explicit school refresh resolves authentication. */
 internal class ScheduleRepository(
     private val cacheStore: JwglCacheStore,
     private val sessionStore: SessionStore,
     private val db: AppDatabase,
     private val modules: ModuleStore,
-    private val fetch: suspend (Long, AcademicTerm) -> String,
+    format: SchoolScheduleFormat,
+    private val openSchool: (Long) -> SchoolScheduleSource,
 ) {
     private val memory = ScheduleMemory()
-    private val changes = MutableStateFlow(0L)
+    private val responses = ScheduleResponses { raw, term -> format.decode(term, raw) }
+    private val changes = MutableStateFlow(ScheduleRevisions.Empty)
     val sourceChanges = changes.asStateFlow()
     val ruleChanges get() = db.ruleChanges
 
     init {
-        sessionStore.onIdentityChanged { memory.clear() }
+        sessionStore.onIdentityChanged {
+            memory.clear()
+            responses.clear()
+            changes.value = ScheduleRevisions.Empty
+        }
     }
 
     fun selectedTerm(owner: String): AcademicTerm {
@@ -53,9 +63,8 @@ internal class ScheduleRepository(
 
     /** The host checks the captured generation and activation again after constructing this adapter. */
     inner class Source(private val owner: String) : ScheduleSource {
-        private val mutex = Mutex()
         private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
-        private val generation = operation.generation
+        private val schoolSource by lazy { openSchool(operation.generation) }
 
         fun rememberTerm(term: AcademicTerm) = operation.commit(EmptyCoroutineContext) {
             cacheStore.selectTerm(owner, AcademicTerm.current().key, term.key)
@@ -65,7 +74,7 @@ internal class ScheduleRepository(
         @Volatile private var recent: LocalSnapshot? = null
 
         private fun snapshot(term: AcademicTerm): LocalSnapshot {
-            val version = changes.value
+            val version = changes.value[term]?.version ?: 0L
             recent?.takeIf { it.term == term && it.version == version }?.let { return it }
             val row = db.findAccount(owner)?.let { db.loadCourseCache(it.id, LocalSchedulesCodec.key(term)) }
             val data = if (row == null) LocalSchedules() else try {
@@ -103,7 +112,7 @@ internal class ScheduleRepository(
             operation.commit(currentCoroutineContext()) {
                 val account = checkNotNull(resolveAccountId(owner))
                 db.replaceCalendar(account, LocalSchedulesCodec.key(term), expected, payload)
-                changes.update { it + 1 }
+                invalidate(owner, setOf(term.key), restored = false)
                 CampusDataChanges.notifyChanged()
             }
         }
@@ -111,7 +120,7 @@ internal class ScheduleRepository(
         suspend fun save(
             term: AcademicTerm, origin: ScheduleOrigin, revision: Long, rule: ScheduleRule, remove: Boolean,
         ) = withContext(Dispatchers.IO) {
-            val edit = rule.copy(updatedAt = maxOf(System.currentTimeMillis(), Math.addExact(rule.updatedAt, 1L)))
+            val edit = if (remove) rule else rule.copy(updatedAt = ScheduleTimestamps.next(rule.updatedAt))
             if (origin == ScheduleOrigin.SCHOOL) {
                 operation.commit(coroutineContext) {
                     val account = checkNotNull(resolveAccountId(owner))
@@ -132,8 +141,12 @@ internal class ScheduleRepository(
 
         override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? {
             if (!readOnly) {
-                val local = snapshot(term)
-                return local.result ?: cached(owner, term, operation)?.copy(sourceRevision = local.revision)
+                while (true) {
+                    operation.check(currentCoroutineContext())
+                    val local = snapshot(term)
+                    val selected = local.result ?: cached(owner, term, operation)?.copy(sourceRevision = local.revision)
+                    if (local.version == (changes.value[term]?.version ?: 0L)) return selected
+                }
             }
             // A missing/corrupt term must not mask the other day at a semester boundary.
             return try {
@@ -145,35 +158,51 @@ internal class ScheduleRepository(
             }
         }
 
-        suspend fun refresh(term: AcademicTerm): ScheduleLoadResult {
-            snapshot(term).result?.let { return it }
-            return mutex.withLock {
-                snapshot(term).result?.let { return@withLock it }
-                val school = refreshSchool(term)
-                val local = snapshot(term)
-                local.result ?: school.copy(sourceRevision = local.revision)
+        fun refresher(scope: CoroutineScope, committed: (AcademicTerm) -> Unit): ScheduleRefresh {
+            val requests = ScheduleRefreshes(scope)
+            return ScheduleRefresh { term ->
+                // Capture the entry before reading the selection or joining a request. A source
+                // switch (even away and back) and a restore both retire this exact entry.
+                val entry = operation.commit(currentCoroutineContext()) { memory.entry(owner, term.key) }
+                snapshot(term).result ?: refreshSchool(term, entry, requests, committed)
             }
         }
 
-        private suspend fun refreshSchool(term: AcademicTerm): ScheduleLoadResult {
-            val (accountId, entry) = operation.commit(currentCoroutineContext()) {
-                resolveAccountId(owner) to memory.entry(owner, term.key)
-            }
-            return try {
-                val raw = fetch(generation, term)
-                val parsed = ScheduleParser.cachedIndex(accountId ?: -1L, raw, term)
-                val result = ScheduleLoadResult(parsed, System.currentTimeMillis(), fromCache = false)
-                val published = operation.commit(currentCoroutineContext()) {
-                    entry.publish(result) {
-                        if (accountId != null) db.saveCourseCache(accountId, term.key, raw)
+        private suspend fun refreshSchool(
+            term: AcademicTerm,
+            entry: ScheduleMemory.Entry,
+            requests: ScheduleRefreshes,
+            committed: (AcademicTerm) -> Unit,
+        ): ScheduleLoadResult {
+            val fresh = try {
+                requests.load(entry) {
+                    val context = currentCoroutineContext()
+                    operation.check(context)
+                    val document = schoolSource.fetch(term)
+                    require(document.term == term)
+                    val result = ScheduleLoadResult(document.index, System.currentTimeMillis(), fromCache = false)
+                    operation.commit(context) {
+                        entry.publish(result) {
+                            synchronized(db) {
+                                context.ensureActive()
+                                val accountId = checkNotNull(resolveAccountId(owner))
+                                context.ensureActive()
+                                check(db.saveCourseCache(accountId, term.key, document.payload))
+                                responses.publish(accountId, document)
+                            }
+                        }?.also { committed(term) }
                     }
                 }
-                published ?: cached(owner, term, operation) ?: error("恢复后的课表不可用")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                cached(owner, term, operation)?.copy(error = ErrorMessages.friendly(error, cached = true)) ?: throw error
+                val fallback = cached(term, readOnly = false) ?: throw error
+                if (fallback.origin != ScheduleOrigin.SCHOOL || !entry.current) return fallback
+                return fallback.copy(error = ErrorMessages.friendly(error, cached = true))
             }
+            val local = snapshot(term)
+            if (fresh != null && entry.current) return fresh.copy(sourceRevision = local.revision)
+            return cached(term, readOnly = false) ?: error("课表来源已变更，请重新读取")
         }
     }
 
@@ -202,12 +231,19 @@ internal class ScheduleRepository(
             if (cacheStore.scheduleAccount != account || !term.containsStartOfCache(saved)) return null
             CourseCacheRow(-1L, term.key, saved, cacheStore.scheduleRaw)
         }
-        val result = cached.asSchedule(if (row == null) -1L else checkNotNull(id), term) ?: return null
+        val result = cached.asSchedule(if (row == null) -1L else checkNotNull(id), term, responses) ?: return null
         if (snapshot == null) return result
-        return operation.commit(currentCoroutineContext()) {
+        // Do not move an unexportable legacy row into SQLite. Its original remains readable.
+        val migrate = row == null && SchedulePayload.fits(cached.payloadJson)
+        val context = currentCoroutineContext()
+        return operation.commit(context) {
             snapshot.publish(result) {
-                if (row == null) resolveAccountId(account)?.let { target ->
-                    db.saveCourseCache(target, term.key, cached.payloadJson, legacyTimestamp = result.updatedAt)
+                if (migrate) synchronized(db) {
+                    context.ensureActive()
+                    resolveAccountId(account)?.let { target ->
+                        context.ensureActive()
+                        db.saveCourseCache(target, term.key, cached.payloadJson, legacyTimestamp = result.updatedAt)
+                    }
                 }
             }
         }
@@ -224,17 +260,24 @@ internal class ScheduleRepository(
 
     /** Runs under the account commit gate. Never wait for a network refresh inside that gate. */
     internal fun invalidateSchedule(owner: String, terms: Set<String>) {
-        ScheduleParser.clearCachedIndexes()
-        memory.invalidate(owner, terms)
-        changes.update { it + 1 }
+        responses.clear()
+        invalidate(owner, terms.mapTo(mutableSetOf()) { it.removePrefix(LocalSchedulesCodec.PREFIX) }, restored = true)
+    }
+
+    private fun invalidate(owner: String, keys: Set<String>, restored: Boolean) {
+        memory.invalidate(owner, keys) {
+            changes.update { it.record(keys, restored) }
+        }
     }
 
 }
 
-internal fun CourseCacheRow.asSchedule(ownerId: Long, semester: AcademicTerm): ScheduleLoadResult? {
+internal fun CourseCacheRow.asSchedule(
+    ownerId: Long, semester: AcademicTerm, responses: ScheduleResponses,
+): ScheduleLoadResult? {
     if (accountId != ownerId || term != semester.key) return null
     return try {
-        ScheduleLoadResult(ScheduleParser.cachedIndex(ownerId, payloadJson, semester), fetchedAt, fromCache = true)
+        ScheduleLoadResult(responses.read(ownerId, semester, payloadJson), fetchedAt, fromCache = true)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

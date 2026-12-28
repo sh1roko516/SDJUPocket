@@ -1,28 +1,24 @@
 package com.sh1roko.sdjupocket.data.model
 
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 
 /** Academic dates follow the campus even when a user's device changes time zone. */
 val campusTimeZone: ZoneId = ZoneId.of("Asia/Shanghai")
 
-/**
- * 一节课。字段来自 jwgl 的 getSchedules 接口（date -> List<item>），
- * 忽略日期占位，保留带有名称和时间的教学安排。
- */
+/** 所有来源共用的单次课程。空日历占位只影响学期，不产生课次。 */
 data class ScheduleEntry(
     /** 上课日期，yyyy-MM-dd */
     val date: String,
-    /** 课程名（context） */
+    /** 课程名 */
     val name: String,
-    /** 地点（place，可能为空） */
+    /** 地点，可能为空 */
     val place: String,
     /** 开始时间 HH:mm */
     val startTime: String,
     /** 结束时间 HH:mm */
     val endTime: String,
-    /** 教学周（接口 weekIndex） */
+    /** 教学周 */
     val weekIndex: Int,
     /** 起始节次 1..5（由 startTime 匹配 [TIME_SLOTS] 得到） */
     val slot: Int,
@@ -77,10 +73,6 @@ data class AcademicTerm(val startYear: Int, val number: Int) {
     val label get() = if (number == 1) "第一学期" else "第二学期"
 
     val fullLabel get() = "$startYear-${startYear + 1}学年第${number}学期"
-
-    // getSchedules returns a seven-month window, not a single semester.
-    val queryMonth: YearMonth get() = if (number == 1) YearMonth.of(startYear, 11)
-        else YearMonth.of(startYear + 1, 5)
 
     companion object {
         private val termKey = Regex("""([0-9]{4})-([0-9]{4})-([12])""")

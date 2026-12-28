@@ -64,7 +64,7 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、标题、受限附件和能力契约 |
 | [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) | 课表、显示规则、学期快照与本地读取契约 |
 | [`:contracts:study`](../contracts/study/build.gradle.kts) | 作业、考试、截止时间、只读会话和提醒摘要接口 |
-| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、网页结构与查询顺序。仅引用教务契约，校方会话由宿主提供 |
+| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、网页结构、课表查询月份及字段映射。只依赖课表与教务契约，校方会话由宿主提供 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示，合并失效信号，协调续期和可选的本地提醒 |
 | [`:features:academic`](../features/academic/build.gradle.kts) | 分栏快照、重复刷新合并、成绩回填及恢复版本检查 |
@@ -85,6 +85,12 @@ flowchart LR
     Repo --> Session[校园会话管理]
     Session --> Campus[学校服务客户端]
     Repo --> Campus
+    VM --> Schedule[课表服务]
+    Schedule --> Local[教务缓存与手动或 ICS 来源]
+    Local --> DB
+    Schedule --> Table[学校课表适配器]
+    Table --> Monthly[宿主按月查询]
+    Monthly --> Session
     VM --> Academic[教务查询服务]
     Academic --> Snapshot[教务分栏缓存]
     Snapshot --> DB
@@ -150,11 +156,11 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 - `OverviewScreen` 只为已启用的卡片触发刷新。平板上仅在用电和校园卡相邻时并排，保留用户排序。时钟按本机时间显示，教学周遵循课表的 `Semester`，考试时间按上海时区比较。考试与培养方案沿用 `AcademicViewModel` 的本地优先策略，概览不触发成绩单查询。
 - 菜鸟卡片进入可见区域并在前台停留 450 毫秒后才会创建待取列表的短时 WebView。与驿站详情共享按淘宝档案隔离的数量摘要，3 分钟内复用。概览不请求身份码，不保留运单或取件信息。界面离开或应用暂停时释放查询页面。
 - 概览的课表、用电和校园卡刷新由 `OverviewViewModel` 并行编排。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定，点击直接打开作业栏。各卡片独立呈现错误或缓存。调整入口时同时检查内容溢出、玻璃底栏和从详情返回后的状态。
-- 教务课表由 `ScheduleRepository` 经 `JwglClient` 与 `ScheduleParser` 获取与解析，按账号和学期先读内存或 SQLite 再更新网络数据。[课表服务](FOUNDATION.md#课表的来源服务和使用者)统一管理读取。`:app` 负责教务异常、`ScheduleRuleCodec`、缓存、备份和界面。`:contracts:schedule` 只接收解析后的数据，按日期展开课程并应用显示规则。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
+- 教务课表由 `SdjuScheduleSource` 选择月份，宿主经 `JwglClient` 完成认证请求，`SdjuScheduleFormat` 将学校响应转换成学期索引，按账号和学期先读内存或 SQLite 再更新网络数据。[课表服务](FOUNDATION.md#课表的来源服务和使用者)统一管理读取。`:app` 负责教务异常、`ScheduleRuleCodec`、缓存、备份和界面。`:contracts:schedule` 定义学校查询和离线格式接口，按日期展开课程并应用显示规则。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
 - 切换课表先从 `ScheduleHost.inventory` 获取当前学期的版本。文件选择器只交付临时读取权限。`ScheduleViewModel.previewIcs` 在后台限长读取并调用 `IcsImport.parse`，直到确认才提交。新增来源时同步检查来源页、学期缓存、规则编辑器、概览、小组件、提醒和插件。使用模拟数据覆盖重复课、同格冲突、损坏文件、切换账号、旧页面迟到写入、重复恢复和跨学期边界。
 - 模块暂时沿用学校的五个时段和学期推算。`AcademicTerm.current` 将 9 月至次年 1 月划为第一学期，2 至 8 月为第二学期，查询月份分别为 11 月和次年 5 月。`Semester.Legacy` 仅为旧数据等场景提供 2026-09-14 起的 18 周默认值。实际学期按返回日期和 `weekIndex` 反推第一个周一，保留没有课程的教学周。调整校历策略时须同时复核缓存学期键和按首周周一归属的规则 ID。
 - 教学日历右上角以短名称显示所选学期。菜单按时间倒序展示本学年两个学期及当前账号在 course_cache 中保存的往年学期，只查询学期键，不预加载历史课表。学期选择保存完整学期键，兼容旧版仅保存学期编号的偏好。ScheduleViewModel 在切换时取消旧任务，只有加载成功或命中该学期缓存才记住选择。账号和实际学期共同限定偏好有效期。概览按当天所在学期加载，不读取课表页预览偏好。备份继续按账号导出所有学期课程缓存及规则，恢复时保留每个学期较新的数据。
-- 教务接口按学期返回数据。整学期的原始响应保留在 SQLite，`ScheduleIndex` 在仓库线程按日期建立索引并共享重复课程信息。概览按日期展开今天和明天，课表只为当前周和前后各一周创建网格。切周不会访问网络或数据库，首尾周只准备真实存在的相邻页。
+- 教务接口按代表月份返回可能横跨两个学期的数据。整学期的原始响应保留在 SQLite，`ScheduleIndex` 在仓库线程按日期建立索引并共享重复课程信息。概览按日期展开今天和明天，课表只为当前周和前后各一周创建网格。切周不会访问网络或数据库，首尾周只准备真实存在的相邻页。
 - 点击课表顶部周次打开教学日历。日历按月展示学期内的教学周，只计算日期，不展开课程。跨月的同一周在两个月份均可选，整行对应同一个课表页。重新进入日历时滚动到所选周所在月份；选中后直接定位目标周，普通返回保留原周次。仅在今天属于本学期时显示「回到本周」。
 - 从底栏进入课表时，`LocalTabSettled` 标识标签转场是否完成。转场内优先绘制可见周，转场结束后再分帧准备相邻两周。若用户立即横滑或从日历跳转，目标周直接参与布局，预取范围仍限三周。
 - 普通拖动和松手后的惯性滑动共用原来的三周，`isScrollInProgress` 变为 false 后再补齐相邻页。连续跨页时优先覆盖屏幕上可见的两周。回归时检查反向拖回、快速连续切换、周次按钮、跨多周回到本周、学期首尾、跨年、连堂和刷新后的内容。
@@ -300,7 +306,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 
 根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
 
-课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。应用侧保留教务解析、周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
+课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test` 独立验证。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 

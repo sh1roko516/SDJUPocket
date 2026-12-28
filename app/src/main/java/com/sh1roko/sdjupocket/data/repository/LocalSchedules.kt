@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -38,7 +39,6 @@ internal data class LocalTimetable(
 /** One course_cache row per account and term. Older backup readers scan top-level arrays as JWGL days. */
 internal object LocalSchedulesCodec {
     const val PREFIX = "local.v1:"
-    private const val MAX_BYTES = 1024 * 1024
     private const val MAX_ITEMS = 4096
 
     fun key(term: AcademicTerm) = PREFIX + term.key
@@ -50,14 +50,15 @@ internal object LocalSchedulesCodec {
             put("active", data.active.name)
             data.manual?.let { put("manual", it.json()) }
             data.ics?.let { put("ics", it.json()) }
-        }.toString().also(::checkSize)
+        }.toString().also(SchedulePayload::checkSize)
     }
 
     fun decode(term: AcademicTerm, raw: String): LocalSchedules = checked {
-        checkSize(raw)
-        checkNesting(raw)
+        SchedulePayload.checkSize(raw)
+        val fields = SchedulePayload.countJsonFields(raw, maxDepth = 4, includeNested = false)
         val input = JSONTokener(raw)
         val root = JSONObject(input)
+        require(root.length() == fields)
         require(input.nextClean() == '\u0000' && root.get("term") == term.key)
         require(root.keys().asSequence().all { it == "term" || it == "active" || it == "manual" || it == "ics" })
         LocalSchedules(
@@ -100,7 +101,7 @@ internal object LocalSchedulesCodec {
         for (rule in rules) {
             val encoded = Base64.getEncoder().encodeToString(ScheduleRuleCodec.encode(rule))
             ruleBytes += encoded.length
-            require(ruleBytes <= MAX_BYTES)
+            require(ruleBytes <= SchedulePayload.MAX_BYTES)
             edits.put(encoded)
         }
         return JSONObject().put("firstMonday", semester.firstMonday.toString())
@@ -130,27 +131,6 @@ internal object LocalSchedulesCodec {
     private fun minute(value: String): LocalTime {
         require(value.length == 5)
         return LocalTime.parse(value)
-    }
-
-    private fun checkSize(value: String) {
-        require(value.length <= MAX_BYTES && value.encodeToByteArray(throwOnInvalidSequence = true).size <= MAX_BYTES)
-    }
-
-    // Android's JSONTokener recursively parses arbitrary objects before we can check their fields.
-    private fun checkNesting(raw: String) {
-        var depth = 0
-        var quoted = false
-        var escaped = false
-        for (c in raw) when {
-            escaped -> escaped = false
-            quoted && c == '\\' -> escaped = true
-            c == '"' -> quoted = !quoted
-            quoted -> continue
-            c == '{' || c == '[' -> require(++depth <= 4)
-            c == '}' || c == ']' -> require(--depth >= 0)
-            else -> require(c != '\'' && c != '/' && c != '#' && c != '\u0000')
-        }
-        require(depth == 0 && !quoted)
     }
 
     // JSON, date and rule parsers may include private input in their exception messages.

@@ -5,7 +5,7 @@ import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.ui.screen.TeachingMonth
 import com.sh1roko.sdjupocket.ui.screen.rangeText
 import com.sh1roko.sdjupocket.ui.screen.weekDays
@@ -30,9 +30,9 @@ class ScheduleContractIntegrationTest {
             BackupCodec.decode(payload.inputStream(), password, "different-account")
         }
         val data = BackupCodec.decode(payload.inputStream(), password, owner)
-        val course = data.courses.single()
+        val course = LocalScheduleArchive(SdjuScheduleFormat).preflight(data.courses).single()
         assertEquals("2026-2027-1", course.term)
-        val index = ScheduleParser.parse(course.payload, AcademicTerm(2026, 1))
+        val index = SdjuScheduleFormat.decode(AcademicTerm(2026, 1), course.payload)
         val sunday = LocalDate.of(2026, 9, 20)
         val raw = index.entriesOn(sunday.toString()).single()
         val rules = ScheduleRules(data.rules, index.semester)

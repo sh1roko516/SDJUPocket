@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
@@ -147,8 +149,9 @@ private fun courseReminders(
     rules: List<ScheduleRule>,
     load: (AcademicTerm) -> CourseCacheRow?,
 ) = runBlocking {
+    val responses = ScheduleResponses { payload, term -> SdjuScheduleFormat.decode(term, payload) }
     val source = object : ScheduleSource {
-        override suspend fun cached(term: AcademicTerm, readOnly: Boolean) = load(term)?.asSchedule(accountId, term)
+        override suspend fun cached(term: AcademicTerm, readOnly: Boolean) = load(term)?.asSchedule(accountId, term, responses)
         override suspend fun rules() = rules
         override suspend fun cachedTermKeys() = error("Unexpected term query")
     }

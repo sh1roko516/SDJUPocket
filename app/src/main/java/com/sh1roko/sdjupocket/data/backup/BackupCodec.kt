@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.automation.ReminderCodec
 import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
@@ -35,7 +36,13 @@ import javax.crypto.spec.SecretKeySpec
 import org.json.JSONObject
 import org.json.JSONTokener
 
-internal data class CourseBackup(val term: String, val fetchedAt: Long, val payload: String)
+internal data class CourseBackup(
+    val term: String,
+    val fetchedAt: Long,
+    val payload: String,
+    /** For the local export summary only. The archive wire format stays unchanged. */
+    val compacted: Boolean = false,
+)
 
 // Keep the password out of generated toString() and saved UI state.
 internal class AccountBackup(
@@ -68,6 +75,7 @@ internal class BackupFailure(message: String) : Exception(message)
 
 /** Authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
 internal object BackupCodec {
+    const val MAX_COURSES = 128
     private val legacy = "SDJUPKT\u0001".toByteArray()
     private val v2 = "SDJUPKT\u0002".toByteArray()
     private val v3 = "SDJUPKT\u0003".toByteArray()
@@ -103,7 +111,6 @@ internal object BackupCodec {
     private const val TAG = 16
     private const val MAX_BYTES = 16 * 1024 * 1024
     const val MAX_ROWS = 100_000
-    private const val MAX_COURSE = 1024 * 1024
     private const val MAX_REMINDER_SETTINGS = 4 * 1024
     private val roomNumber = Regex("[0-9]{6}")
 
@@ -251,7 +258,7 @@ internal object BackupCodec {
         data.courses.forEach {
             field(it.term)
             writeLong(it.fetchedAt)
-            field(it.payload, MAX_COURSE)
+            field(it.payload, SchedulePayload.MAX_BYTES)
         }
         writeInt(if (data.study == null) 0 else 2)
         data.study?.let {
@@ -328,7 +335,7 @@ internal object BackupCodec {
                     readings = rows { ElecReading(field(), field(), readDouble(), if (readBoolean()) readDouble() else null) },
                     transactions = rows { CardTx(field(), field(), field(), readDouble(), field()) },
                     balances = rows { BalanceSnapshot(field(), readDouble()) },
-                    courses = rows(128) { CourseBackup(field(), readLong(), field(MAX_COURSE)) },
+                    courses = rows(MAX_COURSES) { CourseBackup(field(), readLong(), field(SchedulePayload.MAX_BYTES)) },
                     study = if (old) null else when (readInt()) {
                         0 -> null
                         2 -> StudyCredentials(field(), field())
@@ -419,7 +426,7 @@ internal object BackupCodec {
     }
 
     private fun validate(data: AccountBackup) {
-        require(data.owner.isNotBlank() && data.size <= MAX_ROWS && data.courses.size <= 128)
+        require(data.owner.isNotBlank() && data.size <= MAX_ROWS && data.courses.size <= MAX_COURSES)
         require(data.room.isEmpty() || (roomNumber.matches(data.room) && data.readings.any { it.roomId == data.room }))
         data.readings.forEach {
             LocalDate.parse(it.date)

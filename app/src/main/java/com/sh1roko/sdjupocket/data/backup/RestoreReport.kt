@@ -13,6 +13,7 @@ internal class RestoreReport(result: MergeResult) {
 
     init {
         if (result.unreadableTerms > 0) notes.add("已跳过 ${result.unreadableTerms} 份无法读取的学期课表，保留本机数据")
+        if (result.invalidRuleTimes > 0) notes.add("已跳过 ${result.invalidRuleTimes} 条时间异常的课表规则，保留本机数据")
     }
 
     val partial get() = failed.isNotEmpty()

@@ -97,7 +97,9 @@ internal class BackupRepository(
                 if (reminderSettings != null) "本地提醒规则" else null,
                 if (files?.original != null) "壁纸及原图" else if (files != null) "壁纸图片" else null,
                 if (study != null) "学习通账号密码" else null,
-            ).joinToString("、", prefix = "已导出 ")
+            ).joinToString("、", prefix = "已导出 ") + if (data.courses.any { it.compacted }) {
+                "\n超大旧课表已按学期精简，保留全部课次和教学周。本机原始数据未改动。"
+            } else ""
         }
         if (includeWallpaper) wallpaper.export(includeOriginal, ::write) else write(null)
     }

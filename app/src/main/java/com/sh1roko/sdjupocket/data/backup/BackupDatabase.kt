@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -16,44 +18,67 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
 
-internal data class MergeResult(val inserted: Int, val updated: Int, val skipped: Int, val unreadableTerms: Int = 0)
+internal data class MergeResult(
+    val inserted: Int,
+    val updated: Int,
+    val skipped: Int,
+    val unreadableTerms: Int = 0,
+    val invalidRuleTimes: Int = 0,
+)
 
 internal fun AppDatabase.snapshot(
     owner: String,
     room: String,
     study: StudyCredentials?,
     appearance: UserSettings? = null,
-    schedule: ScheduleArchive = LocalScheduleArchive,
+    schedule: ScheduleArchive,
     workspace: WorkspaceState? = null,
     reminders: ReminderSettings? = null,
-): AccountBackup = synchronized(this) {
-    val id = findAccount(owner)?.id ?: -1L
-    var remaining = BackupCodec.MAX_ROWS
-    fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
-        val sql = "SELECT $columns FROM $table WHERE accountId = ? ORDER BY id LIMIT " + (remaining + 1)
-        return readableDatabase.rawQuery(sql, arrayOf(id.toString())).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    if (--remaining < 0) throw BackupFailure("单次备份最多支持 10 万条记录")
-                    add(cursor.row())
+): AccountBackup {
+    val readings: List<ElecReading>
+    val transactions: List<CardTx>
+    val balances: List<BalanceSnapshot>
+    val courses: List<CourseBackup>
+    val academic: List<AcademicRow>
+    val rules: List<ScheduleRule>
+    synchronized(this) {
+        val id = findAccount(owner)?.id ?: -1L
+        var remaining = BackupCodec.MAX_ROWS
+        fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
+            val sql = "SELECT $columns FROM $table WHERE accountId = ? ORDER BY id LIMIT " + (remaining + 1)
+            return readableDatabase.rawQuery(sql, arrayOf(id.toString())).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        if (--remaining < 0) throw BackupFailure("单次备份最多支持 10 万条记录")
+                        add(cursor.row())
+                    }
                 }
             }
         }
+        readings = read("elec_reading", "roomId,date,usage,balance") {
+            ElecReading(getString(0), getString(1), getDouble(2), if (isNull(3)) null else getDouble(3))
+        }
+        transactions = read("card_tx", "txId,time,merchant,amount,type") {
+            CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
+        }
+        balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) }
+        val allowed = minOf(remaining, BackupCodec.MAX_COURSES)
+        val raw = courseRows(id, limit = allowed + 1)
+        if (raw.size > allowed) throw BackupFailure("课表记录过多，已超出备份上限")
+        courses = raw.map(schedule::readCourse)
+        academic = academicRows(id)
+        rules = scheduleRules(id)
     }
-    val readings = read("elec_reading", "roomId,date,usage,balance") {
-        ElecReading(getString(0), getString(1), getDouble(2), if (isNull(3)) null else getDouble(3))
-    }
-    AccountBackup(
+    // Compact exceptional legacy responses only after releasing the database lock.
+    return AccountBackup(
         owner = owner,
         room = room.takeIf { it.matches(Regex("[0-9]{6}")) && readings.any { row -> row.roomId == room } }.orEmpty(),
         readings = readings,
-        transactions = read("card_tx", "txId,time,merchant,amount,type") {
-            CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
-        },
-        balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) },
-        courses = read("course_cache", "term,fetchedAt,payloadJson") { schedule.readCourse(this) },
-        academic = academicRows(id),
-        rules = scheduleRules(id),
+        transactions = transactions,
+        balances = balances,
+        courses = courses.map(schedule::forExport),
+        academic = academic,
+        rules = rules,
         appearance = appearance,
         workspace = workspace,
         reminders = reminders,
@@ -66,12 +91,13 @@ internal fun AppDatabase.merge(
     owner: String,
     name: String,
     data: AccountBackup,
-    schedule: ScheduleArchive = LocalScheduleArchive,
+    schedule: ScheduleArchive,
     invalidateSchedule: (String, Set<String>) -> Unit = { _, _ -> },
     checkActive: () -> Unit,
 ): MergeResult {
     data.checkOwner(owner)
     val courses = schedule.preflight(data.courses)
+    val rules = schedule.preflightRules(data.rules)
     return synchronized(this) {
         checkActive()
         val changedTerms = mutableSetOf<String>()
@@ -129,7 +155,7 @@ internal fun AppDatabase.merge(
                 )
                 if (changed) changedTerms.add(course.term)
             }
-            data.rules.forEach { rule ->
+            rules.forEach { rule ->
                 val changed = mergeNewer(
                     "schedule_rule", schedule.ruleValues(rule), "accountId = ? AND ruleId = ? AND updatedAt < ?",
                     rule.id, rule.updatedAt,
@@ -144,7 +170,11 @@ internal fun AppDatabase.merge(
                 if (changed) academicModified.add(row.key)
             }
             checkActive()
-            MergeResult(inserted, updated, data.size - inserted - updated, data.courses.size - courses.size)
+            MergeResult(
+                inserted, updated, data.size - inserted - updated,
+                unreadableTerms = data.courses.size - courses.size,
+                invalidRuleTimes = data.rules.size - rules.size,
+            )
         }.also {
             if (academicModified.isNotEmpty()) academicRestores.record(owner, academicModified)
             if (changedTerms.isNotEmpty()) invalidateSchedule(owner, changedTerms)

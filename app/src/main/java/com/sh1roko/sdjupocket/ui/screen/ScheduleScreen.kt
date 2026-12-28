@@ -122,14 +122,17 @@ fun ScheduleScreen(
     val topInset = contentPadding.calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
     val fixedHeaderHeight = with(density) { headerHeight.toDp() }
-    val pagerState = key(state.term, state.loaded) {
-        rememberPagerState(initialPage = viewModel.visibleWeek.coerceIn(1, totalWeeks) - 1) { totalWeeks }
+    val term = state.term
+    val weekRequest = state.weekRequest?.takeIf { showGrid }
+    val pagerState = key(term, state.loaded) {
+        val initialWeek = remember { weekRequest?.week ?: viewModel.visibleWeek }
+        rememberPagerState(initialPage = initialWeek.coerceIn(1, totalWeeks) - 1) { totalWeeks }
     }
-    // A restored pager may still point at the week from before the calendar opened.
-    LaunchedEffect(pagerState, state.requestedWeek) {
-        val week = state.requestedWeek ?: return@LaunchedEffect
-        pagerState.requestScrollToPage(week.coerceIn(1, totalWeeks) - 1)
-        viewModel.requestWeek(null)
+    // Only consume the request represented by this frame. A later selection must survive.
+    LaunchedEffect(pagerState, term, weekRequest, totalWeeks) {
+        if (weekRequest == null) return@LaunchedEffect
+        val target = viewModel.takeWeekRequest(term, weekRequest, totalWeeks) ?: return@LaunchedEffect
+        pagerState.requestScrollToPage(target - 1)
     }
     // settledPage can change between a drag and its fling. Wait for the pager to
     // stop before composing the next offscreen grid, unless it is already visible.
@@ -209,7 +212,6 @@ fun ScheduleScreen(
                 .onSizeChanged { headerHeight = it.height },
         ) {
             if (state.loaded) {
-                val term = state.term
                 val label = if (term.startYear == AcademicTerm.current(today).startYear) term.label
                     else "${term.startYear}–${term.startYear + 1} ${term.label}"
                 WeekHeader(pagerState, state.semester, label, onOpenCalendar)
