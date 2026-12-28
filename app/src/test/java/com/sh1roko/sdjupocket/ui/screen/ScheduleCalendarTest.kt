@@ -27,6 +27,7 @@ class ScheduleCalendarTest {
         assertNull(current.weekForPager(AcademicTerm(2026, 2), last, count))
         assertNull(current.weekForPager(autumn, last, count + 1))
         assertNull(current.copy(weekRequest = null).weekForPager(autumn, last, count))
+        assertNull(current.copy(locating = true).weekForPager(autumn, last, count))
         assertEquals(1, current.weekForPager(autumn, last, count))
     }
 

@@ -110,6 +110,10 @@ fun ScheduleScreen(
 ) {
     LaunchedEffect(viewModel, active) { if (active) viewModel.openSelected() }
     val state by viewModel.uiState.collectAsState()
+    if (state.locating) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在定位教学周") }
+        return
+    }
     val clock = rememberCampusClock(active)
     val today by remember(clock) {
         derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }

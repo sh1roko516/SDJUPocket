@@ -454,8 +454,12 @@ private fun SignedInScreen(
                             },
                         )
                     }
-                    Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
-                    Destination.ScheduleCalendar -> {
+                    // A paused window may miss the disabled frame entirely. Never rebind an
+                    // existing editor or confirmation to a new activation's write permission.
+                    Destination.ScheduleRules -> key(cellKey, modules.activation(Builtin.ScheduleView), dataRevision) {
+                        ScheduleRulesScreen(cellKey, active, back)
+                    }
+                    Destination.ScheduleCalendar -> key(modules.activation(Builtin.ScheduleView), dataRevision) {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
                         LaunchedEffect(schedule, active) { if (active) schedule.openSelected() }
                         var sources by rememberSaveable { mutableStateOf(false) }
@@ -477,7 +481,9 @@ private fun SignedInScreen(
                                     retry = { schedule.load(true) },
                                     onBack = back,
                                     onSelectWeek = { week ->
-                                        if (active && !sources && moduleStore.current === modules && schedule.uiState.value.term == state.term) {
+                                        if (active && !sources && currentWorkspace() &&
+                                            schedule.uiState.value.term == state.term && !schedule.uiState.value.locating
+                                        ) {
                                             schedule.requestWeek(week)
                                             back()
                                             selectTab(MainTab.Schedule)
@@ -765,7 +771,8 @@ private fun HomeScreen(
                                                 onOpen = onOpen,
                                                 onOpenPlugin = onOpenPlugin,
                                                 onManagePlugin = onManagePlugin,
-                                                onOpenSchedule = { date ->
+                                                onOpenSchedule = open@{ date ->
+                                                    if (!pageActive || !currentWorkspace()) return@open
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
                                                         ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
@@ -857,8 +864,8 @@ private fun RowScope.TopBarActions(
         MainTab.Schedule -> {
             val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
             val state by schedule.uiState.collectAsState()
-            RefreshAction(refreshing = state.loading || state.refreshing) { schedule.load(true) }
-            TopBarAction("规则", enabled = state.loaded && state.rulesReady) { onOpen(Destination.ScheduleRules) }
+            RefreshAction(refreshing = state.loading || state.refreshing, enabled = !state.locating) { schedule.load(true) }
+            TopBarAction("规则", enabled = state.loaded && state.rulesReady && !state.locating) { onOpen(Destination.ScheduleRules) }
         }
         MainTab.Study -> {
             val studyState by studyViewModel.state.collectAsState()
