@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
+import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
@@ -50,20 +51,19 @@ internal fun rememberPluginProjections(
     rows: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
-    automaticExams: Boolean = true,
-    automaticAssignments: Boolean = true,
+    builtins: List<OverviewItem> = emptyList(),
 ): PluginProjections {
     val surface = LocalPlugins.current
     val courses = remember(surface, rows, modules) { rows.filterValues { surface.readsCourse(it, modules) } }
     val exams = remember(surface, rows, modules) { rows.filterValues { surface.readsExams(it, modules) } }
     val course = rememberVisibleCourse(active, courses, modules, scroll)
     val assignments = remember(surface, rows, modules) { rows.filterValues { surface.readsAssignments(it, modules) } }
-    val reader = rememberVisibleAssignments(active, automaticAssignments, assignments, modules, scroll)
+    val reader = rememberVisibleAssignments(active, OverviewItem.Homework !in builtins, assignments, modules, scroll)
     val column = if (exams.isEmpty()) null else viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic)).exams
     val visible by remember(scroll, surface, exams) {
         derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { exams[it.key] } }
     }
-    if (automaticExams && column != null) {
+    if (OverviewItem.Exams !in builtins && column != null) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         // A changed catalog must recheck the grant without automatically retrying a failed
         // login. Only resume or a new academic session restarts this visibility gate.

@@ -56,6 +56,29 @@ class AcademicRegistrationTest {
         assertEquals(initial.more, restored.more)
     }
 
+    @Test fun summariesExposeOnlyTheirRegisteredDestinationAndTimeDependency() {
+        val active = ModuleSnapshot()
+        val off = active.changed(Builtin.Academic, false)
+        val restored = off.changed(Builtin.Academic, true)
+        val cards = mapOf(
+            OverviewItem.Exams to Destination.ExamsAndGrades,
+            OverviewItem.Plan to Destination.TrainingPlan,
+        )
+        for ((item, page) in cards) {
+            val registration = requireNotNull(active.summary(item))
+            assertEquals(page, registration.destination)
+            assertNotNull(registration.source)
+            assertEquals(item == OverviewItem.Exams, registration.usesClock)
+            assertNull(off.summary(item))
+            assertSame(registration, restored.summary(item))
+        }
+        assertNotSame(active.summary(OverviewItem.Exams)?.source, active.summary(OverviewItem.Plan)?.source)
+        val clock = requireNotNull(active.summary(OverviewItem.Clock))
+        assertTrue(clock.usesClock)
+        assertNull(clock.source)
+        assertNull(clock.destination)
+    }
+
     @Test fun repeatedInstancesKeepTheirOwnDisplayOptionsAcrossPauseBackupAndRestart() {
         val workspace = WorkspaceCodec.importTemplate(source)
         val state = WorkspaceState(workspace.id, listOf(workspace))

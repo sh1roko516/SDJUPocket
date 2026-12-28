@@ -80,7 +80,6 @@ import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
-import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
@@ -212,6 +211,12 @@ private fun SignedInScreen(
     val workspaces = ServiceLocator.workspaces
     val workspaceState = window.workspaces.collectAsState().value
     val workspace = if (recovery) remember { WorkspaceState.migrate().active } else workspaceState.active
+    val currentWorkspace = remember(window, generation, recovery, workspace, modules) {
+        {
+            session.generation == generation && session.loginName == account && moduleStore.current === modules &&
+                (recovery || window.workspaces.value.active == workspace)
+        }
+    }
     val configured = remember(workspace.tabs, modules) {
         workspace.availableTabs(modules).mapNotNull { modules.resolveTab(it)?.let(MainTab::valueOf) }
     }
@@ -417,13 +422,14 @@ private fun SignedInScreen(
                         HomeScreen(
                             selectedTab = effectiveTab,
                             workspace = workspace,
+                            currentWorkspace = currentWorkspace,
                             focus = focus,
                             tabs = tabs,
                             modules = modules,
                             // Local function references compare equal across different captured
                             // snapshots. Rebind these handlers when the catalog or workspace changes.
                             onSelect = { selectTab(it) },
-                            onOpen = { open(it) },
+                            onOpen = { if (currentWorkspace()) open(it) },
                             onOpenPlugin = { openPluginPage(it) },
                             onManagePlugin = { binding, instance -> managePlugin(binding, instance) },
                             onOpenCell = {
@@ -579,6 +585,7 @@ private class ModuleOwner(
 private fun HomeScreen(
     workspace: Workspace,
     focus: OverviewFocus?,
+    currentWorkspace: () -> Boolean,
     selectedTab: MainTab,
     tabs: List<MainTab>,
     modules: ModuleSnapshot,
@@ -615,8 +622,8 @@ private fun HomeScreen(
     }
     // Only the manual refresh includes plugin projections. Toggling one must not restart
     // unrelated built-in subscriptions or retry a failed plan request.
-    val refreshSources = remember(sources, pluginRows, plugins, modules) {
-        { plugins.refreshSources(sources, pluginRows.values, modules) }
+    val refreshSources = remember(sources, pluginRows, plugins, modules, currentWorkspace) {
+        { if (currentWorkspace()) plugins.refreshSources(sources, pluginRows.values, modules) else null }
     }
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
@@ -676,7 +683,7 @@ private fun HomeScreen(
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
                                     modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
-                                    actions = { TopBarActions(page, studyViewModel, onOpen, refreshSources) },
+                                    actions = { TopBarActions(page, modules, studyViewModel, onOpen, refreshSources) },
                                 )
                             }
                         }
@@ -689,7 +696,7 @@ private fun HomeScreen(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
                                 color = Color.Transparent,
-                                actions = { TopBarActions(page, studyViewModel, onOpen, refreshSources) },
+                                actions = { TopBarActions(page, modules, studyViewModel, onOpen, refreshSources) },
                             )
                         }
                     }
@@ -806,31 +813,31 @@ private fun TabTransition(selectedTab: MainTab, tabs: List<MainTab>, content: @C
 @Composable
 private fun RowScope.TopBarActions(
     page: MainTab,
+    modules: ModuleSnapshot,
     studyViewModel: StudyViewModel,
     onOpen: (Destination) -> Unit,
-    refreshSources: () -> List<OverviewItem>,
+    refreshSources: () -> List<OverviewItem>?,
 ) {
     when (page) {
         MainTab.Overview -> {
-            val cards = remember(refreshSources) { refreshSources() }
+            val cards = remember(refreshSources) { refreshSources().orEmpty() }
             val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
             val state by overview.uiState.collectAsState()
-            val academic: AcademicViewModel? = if (OverviewItem.Exams in cards || OverviewItem.Plan in cards) {
-                viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic))
-            } else null
+            val summaries = cards.mapNotNull { item ->
+                val source = modules.summary(item)?.source ?: return@mapNotNull null
+                item to key(source) { source.manual() }
+            }
             val station = if (OverviewItem.Station in cards) viewModel<StationCountModel>(moduleOwner(Builtin.Station)) else null
             val refreshing = state.loading ||
                 (OverviewItem.Homework in cards && studyViewModel.state.collectAsState().value.refreshing) ||
-                (OverviewItem.Exams in cards && academic?.exams?.state?.collectAsState()?.value?.loading == true) ||
-                (OverviewItem.Plan in cards && academic?.plan?.state?.collectAsState()?.value?.loading == true)
+                summaries.any { (_, handle) -> handle.loading }
             RefreshAction(refreshing) {
-                // Recheck plugin permissions at the actual click, not only at composition.
-                val current = refreshSources()
+                // A second window can hide the last consumer, revoke a grant or change accounts.
+                val current = refreshSources() ?: return@RefreshAction
                 overview.refresh(current)
                 if (OverviewItem.Homework in current) studyViewModel.refresh()
-                if (OverviewItem.Exams in current) academic?.exams?.refresh()
-                if (OverviewItem.Plan in current) academic?.plan?.refresh()
-                station?.refresh()
+                for ((item, handle) in summaries) if (item in current) handle.request()
+                if (OverviewItem.Station in current) station?.refresh()
             }
         }
         MainTab.Payment -> TopBarAction("自定义") { onOpen(Destination.DadaStyle) }

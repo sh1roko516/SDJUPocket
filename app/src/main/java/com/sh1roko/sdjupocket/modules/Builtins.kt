@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
@@ -28,7 +27,6 @@ import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
-import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.icon.extended.Backup
@@ -50,7 +48,6 @@ import top.yukonga.miuix.kmp.icon.extended.Theme
 // inputs only when composed, never during startup, enumeration or dependency checks.
 internal typealias DetailContent = @Composable (active: Boolean, back: () -> Unit) -> Unit
 internal typealias TabContent = @Composable (Boolean, PaddingValues, () -> Unit, (String) -> Unit) -> Unit
-internal typealias SummaryContent = @Composable (Boolean, OverviewUiState, OverviewOptions) -> Unit
 
 /** Metadata only. Inspecting the catalog must not start a service, create a screen or read an account. */
 internal enum class Builtin(
@@ -191,7 +188,10 @@ private class Catalog {
     }
 
     fun Builtin.card(key: String, item: OverviewItem, content: SummaryContent? = null) {
-        if (content != null) summaries[item] = content
+        if (content != null) {
+            content.destination?.let { require(destinations[it]?.owner == this) }
+            summaries[item] = content
+        }
         val card = Contribution(this, "$id/$key", item.title, item.id)
         require(overview.put(item, card) == null)
         this@Catalog.cards += card
@@ -229,9 +229,9 @@ private val catalog: Catalog = Catalog().apply {
         page("about", Destination.About, "关于", Section.App, 40, icon = { MiuixIcons.Info })
         page("study-account", Destination.StudyAccount, "学习通账号")
     }
-    Builtin.Clock.card("time", OverviewItem.Clock) { active, state, options ->
-        ClockSummary(active, state.semester, options)
-    }
+    Builtin.Clock.card("time", OverviewItem.Clock, SummaryContent(usesClock = true) { input ->
+        ClockSummary(input.inView, input.semester, input.options)
+    })
     Builtin.Notice.readerPage(Destination.Notices, Section.School, NoticeRegistration.inbox) {
         noticeWindow(it)
     }
@@ -259,7 +259,7 @@ private val catalog: Catalog = Catalog().apply {
             page(entry.key, route.destination, entry.title, Section.School, entry.position,
                 entry.subtitle, entry.action, entry.icon, entry.content)
         }
-        for (summary in AcademicRegistration.Summary.entries) card(summary.key, summary.item)
+        for (summary in AcademicRegistration.Summary.entries) card(summary.key, summary.item, summary.content())
     }
     with(Builtin.Electricity) {
         page("usage", Destination.Electricity, title, Section.Life, 10, "剩余电量与用电趋势", "open") {

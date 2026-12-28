@@ -1,14 +1,24 @@
 package com.sh1roko.sdjupocket.modules
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration.Page
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration.Summary
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
 import com.sh1roko.sdjupocket.ui.screen.Destination
+import com.sh1roko.sdjupocket.ui.screen.ExamSummary
+import com.sh1roko.sdjupocket.ui.screen.PlanSummaryCard
 import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
+import com.sh1roko.sdjupocket.ui.screen.moduleOwner
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicColumn
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
+import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 
 internal val Page.destination get() = when (this) {
     Page.Results -> Destination.ExamsAndGrades
@@ -31,4 +41,37 @@ internal fun Page.binding(defaultIcon: () -> ImageVector): ReaderPage<ImageVecto
 internal val Summary.item get() = when (this) {
     Summary.Exams -> OverviewItem.Exams
     Summary.Progress -> OverviewItem.Plan
+}
+
+internal fun Summary.content() = when (this) {
+    Summary.Exams -> bind(AcademicViewModel::exams, usesClock = true) { state, input ->
+        ExamSummary(state, input.clock, input.options, input.open)
+    }
+    Summary.Progress -> bind(AcademicViewModel::plan) { state, input ->
+        PlanSummaryCard(state, input.options, input.open)
+    }
+}
+
+private fun <T : Any> Summary.bind(
+    select: (AcademicViewModel) -> AcademicColumn<T>,
+    usesClock: Boolean = false,
+    display: @Composable (AcademicState<T>, SummaryInput) -> Unit,
+): SummaryContent {
+    // Resolve at composition time so all instances in this window use its current module store.
+    val column: @Composable () -> AcademicColumn<T> = {
+        select(viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic)))
+    }
+    val source = SummarySource(
+        observe = {
+            val feed = column()
+            LaunchedEffect(feed) { feed.observe() }
+        },
+        manual = {
+            val feed = column()
+            SummaryRefresh(feed.state.collectAsState().value.loading, feed::refresh)
+        },
+    )
+    return SummaryContent(page.destination, source, usesClock) { input ->
+        display(column().state.collectAsState().value, input)
+    }
 }
