@@ -29,6 +29,7 @@ import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
@@ -53,7 +54,9 @@ internal fun PluginPageScreen(
 ) {
     val surface = LocalPlugins.current
     val page = surface.resolvePage(id, digest)
-    val installed = state.plugins.find { it.pkg.id == id?.substringBefore('/') && it.pkg.sha256 == digest }
+    val owner = id?.substringBefore('/')
+    val current = state.plugins.find { it.pkg.id == owner }
+    val installed = current?.takeIf { it.pkg.sha256 == digest }
     var child by rememberSaveable(id, digest) { mutableStateOf<PageChild?>(null) }
     val canShowExams = page != null && modules.enabled(Builtin.Academic) &&
         page.cards.any { surface.opensExams(it, modules) }
@@ -74,7 +77,23 @@ internal fun PluginPageScreen(
                 // Never retain an outgoing plugin or a previous account's rendered data.
                 SubPageScaffold("插件页面", onBack) {
                     SettingsSection("页面暂不可用") {
-                        SettingsRow("请返回「更多」查看可用插件", subtitle = "插件可能已更新、移除、停用或被撤销权限。")
+                        when {
+                            state.paused -> SettingsRow("全部插件已暂停", subtitle = "在「更多 → 插件管理」解除暂停后重试。")
+                            owner in state.quarantined -> SettingsRow("插件已隔离", subtitle = "请在「插件管理」核对安装文件。")
+                            current == null -> SettingsRow("插件已移除", subtitle = "重新安装并启用插件后，原来的快捷动作会恢复。")
+                            installed == null -> SettingsRow("插件已更新", subtitle = "请从「更多」重新打开新版页面。")
+                            else -> {
+                                val reason = when {
+                                    installed.blocked -> "插件已隔离，请核对版本或来源。"
+                                    !installed.ready -> "缺少所需权限，请核对授权后重新启用插件。"
+                                    !installed.enabled -> "此插件已停用，重新启用后可以继续查看。"
+                                    else -> "当前版本未提供此页面，请核对安装信息。"
+                                }
+                                SettingNavRow("管理当前插件", subtitle = reason) {
+                                    if (active && child == null && surface.current()) child = PageChild.Manage
+                                }
+                            }
+                        }
                     }
                 }
             } else key(page.spec.id, page.install.pkg.sha256) {

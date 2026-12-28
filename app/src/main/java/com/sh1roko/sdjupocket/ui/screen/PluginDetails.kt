@@ -80,7 +80,13 @@ internal fun PluginDetails(
             }
             entry?.status == "delisted" -> SettingsRow("普通下架 · 不影响当前版本使用", subtitle = entry.reason)
         }
-        if (plugin.enabled) SettingsRow("添加到概览", subtitle = "在「更多 → 工作区 → 卡片」中添加插件卡片。")
+        if (plugin.enabled && plugin.ready && !plugin.blocked && !paused) {
+            if (pkg.pages.isEmpty()) {
+                SettingsRow("添加到概览", subtitle = "在「更多 → 工作区 → 卡片」中添加插件卡片。")
+            } else {
+                SettingsRow("页面已显示在「更多」底部", subtitle = "如需从概览打开，可在「工作区」添加卡片或快捷动作。")
+            }
+        }
         SettingsRowDivider()
         for (permission in pkg.permissions) {
             val name = permissionName(permission)
