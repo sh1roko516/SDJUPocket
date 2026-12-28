@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
 import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
 import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
@@ -103,7 +104,13 @@ object ServiceLocator {
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 
-    internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase, modules)
+    private val academics by lazy {
+        AccountServices(sessionStore.accounts, modules, Builtin.Academic, AcademicCapabilities.reader) {
+            val repository = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase, modules)
+            academicRuntime(repository.storage, repository)
+        }
+    }
+    internal val academic get() = academics.current()
 
     private val scheduleRepository by lazy {
         ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules) { generation, term ->

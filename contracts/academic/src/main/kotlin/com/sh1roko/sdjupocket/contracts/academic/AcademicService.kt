@@ -1,0 +1,43 @@
+package com.sh1roko.sdjupocket.contracts.academic
+
+enum class AcademicOrigin { CACHE, SYNCED, UNSAVED }
+
+/** Belongs to the account that opened the reader. Timestamps are epoch milliseconds. */
+class AcademicSnapshot<T : Any>(
+    val data: T,
+    val fetchedAt: Long,
+    val origin: AcademicOrigin = AcademicOrigin.CACHE,
+)
+
+/** Per-section local storage. No keys, account identifiers or database handles cross this boundary. */
+interface AcademicCache<T : Any> {
+    suspend fun read(): AcademicSnapshot<T>?
+    suspend fun save(data: T, fetchedAt: Long)
+}
+
+class AcademicStorage(
+    val exams: AcademicCache<List<ExamGroup>>,
+    val grades: AcademicCache<List<GradeTerm>>,
+    val plan: AcademicCache<TrainingPlan>,
+)
+
+/** The optional host adapter owns authentication, transport and school-specific parsing. */
+interface AcademicSource {
+    suspend fun exams(): List<ExamGroup>
+    suspend fun grades(): List<GradeTerm>
+    suspend fun plan(): TrainingPlan
+}
+
+interface AcademicReader<T : Any> {
+    /** Never starts a remote read or waits for a refresh. Null means no usable local snapshot. */
+    suspend fun cached(): AcademicSnapshot<T>?
+
+    /** Offline-only hosts return a local snapshot or null. Online failures propagate to the caller. */
+    suspend fun refresh(): AcademicSnapshot<T>?
+}
+
+interface AcademicService {
+    val exams: AcademicReader<List<ExamGroup>>
+    val grades: AcademicReader<List<GradeTerm>>
+    val plan: AcademicReader<TrainingPlan>
+}
