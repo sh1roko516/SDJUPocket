@@ -70,7 +70,7 @@ fun NoticeScreen(
                     if (active && selected == entry) open(url)
                 }
             } else {
-                InkScaffold("资讯通知", onBack = onBack, actions = {
+                InkScaffold(NoticeRegistration.inbox.title, onBack = onBack, actions = {
                     RefreshAction(state.loading) { feed.load(category) }
                 }) { insets ->
                     val list = state.list

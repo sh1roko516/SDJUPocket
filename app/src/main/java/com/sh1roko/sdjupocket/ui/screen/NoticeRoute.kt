@@ -5,15 +5,12 @@ import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import com.sh1roko.sdjupocket.features.notice.NoticeScreen
-import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
+import com.sh1roko.sdjupocket.features.notice.NoticeWindow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun NoticeRoute(active: Boolean, onBack: () -> Unit) {
-    val model = viewModel<NoticeViewModel> { ServiceLocator.noticeViewModel() }
+internal fun noticeWindow(active: Boolean): NoticeWindow {
     val context = LocalContext.current
     val directory = ServiceLocator.noticeDirectory
     fun open(url: String) {
@@ -26,5 +23,9 @@ internal fun NoticeRoute(active: Boolean, onBack: () -> Unit) {
             Toast.makeText(context, "未找到可打开该链接的应用", Toast.LENGTH_SHORT).show()
         }
     }
-    NoticeScreen(active, onBack, model, openCategory = { open(directory.categoryUrl(it)) }, open = ::open)
+    return NoticeWindow(
+        createModel = { ServiceLocator.noticeViewModel() },
+        openCategory = { open(directory.categoryUrl(it)) },
+        open = ::open,
+    )
 }

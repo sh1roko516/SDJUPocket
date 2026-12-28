@@ -7,24 +7,24 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
 import com.sh1roko.sdjupocket.features.academic.AcademicModule
-import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
-import com.sh1roko.sdjupocket.features.notice.NoticeModule
+import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.features.schedule.ScheduleModule
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.features.study.StudyModule
 import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
+import com.sh1roko.sdjupocket.platform.api.ReaderPage
 import com.sh1roko.sdjupocket.platform.api.Scope
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.Destination
-import com.sh1roko.sdjupocket.ui.screen.NoticeRoute
 import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
 import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
+import com.sh1roko.sdjupocket.ui.screen.noticeWindow
 import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
@@ -64,7 +64,7 @@ internal enum class Builtin(
 ) {
     Host("host.core", "基础功能", "概览、更多、账号、安全和恢复入口", { MiuixIcons.GridView }),
     Clock("official.clock", "时钟", "概览时间、日期与表盘", { MiuixIcons.Recent }),
-    Notice(NoticeCapabilities.MODULE_ID, "资讯通知", "校务公告、一周安排与校内通知", { MiuixIcons.Info }),
+    Notice(NoticeRegistration.inbox),
     ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据", { TabStudyIcon }),
     ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑", { TabScheduleIcon }),
     Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要", { MiuixIcons.Tasks }),
@@ -74,6 +74,10 @@ internal enum class Builtin(
     Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要", { MiuixIcons.Store }),
     Map("official.map", "校园地图", "校区切换、定位与离线底图", { MiuixIcons.Location }),
     Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录", { MiuixIcons.GridView });
+
+    constructor(page: ReaderPage<ImageVector, *>) : this(
+        page.reader.module.descriptor.id, page.title, page.subtitle, page.icon,
+    )
 
     val requires: List<Builtin> get() = if (this == ScheduleView) listOf(ScheduleData) else emptyList()
     val pages get() = catalog.pages.filter { it.owner == this }
@@ -174,6 +178,20 @@ private class Catalog {
         if (action != null) this@Catalog.actions += Contribution(this, "$id/$action", title, destination.name)
     }
 
+    /** The registry holds a provider, never a particular page's session or callbacks. */
+    fun <Window> Builtin.readerPage(
+        destination: Destination,
+        section: Section,
+        entry: ReaderPage<ImageVector, @Composable (Boolean, () -> Unit, Window) -> Unit>,
+        window: @Composable (Boolean) -> Window,
+    ) {
+        val reader = entry.reader
+        service(reader.module, reader.offer, reader.title)
+        page(entry.key, destination, entry.title, section, entry.position, entry.subtitle, entry.action, entry.icon) { active, back ->
+            entry.content(active, back, window(active))
+        }
+    }
+
     fun Builtin.card(key: String, item: OverviewItem, content: SummaryContent? = null) {
         if (content != null) summaries[item] = content
         val card = Contribution(this, "$id/$key", item.title, item.id)
@@ -216,11 +234,8 @@ private val catalog: Catalog = Catalog().apply {
     Builtin.Clock.card("time", OverviewItem.Clock) { active, state, options ->
         ClockSummary(active, state.semester, options)
     }
-    with(Builtin.Notice) {
-        page("inbox", Destination.Notices, title, Section.School, 30, summary, "open") {
-            active, back -> NoticeRoute(active, back)
-        }
-        service(NoticeModule(), NoticeCapabilities.reader, "资讯列表与正文")
+    Builtin.Notice.readerPage(Destination.Notices, Section.School, NoticeRegistration.inbox) {
+        noticeWindow(it)
     }
     with(Builtin.ScheduleData) {
         card("day", OverviewItem.Schedule)

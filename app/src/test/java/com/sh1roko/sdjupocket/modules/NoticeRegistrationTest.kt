@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.modules
 
+import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.workspaceLabel
 import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
@@ -22,6 +23,9 @@ class NoticeRegistrationTest {
         assertEquals("校务公告、一周安排与校内通知", owner.summary)
         assertEquals(owner.title, row.title)
         assertSame(owner.icon, row.icon)
+        assertSame(NoticeRegistration.inbox.icon, row.icon)
+        assertSame(NoticeRegistration.reader, NoticeRegistration.inbox.reader)
+        assertEquals(owner.id, NoticeRegistration.reader.module.descriptor.id)
         assertEquals(owner.summary, row.subtitle)
         assertEquals(owner.title, workspaceLabel(action))
         assertEquals(listOf(page), owner.pages.map { it.id })
