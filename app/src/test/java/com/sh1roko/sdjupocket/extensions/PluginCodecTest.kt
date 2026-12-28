@@ -271,6 +271,15 @@ class PluginCodecTest {
         assertTrue(message.contains("最低需要 API $future"))
         assertTrue(message.contains("API 1–${PluginCodec.API}"))
         assertTrue("future.read" !in message)
+        fun withExtraField(json: String) = json.replaceFirst("{", """{"futureOption":"x",""")
+        val extra = assertThrows(IllegalArgumentException::class.java) {
+            PluginCodec.parse(pack(withExtraField(newer)))
+        }
+        assertEquals(message, extra.message)
+        val known = assertThrows(IllegalArgumentException::class.java) {
+            PluginCodec.parse(pack(withExtraField(manifest)))
+        }
+        assertTrue(known.message.orEmpty().contains("不支持的字段"))
         val invalid = assertThrows(IllegalArgumentException::class.java) {
             PluginCodec.parse(pack(newer.replace(""""max":$future""", """"max":1""")))
         }

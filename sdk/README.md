@@ -137,7 +137,7 @@ python sdk/sdplugin dev ./homework --fixture assignments-next --settings sdk/fix
 
 按[时间边界用例](compat/api5/next-assignment.json)核对截止行为。宿主从已筛选的待交列表中排除已到截止时刻的项目，按最早截止时间选择一项，同一时刻取原顺序的第一项。作业名和课程名各最多 80 个 UTF-16 码元，空作业名显示「未命名作业」，空课程名省略。展示截止或预计截止时间，格式为上海时区的 `yyyy-MM-dd HH:mm`。剩余时间向下取整，不满一分钟显示「不足 1 分钟」。严格少于 24 小时才强调剩余时间。作业节点没有链接、宿主跳转或提交操作。
 
-## 七份示例
+## 示例列表
 
 在空目录中完成下列流程。对每个目录执行 `sdplugin check 目录`、`sdplugin dev 目录`、`sdplugin build 目录` 和 `sdplugin inspect ./dist/目录.sdplugin`。
 
@@ -208,7 +208,7 @@ python sdplugin generate --check
 python -B -m unittest discover -s tests -v
 ```
 
-[共享用例](compat/cases.json) 保存每个文件的原始文本，保留重复 JSON 键和非法数值写法，便于宿主与 CLI 对照接受和拒绝结果。测试还从空目录创建四种示例，验证重放、打包、检查和重复构建字节一致性。真机安装、授权与回滚需要按上面的手动导入步骤另行验证。
+[共享用例](compat/cases.json) 保存每个文件的原始文本，保留重复 JSON 键和非法数值写法，便于宿主与 CLI 对照接受和拒绝结果。测试还从空目录逐一创建各模板，验证重放、打包、检查和重复构建字节一致性。真机安装、授权与回滚需要按上面的手动导入步骤另行验证。
 
 ## 发布离线目录
 

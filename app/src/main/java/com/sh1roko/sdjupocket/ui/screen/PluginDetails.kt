@@ -261,7 +261,9 @@ private fun PluginManifest(
         if (bundled) {
             SettingsRow("内置示例", subtitle = "随口袋电机提供，仅安装到当前账号，之后可随时移除。")
         } else if (channel == null) {
-            SettingsRow("本地安装 · 声明来源 ${pkg.source}", subtitle = "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。")
+            val source = if (installed) "本地安装包括内置示例和手动导入的文件。手动导入时请自行核验来源。"
+                else "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。"
+            SettingsRow("本地安装 · 声明来源 ${pkg.source}", subtitle = source)
         } else {
             SettingsRow(
                 "第三方目录 · ${pkg.source} · ${channelName(channel)}",
