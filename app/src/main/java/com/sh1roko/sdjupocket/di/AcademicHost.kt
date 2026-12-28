@@ -12,13 +12,13 @@ import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.repository.AcademicLocalStore
 import com.sh1roko.sdjupocket.data.session.AcademicAccount
 import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
-import com.sh1roko.sdjupocket.features.academic.AcademicModule
+import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
 
 internal fun academicRuntime(storage: AcademicStorage, source: AcademicSource? = null) =
     assembleModules(buildList {
-        add(AcademicModule())
+        add(AcademicRegistration.reader.module)
         add(provider(AcademicCapabilities.storage) { storage })
         if (source != null) add(provider(AcademicCapabilities.source) { source })
     })
