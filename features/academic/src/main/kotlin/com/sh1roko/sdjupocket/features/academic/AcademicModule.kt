@@ -53,7 +53,7 @@ internal class AcademicQueries(
     override val grades: AcademicReader<List<GradeTerm>> = SectionReader(storage.grades, source, clock) { previous ->
         val terms = grades()
         if (terms.none { it.problem != null }) return@SectionReader terms
-        val bySemester = previous()?.data.orEmpty().associateBy { it.semester }
+        val bySemester = previous?.data.orEmpty().associateBy { it.semester }
         terms.map { it.keepingPrevious(bySemester[it.semester]) }
     }
 }
@@ -63,11 +63,16 @@ private class SectionReader<T : Any>(
     private val cache: AcademicCache<T>,
     private val source: AcademicSource?,
     private val clock: () -> Long,
-    private val load: suspend AcademicSource.(previous: suspend () -> AcademicSnapshot<T>?) -> T,
+    private val fetch: suspend AcademicSource.(previous: AcademicSnapshot<T>?) -> T,
 ) : AcademicReader<T> {
     private class Local<T : Any>(val revision: Long, val snapshot: AcademicSnapshot<T>)
     private val latest = AtomicReference<Local<T>?>(null)
-    private val pending = AtomicReference<CompletableDeferred<AcademicSnapshot<T>?>?>(null)
+    private class Request<T : Any>(val revision: Long) {
+        val local = CompletableDeferred<AcademicSnapshot<T>?>()
+        val result = CompletableDeferred<AcademicSnapshot<T>?>()
+        @Volatile var committed: AcademicSnapshot<T>? = null
+    }
+    private val pending = AtomicReference<Request<T>?>(null)
 
     override suspend fun cached(): AcademicSnapshot<T>? {
         while (true) {
@@ -84,33 +89,70 @@ private class SectionReader<T : Any>(
         }
     }
 
-    override suspend fun refresh(): AcademicSnapshot<T>? {
+    override suspend fun refresh() = load {}
+
+    override suspend fun load(onCached: (AcademicSnapshot<T>) -> Unit): AcademicSnapshot<T>? {
         val remote = source ?: return cached()
+        // One admission spans the first disk read, a possible handover, and delivery to this window.
+        val revision = cache.revision
         while (true) {
             currentCoroutineContext().ensureActive()
-            val inFlight = pending.get()
-            if (inFlight != null) {
-                try {
-                    return inFlight.await()
-                } catch (cancelled: CancellationException) {
-                    // A closing window may have owned the call. Only live waiters may take over.
+            val other = pending.get()
+            if (revision != cache.revision) return cached()
+            if (other != null && other.revision == revision) {
+                val previous = try {
+                    other.local.await()
+                } catch (_: CancellationException) {
                     currentCoroutineContext().ensureActive()
                     continue
                 }
+                if (revision != cache.revision) return cached()
+                previous?.let(onCached)
+                try {
+                    val result = other.result.await()
+                    currentCoroutineContext().ensureActive()
+                    return if (revision == cache.revision) result else cached()
+                } catch (_: CancellationException) {
+                    // A closing window may have owned the call. Only live waiters may take over.
+                    currentCoroutineContext().ensureActive()
+                    continue
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (revision != cache.revision) return cached()
+                    throw failure
+                }
             }
-            val request = CompletableDeferred<AcademicSnapshot<T>?>()
-            if (!pending.compareAndSet(null, request)) continue
-            val result = runCatching { refreshFrom(remote) }
+            val request = Request<T>(revision)
+            if (!pending.compareAndSet(other, request)) continue
+            val result = runCatching {
+                val local = cached()
+                request.local.complete(local)
+                if (revision != cache.revision) return@runCatching cached()
+                local?.let(onCached)
+                currentCoroutineContext().ensureActive()
+                if (revision != cache.revision) cached() else refreshFrom(remote, request, local)
+            }
             pending.compareAndSet(request, null)
-            result.fold(request::complete, request::completeExceptionally)
-            return result.getOrThrow()
+            result.onSuccess { request.result.complete(it) }.onFailure { failure ->
+                request.local.completeExceptionally(failure)
+                // Cancellation on the way back from IO must not cause a duplicate committed write.
+                val saved = request.committed
+                if (failure is CancellationException && saved != null) request.result.complete(saved)
+                else request.result.completeExceptionally(failure)
+            }
+            currentCoroutineContext().ensureActive()
+            return if (revision == cache.revision) result.getOrThrow() else cached()
         }
     }
 
-    private suspend fun refreshFrom(remote: AcademicSource): AcademicSnapshot<T>? {
-        val revision = cache.revision
+    private suspend fun refreshFrom(
+        remote: AcademicSource,
+        request: Request<T>,
+        previous: AcademicSnapshot<T>?,
+    ): AcademicSnapshot<T>? {
+        val revision = request.revision
         val result = try {
-            remote.load(::cached)
+            remote.fetch(previous)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -121,15 +163,14 @@ private class SectionReader<T : Any>(
         if (revision != cache.revision) return cached()
         val now = clock()
         val synced = AcademicSnapshot(result, now, AcademicOrigin.SYNCED)
-        var persisted = false
         optionalCache {
             cache.save(result, now, revision) {
                 latest.set(Local(revision, synced))
-                persisted = true
+                request.committed = synced
             }
         }
         if (revision != cache.revision) return cached()
-        if (persisted) return synced
+        if (request.committed != null) return synced
         return AcademicSnapshot(result, now, AcademicOrigin.UNSAVED).also { latest.set(Local(revision, it)) }
     }
 }

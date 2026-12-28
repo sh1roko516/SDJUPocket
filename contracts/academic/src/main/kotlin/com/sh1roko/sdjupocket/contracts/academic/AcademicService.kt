@@ -46,6 +46,12 @@ interface AcademicReader<T : Any> {
 
     /** Offline-only hosts return a local snapshot or null. Online failures propagate to the caller. */
     suspend fun refresh(): AcademicSnapshot<T>?
+
+    /** One load, including the cache lookup. Publish any interim snapshot in the caller's context. */
+    suspend fun load(onCached: (AcademicSnapshot<T>) -> Unit): AcademicSnapshot<T>? {
+        cached()?.let(onCached)
+        return refresh()
+    }
 }
 
 interface AcademicService {
