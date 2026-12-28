@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.jwgl
 
+import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import com.sh1roko.sdjupocket.data.model.JwglException
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
@@ -26,28 +27,28 @@ class JwglClient(
 
     /** 用学号密码换 idToken（JWT，TTL 约 8.3h，exp 在 payload 里） */
     @Throws(JwglException::class)
-    fun fetchIdToken(username: String, password: String): String {
-        val ticket = casClient.login(username, password, CAS_SERVICE).ticket
+    suspend fun fetchIdToken(username: String, password: String): String {
+        val ticket = casClient.loginCancellable(username, password, CAS_SERVICE).ticket
         val url = CAS_SERVICE + "&ticket=" + URLEncoder.encode(ticket, "UTF-8")
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        noRedirectHttp.newCall(request).execute().use { response ->
+        return noRedirectHttp.newCall(request).consumeCancellable { response ->
             val location = response.header("Location")
                 ?: throw JwglException("教务未返回 idToken（HTTP " + response.code + "）")
             val match = ID_TOKEN_REGEX.find(location)
                 ?: throw JwglException("教务 idToken 解析失败")
             val token = match.groupValues[1]
             if (token.isBlank()) throw JwglException("教务 idToken 为空")
-            return token
+            token
         }
     }
 
     /** 拉取整学期课表原始 JSON（按学期内的代表月份查询） */
     @Throws(JwglException::class)
-    fun fetchSchedulesRaw(idToken: String, month: YearMonth): String {
+    suspend fun fetchSchedulesRaw(idToken: String, month: YearMonth): String {
         val url = SCHEDULE_URL + "?date=" + month
         val request = Request.Builder()
             .url(url)
@@ -58,14 +59,14 @@ class JwglClient(
             .header("Accept", "application/json")
             .get()
             .build()
-        noRedirectHttp.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
+        return noRedirectHttp.newCall(request).consumeCancellable { response ->
             if (response.code == 401 || response.code == 403 || response.isRedirect) {
                 throw ScheduleAuthExpiredException("教务登录态已失效")
             }
             if (!response.isSuccessful) {
                 throw JwglException("课表接口失败（HTTP " + response.code + "）")
             }
+            val body = response.body?.string().orEmpty()
             if (body.isBlank()) throw JwglException("课表接口返回空响应")
             if (body.trimStart().startsWith("{")) {
                 val head = body.take(40)
@@ -73,7 +74,7 @@ class JwglClient(
                     throw JwglException("课表接口异常")
                 }
             }
-            return body
+            body
         }
     }
 

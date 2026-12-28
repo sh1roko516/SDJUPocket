@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -72,9 +72,10 @@ internal class ScheduleHost(
     // Build the graph on the first IO read, never in a ViewModel constructor or during application startup.
     private val account by lazy {
         val parent = session.accounts.scope(generation).coroutineContext.job
-        val runtime = scheduleRuntime(source, ScheduleRefresh(source::refresh))
-        val handle = runtime.app.child()
         val lifetime = SupervisorJob(parent)
+        val refresh = source.refresher(CoroutineScope(lifetime + Dispatchers.IO)) { writes.update { it + 1 } }
+        val runtime = scheduleRuntime(source, refresh)
+        val handle = runtime.app.child()
         val registration = modules.watch(Builtin.ScheduleData) { lifetime.cancel() }
         lifetime.invokeOnCompletion {
             registration.close()
@@ -102,9 +103,7 @@ internal class ScheduleHost(
     private val writes = MutableStateFlow(0L)
     val schoolWrites = writes.asStateFlow()
 
-    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }.also {
-        if (it.origin == ScheduleOrigin.SCHOOL && !it.fromCache) writes.update { n -> n + 1 }
-    }
+    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }
     suspend fun cachedTermKeys() = read { cachedTermKeys() }
     val sourceChanges get() = repository.sourceChanges
 
