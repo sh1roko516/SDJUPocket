@@ -12,6 +12,7 @@
 | 内置模块与入口 | 保持已存入布局的 ID 可解释。概览和更多始终保留。模块开关按安装保存 | 宿主维护者为改名提供别名，停用时保留数据。配置不可读时先开放基础功能 | BuiltinsTest、ResolutionTest、ModuleRuntimeTest |
 | 私有工作区 v1、v2 与公开模板 v1 | 工作区按校园账号保存，含插件配置时采用 v2。模板只带布局及内置选项，不安装组件，不包含插件配置或备注。未知组件保留位置。外部非法配置拒绝导入 | 工作区维护者检查上一份可读快照、恢复默认、重试保存。变更字段时迁移旧实例 | WorkspaceCodecTest、WorkspaceStoreTest、WorkspaceRecoveryTest |
 | 加密备份 v1–v12 | 读取历史格式，输出版本随内容决定。[各代字段与限制](../README.md#备份与恢复)。不迁移系统授权、目录信任和插件包 | 数据维护者复核归属、重复导入和更新顺序。无法识别的版本先停止导入，保留原文件 | BackupCodecTest、ScheduleArchiveTest、RestoreReportTest |
+| 应用内示例与概览快捷操作 | 随身便签、下一节课和作业便签复用 API 4、2 和 5。宿主升级不自动安装或启用示例，工作区格式不变 | 已安装的本地包按整包摘要识别。同标识不同包和目录安装均不会被示例覆盖。移除重装保留卡位，授权需要重新确认 | PluginExampleTest、PluginPlacementTest、PluginStoreTest |
 | 本地声明式插件 API 1 | [稳定契约候选](../sdk/COMPATIBILITY.md)。静态视图和经授权的考试摘要。宿主校验、渲染与导航 | 插件和 SDK 维护者负责双端兼容。可停用、撤权、回滚到可接受的上一版或移除 | Api1StabilityTest、Api1ExamContractTest、SdkCompatibilityTest、PluginStoreTest、PluginRecoveryTest |
 | 本地声明式插件 API 2 | 保留 API 1，增加 [下一节课](../sdk/examples/next-course)。包含此节点的包要求最低 API 2，单独申请 `schedule.next.read` | 仅前台可见且已授权的卡片可使用本地投影。旧版两位授权记录不会自动获得课程权限 | PluginSurfaceTest、SdkCompatibilityTest、PluginStoreTest、[SDK 课程测试](../sdk/tests/test_api2_course.py) |
 | 本地声明式插件 API 3 | 保留 API 1、2。[课前手册](../sdk/examples/campus-agenda) 演示同包卡片组合、概览入口和动作，页面要求最低 API 3 | 无新权限。页面只复用本包卡片。工作区 v1 保存入口标识，未安装或未授权时隐藏。更新、移除或撤权后旧入口失效 | PluginSurfaceTest、SdkCompatibilityTest、[SDK 页面测试](../sdk/tests/test_api3_pages.py) |

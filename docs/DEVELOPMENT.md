@@ -451,6 +451,16 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 开发示例与离线预览见 [SDK 指南](../sdk/README.md)。清单和节点定义由 [Schema](../sdk/schema.json) 维护。变更时同步宿主的受限解析器与 [共享用例](../sdk/compat/cases.json)，用 `python -B sdplugin generate` 重建 API 参考与类型提示。CI 在 SDK 目录运行生成一致性检查与独立 Python 测试，Android 的 `SdkCompatibilityTest` 将相同输入逐份装包再比较接受和拒绝结论。Android 的 `PluginAssignmentTest` 和 Python 回放还共用[作业时间用例](../sdk/compat/api5/next-assignment.json)。不要提交本地输出物、个人数据或签名材料。
 
+### 从示例安装到概览
+
+[应用构建](../app/build.gradle.kts)中的 `preparePluginExamples` 从 SDK 选取 `quick-note`、`next-course`、`assignment-focus` 的 `manifest.json` 和各自的一份视图。每个 `Zip` 任务固定顺序并去除源文件时间戳，之后 `Sync` 清理已不再选择的产物。生成目录同时供应用资源和 JVM 测试读取。Android 构建不执行 Python。调试预览、私有配置和 SDK 工具不要放进 APK。
+
+[PluginExample](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginExample.kt) 定义三个固定来源及其预期标识、标题和权限。仅当用户选择示例才读取 APK 中的对应文件，经过 `PluginCodec` 和本地安装确认。普通文件、内置示例与签名目录分别保留入口和失败重试方式。只在本地安装且整包摘要相同时直达原详情。示例安装不替换同标识的其他包，也不参与应用升级时的数据迁移。
+
+[PluginPlacement](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginPlacement.kt) 按当前方案决定添加、显示或查看。已有多个隐藏实例时交由工作区选择。查看优先定位从概览进入的可见实例。确认写入前复核账号、安装快照和工作区，变更按原方案修订保存。工作区和插件清单不新增字段。预览、取消与查看都不写入卡片设置。
+
+复验时先从空账号安装一张随身便签，再复制卡片，分别编辑两份文字。核对「管理 → 查看」返回原卡片。隐藏、停用、恢复、重装时检查实例标识与备注。对照 `PluginExampleTest`、`PluginPlacementTest` 和 `PluginStoreTest`，再用另一账号确认位置、授权和设置互不影响。升级时同时测试旧版本已有同标识包、拒绝授权和旧版宿主不识别新字段的情况。
+
 ## 离线插件目录
 
 维护者使用[独立签名工具](../sdk/catalog/README.md)核对已审核的包摘要。目录身份、应用正式签名和 CI 签名必须分开。宿主在预览和提交时分别复核，绑定当前账号、不可回退的目录序号、签名身份以及发布来源。首次绑定与密钥轮换均展示指纹供人工核对。

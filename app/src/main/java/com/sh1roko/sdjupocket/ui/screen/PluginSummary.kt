@@ -59,7 +59,7 @@ internal fun PluginSummary(
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                Text(card.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
+                Text(binding.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
             }
             if (onSettings != null) TopBarAction("设置", onClick = onSettings)
             if (onManage != null) TopBarAction(

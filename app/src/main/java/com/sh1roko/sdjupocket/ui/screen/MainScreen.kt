@@ -246,6 +246,8 @@ private fun SignedInScreen(
     }
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
     var pageDigest by rememberSaveable { mutableStateOf<String?>(null) }
+    var managedDigest by rememberSaveable { mutableStateOf<String?>(null) }
+    var managedInstance by rememberSaveable(workspace.id) { mutableStateOf<String?>(null) }
     var guardWorkspace by remember { mutableStateOf(false) }
     var guardReminder by remember { mutableStateOf(false) }
     var savingSource by remember { mutableStateOf(false) }
@@ -268,6 +270,10 @@ private fun SignedInScreen(
         if (moduleStore.current !== modules) return
         if (!modules.allows(page)) return explainDisabled()
         if (page == Destination.ScheduleRules) cellKey = null
+        if (page == Destination.Plugins) {
+            managedDigest = null
+            managedInstance = null
+        }
         destination = page
     }
     LaunchedEffect(modules, tabs) {
@@ -318,6 +324,16 @@ private fun SignedInScreen(
         pageDigest = page.install.pkg.sha256
         open(Destination.PluginPage)
     }
+    fun managePlugin(binding: CardBinding, instance: String) {
+        if (recovery || destination != null || effectiveTab != MainTab.Overview || !extensions.current() ||
+            extensions.cards[binding.card.id] !== binding.origin || window.workspaces.value !== workspaceState
+        ) return
+        open(Destination.Plugins)
+        if (destination == Destination.Plugins) {
+            managedDigest = binding.install.pkg.sha256
+            managedInstance = instance
+        }
+    }
     suspend fun applyPluginChange(expected: PluginState, change: PluginChange) = withContext(Dispatchers.IO) {
         ServiceLocator.plugins.change(account, expected, change) { publish ->
             session.accounts.commit(generation) {
@@ -331,6 +347,17 @@ private fun SignedInScreen(
             session.accounts.commit(generation) {
                 moduleStore.current === modules && session.loginName == account &&
                     (!fromPlugin || extensions.current()) && workspaces.replace(account, workspaceState, next)
+            }
+        }
+    var focus by remember(generation, workspace.id, workspace.revision) { mutableStateOf<OverviewFocus?>(null) }
+    fun pluginOverview(from: String? = null) = if (recovery) null
+        else PluginOverview(workspaceState, extensions, from, save = { saveWorkspace(it, fromPlugin = true) }) { slot ->
+            if (destination == route && moduleStore.current === modules && extensions.current() &&
+                window.workspaces.value === workspaceState
+            ) {
+                focus = OverviewFocus(slot) { focus = null }
+                selectTab(MainTab.Overview)
+                back()
             }
         }
     val controls = rememberPluginCardControls(
@@ -390,11 +417,13 @@ private fun SignedInScreen(
                         HomeScreen(
                             selectedTab = effectiveTab,
                             workspace = workspace,
+                            focus = focus,
                             tabs = tabs,
                             modules = modules,
                             onSelect = ::selectTab,
                             onOpen = ::open,
                             onOpenPlugin = ::openPluginPage,
+                            onManagePlugin = ::managePlugin,
                             onOpenCell = {
                                 open(Destination.ScheduleRules)
                                 if (destination == Destination.ScheduleRules) cellKey = it
@@ -445,13 +474,16 @@ private fun SignedInScreen(
                         catalog != null && page == Destination.PluginPage -> key(pageId, pageDigest) {
                             PluginPageScreen(
                                 pageId, pageDigest, catalog, workspace, modules, active, back,
+                                overview = pluginOverview(),
                                 onSaving = { savingPlugin = it },
                                 applyChange = { applyPluginChange(catalog, it) },
                             )
                         }
-                        catalog != null -> PluginScreen(catalog, applyChange = { change ->
-                            applyPluginChange(catalog, change)
-                        }, active = active, onBack = back, onSaving = { savingPlugin = it })
+                        catalog != null -> PluginScreen(
+                            catalog, applyChange = { applyPluginChange(catalog, it) },
+                            active = active, onBack = back, onSaving = { savingPlugin = it },
+                            onlyDigest = managedDigest, overview = pluginOverview(managedInstance),
+                        )
                         readFailure -> LaunchedEffect(Unit) {
                             readFailure = false
                             Toast.makeText(context, "无法读取扩展目录，请检查存储空间", Toast.LENGTH_SHORT).show()
@@ -544,12 +576,14 @@ private class ModuleOwner(
 @Composable
 private fun HomeScreen(
     workspace: Workspace,
+    focus: OverviewFocus?,
     selectedTab: MainTab,
     tabs: List<MainTab>,
     modules: ModuleSnapshot,
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenPlugin: (PluginPageBinding) -> Unit,
+    onManagePlugin: (CardBinding, String) -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
     active: Boolean,
@@ -703,12 +737,14 @@ private fun HomeScreen(
                                                 contentPadding = padding,
                                                 scrollUnderTopBar = scrollUnderTopBar,
                                                 cards = visibleCards,
+                                                focus = focus,
                                                 pluginRows = pluginRows,
                                                 actions = workspace.actions,
                                                 sources = sources,
                                                 modules = modules,
                                                 onOpen = onOpen,
                                                 onOpenPlugin = onOpenPlugin,
+                                                onManagePlugin = onManagePlugin,
                                                 onOpenSchedule = { tomorrow ->
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {

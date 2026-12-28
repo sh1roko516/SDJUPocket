@@ -59,6 +59,16 @@ internal object PluginCodec {
     fun parse(bytes: ByteArray): PluginPackage {
         val files = PluginArchive(bytes).files()
         val manifest = PluginJson(requireNotNull(files["manifest.json"]) { "插件缺少清单" }).parse()
+        // A future format may add unknown fields. Direct users to a compatible app before
+        // validating the current schema, without interpreting any future declarations.
+        val api = manifest.obj("api")
+        val min = api.int("min")
+        val max = api.int("max")
+        require(min >= 1 && max >= min) { "插件的 API 版本范围无效，请向作者索取修正后的插件包。" }
+        require(min <= API) {
+            "此插件最低需要 API $min，当前应用支持 API 1–$API。请升级口袋电机或选择兼容版本的插件包。"
+        }
+        api.only("min", "max")
         manifest.only("id", "name", "source", "version", "api", "kind", "requires", "permissions",
             "network", "resources", "cards", "pages")
         val id = manifest.string("id")
@@ -72,10 +82,8 @@ internal object PluginCodec {
         version(release)
         require(manifest.string("kind") == "declarative") { "仅支持声明式插件，脚本已关闭" }
         require(manifest.list("network").isEmpty()) { "离线插件不能声明联网目标" }
-        val api = manifest.obj("api")
-        api.only("min", "max")
         val permissions = permissions(manifest)
-        require(compatible(api.int("min"), api.int("max"), permissions)) { "插件与宿主 API 版本不兼容" }
+        require(compatible(min, max, permissions)) { "插件声明的 API 版本与所需权限不匹配，请联系插件作者。" }
 
         val resources = mutableMapOf<String, String>()
         if ("resources" in manifest) {
@@ -87,7 +95,7 @@ internal object PluginCodec {
                 resources[path] = label(text.removeSuffix("\n").removeSuffix("\r"), 512)
             }
         }
-        val pages = pages(manifest, api.int("min"), id)
+        val pages = pages(manifest, min, id)
         val views = Views(resources, permissions, pages)
         val pageCards = pages.values.flatMapTo(mutableSetOf()) { it.cardIds }
         val expected = mutableSetOf("manifest.json").apply { addAll(resources.keys) }
@@ -105,7 +113,7 @@ internal object PluginCodec {
             expected += path
             val view = requireNotNull(files[path]) { "插件缺少已声明的视图" }
             val key = "$id/$local"
-            val settings = item.settings(api.int("min"))
+            val settings = item.settings(min)
             val root = views.parse(view, settings, allowLinks = key !in pageCards)
             PluginCard(key, title, root, settings)
         }
@@ -114,7 +122,7 @@ internal object PluginCodec {
         views.verifyUsage()
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
         return PluginPackage(
-            id, name, release, source, permissions, contributions, digest, api.int("min"), api.int("max"),
+            id, name, release, source, permissions, contributions, digest, min, max,
             pages.values.toList(),
         )
     }

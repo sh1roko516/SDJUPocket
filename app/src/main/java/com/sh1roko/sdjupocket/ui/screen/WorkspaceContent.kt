@@ -106,7 +106,7 @@ internal fun WorkspaceCards(
     }))
     fun label(card: WorkspaceCard): String {
         val group = cards.filter { it.label == card.label }
-        val title = external[card.type]?.takeIf { card.supported }?.card?.title ?: card.label
+        val title = external[card.type]?.takeIf { card.supported }?.title ?: card.label
         return if (group.size > 1) "$title ${group.indexOf(card) + 1}" else title
     }
     val canAdd = cards.size < Workspace.MAX_CARDS
@@ -199,7 +199,7 @@ internal fun WorkspaceCards(
     }
     if (canAdd && external.isNotEmpty()) SettingsSection("插件卡片") {
         external.forEach { (type, binding) ->
-            SettingActionRow(binding.card.title + " · " + binding.install.pkg.name, {
+            SettingActionRow(binding.title + " · " + binding.install.pkg.name, {
                 if (plugins.current()) {
                     val card = WorkspaceCard(java.util.UUID.randomUUID().toString(), type)
                     change(workspace.copy(cards = cards + card))

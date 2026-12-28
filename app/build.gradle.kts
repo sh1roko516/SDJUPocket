@@ -3,10 +3,35 @@ plugins {
     id("sdjupocket.android.compose")
 }
 
+// Only these reviewed manifests and views ship. Never package an SDK workspace, fixtures or dist/.
+val pluginExamples = mapOf(
+    "quick-note" to "note",
+    "next-course" to "next",
+    "assignment-focus" to "focus",
+).map { (template, view) ->
+    tasks.register<Zip>("bundlePlugin" + template.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }) {
+        from(rootProject.file("sdk/examples/$template")) { include("manifest.json", "views/$view.json") }
+        destinationDirectory.set(layout.buildDirectory.dir("plugin-examples/$template"))
+        archiveFileName.set("$template.sdplugin")
+        entryCompression = ZipEntryCompression.STORED
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
+}
+
+// The current legacy Android source sets take plain paths. Wire the generator once for all variants.
+val exampleAssets = layout.buildDirectory.dir("generated/plugin-assets").get().asFile
+val preparePluginExamples = tasks.register<Sync>("preparePluginExamples") {
+    from(pluginExamples) { into("plugin-examples") }
+    into(exampleAssets)
+}
+tasks.named("preBuild") { dependsOn(preparePluginExamples) }
+
 android {
     namespace = "com.sh1roko.sdjupocket"
 
-    sourceSets.getByName("test").resources.srcDir(rootProject.file("sdk/compat"))
+    sourceSets.getByName("main").assets.srcDir(exampleAssets)
+    sourceSets.getByName("test").resources.srcDirs(rootProject.file("sdk/compat"), exampleAssets)
 
     defaultConfig {
         applicationId = "com.sh1roko.sdjupocket"

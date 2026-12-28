@@ -74,6 +74,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /**
  * Render only configured cards. Keep page loads independent of lazy item composition.
  */
+internal class OverviewFocus(val instance: String, val consumed: () -> Unit)
+
 @Composable
 internal fun OverviewScreen(
     cards: List<WorkspaceCard>,
@@ -83,7 +85,9 @@ internal fun OverviewScreen(
     modules: ModuleSnapshot,
     onOpen: (Destination) -> Unit,
     onOpenPlugin: (PluginPageBinding) -> Unit,
+    onManagePlugin: (CardBinding, String) -> Unit,
     modifier: Modifier = Modifier,
+    focus: OverviewFocus? = null,
     academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
@@ -134,6 +138,13 @@ internal fun OverviewScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
         val rows = remember(cards, wide) { overviewRows(cards, wide) { it.item } }
+        // Jump once to the actual row after filtering and wide-screen pairing. Ordinary tab
+        // switches continue to restore their own scroll positions.
+        if (active && focus != null) LaunchedEffect(focus, rows, shortcuts) {
+            val row = rows.indexOfFirst { group -> group.any { it.instance == focus.instance } }
+            if (row >= 0) scroll.scrollToItem(row + 1 + if (shortcuts.isEmpty()) 0 else 1)
+            focus.consumed()
+        }
         val top = contentPadding.calculateTopPadding()
         LazyColumn(
             state = scroll,
@@ -184,7 +195,7 @@ internal fun OverviewScreen(
                     val binding = pluginRows[instance.instance] ?: return@items
                     ExtensionSummary(
                         binding, modules, clock, data, onOpen,
-                        rowKey = instance.instance, openPage = onOpenPlugin,
+                        rowKey = instance.instance, openPage = onOpenPlugin, manage = { onManagePlugin(binding, instance.instance) },
                     )
                     return@items
                 }

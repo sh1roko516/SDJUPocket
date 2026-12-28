@@ -97,7 +97,7 @@ internal fun PluginSettingsDialog(
                     ) { onApply(selection) }
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    SettingsRow(card.title, subtitle = "本地插件 · ${pkg.name}\n$scopeLabel")
+                    SettingsRow(binding.title, subtitle = "本地插件 · ${pkg.name}\n$scopeLabel")
                     if (review) WorkspaceHint(when {
                         foreign -> "安装来源已变化。未读取旧设置，保存后将替换原有配置。"
                         schema == null -> "此版本不再提供设置。确认后将清除此卡片的旧配置。"
@@ -178,9 +178,13 @@ private fun PluginChoice(field: SettingField, value: String, enabled: Boolean, u
 private fun PluginNote(field: SettingField, value: String, enabled: Boolean, update: (String) -> Unit) {
     val focus = LocalFocusManager.current
     val valid = field.accepts(value)
+    var overflow by remember(field.id, value) { mutableStateOf(false) }
     TextField(
         value = value,
-        onValueChange = { if (it.length <= CardPreferences.MAX_TEXT) update(it) },
+        onValueChange = {
+            overflow = it.length > CardPreferences.MAX_TEXT
+            if (!overflow) update(it)
+        },
         label = field.label,
         singleLine = true,
         enabled = enabled,
@@ -188,13 +192,23 @@ private fun PluginNote(field: SettingField, value: String, enabled: Boolean, upd
         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
     )
-    if (!valid || value.length >= CardPreferences.MAX_TEXT - 10) {
+    if (overflow || !valid || value.length >= CardPreferences.MAX_TEXT - 10) {
         Text(
-            if (valid) "${value.length} / ${CardPreferences.MAX_TEXT}"
-            else "请填写单行纯文本，避免尖括号和不可见控制符。",
+            when {
+                overflow -> "超出 ${CardPreferences.MAX_TEXT} 字限制，原内容已保留。请缩短后再输入。"
+                value.isBlank() -> "内容不能为空，请输入文字或使用默认内容。"
+                !valid -> "请填写单行纯文本，避免尖括号和不可见控制符。"
+                else -> "${value.length} / ${CardPreferences.MAX_TEXT}"
+            },
             Modifier.padding(horizontal = 16.dp),
-            color = if (valid) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.error,
+            color = if (valid && !overflow) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.error,
             style = MiuixTheme.textStyles.footnote2,
         )
+        if (!valid) SettingActionRow("仅恢复这项内容", {
+            if (enabled) {
+                focus.clearFocus()
+                update(field.initial)
+            }
+        }, trailingText = "恢复")
     }
 }

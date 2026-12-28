@@ -137,7 +137,11 @@ python sdk/sdplugin dev ./homework --fixture assignments-next --settings sdk/fix
 
 按[时间边界用例](compat/api5/next-assignment.json)核对截止行为。宿主从已筛选的待交列表中排除已到截止时刻的项目，按最早截止时间选择一项，同一时刻取原顺序的第一项。作业名和课程名各最多 80 个 UTF-16 码元，空作业名显示「未命名作业」，空课程名省略。展示截止或预计截止时间，格式为上海时区的 `yyyy-MM-dd HH:mm`。剩余时间向下取整，不满一分钟显示「不足 1 分钟」。严格少于 24 小时才强调剩余时间。作业节点没有链接、宿主跳转或提交操作。
 
-## 七份示例
+## 示例列表
+
+只想先看手机上的效果，可以打开「更多 → 个性化 → 插件管理 → 从示例开始」。提供此入口的宿主随应用附带 `quick-note`、`next-course` 和 `assignment-focus`。预览使用合成内容，安装后仍需手动启用。课程与作业分别授权，随身便签无需授权。启用后点「添加到概览 → 添加 → 查看」，就能在实际布局上测试卡片。
+
+想改写示例，请用 `create` 创建独立标识，并设置自己的来源。Android 与 SDK 可以从相同的清单和视图生成不同字节的压缩包。宿主按完整文件摘要识别同一份本地安装，内置示例不会覆盖其他同标识的包。手动测试新版时保持原标识和来源，递增版本号，升级后重新核对权限。
 
 在空目录中完成下列流程。对每个目录执行 `sdplugin check 目录`、`sdplugin dev 目录`、`sdplugin build 目录` 和 `sdplugin inspect ./dist/目录.sdplugin`。
 
@@ -147,6 +151,7 @@ python sdk/sdplugin dev ./homework --fixture assignments-next --settings sdk/fix
 | `sdplugin create exam --template exam-countdown` | 声明唯一的考试读取权限，使用 `--fixture exams-next` 模拟授权后的显示 |
 | `sdplugin create course --template next-course` | 仅声明下一节课读取，使用 `--fixture courses-next` 模拟授权后的显示 |
 | `sdplugin create agenda --template campus-agenda` | 课程和考试分别授权。启用后在「更多」打开学习日程 |
+| `sdplugin create note --template quick-note` | [随身便签](examples/quick-note) 只显示本地可编辑的文本，无需授权。适合练习卡片设置 |
 | `sdplugin create focus --template study-focus` | 课程、考试和提醒可以在概览和「今日学习」分别设置 |
 | `sdplugin create homework --template assignment-focus` | 仅声明待交作业读取，使用 `--fixture assignments-next` 预览 |
 | `sdplugin create gpa --template gpa-summary` | 无权限，静态展示合成 GPA 3.70，计入两门课、共五学分 |
@@ -157,7 +162,7 @@ GPA 示例只演示已投影成绩的展示。API 1 至 5 均不能读取真实�
 
 1. 将 `dist/` 中需要测试的 `.sdplugin` 文件复制到安装了兼容版本口袋电机的手机。进入「更多 → 个性化 → 插件管理」→「从文件安装」，分别选择文件。
 2. 核对来源标识、版本、卡片、联网目标和权限。包未签名，来源由作者填报。SHA-256 只标识整份文件的字节，不能证明作者身份。
-3. 安装后默认停用。Hello 与 GPA 无需数据授权即可启用。考试卡和课程卡需分别授权当前账号的考试读取和下一节课读取，再打开「启用插件」。考试按钮只打开宿主考试页。
+3. 安装后默认停用。随身便签、Hello 与 GPA 无需数据授权即可启用。考试卡和课程卡需分别授权当前账号的考试读取和下一节课读取，再打开「启用插件」。考试按钮只打开宿主考试页。
 4. 启用课前手册后，打开「更多」底部的「学习日程」，点「查看考试安排」，返回时应留在原来的插件页面。「管理」打开当前插件详情。还可在「工作区 → 动作」添加页面，或在「工作区 → 卡片」添加课前速览。
 5. 启用学习便签。在「工作区 → 卡片」添加学习速览，点齿轮复制一份后保存。只在第一张卡上点「设置」关闭考试，修改备注，检查第二张卡仍保持默认。打开「更多 → 今日学习」，单独设置考试优先。重启后核对三个位置，分别尝试取消、恢复默认和更换方案。备注会直接显示在界面上，请勿填写敏感信息。
 6. 安装作业便签，分别检查未授权、已授权但未登录学习通、登录后有待交作业的状态。把「待交作业」添加到概览，在「更多 → 作业提醒」单独关闭「显示待交作业」，保留提交提示。确认概览不受影响。
@@ -207,7 +212,7 @@ python sdplugin generate --check
 python -B -m unittest discover -s tests -v
 ```
 
-[共享用例](compat/cases.json) 保存每个文件的原始文本，保留重复 JSON 键和非法数值写法，便于宿主与 CLI 对照接受和拒绝结果。测试还从空目录创建四种示例，验证重放、打包、检查和重复构建字节一致性。真机安装、授权与回滚需要按上面的手动导入步骤另行验证。
+[共享用例](compat/cases.json) 保存每个文件的原始文本，保留重复 JSON 键和非法数值写法，便于宿主与 CLI 对照接受和拒绝结果。测试还从空目录逐一创建各模板，验证重放、打包、检查和重复构建字节一致性。真机安装、授权与回滚需要按上面的手动导入步骤另行验证。
 
 ## 发布离线目录
 

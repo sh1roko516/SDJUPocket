@@ -39,6 +39,7 @@ internal class CardBinding private constructor(
     constructor(install: InstalledPlugin, card: PluginCard) : this(install, card, null, null)
 
     val origin = base ?: this
+    val title: String = base?.title ?: install.pkg.cardTitle(card)
     val display = if (preferences != null && !install.settingsOrigin.accepts(preferences.origin)) {
         PluginDisplay(null, review = true)
     } else card.display(preferences?.choices)
@@ -60,6 +61,11 @@ internal class PluginPageBinding(
     val title = install.pkg.pageTitle(spec)
     val label = "$title · ${install.pkg.name}"
 }
+
+// Qualify all titles if any collide, including titles that already look like a qualified label.
+internal fun PluginPackage.cardTitle(card: PluginCard): String =
+    if (cards.distinctBy { it.title }.size == cards.size) card.title
+    else "${card.title} · ${card.id.substringAfter('/')}"
 
 internal fun PluginPackage.pageTitle(page: PluginPageSpec): String =
     if (pages.distinctBy { it.title }.size != pages.size) {
@@ -202,7 +208,7 @@ internal fun ExtensionSummary(
     data: PluginProjections, open: (Destination) -> Unit,
     rowKey: String = binding.card.id,
     openPage: ((PluginPageBinding) -> Unit)? = null,
-    showManage: Boolean = true,
+    manage: (() -> Unit)? = null,
 ) {
     val surface = LocalPlugins.current
     if (!surface.current() || surface.cards[binding.card.id] !== binding.origin) return
@@ -247,7 +253,7 @@ internal fun ExtensionSummary(
         onExams = if (!surface.opensExams(binding, modules)) null else ({
             if (surface.opensExams(binding, modules)) open(Destination.ExamsAndGrades)
         }),
-        onManage = if (showManage) ({ if (surface.current()) open(Destination.Plugins) }) else null,
+        onManage = manage,
         onPage = openPage?.let { navigate ->
             { spec -> surface.link(binding, spec)?.let(navigate) }
         },

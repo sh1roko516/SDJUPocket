@@ -55,6 +55,7 @@ internal fun PluginPageScreen(
     onBack: () -> Unit,
     onSaving: (Boolean) -> Unit,
     applyChange: suspend (PluginChange) -> Unit,
+    overview: PluginOverview?,
 ) {
     val surface = LocalPlugins.current
     val page = surface.resolvePage(id, digest)
@@ -86,7 +87,10 @@ internal fun PluginPageScreen(
                             state.paused -> SettingsRow("全部插件已暂停", subtitle = "在「更多 → 插件管理」解除暂停后重试。")
                             owner in state.quarantined -> SettingsRow("插件已隔离", subtitle = "请在「插件管理」核对安装文件。")
                             current == null -> SettingsRow("插件已移除", subtitle = "重新安装并启用插件后，原来的快捷动作会恢复。")
-                            installed == null -> SettingsRow("插件已更新", subtitle = "请从「更多」重新打开新版页面。")
+                            installed == null -> SettingsRow(
+                                "插件版本已变化",
+                                subtitle = "请在「更多 → 插件管理」核对版本、权限和启用状态。若此版本仍有该页面，可从「更多」重新打开。",
+                            )
                             else -> {
                                 val reason = when {
                                     installed.blocked -> "插件已隔离，请核对版本或来源。"
@@ -113,7 +117,8 @@ internal fun PluginPageScreen(
                         saving = it
                         onSaving(it)
                     },
-                    onlyPluginId = installed.pkg.id,
+                    onlyDigest = installed.pkg.sha256,
+                    overview = overview,
                 )
             }
             PageChild.Exams -> if (canShowExams) {
@@ -169,7 +174,7 @@ private fun PageCards(
             }
             items(page.cards, key = { it.card.id }) { card ->
                 ExtensionSummary(
-                    rows.getValue(card.card.id), modules, clock, data, showManage = false,
+                    rows.getValue(card.card.id), modules, clock, data,
                     open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
                 )
             }
