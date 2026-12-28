@@ -41,7 +41,7 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
                 val items = json.optJSONArray(key) ?: continue
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
-                    require(item.week() in 0..60)
+                    require(item.integer("weekIndex", 0) in 0..60)
                 }
             }
             return true
@@ -87,10 +87,10 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
     private fun readObject(payload: String): JSONObject {
         // Existing snapshots may predate the byte limit. Only newly stored documents enforce it.
         try {
-            val fields = SchedulePayload.countRootFields(payload, maxDepth = 32)
+            val fields = SchedulePayload.countJsonFields(payload, maxDepth = 32, includeNested = true)
             val input = JSONTokener(payload)
             val json = JSONObject(input)
-            require(json.length() == fields)
+            require(fieldCount(json) == fields)
             require(input.nextClean() == '\u0000')
             return json
         } catch (_: JSONException) {
@@ -99,6 +99,20 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
         } catch (_: IllegalArgumentException) {
             throw SchoolScheduleError("教务课表格式无效")
         }
+    }
+
+    // Count object fields including individual lessons. A duplicate anywhere in the tree
+    // would otherwise be silently discarded by Android's JSONObject (even an escaped key).
+    private fun fieldCount(value: Any?): Int {
+        var count = 0
+        when (value) {
+            is JSONObject -> {
+                count = value.length()
+                for (key in value.keys()) count += fieldCount(value.opt(key))
+            }
+            is JSONArray -> for (i in 0 until value.length()) count += fieldCount(value.opt(i))
+        }
+        return count
     }
 
     private class Calendar {
@@ -111,18 +125,18 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
         val date: String, val week: Int, val name: String, val place: String, val start: String, val end: String,
     )
 
-    private fun JSONObject.week(): Int {
-        if (isNull("weekIndex")) return 0
-        val raw = opt("weekIndex")
+    private fun JSONObject.integer(key: String, missing: Int): Int? {
+        if (isNull(key)) return missing
+        val raw = opt(key)
         if (raw is Int) return raw
         val text = raw.toString().trim()
         text.toIntOrNull()?.let { return it }
         // Some cached school responses use 1.0 or "1.0". Never truncate fractions or wrap longs.
-        if (text.length > 32) return -1
+        if (text.length > 32) return null
         return try {
-            text.toBigDecimalOrNull()?.intValueExact() ?: -1
+            text.toBigDecimalOrNull()?.intValueExact()
         } catch (_: ArithmeticException) {
-            -1
+            null
         }
     }
 
@@ -134,14 +148,14 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
             val items = root.optJSONArray(key) ?: continue
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
-                val week = item.week()
-                if (week !in 0..60) throw SchoolScheduleError("教务课表周次无效")
+                val week = item.integer("weekIndex", 0)?.takeIf { it in 0..60 }
+                    ?: throw SchoolScheduleError("教务课表周次无效")
                 if (week == 0 || !item.optBoolean("teachingWeek", true)) continue
                 val monday = Semester.startOf(date, week)
                 if (!term.containsStart(monday)) continue
                 val calendar = calendars.getOrPut(monday) { Calendar() }
                 calendar.weeks.add(week)
-                val type = item.optInt("type", -1)
+                val type = item.integer("type", -1) ?: throw SchoolScheduleError("教务课表课程类型无效")
                 if (type == 0) continue
                 val name = (item.opt("context") as? String)?.takeIf { it.isNotBlank() && it != "null" }
                 if (type == 1 || name != null) calendar.hasCourse = true

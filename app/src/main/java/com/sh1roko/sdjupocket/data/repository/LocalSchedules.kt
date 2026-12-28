@@ -55,7 +55,7 @@ internal object LocalSchedulesCodec {
 
     fun decode(term: AcademicTerm, raw: String): LocalSchedules = checked {
         SchedulePayload.checkSize(raw)
-        val fields = SchedulePayload.countRootFields(raw, maxDepth = 4)
+        val fields = SchedulePayload.countJsonFields(raw, maxDepth = 4, includeNested = false)
         val input = JSONTokener(raw)
         val root = JSONObject(input)
         require(root.length() == fields)

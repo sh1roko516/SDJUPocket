@@ -18,7 +18,7 @@ object SchedulePayload {
     // Bound recursion before Android's JSONTokener builds arbitrary nested objects.
     // Other school formats need only the byte limit above.
     // Count before decoding: Android silently keeps only the final value of repeated keys.
-    fun countRootFields(raw: String, maxDepth: Int): Int {
+    fun countJsonFields(raw: String, maxDepth: Int, includeNested: Boolean): Int {
         var fields = 0
         var depth = 0
         var quoted = false
@@ -28,7 +28,7 @@ object SchedulePayload {
             quoted && c == '\\' -> escaped = true
             c == '"' -> quoted = !quoted
             quoted -> continue
-            depth == 1 && c == ':' -> fields++
+            c == ':' && (depth == 1 || includeNested) -> fields++
             c == '{' || c == '[' -> require(++depth <= maxDepth)
             c == '}' || c == ']' -> require(--depth >= 0)
             else -> require(c != '\'' && c != '/' && c != '#' && c != '=' && c != ';' && c != '\u0000')
