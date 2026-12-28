@@ -85,6 +85,27 @@ class IcsImportTest {
         assertEquals(listOf("20:30", "21:30"), result.lessons.map { it.end.toString() })
     }
 
+    @Test fun springForwardGapDoesNotConsumeCountInsideOrBeforeTeachingWindow() {
+        val march = LocalDate.of(2027, 3, 1)
+        fun weekly(extra: String = "") = event(
+            "RRULE:FREQ=WEEKLY;COUNT=3$extra",
+            start = "DTSTART;TZID=America/New_York:20270307T023000", end = "DURATION:PT30M",
+        )
+        fun parse(week: Long, extra: String = "") =
+            IcsImport.parse(calendar(weekly(extra)), Semester(march.plusWeeks(week), 6)).lessons
+
+        // March 14 has no 02:30 in New York. Starting later exercises both the skipped
+        // pre-semester cycle and the initially scanned cycle in the source time zone.
+        val dates = listOf(7, 21, 28).map(march::withDayOfMonth)
+        assertEquals(dates, parse(0).map { it.date })
+        assertEquals(listOf("15:30", "14:30", "14:30"), parse(0).map { it.start.toString() })
+        assertEquals(dates.drop(1), parse(2).map { it.date })
+        assertEquals(dates.takeLast(1), parse(3).map { it.date })
+        assertEquals(dates.takeLast(1), parse(2, "\nEXDATE;TZID=America/New_York:20270321T023000").map { it.date })
+        // With a two-week interval March 14 was never scheduled, so the gap changes nothing.
+        assertEquals(listOf(LocalDate.of(2027, 4, 4)), parse(4, ";INTERVAL=2").map { it.date })
+    }
+
     @Test fun countIncludesOccurrencesBeforeTermAndBeforeExclusionsInAPartialFirstWeek() {
         val result = preview(event(
             "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=WE,MO;COUNT=6\nEXDATE:20260921T081000",

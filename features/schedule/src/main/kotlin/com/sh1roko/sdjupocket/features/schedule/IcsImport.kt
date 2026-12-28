@@ -279,22 +279,55 @@ object IcsImport {
         val anchor = start.toLocalDate().minusDays(offset(firstDay).toLong())
         val from = semester.firstMonday.atStartOfDay(campusTimeZone).withZoneSameInstant(start.zone)
         val to = semester.mondayOf(semester.teachingWeeks + 1).atStartOfDay(campusTimeZone).withZoneSameInstant(start.zone)
-        // Jump directly to the first relevant cycle. COUNT still includes earlier and excluded dates.
+        // Jump to the first relevant cycle. EXDATE consumes COUNT, a missing wall time does not.
         var cycle = ChronoUnit.WEEKS.between(anchor, from.toLocalDate()).coerceAtLeast(0L) / interval
+        var gaps = 0
+        if ("COUNT" in rules && cycle > 0) {
+            gaps = earlierGaps(start, anchor.plusWeeks(cycle * interval)) { date ->
+                val days = ChronoUnit.DAYS.between(anchor, date)
+                days / 7 % interval == 0L && (days % 7).toInt() in offsets
+            }
+        }
         val times = mutableListOf<ZonedDateTime>()
         while (true) {
             val week = anchor.plusWeeks(cycle * interval)
             if (week > to.toLocalDate()) return times
             for ((index, day) in offsets.withIndex()) {
-                val ordinal = cycle * offsets.size + index - firstIndex
+                val ordinal = cycle * offsets.size + index - firstIndex - gaps
                 if (ordinal < 0) continue
                 if (ordinal >= count) return times
                 val local = week.plusDays(day.toLong()).atTime(start.toLocalTime())
                 val time = local.atZone(start.zone)
+                if (time.toLocalDateTime() != local) {
+                    gaps++
+                    continue
+                }
                 if (time >= to || (until != null && time.isAfter(until))) return times
-                if (time >= from && time.toLocalDateTime() == local) times.add(time)
+                if (time >= from) times.add(time)
             }
             cycle++
+        }
+    }
+
+    // Scan transitions, never every date since DTSTART. Skip unsupported historical ranges
+    // rather than silently returning an incorrect ordinal for an unusually distant semester.
+    private fun earlierGaps(start: ZonedDateTime, before: LocalDate, scheduled: (LocalDate) -> Boolean): Int {
+        val rules = start.zone.rules
+        var cursor = start.toInstant()
+        var gaps = 0
+        var transitions = 0
+        while (true) {
+            val change = rules.nextTransition(cursor) ?: return gaps
+            var date = change.dateTimeBefore.toLocalDate()
+            if (date >= before) return gaps
+            require(++transitions <= 512)
+            cursor = change.instant
+            if (!change.isGap) continue
+            while (date < before && date <= change.dateTimeAfter.toLocalDate()) {
+                val time = date.atTime(start.toLocalTime())
+                if (time >= change.dateTimeBefore && time < change.dateTimeAfter && scheduled(date)) gaps++
+                date = date.plusDays(1)
+            }
         }
     }
 }
