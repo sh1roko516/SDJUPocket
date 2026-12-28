@@ -420,10 +420,12 @@ private fun SignedInScreen(
                             focus = focus,
                             tabs = tabs,
                             modules = modules,
-                            onSelect = ::selectTab,
-                            onOpen = ::open,
-                            onOpenPlugin = ::openPluginPage,
-                            onManagePlugin = ::managePlugin,
+                            // Local function references compare equal across different captured
+                            // snapshots. Rebind these handlers when the catalog or workspace changes.
+                            onSelect = { selectTab(it) },
+                            onOpen = { open(it) },
+                            onOpenPlugin = { openPluginPage(it) },
+                            onManagePlugin = { binding, instance -> managePlugin(binding, instance) },
                             onOpenCell = {
                                 open(Destination.ScheduleRules)
                                 if (destination == Destination.ScheduleRules) cellKey = it
