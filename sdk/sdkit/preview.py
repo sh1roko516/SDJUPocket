@@ -244,8 +244,10 @@ def render(node, resources, state, page_links=None):
         course = f'<p>{escape(item["course"])}</p>' if item["course"] else ""
         emphasis = ' class="urgent"' if item["urgent"] else ""
         warning = f"<p>{ASSIGNMENT_STALE}</p>" if result == "stale" else ""
-        return (f'<strong>{escape(item["title"])}</strong>{course}<p{emphasis}>{escape(item["remaining"])}</p>'
-                f'<p>{escape(item["deadline"])}</p><p>{item["count"]} 项待交</p>{warning}')
+        return (f'<div class="assignment-row"><p>{item["count"]} 项待交</p>'
+                f'<p{emphasis}>{escape(item["remaining"])}</p></div>'
+                f'<strong class="assignment-title">{escape(item["title"])}</strong>{course}'
+                f'<p>{escape(item["deadline"])}</p>{warning}')
     if kind == "openPage":
         # Generated local anchors only. An authored string never becomes a URL.
         anchor, title = page_links[node["page"]]
@@ -269,8 +271,11 @@ h4{font-size:1.2em}
 .dark{--accent:#b5caff;background:#1c2230;color:#fff}
 .large{font-size:150%}
 .accent,strong{color:var(--accent)}
-.urgent{color:#af2c21;font-weight:600}
-.dark .urgent{color:#ffaea6}
+.assignment-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.3em .6em}
+.assignment-row p{margin:0}
+.assignment-title{color:inherit}
+.urgent{color:#af2c21;background:#ffebe7;border-radius:.7em;padding:.15em .5em;font-weight:600}
+.dark .urgent{color:#ffaea6;background:#472725}
 button{color:inherit;font:inherit;border:1px solid;padding:.45em 1em;border-radius:2em;background:transparent}
 progress{display:block;width:100%;accent-color:var(--accent)}
 ul{padding:0}

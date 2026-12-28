@@ -93,6 +93,9 @@ class AssignmentTest(unittest.TestCase):
         exact, estimated = [render(node, {}, frame) for frame in frames]
         self.assertEqual(1, exact.count('class="urgent"'))
         self.assertIn('<p class="urgent">剩余 30 分钟</p>', exact)
+        for html in (exact, estimated):
+            self.assertLess(html.index("项待交"), html.index("剩余"))
+            self.assertLess(html.index("剩余"), html.index('class="assignment-title"'))
         self.assertNotIn('class="urgent"', estimated)
         self.assertIn("预计截止 2027-01-05 08:00", estimated)
         self.assertIn("剩余 1 天 0 小时", estimated)
