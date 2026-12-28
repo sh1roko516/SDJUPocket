@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -8,7 +9,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCodec
+import com.sh1roko.sdjupocket.extensions.PluginExample
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
@@ -33,19 +36,59 @@ internal sealed interface PluginDocument {
 
 internal sealed interface PluginPage {
     data class Installed(val id: String) : PluginPage
-    class Preview(val pkg: PluginPackage, val entry: CatalogEntry?) : PluginPage
+    class Preview(
+        val pkg: PluginPackage,
+        val entry: CatalogEntry?,
+        val example: PluginExample? = null,
+    ) : PluginPage {
+        init { require(entry == null || example == null) }
+
+        fun matchesExample(current: InstalledPlugin?): Boolean =
+            example != null && current != null && current.channel == null && current.pkg.sha256 == pkg.sha256
+
+        fun blockedReason(current: InstalledPlugin?, quarantined: Boolean, fresh: Boolean): String? = when {
+            quarantined -> "同标识的插件已隔离。请先在插件管理中检查并移除隔离项。"
+            entry != null && !fresh -> "目录已失效，请重新导入有效索引后再选择插件包。"
+            current == null -> null
+            example != null -> "已有同标识的插件。为保留原有授权和配置，示例不会覆盖它。"
+            (current.channel == null) != (entry == null) -> "手动安装与第三方目录安装不能互相覆盖。"
+            current.pkg.source != pkg.source -> "来源与已安装版本（${current.pkg.source}）不一致，无法升级。"
+            current.pkg.sha256 == pkg.sha256 -> "此版本已安装，无需重复安装。"
+            PluginCodec.version(pkg.version) <= PluginCodec.version(current.pkg.version) ->
+                "请选择高于已安装版本 ${current.pkg.version} 的插件包。"
+            else -> null
+        }
+    }
     class Import(val snapshot: CatalogSnapshot) : PluginPage
 }
 
 // Never use file contents, a provider URI or a pending trust decision as a navigation key.
 internal class PluginCandidate(val page: PluginPage, val bytes: ByteArray)
 
-internal suspend fun readPluginDocument(
+// Keep asset reads, local imports and signed picks disjoint across retries and recreation.
+internal sealed interface PluginRead {
+    class Picked(val document: PluginDocument, val uri: Uri) : PluginRead
+    class Bundled(val example: PluginExample) : PluginRead
+}
+
+internal suspend fun PluginRead.read(context: Context, state: PluginState): PluginCandidate =
+    withContext(Dispatchers.IO) {
+        when (val job = this@read) {
+            is PluginRead.Bundled -> {
+                val bytes = context.assets.open(job.example.path).use(PluginCodec::read)
+                val pkg = job.example.preview(bytes)
+                PluginCandidate(PluginPage.Preview(pkg, null, job.example), bytes)
+            }
+            is PluginRead.Picked -> readPluginDocument(context.contentResolver, job.uri, job.document, state)
+        }
+    }
+
+private fun readPluginDocument(
     resolver: ContentResolver,
     uri: Uri,
     document: PluginDocument,
     state: PluginState,
-): PluginCandidate = withContext(Dispatchers.IO) {
+): PluginCandidate {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请通过系统文件选择器打开文件。" }
     val bytes = try {
         resolver.openInputStream(uri)?.use {
@@ -70,7 +113,7 @@ internal suspend fun readPluginDocument(
             PluginPage.Preview(pkg, document.entry)
         }
     }
-    PluginCandidate(preview, bytes)
+    return PluginCandidate(preview, bytes)
 }
 
 private val dateTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")

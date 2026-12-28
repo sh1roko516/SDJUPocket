@@ -262,6 +262,21 @@ class PluginCodecTest {
         rejects(duplicate)
     }
 
+    @Test fun newerApiOffersAnUpgradePathWithoutEchoingUnknownPermissions() {
+        val future = PluginCodec.API + 1
+        val newer = manifest.replace(""""min":1,"max":1""", """"min":$future,"max":$future""")
+            .replace(""""permissions":[]""", """"permissions":["future.read"]""")
+        val failure = assertThrows(IllegalArgumentException::class.java) { PluginCodec.parse(pack(newer)) }
+        val message = failure.message.orEmpty()
+        assertTrue(message.contains("最低需要 API $future"))
+        assertTrue(message.contains("API 1–${PluginCodec.API}"))
+        assertTrue("future.read" !in message)
+        val invalid = assertThrows(IllegalArgumentException::class.java) {
+            PluginCodec.parse(pack(newer.replace(""""max":$future""", """"max":1""")))
+        }
+        assertTrue(invalid.message.orEmpty().contains("版本范围无效"))
+    }
+
     private val card = """{"id":"hello","view":"$VIEW"}"""
     private val manifest = """
         {"id":"community.hello","version":"1.0.0","kind":"declarative","api":{"min":1,"max":1},

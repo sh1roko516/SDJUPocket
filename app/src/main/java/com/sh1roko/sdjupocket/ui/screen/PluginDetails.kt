@@ -15,7 +15,6 @@ import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginState
-import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
@@ -163,25 +162,19 @@ internal fun PluginDetails(
 
 @Composable
 internal fun PluginInstallPreview(
-    pkg: PluginPackage,
+    page: PluginPage.Preview,
     current: InstalledPlugin?,
     quarantined: Boolean,
-    entry: CatalogEntry?,
     fresh: Boolean,
     interactive: Boolean,
+    onManage: () -> Unit,
     confirm: (title: String, message: String, action: String) -> Unit,
 ) {
+    val pkg = page.pkg
+    val entry = page.entry
+    val bundled = page.example != null
     val previous = current?.pkg
-    val blocked = when {
-        quarantined -> "同标识的插件已隔离，请先移除后再安装。"
-        entry != null && !fresh -> "目录已失效，请重新导入有效索引后再选择插件包。"
-        current != null && (current.channel == null) != (entry == null) -> "手动安装与第三方目录安装不能互相覆盖。"
-        previous == null -> null
-        previous.source != pkg.source -> "来源与已安装版本（${previous.source}）不一致，无法升级。"
-        PluginCodec.version(pkg.version) <= PluginCodec.version(previous.version) ->
-            "请选择高于已安装版本 ${previous.version} 的插件包。"
-        else -> null
-    }
+    val blocked = page.blockedReason(current, quarantined, fresh)
     val upgrade = previous != null
     val added = pkg.permissions - previous?.permissions.orEmpty()
     val removed = previous?.permissions.orEmpty() - pkg.permissions
@@ -203,7 +196,7 @@ internal fun PluginInstallPreview(
             SettingsRow("配置与回滚", subtitle = "保留工作区的卡片和快捷动作位置。只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。")
         }
     }
-    PluginManifest(pkg, previous, installed = false, channel = entry?.channel)
+    PluginManifest(pkg, previous, installed = false, channel = entry?.channel, bundled = bundled)
     if (entry != null) {
         SettingsSection("第三方目录 · ${entry.author}") {
             SettingsRow("变更说明", subtitle = entry.changes)
@@ -211,10 +204,16 @@ internal fun PluginInstallPreview(
             SettingsRow("作者说明的数据用途", subtitle = entry.dataUse)
         }
     }
-    PluginCards(pkg, expandFirst = blocked == null)
+    if (blocked == null) PluginCards(pkg, expandFirst = true)
     SettingsSection("安装检查") {
         if (blocked != null) {
-            SettingsRow("无法${action}", subtitle = blocked)
+            SettingsRow(if (current == null) "无法安装" else "已保留当前版本", subtitle = blocked)
+            if (current != null) {
+                Button(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    enabled = interactive, onClick = onManage,
+                ) { Text("查看已安装版本") }
+            }
         } else {
             SettingsRow(
                 if (upgrade) "更新当前账号的插件" else "安装到当前账号",
@@ -226,8 +225,11 @@ internal fun PluginInstallPreview(
                 onClick = {
                     val update = if (previous == null) pkg.version else "${previous.version} → ${pkg.version}"
                     val permission = pkg.accessNotice()
-                    val origin = if (entry == null) "手动安装 · 声明来源 ${pkg.source}，发布者身份未经验证。"
-                    else "第三方目录 ${pkg.source} · ${channelName(entry.channel)}，包签名已验证。"
+                    val origin = when {
+                        bundled -> "内置示例 · 随口袋电机提供"
+                        entry != null -> "第三方目录 ${pkg.source} · ${channelName(entry.channel)}，包签名已验证。"
+                        else -> "手动安装 · 声明来源 ${pkg.source}，发布者身份未经验证。"
+                    }
                     confirm(
                         "${action}插件？",
                         "${pkg.id} · $update\n$origin\n\n$permission\n\n$notice",
@@ -242,15 +244,24 @@ internal fun PluginInstallPreview(
 }
 
 @Composable
-private fun PluginManifest(pkg: PluginPackage, previous: PluginPackage?, installed: Boolean, channel: String?) {
+private fun PluginManifest(
+    pkg: PluginPackage,
+    previous: PluginPackage?,
+    installed: Boolean,
+    channel: String?,
+    bundled: Boolean = false,
+) {
+    var showDetails by remember(pkg.sha256) { mutableStateOf(false) }
     SettingsSection("插件信息") {
         if (!installed) {
             val versions = if (previous == null) pkg.version else "${previous.version} → ${pkg.version}"
             SettingsRow(pkg.name, subtitle = "${pkg.id} · $versions")
             SettingsRowDivider()
         }
-        if (channel == null) {
-            SettingsRow("手动安装 · 声明来源 ${pkg.source}", subtitle = "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。")
+        if (bundled) {
+            SettingsRow("内置示例", subtitle = "随口袋电机提供，仅安装到当前账号，之后可随时移除。")
+        } else if (channel == null) {
+            SettingsRow("本地安装 · 声明来源 ${pkg.source}", subtitle = "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。")
         } else {
             SettingsRow(
                 "第三方目录 · ${pkg.source} · ${channelName(channel)}",
@@ -265,12 +276,29 @@ private fun PluginManifest(pkg: PluginPackage, previous: PluginPackage?, install
             )
         }
         SettingsRowDivider()
-        SettingValueRow("宿主 API", "${pkg.apiMin}–${pkg.apiMax}")
-        SettingsRowDivider()
-        SettingValueRow("联网与后台运行", "无")
-        SettingsRowDivider()
-        SelectionContainer { SettingsRow("文件 SHA-256", subtitle = pkg.sha256) }
+        SettingsRow(
+            "技术信息", subtitle = "插件 API 与文件校验值",
+            onClick = { showDetails = !showDetails },
+            trailing = { ExpandLabel(showDetails) },
+        )
+        SettingsReveal(showDetails) {
+            SettingsRowDivider()
+            SettingValueRow("宿主 API", if (pkg.apiMin == pkg.apiMax) "${pkg.apiMin}" else "${pkg.apiMin}–${pkg.apiMax}")
+            SettingsRowDivider()
+            SettingValueRow("联网与后台运行", "无")
+            SettingsRowDivider()
+            SelectionContainer { SettingsRow("文件 SHA-256", subtitle = pkg.sha256) }
+        }
     }
+}
+
+@Composable
+internal fun ExpandLabel(open: Boolean) {
+    Text(
+        if (open) "收起" else "展开",
+        style = MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.primary,
+    )
 }
 
 @Composable
@@ -295,9 +323,7 @@ private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean) {
                 title = card.title,
                 subtitle = card.id,
                 onClick = { expanded = if (open) null else card.id },
-                trailing = {
-                    Text(if (open) "收起" else "展开", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
-                },
+                trailing = { ExpandLabel(open) },
             )
             SettingsReveal(open) { PluginCardPreview(pkg, card) }
         }
