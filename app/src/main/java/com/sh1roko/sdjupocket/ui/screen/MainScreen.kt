@@ -273,7 +273,7 @@ internal fun MainScreen(
                                                 loggedIn = false
                                                 if (!cleared) {
                                                     Toast.makeText(
-                                                        context, "用电会话清除失败，下次打开用电设置时将重新检查", Toast.LENGTH_LONG,
+                                                        context, "已退出登录，部分本地会话清理失败", Toast.LENGTH_LONG,
                                                     ).show()
                                                 }
                                             } finally {
