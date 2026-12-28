@@ -1,5 +1,6 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.adapters.sdju.academic
 
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.Credits
 import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
 import com.sh1roko.sdjupocket.contracts.academic.PlanModule

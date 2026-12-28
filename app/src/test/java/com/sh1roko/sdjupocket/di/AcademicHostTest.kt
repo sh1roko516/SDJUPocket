@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSource
+import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicPage
+import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSession
 import com.sh1roko.sdjupocket.data.local.db.AcademicRestores
 import com.sh1roko.sdjupocket.contracts.academic.*
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
@@ -77,6 +80,66 @@ class AcademicHostTest {
         accounts.rotate(1L) {}
         assertTrue(runCatching { first.read { exams.refresh() } }.exceptionOrNull() is CancellationException)
         assertEquals(0, opens)
+    }
+
+    @Test fun onlineAndLegacyRowsGroupRepeatedExamTablesIdentically() = runBlocking {
+        fun table(course: String) = """
+            <table class="exam-table">
+            <tr><td>课程名称</td><td>考试时间</td></tr>
+            <tr><td>$course</td><td>周三</td></tr>
+            <tr><td colspan=2>携带证件</td></tr></table>
+        """
+        val names = listOf("数学", "英语")
+        val source = SdjuAcademicSource {
+            object : SdjuAcademicSession {
+                override suspend fun login() = "[]"
+                override suspend fun read(path: String, referer: String?) =
+                    SdjuAcademicPage(path, names.joinToString("", transform = ::table))
+            }
+        }
+        val groups = names.map { ExamGroup(false, listOf(Exam(it, "", "周三", "", emptyMap())), listOf("携带证件")) }
+        val cache = AcademicSection.Exams
+        val restored = cache.restore(cache.encode(groups, 1L))!!.data.single()
+        val online = source.exams().single()
+        assertEquals(names, online.entries.map { it.title })
+        assertEquals(names, restored.entries.map { it.title })
+        assertEquals(online.notes, restored.notes)
+    }
+
+    @Test fun cacheDoesNotOpenOrWaitForTheSchoolSession() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var sessionOpens = 0
+        val source = SdjuAcademicSource {
+            sessionOpens++
+            object : SdjuAcademicSession {
+                override suspend fun login(): String {
+                    entered.complete(Unit)
+                    release.await()
+                    throw java.io.IOException("offline")
+                }
+
+                override suspend fun read(path: String, referer: String?) = error("login failed")
+            }
+        }
+        val storage = AcademicStorage(Local(emptyList()), Local(emptyList()), Local())
+        val runtime = academicRuntime(storage, source)
+        try {
+            val reader = runtime.app.child().service(Builtin.Academic.id, AcademicCapabilities.reader)
+            assertEquals(12L, reader.exams.cached()!!.fetchedAt)
+            assertEquals(0, sessionOpens)
+            val refresh = async { runCatching { reader.plan.refresh() }.exceptionOrNull() }
+            withTimeout(5_000) { entered.await() }
+            assertEquals(12L, withTimeout(5_000) { reader.grades.cached() }!!.fetchedAt)
+            assertNull(withTimeout(5_000) { reader.plan.cached() })
+            release.complete(Unit)
+            assertTrue(refresh.await() is java.io.IOException)
+            assertEquals(1, sessionOpens)
+            assertEquals(12L, reader.grades.cached()!!.fetchedAt)
+        } finally {
+            release.complete(Unit)
+            runtime.app.close()
+        }
     }
 
     @Test fun unsavedGradesSurviveRepeatedPartialWritesWithTheRealRowFormat() = runBlocking {

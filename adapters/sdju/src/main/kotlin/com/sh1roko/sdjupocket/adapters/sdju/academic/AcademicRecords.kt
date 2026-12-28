@@ -1,5 +1,6 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.adapters.sdju.academic
 
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.Exam
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.contracts.academic.Grade
@@ -86,10 +87,10 @@ internal object AcademicRecords {
 
     class Sheet(val student: String, val semesters: Map<String, String>)
 
-    fun sheet(page: WebPage): Sheet {
+    fun sheet(page: SdjuAcademicPage): Sheet {
         val doc = page.doc
         val script = doc.scripts()
-        val student = page.url.pathSegments.last().takeIf { it.isId() }
+        val student = page.lastSegment.takeIf { it.isId() }
             ?: Regex("""\bstudentId\s*=\s*['"]?(\d+)""").find(script)?.groupValues?.get(1)
             ?: throw AcademicError("教务成绩单缺少学生标识")
         val semesters = linkedMapOf<String, String>()

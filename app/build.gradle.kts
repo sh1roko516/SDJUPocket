@@ -77,6 +77,7 @@ dependencies {
     implementation(project(":features:schedule"))
     implementation(project(":features:study"))
     implementation(project(":features:academic"))
+    implementation(project(":adapters:sdju"))
     implementation(project(":platform:runtime"))
 
     implementation(libs.jsoup)

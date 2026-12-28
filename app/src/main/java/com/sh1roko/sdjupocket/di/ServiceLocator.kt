@@ -32,11 +32,9 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpayElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
-import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
-import com.sh1roko.sdjupocket.data.repository.AcademicRepository
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
@@ -114,8 +112,7 @@ object ServiceLocator {
 
     private val academics by lazy {
         AccountServices(sessionStore.accounts, modules, Builtin.Academic, AcademicCapabilities.reader) {
-            val repository = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase, modules)
-            academicRuntime(repository.storage, repository)
+            academicRuntime(sessionStore, appDatabase, modules) { credentialStore }
         }
     }
     internal val academic get() = academics.current()

@@ -64,6 +64,7 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、标题、受限附件和能力契约 |
 | [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) | 课表、显示规则、学期快照与本地读取契约 |
 | [`:contracts:study`](../contracts/study/build.gradle.kts) | 作业、考试、截止时间、只读会话和提醒摘要接口 |
+| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、网页结构与查询顺序。仅引用教务契约，校方会话由宿主提供 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示，合并失效信号，协调续期和可选的本地提醒 |
 | [`:features:academic`](../features/academic/build.gradle.kts) | 分栏快照、重复刷新合并、成绩回填及恢复版本检查 |
@@ -85,7 +86,11 @@ flowchart LR
     Session --> Campus[学校服务客户端]
     Repo --> Campus
     VM --> Academic[教务查询服务]
-    Academic --> Repo
+    Academic --> Snapshot[教务分栏缓存]
+    Snapshot --> DB
+    Academic --> School[上海电机学院教务适配器]
+    School --> Transport[教务专用网页会话]
+    Transport --> Campus
     VM --> Learning[学习通查询服务]
     Learning --> Study[学习通网页客户端]
     Learning --> Reminders[本地作业提醒摘要]
@@ -174,7 +179,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 - 校内通知使用独立的内存会话。`NoticeWeb` 复用校园认证和校外访问客户端，读取学生门户 `site` 配置后获取站点 2、栏目 50 的通知。页码从 0 开始，每页 8 条，仅解析 JSONP 的数据部分。切换账号后旧请求失效。联调只记录数量和结构，禁止输出认证参数、会话或校内通知原文。
 - 正文由 `NoticeParser` 清理后交给禁用脚本的阅读页，校内图片走当前资讯会话。嵌入 PDF 在应用缓存目录临时打开，用完删除。预览限制为 16 MiB 文件、最多 12 页，达到图像预算即停止，完整文件可从附件或原文查看。回归覆盖三个栏目的分页、离线标题、打开正文再返回、图片及 PDF 缩放。
 - 「更多 → 学校事务」的考试与成绩、培养方案共用当前校园会话的 `AcademicViewModel`。考试、成绩、培养方案分别按需加载，保留各自的加载、错误、上次结果和更新时间。切换校园账号或重建会话时销毁。底栏学习通内容继续由 `StudyViewModel` 管理。
-- `AcademicService` 按栏目合并并发刷新，缓存读取和在线查询使用独立接口。生产中由 `AcademicRepository` 实现这两个接口，串行访问单个账号的 `JwglWeb`，在 IO 线程完成网络与解析。请求前后校验登录名和会话代次。仅已建立的会话过期才自动重试一次。异常、日志和测试不得包含真实个人数据，缓存与备份只保存解析后的教务字段，不保存原始页面、票据或带内部编号的 URL。
+- `AcademicService` 按栏目合并并发刷新，缓存读取和在线查询使用独立接口。`AcademicLocalStore` 只负责本机快照。在线时 `SdjuAcademicSource` 串行访问同一账号的 `JwglWeb`，在 IO 线程完成网络与解析。仅读缓存时不会构造 `JwglWeb` 或访问凭据。请求前后校验登录名和会话代次。仅已建立的会话过期才自动重试一次。异常、日志和测试不得包含真实个人数据，缓存与备份只保存解析后的教务字段，不保存原始页面、票据或带内部编号的 URL。
 - `AcademicSection` 将考试、学期目录、每个学期的已公布成绩和培养方案分别编码到 SQLite。按校园账号和类别读取，缓存不等待网络互斥锁。页面首次打开先读本地再后台刷新，60 秒内重复打开已成功加载的栏目不自动重发请求。网络失败仍显示上次数据，存储失败仍展示在线结果。学期目录和成功学期在同一事务写入，失败学期沿用旧采集时间。单个学期记录损坏不影响其他学期。恢复备份按账号和栏目更新版本，刷新开始时的版本与当前不符就放弃写入并重读缓存。
 - `AcademicRecords` 按表头解析考试，按学期提取明确公布的成绩。学期编号只用于匹配本学期数据。单个学期读取失败时允许继续展示该学期上次的记录，接口明确返回空列表时不回填。重修辅助信息缺失时仍显示已公布成绩。
 - `PlanParser` 只读取内联数据，不执行网页脚本。按照 `moduleList → children → courseList` 展开，避免重复读取汇总用的 `allCourseList`，进度由服务端给出的学分计算，保留超额完成的原始数值。搜索仅过滤列表，不改变学分总数。协议详见 [教务 Web 通道](API-NOTES.md#31-教务-web-通道)。

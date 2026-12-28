@@ -1,10 +1,9 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.adapters.sdju.academic
 
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.Credits
 import com.sh1roko.sdjupocket.contracts.academic.Grade
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
-import com.sh1roko.sdjupocket.data.mapping.AcademicSection
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,7 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcademicRecordsTest {
-    @Test fun repeatedExamTablesShareOneSectionOnlineAndInLegacyCache() {
+    @Test fun repeatedExamTablesShareOneSection() {
         fun table(course: String) = """
             <table class="exam-table">
             <tr><td>课程名称</td><td>考试时间</td></tr>
@@ -27,11 +26,6 @@ class AcademicRecordsTest {
         val online = AcademicRecords.exams(Jsoup.parse(first + second)).single()
         assertEquals(listOf("数学", "英语"), online.entries.map { it.title })
         assertEquals(listOf("携带证件"), online.notes)
-        val groups = listOf(first, second).map { AcademicRecords.exams(Jsoup.parse(it)).single() }
-        val cache = AcademicSection.Exams
-        val restored = cache.restore(cache.encode(groups, 1L))!!.data.single()
-        assertEquals(online.entries.map { it.title }, restored.entries.map { it.title })
-        assertEquals(online.notes, restored.notes)
     }
 
     @Test fun planAcceptsMixedTermRepresentationsAndRejectsNonFiniteCreditRatios() {
@@ -79,8 +73,8 @@ class AcademicRecordsTest {
     }
 
     @Test fun sheetUsesInternalIdAndSkipsPlaceholderOptions() {
-        val page = WebPage(
-            "https://jwgl.sdju.edu.cn/for-std/grade/sheet/semester-index/42".toHttpUrl(),
+        val page = SdjuAcademicPage(
+            "/for-std/grade/sheet/semester-index/42",
             """<select id="semester"><option value="">全部</option><option value="11">秋</option>
                 <option value="12">春</option></select>""",
         )
@@ -89,9 +83,16 @@ class AcademicRecordsTest {
         assertEquals(mapOf("11" to "秋", "12" to "春"), sheet.semesters)
     }
 
+    @Test fun sheetDecodesOnlyTheFinalPathSegment() {
+        val page = SdjuAcademicPage("/for-std/sheet/%34%32", """<select id="semester"></select>""")
+        assertEquals("42", AcademicRecords.sheet(page).student)
+        val invalid = SdjuAcademicPage("/for-std/sheet/2%2F42", page.body)
+        assertThrows(AcademicError::class.java) { AcademicRecords.sheet(invalid) }
+    }
+
     @Test fun scriptFallbackParsesOnlyData() {
-        val page = WebPage(
-            "https://jwgl.sdju.edu.cn/for-std/grade/sheet".toHttpUrl(),
+        val page = SdjuAcademicPage(
+            "/for-std/grade/sheet",
             """<script>var studentId = 45; var semesters = JSON.parse('[{"id":5,"nameZh":"秋季"}]');</script>""",
         )
         val sheet = AcademicRecords.sheet(page)
@@ -121,6 +122,25 @@ class AcademicRecordsTest {
         assertEquals("重修", term.entries[1].fields["修读方式"])
         assertEquals("", term.entries[2].score)
         assertNull(term.entries[2].passed)
+    }
+
+    @Test fun weightsPublishedCoursesByCreditsAndKeepsZeroPointsInTheDenominator() {
+        val json = """{"semesterId2studentGrades":{"1":[
+            {"published":true,"gaGrade":90,"gp":4.2,"credits":2.5},
+            {"published":true,"gaGrade":"B","credits":1},
+            {"published":true,"gaGrade":0,"gp":0,"credits":0.5,"passed":false},
+            {"published":false,"gaGrade":98,"gp":4.5,"credits":3},
+            {"published":true,"gaGrade":null,"gp":0,"credits":3}
+        ],"2":[{"published":true,"gaGrade":97,"credits":4}]}}"""
+        val gpa = AcademicRecords.grades(json, "1", "第一学期", emptySet()).gpa
+        assertEquals("3.40", gpa.average?.toPlainString())
+        assertEquals("4.0", gpa.credits.toPlainString())
+        assertEquals(3, gpa.count)
+        assertNull(gpa.convertedPoints(0))
+        assertEquals("3.1", gpa.convertedPoints(1)?.toPlainString())
+        assertTrue(gpa.includes(2))
+        assertFalse(gpa.includes(3))
+        assertEquals("4.50", AcademicRecords.grades(json, "2", "第二学期", emptySet()).gpa.average?.toPlainString())
     }
 
     @Test fun missingSemesterIsNotReportedAsAnEmptySuccess() {

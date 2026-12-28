@@ -1,5 +1,10 @@
 package com.sh1roko.sdjupocket.contracts.academic
 
+import java.io.IOException
+
+/** A locally written, user-facing message. Never attach server content, identifiers or URLs. */
+class AcademicError(val notice: String) : IOException()
+
 enum class AcademicOrigin { CACHE, SYNCED, UNSAVED }
 
 /** Belongs to the account that opened the reader. Timestamps are epoch milliseconds. */

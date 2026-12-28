@@ -7,7 +7,8 @@
 下图只画[工程配置](../settings.gradle.kts)中的直接项目依赖。箭头从调用方指向依赖方，`api` 表示下游也可使用该契约。`build-logic` 是独立的构建逻辑，不随应用分发。
 
 ```text
-:app               ── implementation ──▶ :contracts:schedule
+:app               ── implementation ──▶ :adapters:sdju
+                   ├─ implementation ──▶ :contracts:schedule
                    ├─ implementation ──▶ :contracts:study
                    ├─ implementation ──▶ :contracts:academic
                    ├─ implementation ──▶ :core:designsystem
@@ -18,6 +19,7 @@
                    ├─ implementation ──▶ :features:study
                    ├─ implementation ──▶ :features:academic
                    └─ implementation ──▶ :features:schedule
+:adapters:sdju     ── api ─────────────▶ :contracts:academic
 :features:study    ── api ─────────────▶ :contracts:study
                    └─ api ─────────────▶ :platform:api
 :features:academic ── api ─────────────▶ :contracts:academic
@@ -30,9 +32,9 @@
 :contracts:notice  ── api ─────────────▶ :platform:api
 ```
 
-课表、学习通和教务查询各自拆分为契约与业务服务两个 JVM 工程。学校适配器、账号凭据、数据库和这些功能的页面仍由 `:app` 管理。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。以下注册表只接受随应用编译的 Kotlin 实现。用户导入的声明式插件不能直接解析这些内部接口。
+课表、学习通和教务查询各自拆分为契约与业务服务两个 JVM 工程。`:adapters:sdju` 负责上海电机学院的教务网页解析和查询顺序。`:app` 管理账号凭据、已认证的传输、数据库和页面。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。以下注册表只接受随应用编译的 Kotlin 实现。用户导入的声明式插件不能直接解析这些内部接口。
 
-依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。学校适配器仍留在宿主内。日后若单独提取 `:adapters:sdju`，应先把平台注册键与业务数据接口分开，避免适配器经契约间接引用平台。
+依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。教务的能力键在 `:features:academic`，所以 `:adapters:sdju` 可以单独依赖 `:contracts:academic`。提取资讯适配器前须先分开它的注册键和业务数据接口，避免经契约间接引用平台。
 
 ## 课表的来源、服务和使用者
 
@@ -72,7 +74,8 @@
 ### 教务查询
 
 - [AcademicHost](../app/src/main/java/com/sh1roko/sdjupocket/di/AcademicHost.kt) 接受独立的缓存和在线来源。移除在线来源后只读缓存。考试、成绩和培养方案各有独立的内存快照和在途刷新，同栏多个使用者共享成功或失败结果。生产适配器串行使用同一教务会话，读缓存不争用网络锁。
-- [AcademicRepository](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicRepository.kt) 在事务内核对账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
+- [SdjuAcademicSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSource.kt) 第一次在线查询才打开学校会话。菜单和考试、成绩、培养方案的解析在 JVM 适配器内完成。只有重用的会话失效时允许重新登录一次。宿主的 `JwglWeb` 负责统一认证和逐跳检查，不将账号密码、Cookie、票据或任意网络客户端交给适配器。
+- [AcademicLocalStore](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicLocalStore.kt) 在事务内核对账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
 - [AcademicHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/AcademicHostTest.kt) 展示如何用内存存储替换 SQLite。联网和加密备份仍需单独验证。两个服务均不会向外部插件提供校园凭据、原始页面或任意网络访问。
 
 ## 从资讯页面追到账号服务
