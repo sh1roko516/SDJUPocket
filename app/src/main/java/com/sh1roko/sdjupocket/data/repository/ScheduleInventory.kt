@@ -1,10 +1,10 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
-import com.sh1roko.sdjupocket.data.model.ScheduleRule
 
 internal data class ScheduleInventory(val revision: Long, val data: LocalSchedules, val school: ScheduleIndex?)
 
@@ -30,12 +30,13 @@ internal class LocalSnapshot(
     }
 }
 
-internal fun LocalSchedules.withRule(origin: ScheduleOrigin, rule: ScheduleRule, remove: Boolean): LocalSchedules {
+internal fun LocalSchedules.withRule(origin: ScheduleOrigin, edit: ScheduleRuleEdit): LocalSchedules {
     require(active == origin)
     fun LocalTimetable.applyEdit(): LocalTimetable {
-        require(rule.term == semester.firstMonday.toString())
-        val remaining = rules.filterNot { it.id == rule.id }
-        return copy(rules = if (remove) remaining else listOf(rule) + remaining)
+        val rule = edit.resolve(rules.find { it.id == edit.id })
+        require(rule == null || rule.term == semester.firstMonday.toString())
+        val remaining = rules.filterNot { it.id == edit.id }
+        return copy(rules = if (rule == null) remaining else listOf(rule) + remaining)
     }
     return when (origin) {
         ScheduleOrigin.SCHOOL -> error("教务规则单独保存")

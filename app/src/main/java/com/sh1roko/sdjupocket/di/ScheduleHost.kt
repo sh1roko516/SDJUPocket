@@ -7,7 +7,7 @@ import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleRefresh
-import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.ScheduleService
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
@@ -154,30 +154,40 @@ internal class ScheduleHost(
 
     // These mutations are deliberately outside the read capability.
     fun selectedTerm() = if (current()) repository.selectedTerm(owner) else AcademicTerm.current()
-    fun rememberTerm(term: AcademicTerm) {
-        checkActive()
-        source.rememberTerm(term)
-    }
-    suspend fun inventory(term: AcademicTerm) = withContext(Dispatchers.IO) {
-        checkActive()
-        source.inventory(term).also { checkActive() }
-    }
 
-    suspend fun resetUnreadable(term: AcademicTerm, revision: Long) = withContext(Dispatchers.IO) {
-        checkActive()
-        source.resetUnreadable(term, revision)
-        checkActive()
-    }
+    // The data graph can outlive a disabled view. Each view must keep its own original admission.
+    inner class Editor {
+        private val admission = modules.admission(Builtin.ScheduleView)
 
-    suspend fun changeSources(term: AcademicTerm, revision: Long, update: (LocalSchedules) -> LocalSchedules) =
-        withContext(Dispatchers.IO) {
+        private fun view(): ModuleStore.Admission {
             checkActive()
-            source.changeSources(term, revision, update)
-            checkActive()
+            val token = admission ?: throw CancellationException("课表视图已停用")
+            token.commit {}
+            return token
         }
 
-    suspend fun save(term: AcademicTerm, origin: ScheduleOrigin, revision: Long, rule: ScheduleRule, remove: Boolean) {
-        checkActive()
-        source.save(term, origin, revision, rule, remove)
+        fun rememberTerm(term: AcademicTerm) = source.rememberTerm(view(), term)
+
+        suspend fun inventory(term: AcademicTerm) = withContext(Dispatchers.IO) {
+            view()
+            source.inventory(term).also { view() }
+        }
+
+        suspend fun resetUnreadable(term: AcademicTerm, revision: Long) = withContext(Dispatchers.IO) {
+            source.resetUnreadable(view(), term, revision)
+            view()
+        }
+
+        suspend fun changeSources(term: AcademicTerm, revision: Long, update: (LocalSchedules) -> LocalSchedules) =
+            withContext(Dispatchers.IO) {
+                source.changeSources(view(), term, revision, update)
+                view()
+            }
+
+        suspend fun save(term: AcademicTerm, origin: ScheduleOrigin, revision: Long, edit: ScheduleRuleEdit) =
+            withContext(Dispatchers.IO) {
+                source.save(view(), term, origin, revision, edit)
+                view()
+            }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.data.local.RuleConflict
 import com.sh1roko.sdjupocket.data.model.*
 import com.sh1roko.sdjupocket.ui.component.*
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
@@ -71,6 +72,7 @@ internal fun ScheduleRulesScreen(
     val binding = "${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"
     var editingScope by rememberSaveable(cellKey) { mutableStateOf<String?>(null) }
     var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var editingExisting by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -105,6 +107,8 @@ internal fun ScheduleRulesScreen(
             weeks = setOf(week), name = "新课程").let(ScheduleRuleCodec::encode)
     }
 
+    fun original(rule: ScheduleRule) = state.rules.items.find { it.id == rule.id }
+
     fun open(rule: ScheduleRule) {
         if (busy || !active) return
         if (rule.target.length > 512) {
@@ -112,7 +116,9 @@ internal fun ScheduleRulesScreen(
             return
         }
         editingScope = binding
-        editorTarget = ScheduleRuleCodec.encode(rule)
+        val saved = original(rule)
+        editorTarget = ScheduleRuleCodec.encode(saved ?: rule)
+        editingExisting = saved != null
         editing = true
     }
 
@@ -121,12 +127,12 @@ internal fun ScheduleRulesScreen(
         if (cellKey == null) editingScope = null
     }
 
-    fun commit(rule: ScheduleRule, remove: Boolean = false, close: Boolean = true) {
+    fun commit(rule: ScheduleRule, expected: ScheduleRule?, remove: Boolean = false, close: Boolean = true) {
         if (busy || !active) return
         busy = true
         scope.launch {
             try {
-                model.saveRule(rule, remove, state)
+                model.saveRule(rule, expected, remove, state)
                 if (close && stillActive) {
                     if (date != null) onBack() else closeEditor()
                 }
@@ -138,6 +144,8 @@ internal fun ScheduleRulesScreen(
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (conflict: RuleConflict) {
+                Toast.makeText(context, conflict.message, Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
                 Toast.makeText(context, "规则保存失败，请检查账号和存储空间", Toast.LENGTH_SHORT).show()
             } finally {
@@ -147,14 +155,15 @@ internal fun ScheduleRulesScreen(
     }
 
     fun hide(rule: ScheduleRule) {
+        val expected = original(rule)
         confirm = Confirmation("隐藏课程？", "《${rule.target}》\n${rule.rangeText()}\n可在课表右上角「规则」中恢复。") {
-            commit(rule)
+            commit(rule, expected)
         }
     }
 
     fun remove(rule: ScheduleRule) {
         confirm = Confirmation("删除规则？", "${rule.label}\n${rule.rangeText()}\n仅删除当前课表的这条规则。") {
-            commit(rule, remove = true)
+            commit(rule, rule, remove = true)
         }
     }
 
@@ -165,18 +174,19 @@ internal fun ScheduleRulesScreen(
         val bytes = if (quickAdd) initial else editorTarget
         if ((nested || quickAdd) && bytes != null) {
             val rule = remember(bytes) { ScheduleRuleCodec.decode(bytes) }
+            val expected = rule.takeIf { editingExisting && !quickAdd }
             key(rule.id) {
                 ScheduleRuleEditor(
-                    rule, state, week, busy,
+                    rule, state, week, busy, expected,
                     onBack = { if (quickAdd) onBack() else closeEditor() },
-                    onSave = { commit(it) },
+                    onSave = { commit(it, expected) },
                     onRemove = { remove(rule) },
                 )
             }
         } else if (date == null) {
             RuleList(state, busy, onBack, onAdd = {
                 open(ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), name = "新课程", weekday = 1, slot = 1, weeks = setOf(week)))
-            }, onEdit = ::open, onToggle = { commit(it, close = false) })
+            }, onEdit = ::open, onToggle = { commit(it, original(it), close = false) })
         } else {
             CourseDetails(state, date, slot, onBack, ::open, ::hide) { rule ->
                 val single = rule.weeks.size == 1
@@ -184,7 +194,7 @@ internal fun ScheduleRulesScreen(
                     if (single) "停用这门课？" else "取消本周课程？",
                     if (single) "只有本周安排了这门课，可在规则中重新启用。" else "仅从第${week}周移除《${rule.name}》，其他周保持不变。",
                 ) {
-                    commit(if (single) rule.copy(enabled = false) else rule.copy(weeks = rule.weeks - week))
+                    commit(if (single) rule.copy(enabled = false) else rule.copy(weeks = rule.weeks - week), rule)
                 }
             }
         }

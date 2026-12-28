@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
@@ -93,7 +94,7 @@ data class ScheduleUiState(
 class ScheduleViewModel internal constructor(private val schedule: ScheduleHost) : ViewModel() {
     constructor() : this(ServiceLocator.schedule)
 
-
+    private val editor = schedule.Editor()
     private val _uiState = MutableStateFlow(ScheduleUiState(term = schedule.selectedTerm()))
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
     private var allRules: List<ScheduleRule>? = null
@@ -101,10 +102,12 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
     private var request: Job? = null
     var visibleWeek by mutableIntStateOf(1)
 
-    suspend fun saveRule(rule: ScheduleRule, remove: Boolean = false, state: ScheduleUiState = _uiState.value) {
+    internal suspend fun saveRule(
+        rule: ScheduleRule, original: ScheduleRule?, remove: Boolean, state: ScheduleUiState,
+    ) {
         check(state.loaded && state.rulesReady && rule.term == state.semester.firstMonday.toString())
         check(state.term == _uiState.value.term)
-        schedule.save(state.term, state.origin, state.sourceRevision, rule, remove)
+        editor.save(state.term, state.origin, state.sourceRevision, ScheduleRuleEdit(original, rule, remove))
     }
 
     private fun checkTerm(term: AcademicTerm) {
@@ -114,7 +117,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
 
     internal suspend fun sources(term: AcademicTerm): ScheduleSources {
         checkTerm(term)
-        val result = schedule.inventory(term).describe(term)
+        val result = editor.inventory(term).describe(term)
         checkTerm(term)
         return result
     }
@@ -132,12 +135,12 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
 
     private suspend fun updateSources(before: ScheduleSources, update: (LocalSchedules) -> LocalSchedules) {
         checkTerm(before.term)
-        schedule.changeSources(before.term, before.revision, update)
+        editor.changeSources(before.term, before.revision, update)
     }
 
     internal suspend fun resetUnreadable(term: AcademicTerm, revision: Long) {
         checkTerm(term)
-        schedule.resetUnreadable(term, revision)
+        editor.resetUnreadable(term, revision)
     }
 
     internal suspend fun selectSource(before: ScheduleSources, origin: ScheduleOrigin) =
@@ -384,7 +387,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
             else -> ScheduleRules(allRules.orEmpty(), semester)
         }
         val reset = !state.loaded || state.origin != result.origin || state.semester != semester
-        if (reset) schedule.rememberTerm(term)
+        if (reset) editor.rememberTerm(term)
         val next = state.copy(
             loading = false, refreshing = refreshing, loaded = true, error = null,
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,

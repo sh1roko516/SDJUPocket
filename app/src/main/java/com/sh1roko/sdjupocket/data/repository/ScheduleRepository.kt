@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.model.SchedulePayload
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
@@ -25,13 +25,11 @@ import java.time.Instant
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 /** Owns storage and source selection. Only an explicit school refresh resolves authentication. */
 internal class ScheduleRepository(
@@ -66,8 +64,8 @@ internal class ScheduleRepository(
         private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
         private val schoolSource by lazy { openSchool(operation.generation) }
 
-        fun rememberTerm(term: AcademicTerm) = operation.commit(EmptyCoroutineContext) {
-            cacheStore.selectTerm(owner, AcademicTerm.current().key, term.key)
+        fun rememberTerm(view: ModuleStore.Admission, term: AcademicTerm) = operation.commit(EmptyCoroutineContext) {
+            view.commit { cacheStore.selectTerm(owner, AcademicTerm.current().key, term.key) }
         }
 
         // One immutable, account-scoped snapshot. Backup and local edits both advance changes.
@@ -91,44 +89,53 @@ internal class ScheduleRepository(
             return ScheduleInventory(local.revision, local.data, school)
         }
 
-        suspend fun changeSources(term: AcademicTerm, expected: Long, update: (LocalSchedules) -> LocalSchedules) {
+        suspend fun changeSources(
+            view: ModuleStore.Admission, term: AcademicTerm, expected: Long, update: (LocalSchedules) -> LocalSchedules,
+        ) {
             val current = snapshot(term)
             require(current.revision == expected) { "课表来源已变更，请重新读取后再操作" }
-            storeSources(term, expected, update(current.data))
+            storeSources(view, term, expected, update(current.data))
         }
 
-        suspend fun resetUnreadable(term: AcademicTerm, expected: Long) {
+        suspend fun resetUnreadable(view: ModuleStore.Admission, term: AcademicTerm, expected: Long) {
             try {
                 snapshot(term)
                 error("课表可用，不能重置")
             } catch (error: UnreadableCalendar) {
                 require(error.revision == expected) { "课表来源已变更，请重新读取后再操作" }
             }
-            storeSources(term, expected, LocalSchedules())
+            storeSources(view, term, expected, LocalSchedules())
         }
 
-        private suspend fun storeSources(term: AcademicTerm, expected: Long, data: LocalSchedules) {
+        private suspend fun storeSources(
+            view: ModuleStore.Admission, term: AcademicTerm, expected: Long, data: LocalSchedules,
+        ) {
             val payload = LocalSchedulesCodec.encode(term, data)
             operation.commit(currentCoroutineContext()) {
-                val account = checkNotNull(resolveAccountId(owner))
-                db.replaceCalendar(account, LocalSchedulesCodec.key(term), expected, payload)
-                invalidate(owner, setOf(term.key), restored = false)
-                CampusDataChanges.notifyChanged()
+                view.commit {
+                    val account = checkNotNull(resolveAccountId(owner))
+                    db.replaceCalendar(account, LocalSchedulesCodec.key(term), expected, payload)
+                    invalidate(owner, setOf(term.key), restored = false)
+                    CampusDataChanges.notifyChanged()
+                }
             }
         }
 
         suspend fun save(
-            term: AcademicTerm, origin: ScheduleOrigin, revision: Long, rule: ScheduleRule, remove: Boolean,
-        ) = withContext(Dispatchers.IO) {
-            val edit = if (remove) rule else rule.copy(updatedAt = ScheduleTimestamps.next(rule.updatedAt))
+            view: ModuleStore.Admission, term: AcademicTerm, origin: ScheduleOrigin, revision: Long, edit: ScheduleRuleEdit,
+        ) {
             if (origin == ScheduleOrigin.SCHOOL) {
-                operation.commit(coroutineContext) {
-                    val account = checkNotNull(resolveAccountId(owner))
-                    db.checkCalendarRevision(account, LocalSchedulesCodec.key(term), revision)
-                    db.saveRule(account, edit, remove)
+                operation.commit(currentCoroutineContext()) {
+                    view.commit {
+                        val account = checkNotNull(resolveAccountId(owner))
+                        synchronized(db) {
+                            db.checkCalendarRevision(account, LocalSchedulesCodec.key(term), revision)
+                            db.saveRule(account, edit)
+                        }
+                    }
                 }
             } else {
-                changeSources(term, revision) { it.withRule(origin, edit, remove) }
+                changeSources(view, term, revision) { it.withRule(origin, edit) }
             }
         }
 
