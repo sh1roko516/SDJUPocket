@@ -1,6 +1,9 @@
 package com.sh1roko.sdjupocket.contracts.academic
 
 import java.io.IOException
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 /** A locally written, user-facing message. Never attach server content, identifiers or URLs. */
 class AcademicError(val notice: String) : IOException()
@@ -33,6 +36,18 @@ class AcademicStorage(
     val plan: AcademicCache<TrainingPlan>,
 )
 
+/**
+ * Request-local validity check for providers that queue work. Recheck after acquiring a
+ * session and before a retry. The callback belongs to this call, never to a cached session.
+ */
+class AcademicReadGuard(private val checkCurrent: suspend () -> Unit) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<AcademicReadGuard> {
+        suspend fun check() {
+            coroutineContext[Key]?.checkCurrent?.invoke()
+        }
+    }
+}
+
 /** The optional host adapter owns authentication, transport and school-specific parsing. */
 interface AcademicSource {
     suspend fun exams(): List<ExamGroup>
@@ -55,7 +70,7 @@ interface AcademicReader<T : Any> {
      */
     suspend fun load(
         expectedRevision: Long? = null,
-        onlineAllowed: () -> Boolean = { true },
+        onlineAllowed: suspend () -> Boolean = { true },
         onCached: (AcademicSnapshot<T>) -> Unit,
     ): AcademicSnapshot<T>?
 }

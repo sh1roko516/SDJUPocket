@@ -7,7 +7,9 @@ import com.sh1roko.sdjupocket.contracts.academic.AcademicService
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 internal class AcademicViewModel : ViewModel() {
     private val modules = ServiceLocator.modules
@@ -25,7 +27,10 @@ internal class AcademicViewModel : ViewModel() {
         revisions = revisions,
         launch = { viewModelScope.launchFor(modules, Builtin.Academic, it) },
         read = { version, localOnly, onlineAllowed, onCached ->
-            service.read { if (localOnly) section().cached() else section().load(version, onlineAllowed, onCached) }
+            service.read {
+                if (localOnly) section().cached()
+                else section().load(version, { withContext(Dispatchers.Main.immediate) { onlineAllowed() } }, onCached)
+            }
         },
     )
 }

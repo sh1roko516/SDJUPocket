@@ -73,11 +73,15 @@ internal fun rememberPluginProjections(
         LaunchedEffect(column, lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var firstVisible = true
-                snapshotFlow { allowed() }.collectLatest { shown ->
-                    if (shown && allowed()) {
-                        val automatic = firstVisible
-                        firstVisible = false
-                        column.observe(automatic) { allowed() }
+                // Authorization can change between a catalog write and recomposition.
+                // Restart the visibility check only on denial, never on unrelated updates.
+                column.recheck.collectLatest {
+                    snapshotFlow { allowed() }.collectLatest { shown ->
+                        if (shown && allowed()) {
+                            val automatic = firstVisible
+                            firstVisible = false
+                            column.observe(automatic) { allowed() }
+                        }
                     }
                 }
             }

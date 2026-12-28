@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 object AcademicCapabilities {
     const val MODULE_ID = "official.academic"
@@ -118,7 +119,7 @@ private class SectionReader<T : Any>(
 
     override suspend fun load(
         expectedRevision: Long?,
-        onlineAllowed: () -> Boolean,
+        onlineAllowed: suspend () -> Boolean,
         onCached: (AcademicSnapshot<T>) -> Unit,
     ): AcademicSnapshot<T>? {
         val remote = source ?: return cached()
@@ -160,8 +161,11 @@ private class SectionReader<T : Any>(
                 local?.let(onCached)
                 currentCoroutineContext().ensureActive()
                 if (revision != cache.revision) return@runCatching cached()
-                if (!onlineAllowed()) throw CancellationException("当前请求已失效")
-                refreshFrom(remote, request, local)
+                val guard = AcademicReadGuard {
+                    currentCoroutineContext().ensureActive()
+                    if (!onlineAllowed() || revision != cache.revision) throw CancellationException("当前请求已失效")
+                }
+                refreshFrom(remote, request, local, guard)
             }
             pending.compareAndSet(request, null)
             result.onSuccess { request.result.complete(it) }.onFailure { failure ->
@@ -180,11 +184,17 @@ private class SectionReader<T : Any>(
         remote: AcademicSource,
         request: Request<T>,
         previous: AcademicSnapshot<T>?,
+        guard: AcademicReadGuard,
     ): AcademicSnapshot<T>? {
         val revision = request.revision
         val result = try {
-            remote.fetch(previous)
+            withContext(guard) {
+                AcademicReadGuard.check()
+                remote.fetch(previous).also { AcademicReadGuard.check() }
+            }
         } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (revision != cache.revision) return cached()
             throw cancelled
         } catch (failure: Exception) {
             if (revision != cache.revision) return cached()

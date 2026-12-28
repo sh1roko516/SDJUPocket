@@ -42,14 +42,17 @@ internal class AcademicColumn<T : Any>(
         var job: Job? = null
     }
     private var request: Request? = null
-    private val projections = mutableMapOf<Any, () -> Boolean>()
+    private val observers = mutableMapOf<Any, () -> Boolean>()
     private var interrupted = false
+    private val rejected = MutableStateFlow(0L)
+    val recheck = rejected.asStateFlow()
 
     /** A plugin-only load lasts while at least one visible projection can still read this column. */
     suspend fun observe(automatic: Boolean = true, allowed: (() -> Boolean)? = null) {
         if (!current() || allowed?.invoke() == false) return
         val observer = Any()
-        if (allowed == null) request?.direct = always else projections[observer] = allowed
+        observers[observer] = allowed ?: always
+        if (allowed == null) request?.direct = always
         try {
             val restored = seen != null && seen != changes.value
             if (!restored && (automatic || interrupted) && state.value.needsRefresh()) {
@@ -59,9 +62,9 @@ internal class AcademicColumn<T : Any>(
                 if (seen != null && seen != revision) start(localOnly = true, direct = always)
             }
         } finally {
-            projections.remove(observer)
+            observers.remove(observer)
             val pending = request
-            if (pending != null && pending.direct == null && projections.isEmpty()) {
+            if (pending != null && pending.direct == null && observers.isEmpty()) {
                 // Retire before cancelling. A newly visible card may start again in the same frame.
                 request = null
                 interrupted = true
@@ -91,7 +94,13 @@ internal class AcademicColumn<T : Any>(
         request = call
         old?.job?.cancel()
         fun valid() = request === call && current() && version == changes.value
-        fun permitted() = valid() && (call.direct?.invoke() == true || projections.values.any { it() })
+        var rejectedAccess = false
+        fun permitted(): Boolean {
+            if (!valid()) return false
+            val allowed = call.direct?.invoke() == true || observers.values.any { it() }
+            if (!allowed) rejectedAccess = true
+            return allowed
+        }
         mutable.value = AcademicState(previous?.data, loading = true, updated = previous?.updated, fetchedAt = previous?.fetchedAt ?: 0)
         call.job = launch {
             try {
@@ -105,7 +114,7 @@ internal class AcademicColumn<T : Any>(
             } catch (cancelled: CancellationException) {
                 if (valid()) {
                     interrupted = true
-                    finish(null)
+                    finish(previous?.error)
                 }
                 throw cancelled
             } catch (failure: Exception) {
@@ -120,6 +129,7 @@ internal class AcademicColumn<T : Any>(
                 if (request === call) {
                     request = null
                     if (changes.value != version) mutable.value = AcademicState()
+                    else if (rejectedAccess && observers.isNotEmpty()) rejected.value++
                 }
             }
         }

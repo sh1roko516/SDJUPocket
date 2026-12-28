@@ -180,6 +180,43 @@ class AcademicColumnTest {
         again.cancelAndJoin()
     }
 
+    @Test fun alreadyVisibleNativeCardKeepsManualRetryAliveAcrossUnrelatedCatalogChange() = runBlocking {
+        val win = Window(this)
+        win.network = { throw IOException() }
+        val native = win.show()
+        assertNotNull(win.column.state.value.error)
+        val gate = CompletableDeferred<Unit>()
+        win.beforeNetwork = { gate.await() }
+        win.network = { AcademicSnapshot("recovered", 500) }
+        var clickIsCurrent = true
+        win.column.refreshIf { clickIsCurrent }
+        clickIsCurrent = false
+        gate.complete(Unit)
+        withTimeout(3_000) { win.column.state.first { !it.loading } }
+        assertEquals("recovered", win.column.state.value.data)
+        assertEquals(2, win.online)
+        native.cancelAndJoin()
+    }
+
+    @Test fun anInterruptedProjectionCanResumeWithAReplacementGrantButFailuresAreNotRetried() = runBlocking {
+        val win = Window(this)
+        val gate = CompletableDeferred<Unit>()
+        win.beforeNetwork = { gate.await() }
+        var granted = true
+        val old = win.show { granted }
+        granted = false
+        gate.complete(Unit)
+        withTimeout(3_000) { win.column.recheck.first { it > 0 } }
+        old.cancelAndJoin()
+        assertEquals(0, win.online)
+        win.network = { throw AcademicError("expired") }
+        win.show(automatic = false) { true }.cancelAndJoin()
+        assertEquals("expired", win.column.state.value.error)
+        win.show(automatic = false) { true }.cancelAndJoin()
+        assertEquals(1, win.online)
+        assertEquals(1L, win.column.recheck.value)
+    }
+
     @Test fun newConsumerCanAdoptTheSamePendingRead() = runBlocking {
         for (builtin in listOf(true, false)) {
             val win = Window(this)
