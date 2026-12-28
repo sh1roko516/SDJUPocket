@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.remote.notices
 
 import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.core.network.NetworkAccessDenied
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.Transport
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
@@ -77,6 +78,8 @@ internal class NoticeRequests(
                 val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
                 val response = try {
                     http.fetch(request, limit)
+                } catch (_: NetworkAccessDenied) {
+                    throw NoticeError("无法联网，请检查应用的网络权限")
                 } catch (_: ResponseTooLarge) {
                     throw NoticeError("文件较大，请打开原网页查看")
                 }

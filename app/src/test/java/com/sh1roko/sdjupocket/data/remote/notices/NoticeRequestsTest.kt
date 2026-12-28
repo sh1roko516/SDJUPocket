@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
+import com.sh1roko.sdjupocket.core.network.NetworkAccessDenied
 import com.sh1roko.sdjupocket.core.network.Reply
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
@@ -36,6 +37,17 @@ class NoticeRequestsTest {
         renew: suspend () -> Unit = { error("unexpected gateway login") },
         ticket: suspend (HttpUrl) -> String = { error("unexpected ticket") },
     ) = NoticeRequests(guest, campus, checkOwner, renew, ticket)
+
+    @Test fun networkDenialIsRecoverableWithoutRetryingOrRenewingCredentials() = runBlocking {
+        var attempts = 0
+        val denied = Transport { _, _ -> attempts++; throw NetworkAccessDenied() }
+        val chain = requests(guest = denied, campus = denied)
+        for (url in listOf(publicLink, privateLink)) {
+            val error = runCatching { chain.get(url, 1024) }.exceptionOrNull()
+            assertEquals("无法联网，请检查应用的网络权限", (error as NoticeError).reason)
+        }
+        assertEquals(2, attempts)
+    }
 
     @Test fun loginRestartsOriginalUrlAndSendsTicketOnlyToValidatedService() = runBlocking {
         val steps = mutableListOf<String>()

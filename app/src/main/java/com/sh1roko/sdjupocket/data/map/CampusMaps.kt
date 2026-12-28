@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.map
 import android.content.Context
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
+import com.sh1roko.sdjupocket.core.network.handleNetworkDenial
 import android.net.ConnectivityManager
 import android.util.AtomicFile
 import com.sh1roko.sdjupocket.core.storage.replaceContents
@@ -148,7 +149,7 @@ internal class CampusMapStore(context: Context) {
             "https://gis.sdju.edu.cn/cmips-server/situationalIntelligence/publicPoint/queryAllByTypeCodesCampusCode"
         const val MAX_MAP_BYTES = 8 * 1024 * 1024
         val transport = BoundedTransport(
-            OkHttpClient.Builder().callTimeout(24, TimeUnit.SECONDS).followRedirects(false).build(),
+            OkHttpClient.Builder().handleNetworkDenial().callTimeout(24, TimeUnit.SECONDS).followRedirects(false).build(),
         )
     }
 }

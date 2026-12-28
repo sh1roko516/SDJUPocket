@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.contracts.notice.NoticeResourceKind
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.core.network.Transport
+import com.sh1roko.sdjupocket.core.network.handleNetworkDenial
 import com.sh1roko.sdjupocket.core.network.interceptor
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
@@ -20,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
-internal fun publicNotices() = OkHttpClient.Builder()
+internal fun publicNotices() = OkHttpClient.Builder().handleNetworkDenial()
     .followRedirects(false).callTimeout(20, TimeUnit.SECONDS).build()
 
 internal fun authenticatedNotices(public: OkHttpClient) = public.newBuilder()
