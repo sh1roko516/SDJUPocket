@@ -23,7 +23,6 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleOverviewViewModel
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
-import kotlinx.coroutines.flow.StateFlow
 
 internal data class CourseDemand(val offsets: Set<Int>, val clockWeek: Boolean) {
     companion object {
@@ -39,9 +38,12 @@ internal data class CourseDemand(val offsets: Set<Int>, val clockWeek: Boolean) 
 
 internal class CourseSummaries(
     val today: LocalDate,
-    val state: StateFlow<CourseDays>,
+    private val model: ScheduleOverviewViewModel,
     val open: (LocalDate) -> Unit,
-)
+) {
+    @Composable
+    fun visible(): CourseDays? = model.visible(model.state.collectAsState().value, today)
+}
 
 /** One subscription outside the lazy list. Style, order and unrelated modules cannot restart it. */
 @Composable
@@ -61,7 +63,7 @@ internal fun rememberCourseSummaries(
         val dates = ScheduleDays(today, demand.offsets, demand.clockWeek)
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.observe(dates) }
     }
-    return CourseSummaries(today, model.state, open)
+    return CourseSummaries(today, model, open)
 }
 
 internal fun daySummary() = SummaryContent(
@@ -75,16 +77,23 @@ internal fun daySummary() = SummaryContent(
         val feed = input.courses
         if (feed != null) {
             val date = feed.today.plusDays(input.offset.toLong())
-            val day = feed.state.collectAsState().value.days[date]
+            val day = feed.visible()?.days?.get(date)
             TodayScheduleCard(day, input.clock, input.options, { feed.open(date) }, input.offset == 1)
         }
     }
     render
 }
 
-internal fun clockSummary() = SummaryContent(usesClock = true) { _ ->
+internal fun clockSummary() = SummaryContent(
+    usesClock = true,
+    // The clock owns no request. Joining the course reader retries the local week without
+    // inventing a course date for ScheduleDays.schoolTerms or refreshing the school twice.
+    source = { options, modules ->
+        OverviewItem.Schedule.takeIf { options[OverviewOption.Week] && modules.enabled(Builtin.ScheduleData) }
+    },
+) { _ ->
     val render: SummaryRenderer = { input ->
-        val calendar = if (input.options[OverviewOption.Week]) input.courses?.state?.collectAsState()?.value?.calendar else null
+        val calendar = if (input.options[OverviewOption.Week]) input.courses?.visible()?.calendar else null
         ClockSummary(input.inView, calendar, input.options)
     }
     render

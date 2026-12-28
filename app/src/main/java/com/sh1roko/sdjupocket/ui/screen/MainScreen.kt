@@ -53,6 +53,7 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.summarySource
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.LocalBarGravity
 import com.sh1roko.sdjupocket.ui.component.rememberQuantizedGravityAngle
@@ -79,7 +80,6 @@ import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
@@ -629,13 +629,7 @@ private fun HomeScreen(
     }
     val pluginRows = remember(visibleCards, plugins) { plugins.overviewRows(visibleCards) }
     val sources = remember(visibleCards, modules) {
-        buildSet {
-            visibleCards.mapNotNullTo(this) { card ->
-                card.item?.takeUnless {
-                    it == OverviewItem.Clock && (!card.options[OverviewOption.Week] || !modules.enabled(Builtin.ScheduleData))
-                }
-            }
-        }.toList()
+        visibleCards.mapNotNullTo(linkedSetOf(), modules::summarySource).toList()
     }
     // Only the manual refresh includes plugin projections. Toggling one must not restart
     // unrelated built-in subscriptions or retry a failed plan request.

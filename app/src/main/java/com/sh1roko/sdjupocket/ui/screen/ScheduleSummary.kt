@@ -59,7 +59,7 @@ internal fun lessonStatus(entries: List<ScheduleEntry>, now: LocalTime, tomorrow
             return LessonStatus("上课中 · ${entry.name}", "${entry.startTime}-${entry.endTime} · $done%${entry.where()}")
         }
         if (now < start && upcoming == null) {
-            val minutes = (Duration.between(now, start).seconds + 59) / 60
+            val minutes = Duration.between(now, start).minusNanos(1).toMinutes() + 1
             val left = if (minutes >= 60) "${minutes / 60} 小时 ${minutes % 60} 分钟后" else "$minutes 分钟后"
             upcoming = LessonStatus("下一节 ${entry.startTime} · ${entry.name}", left + entry.where())
         }

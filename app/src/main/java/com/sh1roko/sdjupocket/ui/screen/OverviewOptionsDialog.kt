@@ -97,7 +97,7 @@ internal fun OverviewOptionsDialog(
                                 subtitle = when (option) {
                                     OverviewOption.ChineseClock -> "用汉字显示时段和时分，自动停用秒钟和 24 小时制"
                                     OverviewOption.Week -> "仅在教学周内显示"
-                                    OverviewOption.Courses -> "关闭后只显示今日课程摘要"
+                                    OverviewOption.Courses -> "关闭后只显示课程摘要"
                                     OverviewOption.Deadline -> "关闭后仍显示剩余时间"
                                     OverviewOption.ParcelCount -> "关闭后仅保留入口，概览不再发起包裹查询"
                                     OverviewOption.ExamSeat -> "仅在教务系统已公布时显示"

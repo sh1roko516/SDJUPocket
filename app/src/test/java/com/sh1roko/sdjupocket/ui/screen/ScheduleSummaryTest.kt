@@ -13,6 +13,9 @@ class ScheduleSummaryTest {
     @Test fun lessonBoundariesAndRemainingMinutesShareTheSameCampusClock() {
         fun at(time: String) = lessonStatus(entries, LocalTime.parse(time), false)
         assertEquals(LessonStatus("下一节 08:10 · 电路", "1 分钟后 · B203"), at("08:09:59"))
+        assertEquals("1 分钟后 · B203", at("08:09:59.500").detail)
+        assertEquals("1 分钟后 · B203", at("08:09").detail)
+        assertEquals("2 分钟后 · B203", at("08:08:59.999999999").detail)
         assertEquals("上课中 · 电路", at("08:10").title)
         assertEquals("08:10-09:40 · 50% · B203", at("08:55").detail)
         assertEquals("下一节 10:00 · 实验", at("09:40").title)

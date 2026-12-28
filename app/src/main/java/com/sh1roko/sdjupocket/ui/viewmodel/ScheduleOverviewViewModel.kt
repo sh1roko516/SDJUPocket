@@ -32,7 +32,15 @@ internal data class CourseDay(
 internal data class CourseDays(
     val days: Map<LocalDate, CourseDay> = emptyMap(),
     val calendar: Semester? = null,
-)
+    private val dates: ScheduleDays? = null,
+    private val sources: ScheduleRevisions = ScheduleRevisions.Empty,
+    private val rules: Long? = null,
+) {
+    // A paused window need not have collected the change that retired this projection.
+    fun current(today: LocalDate, selection: ScheduleRevisions, ruleVersion: Long): Boolean =
+        dates != null && today == dates.today && (rules == null || rules == ruleVersion) &&
+            dates.terms.none { selection.changedSince(sources, it) }
+}
 
 /** The data module owns one overview feed per signed-in window. No week pager or editor is created. */
 internal class ScheduleOverviewViewModel internal constructor(private val host: ScheduleHost) : ViewModel() {
@@ -40,6 +48,11 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
 
     private val content = MutableStateFlow(CourseDays())
     val state = content.asStateFlow()
+
+    fun visible(value: CourseDays, today: LocalDate): CourseDays? = value.takeIf {
+        host.current() && it.current(today, host.sourceChanges.value, host.ruleChanges.value)
+    }
+
     private val loading = MutableStateFlow(false)
     val refreshing = loading.asStateFlow()
 
@@ -100,11 +113,11 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             val selection = host.sourceChanges.value
             val documents = host.schoolWrites.value
             val rules = host.ruleChanges.value
+            if (!content.value.current(dates.today, selection, rules)) content.value = CourseDays()
             for (term in dates.terms) {
                 if (selection.changedSince(sources, term)) {
                     // A switch or restored archive owns its first display. Never turn it into a refresh.
                     attempts.remove(term)
-                    content.value = CourseDays()
                 } else if (documents.changedSince(written, term)) {
                     attempts[term] = Attempt(selection[term], documents[term], online = true)
                 }
@@ -126,7 +139,9 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             val explicit = manual
             manual = null
             if (window == null) {
-                content.value = CourseDays(dates.cards.associateWith { rulesError() })
+                content.value = CourseDays(
+                    dates.cards.associateWith { rulesError() }, dates = dates, sources = selection, rules = rules,
+                )
                 if (explicit != null) host.retryRules()
                 first = false
                 return
@@ -149,7 +164,14 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             val cards = buildMap {
                 for (date in dates.cards) day(window, date)?.let { put(date, it) }
             }
-            content.value = CourseDays(cards, if (dates.clockWeek) window[dates.today]?.calendar else null)
+            val schoolRules = rules.takeIf {
+                (dates.cards + dates.first).any { date ->
+                    window.rulesUnavailable(date) || window[date]?.origin == ScheduleOrigin.SCHOOL
+                }
+            }
+            content.value = CourseDays(
+                cards, if (dates.clockWeek) window[dates.today]?.calendar else null, dates, selection, schoolRules,
+            )
         }
 
         private fun fetch(term: AcademicTerm, issued: ScheduleRevisions) {

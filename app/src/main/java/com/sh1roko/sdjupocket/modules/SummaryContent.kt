@@ -2,8 +2,10 @@ package com.sh1roko.sdjupocket.modules
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.ui.screen.Destination
+import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 
 /** One instance's presentation inputs. Navigation is restricted to its registered page. */
@@ -25,5 +27,13 @@ internal class SummaryContent(
     val destination: Destination? = null,
     val manual: (@Composable () -> SummaryRefresh)? = null,
     val usesClock: Boolean = false,
+    val source: ((OverviewOptions, ModuleSnapshot) -> OverviewItem?)? = null,
     val bind: @Composable (active: Boolean) -> SummaryRenderer,
 )
+
+/** Visible cards can use another card's reader, or opt out when showing local decoration only. */
+internal fun ModuleSnapshot.summarySource(card: WorkspaceCard): OverviewItem? {
+    val item = card.item ?: return null
+    val source = summary(item)?.source ?: return item
+    return source(card.options, this)
+}
