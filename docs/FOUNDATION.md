@@ -141,6 +141,7 @@ try {
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
 3. [PluginPageScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginPageScreen.kt) 用页面标识和安装包摘要重新查找声明。宿主提供标题栏、来源、管理入口和返回栈。页面和卡片同属一个插件。调用宿主考试页需有明确按钮和考试授权。
 4. [PluginProjections](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginProjections.kt) 根据实际可见的列表项共享课程读取。课程只用离线窗口。考试卡首次可见且缓存过期时，由宿主教务模块更新。滚动和返回不重复触发同一轮自动更新。内置考试卡仍沿用概览的数据加载策略。
-5. 工作区 v1 保存卡片和快捷动作的标识。停用、移除、撤权或隔离时保留配置，停止展示。切换账号会销毁对应界面。恢复备份不包含插件文件、权限或授权状态。
+5. [PluginSettings](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginSettings.kt) 先匹配每张卡片的配置版本、字段和类型，再根据开关或单选保留可见部分。读取、刷新和跳转依据同一份可见内容。宿主校验整个包的所有分支，插件不能动态请求权限或读取用户填入的文本。
+6. 工作区 v1 保存卡片和快捷动作的标识。含插件设置时，私有工作区使用 v2，在概览按实例编号、在页面按页面和卡片的完整标识分别保存。公开模板仍为 v1。停用、移除、撤权或隔离时保留配置，停止展示。切换账号会销毁对应界面。恢复备份不包含插件文件、权限或授权状态。
 
 外部能力和版本边界以 [SDK 兼容政策](../sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
