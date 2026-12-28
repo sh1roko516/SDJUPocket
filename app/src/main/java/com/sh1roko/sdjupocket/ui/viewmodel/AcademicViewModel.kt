@@ -2,15 +2,13 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
-import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
-import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.AcademicOrigin
 import com.sh1roko.sdjupocket.contracts.academic.AcademicReader
 import com.sh1roko.sdjupocket.contracts.academic.AcademicService
-import com.sh1roko.sdjupocket.data.model.CasException
-import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
-import com.sh1roko.sdjupocket.data.remote.jwgl.WebExpired
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -84,8 +82,6 @@ internal class AcademicViewModel : ViewModel() {
                 if (!service.current()) return@launchFor
                 val notice = when (failure) {
                     is AcademicError -> failure.notice
-                    is CasException -> "统一认证未通过，请检查校园账号登录状态"
-                    is WebExpired -> "教务登录已过期，请刷新或重新登录校园账号"
                     is IOException -> "无法连接教务系统，请检查网络后重试"
                     else -> "教务数据格式异常，暂时无法显示"
                 }

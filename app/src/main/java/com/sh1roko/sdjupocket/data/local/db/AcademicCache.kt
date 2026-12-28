@@ -48,17 +48,18 @@ internal fun AcademicRow.values(id: Long) = ContentValues().apply {
 }
 
 internal fun AppDatabase.saveAcademic(
-    owner: String, name: String, rows: List<AcademicRow>, checkOwner: () -> Unit, expectedRevision: Long,
+    owner: String, name: String, rows: List<AcademicRow>, expectedRevision: Long, checkActive: () -> Unit,
 ) = synchronized(this) {
-    checkOwner()
+    checkActive()
     if (academicRestores.version(owner, rows.first().key) != expectedRevision) return@synchronized false
     writeTransaction { db ->
         val id = upsertAccount(owner, name)
         check(id >= 0)
         for (r in rows) {
+            checkActive()
             check(db.insertWithOnConflict("academic_cache", null, r.values(id), SQLiteDatabase.CONFLICT_REPLACE) >= 0)
         }
-        checkOwner()
+        checkActive()
     }
     true
 }

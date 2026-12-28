@@ -1,13 +1,13 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.adapters.sdju.academic
 
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.Credits
 import com.sh1roko.sdjupocket.contracts.academic.Grade
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
-import com.sh1roko.sdjupocket.data.mapping.AcademicSection
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcademicRecordsTest {
-    @Test fun repeatedExamTablesShareOneSectionOnlineAndInLegacyCache() {
+    @Test fun repeatedExamTablesShareOneSection() {
         fun table(course: String) = """
             <table class="exam-table">
             <tr><td>课程名称</td><td>考试时间</td></tr>
@@ -27,11 +27,6 @@ class AcademicRecordsTest {
         val online = AcademicRecords.exams(Jsoup.parse(first + second)).single()
         assertEquals(listOf("数学", "英语"), online.entries.map { it.title })
         assertEquals(listOf("携带证件"), online.notes)
-        val groups = listOf(first, second).map { AcademicRecords.exams(Jsoup.parse(it)).single() }
-        val cache = AcademicSection.Exams
-        val restored = cache.restore(cache.encode(groups, 1L))!!.data.single()
-        assertEquals(online.entries.map { it.title }, restored.entries.map { it.title })
-        assertEquals(online.notes, restored.notes)
     }
 
     @Test fun planAcceptsMixedTermRepresentationsAndRejectsNonFiniteCreditRatios() {
@@ -79,8 +74,8 @@ class AcademicRecordsTest {
     }
 
     @Test fun sheetUsesInternalIdAndSkipsPlaceholderOptions() {
-        val page = WebPage(
-            "https://jwgl.sdju.edu.cn/for-std/grade/sheet/semester-index/42".toHttpUrl(),
+        val page = SdjuAcademicPage(
+            "/for-std/grade/sheet/semester-index/42",
             """<select id="semester"><option value="">全部</option><option value="11">秋</option>
                 <option value="12">春</option></select>""",
         )
@@ -89,9 +84,83 @@ class AcademicRecordsTest {
         assertEquals(mapOf("11" to "秋", "12" to "春"), sheet.semesters)
     }
 
+    @Test fun sheetDecodesOnlyTheFinalPathSegment() {
+        val page = SdjuAcademicPage("/for-std/sheet/%34%32", """<select id="semester"></select>""")
+        assertEquals("42", AcademicRecords.sheet(page).student)
+        val invalid = SdjuAcademicPage("/for-std/sheet/2%2F42", page.body)
+        assertThrows(AcademicError::class.java) { AcademicRecords.sheet(invalid) }
+    }
+
+    @Test fun scriptStudentIdRequiresAnEntireDecimalValue() {
+        fun sheet(value: String) = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet", """<select id="semester"></select><script>let studentId = $value;</script>"""),
+        )
+        assertEquals("42", sheet("'42'").student)
+        assertEquals("42", sheet("42").student)
+        for (invalid in listOf("'42bad'", "42.5", "42 + 1", "'123456789012345678901'", "'42")) {
+            assertThrows(AcademicError::class.java) { sheet(invalid) }
+        }
+    }
+
+    @Test fun malformedSemesterMenusAreNotTreatedAsAnEmptyOrPartialTranscript() {
+        fun sheet(options: String, extra: String = "") = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet/42", """<select id="semester">$options</select>$extra"""),
+        )
+        val all = """<option value="">全部</option>"""
+        val valid = """<option value="1">秋季</option>"""
+        val broken = """<option value="bad">春季</option>"""
+        assertTrue(sheet(all).semesters.isEmpty())
+        assertTrue(sheet("").semesters.isEmpty())
+        assertEquals(mapOf("1" to "秋季"), sheet(all + valid + valid).semesters)
+        for (options in listOf(
+            broken, valid + broken, valid + """<option value="1">春季</option>""",
+            """<option value="">秋季</option>""", "<option>春季</option>",
+        )) {
+            assertThrows(AcademicError::class.java) { sheet(options) }
+        }
+        for (value in listOf("""[{"id":1},{"id":"bad"}]""", "{}", """[{"nameZh":"春季"}]""")) {
+            assertThrows(AcademicError::class.java) { sheet(all, "<script>var semesters = $value;</script>") }
+        }
+    }
+
+    @Test fun duplicateMenusCannotHideEarlierOrLaterTerms() {
+        fun menus(a: String, b: String) = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet/42", """<select id="semester">$a</select><select id="semester">$b</select>"""),
+        ).semesters
+        val autumn = """<option value="1">秋</option>"""
+        val spring = """<option value="2">春</option>"""
+        assertEquals(mapOf("1" to "秋"), menus("", autumn))
+        assertEquals(mapOf("1" to "秋", "2" to "春"), menus(autumn, autumn + spring))
+        assertThrows(AcademicError::class.java) { menus(autumn, """<option value="1">春</option>""") }
+    }
+
+    @Test fun aNewDeclarationOnTheNextLineTerminatesAnAssignment() {
+        for (declaration in listOf("var", "let", "const")) {
+            val source = "var model = {\"moduleList\":[]}\r\n  $declaration other = {}"
+            assertNotNull(PlanParser.parse(Jsoup.parse("<script>$source</script>")))
+            val script = "const semesters = JSON.parse('[]')\n$declaration obj = 1"
+            val page = SdjuAcademicPage("/for-std/sheet/42", "<script>$script</script>")
+            assertTrue(AcademicRecords.sheet(page).semesters.isEmpty())
+        }
+    }
+
+    @Test fun onlyCompleteSemesterLiteralsCanRepresentAnEmptyTranscript() {
+        fun items(value: String) = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet/42", """<script>var semesters = $value</script><script>other()</script>"""),
+        ).semesters
+        assertTrue(items("[]").isEmpty())
+        assertTrue(items("JSON.parse('[]');").isEmpty())
+        for (value in listOf(
+            """[].concat([{"id":1}]);""", "JSON.parse('[]').concat(more)", "JSON.parse('[]'", "JSON.parse('[] !');",
+            """[{"id":1}] + other;""", "[]\n.concat(more)", "[] const other = 0",
+        )) {
+            assertThrows(AcademicError::class.java) { items(value) }
+        }
+    }
+
     @Test fun scriptFallbackParsesOnlyData() {
-        val page = WebPage(
-            "https://jwgl.sdju.edu.cn/for-std/grade/sheet".toHttpUrl(),
+        val page = SdjuAcademicPage(
+            "/for-std/grade/sheet",
             """<script>var studentId = 45; var semesters = JSON.parse('[{"id":5,"nameZh":"秋季"}]');</script>""",
         )
         val sheet = AcademicRecords.sheet(page)
@@ -121,6 +190,25 @@ class AcademicRecordsTest {
         assertEquals("重修", term.entries[1].fields["修读方式"])
         assertEquals("", term.entries[2].score)
         assertNull(term.entries[2].passed)
+    }
+
+    @Test fun weightsPublishedCoursesByCreditsAndKeepsZeroPointsInTheDenominator() {
+        val json = """{"semesterId2studentGrades":{"1":[
+            {"published":true,"gaGrade":90,"gp":4.2,"credits":2.5},
+            {"published":true,"gaGrade":"B","credits":1},
+            {"published":true,"gaGrade":0,"gp":0,"credits":0.5,"passed":false},
+            {"published":false,"gaGrade":98,"gp":4.5,"credits":3},
+            {"published":true,"gaGrade":null,"gp":0,"credits":3}
+        ],"2":[{"published":true,"gaGrade":97,"credits":4}]}}"""
+        val gpa = AcademicRecords.grades(json, "1", "第一学期", emptySet()).gpa
+        assertEquals("3.40", gpa.average?.toPlainString())
+        assertEquals("4.0", gpa.credits.toPlainString())
+        assertEquals(3, gpa.count)
+        assertNull(gpa.convertedPoints(0))
+        assertEquals("3.1", gpa.convertedPoints(1)?.toPlainString())
+        assertTrue(gpa.includes(2))
+        assertFalse(gpa.includes(3))
+        assertEquals("4.50", AcademicRecords.grades(json, "2", "第二学期", emptySet()).gpa.average?.toPlainString())
     }
 
     @Test fun missingSemesterIsNotReportedAsAnEmptySuccess() {

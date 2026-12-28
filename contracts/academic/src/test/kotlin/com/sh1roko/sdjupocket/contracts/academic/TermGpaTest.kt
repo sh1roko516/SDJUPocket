@@ -1,8 +1,5 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.contracts.academic
 
-import com.sh1roko.sdjupocket.contracts.academic.Grade
-import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
-import com.sh1roko.sdjupocket.contracts.academic.TermGpa
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,25 +9,6 @@ import org.junit.Test
 class TermGpaTest {
     private fun grade(score: String, credits: String = "1", points: String = "", code: String = "") =
         Grade("同名课程", score, null, credits, points, mapOf("课程代码" to code))
-
-    @Test fun weightsPublishedCoursesByCreditsAndKeepsZeroPointsInTheDenominator() {
-        val json = """{"semesterId2studentGrades":{"1":[
-            {"published":true,"gaGrade":90,"gp":4.2,"credits":2.5},
-            {"published":true,"gaGrade":"B","credits":1},
-            {"published":true,"gaGrade":0,"gp":0,"credits":0.5,"passed":false},
-            {"published":false,"gaGrade":98,"gp":4.5,"credits":3},
-            {"published":true,"gaGrade":null,"gp":0,"credits":3}
-        ],"2":[{"published":true,"gaGrade":97,"credits":4}]}}"""
-        val gpa = AcademicRecords.grades(json, "1", "第一学期", emptySet()).gpa
-        assertEquals("3.40", gpa.average?.toPlainString())
-        assertEquals("4.0", gpa.credits.toPlainString())
-        assertEquals(3, gpa.count)
-        assertNull(gpa.convertedPoints(0))
-        assertEquals("3.1", gpa.convertedPoints(1)?.toPlainString())
-        assertTrue(gpa.includes(2))
-        assertFalse(gpa.includes(3))
-        assertEquals("4.50", AcademicRecords.grades(json, "2", "第二学期", emptySet()).gpa.average?.toPlainString())
-    }
 
     @Test fun convertsBothEndsOfEachBandAndLetterGrades() {
         val examples = mapOf(

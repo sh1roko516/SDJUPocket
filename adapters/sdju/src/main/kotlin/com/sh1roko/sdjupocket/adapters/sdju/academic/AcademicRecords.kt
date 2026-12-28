@@ -1,11 +1,13 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.adapters.sdju.academic
 
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.Exam
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.contracts.academic.Grade
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.contracts.academic.byExamStatus
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.jsoup.Jsoup
@@ -29,15 +31,46 @@ internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal fun String.plainText(): String =
     if ('<' in this || '&' in this) Jsoup.parseBodyFragment(this).text() else this
 
-internal fun Document.scripts() = select("script:not([src])").joinToString("\n") { it.data() }
+internal fun Document.scripts() = select("script:not([src])").joinToString("\n;\n") { it.data() }
 
 internal fun String.jsValue(name: String): Any? {
     val start = Regex("""\b(?:var|let|const)\s+$name\s*=\s*""").find(this)?.range?.last ?: return null
     val rest = substring(start + 1)
-    return if (rest.startsWith("JSON.parse(")) {
-        val encoded = JSONTokener(rest.substringAfter('(')).nextValue() as String
-        JSONTokener(encoded).nextValue()
-    } else JSONTokener(rest).nextValue()
+    fun invalid(): Nothing = throw AcademicError("无法识别教务页面中的数据，请稍后刷新")
+    // A parsed prefix such as [] in [].concat(...) is not the value of the assignment.
+    val wrapped = rest.startsWith("JSON.parse(")
+    val source = JSONTokener(if (wrapped) rest.substringAfter('(') else rest)
+    return try {
+        val value = if (wrapped) {
+            val literal = JSONTokener(source.nextValue() as? String ?: invalid())
+            val decoded = literal.nextValue()
+            if (literal.nextClean() != '\u0000' || source.nextClean() != ')') invalid()
+            decoded
+        } else source.nextValue()
+        if (!source.assignmentEnds()) invalid()
+        value
+    } catch (_: JSONException) {
+        invalid()
+    }
+}
+
+private fun JSONTokener.assignmentEnds(): Boolean {
+    var c = next()
+    var lineBreak = false
+    while (c.isWhitespace()) {
+        if (c == '\n' || c == '\r') lineBreak = true
+        c = next()
+    }
+    if (c == '\u0000' || c == ';' || c == ',' || c == '}') return true
+    // Without a semicolon, a declaration on a new line cannot continue the expression.
+    if (!lineBreak) return false
+    val keyword = when (c) {
+        'v' -> "var"
+        'l' -> "let"
+        'c' -> "const"
+        else -> return false
+    }
+    return c + next(keyword.length - 1) == keyword && next().isWhitespace()
 }
 
 internal object AcademicRecords {
@@ -86,30 +119,60 @@ internal object AcademicRecords {
 
     class Sheet(val student: String, val semesters: Map<String, String>)
 
-    fun sheet(page: WebPage): Sheet {
+    private val studentId = Regex("""\bstudentId\s*=\s*(['"]?)([0-9]{1,20})\1(?=[ \t]*(?:[,;}\r\n]|$))""")
+    private val placeholderValues = setOf("", "0", "-1", "all")
+    private val placeholders = setOf("", "全部", "全部学期", "所有学期", "请选择", "请选择学期", "选择学期", "不限")
+
+    fun sheet(page: SdjuAcademicPage): Sheet {
         val doc = page.doc
-        val script = doc.scripts()
-        val student = page.url.pathSegments.last().takeIf { it.isId() }
-            ?: Regex("""\bstudentId\s*=\s*['"]?(\d+)""").find(script)?.groupValues?.get(1)
+        val script by lazy { doc.scripts() }
+        val student = page.lastSegment.takeIf { it.isId() }
+            ?: studentId.find(script)?.groupValues?.get(2)
             ?: throw AcademicError("教务成绩单缺少学生标识")
         val semesters = linkedMapOf<String, String>()
-        doc.select("select#semester option").forEach { option ->
-            val id = option.attr("value")
-            if (id.isId()) semesters[id] = option.text().trim()
+        // Publishing a shortened index would hide semesters already stored on this device.
+        fun add(id: String, label: String) {
+            if (!id.isId() || (id in semesters && semesters[id] != label)) {
+                throw AcademicError("成绩单学期信息异常，请稍后刷新")
+            }
+            semesters[id] = label
+            if (semesters.size > 128) throw AcademicError("成绩单学期数量异常")
+        }
+        val menus = doc.select("select#semester")
+        menus.select("option").forEach { option ->
+            val id = option.attr("value").trim()
+            val label = option.text().trim()
+            if (label in placeholders && id in placeholderValues) return@forEach
+            add(id, label)
         }
         if (semesters.isEmpty()) {
-            (script.jsValue("semesters") as? JSONArray)?.objects()?.forEach {
-                val id = it.value("id")
-                if (id.isId()) semesters[id] = it.value("nameZh")
+            when (val items = script.jsValue("semesters")) {
+                null -> if (menus.isEmpty()) throw AcademicError("未找到成绩单的学期列表")
+                is JSONArray -> items.objects().forEach { add(it.value("id"), it.value("nameZh")) }
+                else -> throw AcademicError("无法识别成绩单的学期列表")
             }
-        }
-        if (semesters.isEmpty() && doc.selectFirst("select#semester") == null) {
-            throw AcademicError("未找到成绩单的学期列表")
         }
         return Sheet(student, semesters)
     }
 
     private fun String.isId() = isNotEmpty() && length <= 20 && all { it in '0'..'9' }
+
+    /** Android and the JVM JSON library do not coerce numeric array elements in the same way.
+     * If any identifier is unusable, skip the optional retake label for the whole response. */
+    fun normalGradeIds(raw: String): Set<String> {
+        val ids = JSONObject(raw).getJSONArray("notRetakeGradeIds")
+        return buildSet {
+            for (i in 0 until ids.length()) {
+                val id = when (val item = ids.get(i)) {
+                    is String -> item.trim()
+                    is Int, is Long -> item.toString()
+                    else -> return emptySet()
+                }
+                if (id.isBlank() || id == "null") return emptySet()
+                add(id)
+            }
+        }
+    }
 
     fun grades(raw: String, semester: String, label: String, normalIds: Set<String>): GradeTerm {
         val json = JSONObject(raw)
