@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.study
 
 import android.annotation.SuppressLint
+import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -18,6 +19,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +40,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage
 import com.sh1roko.sdjupocket.data.remote.study.StudyLoginPage.Kind
+import com.sh1roko.sdjupocket.data.remote.webViewComponentOrNull
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -50,6 +53,7 @@ import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.confirmAction
+import com.sh1roko.sdjupocket.ui.viewmodel.STUDY_WEBVIEW_UNAVAILABLE
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Button
@@ -83,6 +87,7 @@ internal fun StudyAccountScreen(
         if (showingSignIn) {
             StudySignIn(
                 busy = state.accountBusy,
+                ready = state.browserReady,
                 validationMessage = state.accountMessage,
                 onCancel = viewModel::cancelSignIn,
                 onVerify = { viewModel.verifySignIn(onBack) },
@@ -200,6 +205,7 @@ private fun StudyTerms() {
 @Composable
 private fun StudySignIn(
     busy: Boolean,
+    ready: Boolean,
     validationMessage: String?,
     onCancel: () -> Unit,
     onVerify: () -> Unit,
@@ -209,16 +215,28 @@ private fun StudySignIn(
 ) {
     var pageError by remember { mutableStateOf(false) }
     var rendererGone by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf(false) }
     var browser by remember { mutableStateOf<WebView?>(null) }
+    LaunchedEffect(browser, ready, rendererGone) {
+        if (ready && !rendererGone) browser?.loadUrl(StudyLoginPage.URL)
+    }
     InkScaffold(
         title = "学习通登录",
         onBack = onCancel,
         modifier = modifier,
         actions = {
-            TopBarAction(if (busy) "验证中" else "验证登录", busy = busy, onClick = onVerify)
+            if (ready && !unavailable && !rendererGone) {
+                TopBarAction(if (busy) "验证中" else "验证登录", busy = busy, onClick = onVerify)
+            }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            if (unavailable) {
+                StudyNotice(STUDY_WEBVIEW_UNAVAILABLE) {
+                    TopBarAction("重试") { unavailable = false }
+                }
+                return@Column
+            }
             if (pageError || validationMessage != null) {
                 StudyNotice(if (pageError) "学习通登录页加载失败，请重试" else validationMessage.orEmpty()) {
                     if (pageError) {
@@ -233,9 +251,13 @@ private fun StudySignIn(
             AndroidView(
                 modifier = Modifier.weight(1f).fillMaxSize(),
                 factory = { context ->
-                    WebView(context).apply {
+                    val web = webViewComponentOrNull { WebView(context) }
+                    if (web == null) {
+                        unavailable = true
+                        return@AndroidView View(context)
+                    }
+                    web.apply {
                         browser = this
-                        onBrowserOpened()
                         // The mobile form sizes itself in physical pixels on high-density WebViews.
                         settings.userAgentString = USER_AGENT
                         settings.javaScriptEnabled = true
@@ -280,10 +302,11 @@ private fun StudySignIn(
                                 if (view === browser && !rendererGone) pageError = false
                             }
                         }
-                        loadUrl(StudyLoginPage.URL)
+                        onBrowserOpened()
                     }
                 },
                 onRelease = {
+                    if (it !is WebView) return@AndroidView
                     browser = null
                     if (!rendererGone) it.stopLoading()
                     it.destroy()

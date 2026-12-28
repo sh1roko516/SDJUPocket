@@ -1,12 +1,12 @@
 package com.sh1roko.sdjupocket.data.repository
 
 import android.content.Context
-import android.webkit.CookieManager
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AuthExpiredException
 import com.sh1roko.sdjupocket.data.model.MportalUser
+import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
@@ -21,10 +21,10 @@ import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -122,7 +122,7 @@ class AuthRepository internal constructor(
                 // The default WebView profile carries the interactive study login.
                 withTimeout(3_000) {
                     withContext(Dispatchers.Main.immediate) {
-                        val cookies = CookieManager.getInstance()
+                        val cookies = checkNotNull(defaultCookiesOrNull())
                         suspendCancellableCoroutine<Unit> { waiting ->
                             cookies.removeAllCookies { waiting.resume(Unit) }
                         }
