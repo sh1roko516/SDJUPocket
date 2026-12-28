@@ -95,10 +95,10 @@ def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False):
     return state
 
 
-def render(node, resources, state):
+def render(node, resources, state, page_links=None):
     kind = node["type"]
     if kind in ("group", "list"):
-        items = [render(child, resources, state) for child in node["children"]]
+        items = [render(child, resources, state, page_links) for child in node["children"]]
         if kind == "group":
             return "<div>" + "".join(items) + "</div>"
         return "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
@@ -107,6 +107,10 @@ def render(node, resources, state):
         return f'<p class="accent">{escape(state.get("exam", fallback))}</p>'
     if kind == "nextCourse":
         return f'<p class="accent">{escape(state.get("course", COURSE_EMPTY))}</p>'
+    if kind == "openPage":
+        # Generated local anchors only. An authored string never becomes a URL.
+        anchor, title = page_links[node["page"]]
+        return f'<a href="#{anchor}">打开插件页面 · {escape(title)}</a>'
     text = escape(node["text"] if "text" in node else resources[node["resource"]])
     if kind == "progress":
         return f'<label>{text} · {node["percent"]}%<progress value="{node["percent"]}" max="100"></progress></label>'
@@ -130,6 +134,9 @@ button{color:inherit;font:inherit;border:1px solid;padding:.45em 1em;border-radi
 progress{display:block;width:100%;accent-color:var(--accent)}
 ul{padding:0}
 li+li{border-top:1px solid #9ea8b5}
+a{display:inline-block;padding:.5em 0;color:var(--accent,#235bbc)}
+.page-card{padding:.7em 0}
+.page-card+.page-card{border-top:1px solid #9ea8b5}
 """
 
 
@@ -143,7 +150,7 @@ def preview(project, fixtures, now):
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>离线预览 · {escape(name)}</title><style>{STYLE}</style><body>",
-        "<h1>插件离线预览</h1><p>合成数据 · +08:00 · 每帧独立，按钮禁用。字体、截断、无障碍及宿主状态以 Android 实机为准。</p>",
+        "<h1>插件离线预览</h1><p>合成数据 · +08:00 · 每帧独立，宿主操作禁用。字体、截断、无障碍及宿主状态以 Android 实机为准。</p>",
     ]
     frames = []
     reads_exams = any(shows_exam(views[card["view"]]) for card in manifest["cards"])
@@ -160,11 +167,25 @@ def preview(project, fixtures, now):
         if state["authorization"] == "denied":
             output.append("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")
             continue
+        pages = manifest.get("pages", [])
+        links = {spec["id"]: (f"frame-{i}-page-{j}", spec["title"]) for j, spec in enumerate(pages, 1)}
+        if pages:
+            output.append(f'<h3 id="frame-{i}-cards">概览卡片</h3>')
+        fragments = {}
         for card in manifest["cards"]:
-            content = render(views[card["view"]], resources, state)
+            content = render(views[card["view"]], resources, state, links)
+            fragments[card["id"]] = f'<div class="page-card"><h4>{escape(card.get("title", name))}</h4>{content}</div>'
             output.append("<section>")
             for theme, title in THEMES.items():
                 output.append(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
                               f'<h3>{escape(card.get("title", name))}</h3>{content}</article>')
             output.append("</section>")
+        for spec in pages:
+            anchor, heading = links[spec["id"]]
+            output.append(f'<h3 id="{anchor}">插件页面 · {escape(heading)}</h3><section>')
+            contents = "".join(fragments[card_id] for card_id in spec["cards"])
+            for theme, title in THEMES.items():
+                output.append(f'<article class="{theme}"><small>{title} · 本地插件 · {escape(name)}</small>'
+                              f'{contents}</article>')
+            output.append(f'</section><a href="#frame-{i}-cards">返回本帧卡片</a>')
     return "\n".join(output + ["</body></html>\n"]).encode("utf-8"), frames

@@ -6,14 +6,14 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline APIs 1 and 2. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1–3. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
     private const val EXAMS = "academic.exams"
     const val COURSE_READ = "schedule.next.read"
     private const val COURSE = "schedule.next"
-    private const val API = 2
+    private const val API = 3
     private val capabilities = mapOf(EXAMS to EXAMS_READ, COURSE to COURSE_READ)
     private val capabilityVersion = Version(1, 0, 0)
 
@@ -22,6 +22,7 @@ internal object PluginCodec {
 
     private val pluginId = Regex("""[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+""")
     private val cardId = Regex("[a-z][a-z0-9_-]{0,47}")
+    private val pageId = Regex("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
     private val sourceId = Regex("[a-z][a-z0-9._-]{0,95}")
     private val component = Regex("0|[1-9][0-9]{0,9}")
 
@@ -49,7 +50,7 @@ internal object PluginCodec {
         val files = PluginArchive(bytes).files()
         val manifest = PluginJson(requireNotNull(files["manifest.json"]) { "插件缺少清单" }).parse()
         manifest.only("id", "name", "source", "version", "api", "kind", "requires", "permissions",
-            "network", "resources", "cards")
+            "network", "resources", "cards", "pages")
         val id = manifest.string("id")
         require(id.length <= 96 && pluginId.matches(id) && !id.startsWith("host.") && !id.startsWith("official.")) {
             "插件标识无效或属于宿主保留名称"
@@ -76,7 +77,9 @@ internal object PluginCodec {
                 resources[path] = label(text.removeSuffix("\n").removeSuffix("\r"), 512)
             }
         }
-        val views = Views(resources, permissions)
+        val pages = pages(manifest, api.int("min"), id)
+        val views = Views(resources, permissions, pages)
+        val pageCards = pages.values.flatMapTo(mutableSetOf()) { it.cardIds }
         val expected = mutableSetOf("manifest.json").apply { addAll(resources.keys) }
         val ids = mutableSetOf<String>()
         val cards = manifest.list("cards")
@@ -91,12 +94,43 @@ internal object PluginCodec {
             require(PluginArchive.viewPath.matches(path)) { "插件视图路径无效" }
             expected += path
             val view = requireNotNull(files[path]) { "插件缺少已声明的视图" }
-            PluginCard("$id/$local", title, views.parse(view))
+            val key = "$id/$local"
+            PluginCard(key, title, views.parse(view, allowLinks = key !in pageCards))
         }
+        require(contributions.map { it.id }.containsAll(pageCards)) { "插件页面引用了不存在的卡片" }
         require(files.keys == expected) { "插件包含未声明的文件" }
         views.verifyUsage()
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        return PluginPackage(id, name, release, source, permissions, contributions, digest, api.int("min"), api.int("max"))
+        return PluginPackage(
+            id, name, release, source, permissions, contributions, digest, api.int("min"), api.int("max"),
+            pages.values.toList(),
+        )
+    }
+
+    private fun pages(manifest: PluginObject, minApi: Int, owner: String): Map<String, PluginPageSpec> {
+        if ("pages" !in manifest) return emptyMap()
+        require(minApi >= 3) { "插件页面要求最低 API 版本为 3" }
+        val items = manifest.list("pages")
+        require(items.size in 1..4) { "插件可声明 1 至 4 个页面" }
+        return buildMap {
+            for (item in items) {
+                require(item is PluginObject) { "插件页面声明无效" }
+                item.only("id", "title", "cards")
+                val local = item.string("id")
+                // Use the existing workspace v1 action grammar so unknown pages round-trip on older hosts.
+                val key = "$owner/page.$local"
+                require(local.length <= 48 && pageId.matches(local) && key.length <= 96 && local !in this) {
+                    "插件页面标识无效、过长或重复"
+                }
+                val cards = item.list("cards")
+                require(cards.size in 1..8 && cards.distinct().size == cards.size) { "页面需要 1 至 8 张不同的卡片" }
+                val references = cards.map { card ->
+                    require(card is String && cardId.matches(card)) { "页面只能使用本插件的卡片" }
+                    "$owner/$card"
+                }
+                put(local, PluginPageSpec(key, label(item.string("title"), 32), references))
+            }
+        }
     }
 
     private fun permissions(manifest: PluginObject): Set<String> {
@@ -130,14 +164,18 @@ internal object PluginCodec {
         return text
     }
 
-    private class Views(private val resources: Map<String, String>, private val permissions: Set<String>) {
+    private class Views(
+        private val resources: Map<String, String>,
+        private val permissions: Set<String>,
+        private val pages: Map<String, PluginPageSpec>,
+    ) {
         private val usedResources = mutableSetOf<String>()
         private val usedPermissions = mutableSetOf<String>()
         private var nodes = 0
 
-        fun parse(raw: String): PluginNode {
+        fun parse(raw: String, allowLinks: Boolean): PluginNode {
             nodes = 0
-            return node(PluginJson(raw).parse(), 1)
+            return node(PluginJson(raw).parse(), 1, allowLinks)
         }
 
         fun verifyUsage() {
@@ -153,7 +191,7 @@ internal object PluginCodec {
             return requireNotNull(resources[path]) { "组件引用了未声明的资源" }
         }
 
-        private fun node(obj: PluginObject, depth: Int): PluginNode {
+        private fun node(obj: PluginObject, depth: Int, allowLinks: Boolean): PluginNode {
             require(depth <= 16 && ++nodes <= 64) { "插件视图层级或节点数超出限制" }
             return when (val type = obj.string("type")) {
                 "group", "list" -> {
@@ -162,7 +200,7 @@ internal object PluginCodec {
                     require(children.size in 1..16) { "分组和列表需包含 1 至 16 个子项" }
                     val items = children.map { child ->
                         require(child is PluginObject) { "子组件格式无效" }
-                        node(child, depth + 1)
+                        node(child, depth + 1, allowLinks)
                     }
                     if (type == "group") PluginNode.Group(items) else PluginNode.Items(items)
                 }
@@ -179,6 +217,11 @@ internal object PluginCodec {
                     val percent = obj.int("percent")
                     require(percent in 0..100) { "进度必须为 0 至 100 的整数" }
                     PluginNode.Progress(text(obj), percent)
+                }
+                "openPage" -> {
+                    obj.only("type", "page")
+                    require(allowLinks) { "插件页面中的卡片不能再打开插件页面" }
+                    PluginNode.OpenPage(requireNotNull(pages[obj.string("page")]) { "只能打开同一插件中已声明的页面" })
                 }
                 "nextCourse" -> {
                     obj.only("type")

@@ -30,13 +30,14 @@ class Api1StabilityTest(unittest.TestCase):
     def test_published_fields_and_view_union(self):
         self.assertEqual(SCHEMA_1["$ref"], SCHEMA["$ref"])
         # The shared editor schema is a superset. Permit only the specific additions
-        # in API 2 and verify the actual API 1 admission rules with package fixtures.
+        # in APIs 2 and 3 and verify the actual API 1 admission rules with package fixtures.
         baseline = deepcopy(SCHEMA_1["$defs"])
         permissions = baseline["Manifest"]["properties"]["permissions"]
         permissions["items"]["enum"] = [permissions["items"].pop("const"), "schedule.next.read"]
         permissions["maxItems"] += 1
-        baseline["Api"]["properties"]["min"]["maximum"] = 2
+        baseline["Api"]["properties"]["min"]["maximum"] = 3
         baseline["View"]["oneOf"].append({"$ref": "#/$defs/NextCourse"})
+        baseline["View"]["oneOf"].append({"$ref": "#/$defs/OpenPage"})
         for name, expected in baseline.items():
             with self.subTest(definition=name):
                 actual = dict(DEFS[name])
@@ -76,7 +77,8 @@ class Api1StabilityTest(unittest.TestCase):
             self.assertEqual(code, check(requires={"academic.exams": bounds}), bounds)
         self.assertEqual("ok", check(api={"min": 1, "max": 2}))
         self.assertEqual("ok", check(api={"min": 2, "max": 2}))
-        self.assertEqual("INCOMPATIBLE", check(api={"min": 3, "max": 3}))
+        self.assertEqual("ok", check(api={"min": 3, "max": 3}))
+        self.assertEqual("INCOMPATIBLE", check(api={"min": 4, "max": 4}))
         self.assertEqual("DEPENDENCY", check(permissions=[]))
         self.assertEqual("DEPENDENCY", check(requires={}))
         self.assertEqual("DEPENDENCY", check(requires={}, permissions=[]))

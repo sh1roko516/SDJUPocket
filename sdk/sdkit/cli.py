@@ -13,7 +13,7 @@ from .contract import CAPABILITIES, LIMITS, MANIFEST, PROTOCOL, ROOT, Invalid, u
 from .generate import generate
 from .preview import DEFAULT_TIME, FIXTURES, clock, preview
 
-TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course")
+TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course", "campus-agenda")
 
 
 def parser():
@@ -23,7 +23,7 @@ def parser():
     create = commands.add_parser("create", help="从离线模板创建新目录")
     create.add_argument("path", type=Path)
     create.add_argument("--template", choices=TEMPLATES, default="declarative",
-                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为 API 2 课程卡")
+                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为课程卡，campus-agenda 为 API 3 页面")
     check = commands.add_parser("check", help="校验项目或插件包")
     check.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="校验插件包并输出来源、能力、权限和原始包摘要")
@@ -48,6 +48,9 @@ def create_project(path, template):
     manifest, _, _ = unpack(files)
     slug = re.sub("[^a-z0-9]", "", path.name.lower())[:80] or "demo"
     manifest["id"] = "local." + (slug if slug[0].isalpha() else "p" + slug)
+    if "pages" in manifest:
+        longest = max(len(p["id"]) for p in manifest["pages"])
+        manifest["id"] = manifest["id"][:96 - len("/page.") - longest]
     manifest["source"] = "local"
     files[MANIFEST] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     unpack(files)
@@ -99,6 +102,8 @@ def execute(options):
                    sdkSupport=support,
                    authorization="unknown" if manifest["permissions"] else "none",
                    sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+    if "pages" in manifest:
+        summary["pages"] = [p["id"] for p in manifest["pages"]]
     if options.command in ("build", "dev"):
         stem = path.absolute().name
         if options.command == "dev":

@@ -126,6 +126,7 @@ private fun PluginContent(node: PluginNode, exam: String?, course: String?, onEx
             exam == null -> OverviewDetail("暂无待参加的考试")
             else -> Text(exam, style = styles.body1, color = colors.primary)
         }
+        is PluginNode.OpenPage -> OverviewDetail("打开插件页面 · ${node.page.title}")
         is PluginNode.Button -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // Keep the host action visible even when the supplied caption is misleading.
             if (node.text != "查看考试安排") {

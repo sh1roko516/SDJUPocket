@@ -230,13 +230,16 @@ class CommandTest(unittest.TestCase):
         self.work = Path(temp.name)
 
     def test_from_empty_directory(self):
-        for name in ("declarative", "hello-world", "gpa-summary", "next-course"):
+        for name in ("declarative", "hello-world", "gpa-summary", "next-course", "campus-agenda"):
             with self.subTest(template=name):
                 target = "exam-card" if name == "declarative" else name
                 self.run_cli("create", target, "--template", name)
                 checked = self.run_cli("check", target)
                 demo = self.run_cli("dev", target, "--fixture", "exams-empty")
                 self.assertTrue((self.work / demo["output"]).is_file())
+                if name == "campus-agenda":
+                    self.assertEqual({"min": 3, "max": 3}, checked["api"])
+                    self.assertEqual(["agenda"], checked["pages"])
                 if name == "next-course":
                     self.assertEqual({"min": 2, "max": 2}, checked["api"])
                     self.assertEqual("1.0.0", checked["sdkSupport"]["schedule.next"])
