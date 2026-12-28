@@ -56,7 +56,8 @@ internal fun PluginDetails(
     plugin: InstalledPlugin,
     state: PluginState,
     interactive: Boolean,
-    request: (PluginPrompt) -> Unit,
+    overview: PluginOverview?,
+    request: (PluginConfirmation) -> Unit,
 ) {
     val pkg = plugin.pkg
     val id = pkg.id
@@ -80,13 +81,6 @@ internal fun PluginDetails(
                 SettingsRow("已隔离 · 无法运行或读取数据", subtitle = "$reason$recovery")
             }
             entry?.status == "delisted" -> SettingsRow("普通下架 · 不影响当前版本使用", subtitle = entry.reason)
-        }
-        if (plugin.enabled && plugin.ready && !plugin.blocked && !paused) {
-            if (pkg.pages.isEmpty()) {
-                SettingsRow("添加到概览", subtitle = "在「更多 → 工作区 → 卡片」中添加插件卡片。")
-            } else {
-                SettingsRow("页面已显示在「更多」底部", subtitle = "如需从概览打开，可在「工作区」添加卡片或快捷动作。")
-            }
         }
         SettingsRowDivider()
         for (permission in pkg.permissions) {
@@ -118,9 +112,12 @@ internal fun PluginDetails(
                 plugin.blocked -> "隔离期间无法启用插件或授予权限。"
                 !plugin.ready -> "请先允许${missing.joinToString("、", transform = ::permissionName)}。"
                 paused -> "全部插件已暂停，恢复后将按此设置显示。"
+                overview == null -> "安全启动期间不会显示插件卡片或页面。"
+                plugin.enabled && pkg.pages.isNotEmpty() -> "页面已显示在「更多」底部。"
                 plugin.enabled && pkg.permissions.isNotEmpty() -> "停用时会同时撤销此插件的所有权限。"
                 pkg.pages.isNotEmpty() -> "启用后在「更多」显示插件页面，可在工作区添加快捷动作。"
-                else -> "启用后可在工作区添加插件卡片。"
+                plugin.enabled -> "已启用，可在下方管理概览卡片。"
+                else -> "启用后可添加概览卡片。"
             },
             checked = plugin.enabled,
             enabled = interactive && !plugin.blocked && (plugin.ready || plugin.enabled),
@@ -136,6 +133,16 @@ internal fun PluginDetails(
                 request(PluginPrompt("${action}插件？", "$id\n\n$message", action, PluginChange.Enable(id, enable)))
             },
         )
+    }
+    if (paused) SettingsSection("全局状态") {
+        PausePlugins(paused, interactive, request)
+    }
+    if (plugin.enabled && plugin.ready && !plugin.blocked && !paused) {
+        if (overview != null) {
+            PluginPlacements(overview, plugin, interactive, request)
+        } else SettingsSection("安全启动") {
+            SettingsRow("插件展示已暂停", subtitle = "正常启动口袋电机后可在这里添加概览卡片。")
+        }
     }
     SettingsSection("版本管理") {
         if (plugin.canRollback) {

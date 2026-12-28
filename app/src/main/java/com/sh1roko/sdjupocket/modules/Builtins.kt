@@ -174,7 +174,7 @@ private val catalog: Catalog = Catalog().apply {
         page("appearance", Destination.Appearance, "外观设置", Section.Personal, 10, "配色、全局壁纸与导航栏")
         page("overview", Destination.OverviewSettings, "工作区", Section.Personal, 20, "自定义概览、底栏与快捷操作")
         page("modules", Destination.Modules, "模块管理", Section.Personal, 30, "启用或暂停内置功能")
-        page("plugins", Destination.Plugins, "插件管理", Section.Personal, 35, "从文件安装、授权和暂停插件")
+        page("plugins", Destination.Plugins, "插件管理", Section.Personal, 35, "体验示例、安装插件和管理授权")
         page("plugin-page", Destination.PluginPage, "插件页面")
         page("reminders", Destination.Reminders, "本地提醒", Section.Personal, 38, "上课、作业截止与宿舍低电量")
         page("widgets", Destination.Widgets, "桌面小组件", Section.Personal, 40, "课表与宿舍电量")

@@ -333,6 +333,17 @@ private fun SignedInScreen(
                     (!fromPlugin || extensions.current()) && workspaces.replace(account, workspaceState, next)
             }
         }
+    var focus by remember(generation, workspace.id, workspace.revision) { mutableStateOf<OverviewFocus?>(null) }
+    fun pluginOverview() = if (recovery) null
+        else PluginOverview(workspaceState, extensions, save = { saveWorkspace(it, fromPlugin = true) }) { slot ->
+            if (destination == route && moduleStore.current === modules && extensions.current() &&
+                window.workspaces.value === workspaceState
+            ) {
+                focus = OverviewFocus(slot) { focus = null }
+                selectTab(MainTab.Overview)
+                back()
+            }
+        }
     val controls = rememberPluginCardControls(
         window.restorationKey, workspaceState, extensions,
         loading = needsPlugins && !recovery && catalog == null && !readFailure,
@@ -390,6 +401,7 @@ private fun SignedInScreen(
                         HomeScreen(
                             selectedTab = effectiveTab,
                             workspace = workspace,
+                            focus = focus,
                             tabs = tabs,
                             modules = modules,
                             onSelect = ::selectTab,
@@ -445,13 +457,14 @@ private fun SignedInScreen(
                         catalog != null && page == Destination.PluginPage -> key(pageId, pageDigest) {
                             PluginPageScreen(
                                 pageId, pageDigest, catalog, workspace, modules, active, back,
+                                overview = pluginOverview(),
                                 onSaving = { savingPlugin = it },
                                 applyChange = { applyPluginChange(catalog, it) },
                             )
                         }
                         catalog != null -> PluginScreen(catalog, applyChange = { change ->
                             applyPluginChange(catalog, change)
-                        }, active = active, onBack = back, onSaving = { savingPlugin = it })
+                        }, active = active, onBack = back, onSaving = { savingPlugin = it }, overview = pluginOverview())
                         readFailure -> LaunchedEffect(Unit) {
                             readFailure = false
                             Toast.makeText(context, "无法读取扩展目录，请检查存储空间", Toast.LENGTH_SHORT).show()
@@ -544,6 +557,7 @@ private class ModuleOwner(
 @Composable
 private fun HomeScreen(
     workspace: Workspace,
+    focus: OverviewFocus?,
     selectedTab: MainTab,
     tabs: List<MainTab>,
     modules: ModuleSnapshot,
@@ -703,6 +717,7 @@ private fun HomeScreen(
                                                 contentPadding = padding,
                                                 scrollUnderTopBar = scrollUnderTopBar,
                                                 cards = visibleCards,
+                                                focus = focus,
                                                 pluginRows = pluginRows,
                                                 actions = workspace.actions,
                                                 sources = sources,

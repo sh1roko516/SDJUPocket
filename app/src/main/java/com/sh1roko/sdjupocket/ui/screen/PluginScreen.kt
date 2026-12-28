@@ -42,7 +42,11 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal class PluginPrompt(val title: String, val message: String, val action: String, val change: PluginChange)
+internal sealed class PluginConfirmation(val title: String, val message: String, val action: String)
+
+internal class PluginPrompt(
+    title: String, message: String, action: String, val change: PluginChange,
+) : PluginConfirmation(title, message, action)
 
 private class PluginProblem(val message: String, val retry: PluginDocument? = null)
 
@@ -59,6 +63,7 @@ internal fun PluginScreen(
     onBack: () -> Unit,
     onSaving: (Boolean) -> Unit,
     onlyPluginId: String? = null,
+    overview: PluginOverview? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -83,7 +88,7 @@ internal fun PluginScreen(
         derivedStateOf { snapshot?.isFresh(clock.value.toEpochMilli()) == true }
     }
     // Never carry a confirmation across a concurrent package change or catalogue expiry.
-    var pending by remember(active, state, fresh) { mutableStateOf<PluginPrompt?>(null) }
+    var pending by remember(active, state, fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
 
     val picker = rememberLauncherForActivityResult(OpenPluginDocument) { uri ->
         // If a recreation discarded the requested mode, never reinterpret a signed pick as local.
@@ -136,13 +141,13 @@ internal fun PluginScreen(
             else -> onBack()
         }
     }
-    val request: (PluginPrompt) -> Unit = { if (available && pending == null) pending = it }
+    val request: (PluginConfirmation) -> Unit = { if (available && pending == null) pending = it }
     if (onlyPluginId != null) {
         val item = state.plugins.find { it.pkg.id == onlyPluginId }
         if (item == null) {
             if (active && !saving) LaunchedEffect(onlyPluginId) { onBack() }
         } else SubPageScaffold("插件详情", back) {
-            PluginDetails(item, state, available, request)
+            PluginDetails(item, state, available, overview, request)
         }
     } else AnimatedDetailPage(
         target = target,
@@ -223,7 +228,7 @@ internal fun PluginScreen(
             }
             is PluginPage.Installed -> SubPageScaffold("插件详情", back) {
                 state.plugins.find { it.pkg.id == page.id }?.let {
-                    PluginDetails(it, state, interactive, request)
+                    PluginDetails(it, state, interactive, overview, request)
                 }
             }
         }
@@ -250,6 +255,19 @@ internal fun PluginScreen(
             val installId = (target as? PluginPage.Preview)?.pkg?.id
             scope.launch {
                 try {
+                    if (prompt is PlacementPrompt) {
+                        val home = requireNotNull(overview) { "当前工作区暂不可用。" }
+                        val next = prompt.applyTo(home.state, home.surface)
+                        val saved = try {
+                            home.save(next)
+                        } catch (_: IllegalArgumentException) {
+                            problem = PluginProblem("工作区配置过大或无效，请在工作区精简卡片或设置后重试。")
+                            return@launch
+                        }
+                        require(saved) { "插件或方案已变化，请重新确认。" }
+                        return@launch
+                    }
+                    check(prompt is PluginPrompt)
                     applyChange(prompt.change)
                     when (prompt.change) {
                         is PluginChange.Install, is PluginChange.InstallFromCatalog -> {

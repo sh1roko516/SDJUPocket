@@ -107,7 +107,7 @@ private fun PluginExamples(
 }
 
 @Composable
-private fun PausePlugins(paused: Boolean, interactive: Boolean, request: (PluginPrompt) -> Unit) {
+internal fun PausePlugins(paused: Boolean, interactive: Boolean, request: (PluginPrompt) -> Unit) {
     SettingSwitchRow(
         "暂停全部插件", checked = paused, enabled = interactive,
         subtitle = if (paused) "已暂停，可逐个检查或移除插件。内置模块仍可用。" else "保留启用状态和授权，暂时隐藏全部插件卡片、页面和快捷动作。",

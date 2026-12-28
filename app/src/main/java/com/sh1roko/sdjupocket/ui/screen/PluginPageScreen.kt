@@ -55,6 +55,7 @@ internal fun PluginPageScreen(
     onBack: () -> Unit,
     onSaving: (Boolean) -> Unit,
     applyChange: suspend (PluginChange) -> Unit,
+    overview: PluginOverview?,
 ) {
     val surface = LocalPlugins.current
     val page = surface.resolvePage(id, digest)
@@ -114,6 +115,7 @@ internal fun PluginPageScreen(
                         onSaving(it)
                     },
                     onlyPluginId = installed.pkg.id,
+                    overview = overview,
                 )
             }
             PageChild.Exams -> if (canShowExams) {
