@@ -143,9 +143,10 @@ fun FloatingBottomBar(
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
 
-    val offsetAnimation = remember { Animatable(0f) }
+    // Replacing a gesture in mid-drag can skip its release callback.
+    val offsetAnimation = remember(tabsCount, density, isLtr) { Animatable(0f) }
     val rubberBandPx = with(density) { 4.dp.toPx() }
-    val panelOffset by remember(rubberBandPx) {
+    val panelOffset by remember(offsetAnimation, rubberBandPx) {
         derivedStateOf {
             if (totalWidthPx == 0f) {
                 0f
@@ -216,20 +217,24 @@ fun FloatingBottomBar(
         )
     }
 
-    LaunchedEffect(selectedIndex) {
+    // A tap is optimistic. The parent can reject it after another window changes
+    // the available modules, leaving selectedIndex unchanged. Reconcile either change
+    // so the pill returns and a second tap on the same tab can request it again.
+    LaunchedEffect(selectedIndex, currentIndex, dampedDragAnimation) {
         if (currentIndex != selectedIndex) {
             currentIndex = selectedIndex
             dampedDragAnimation.animateToValue(selectedIndex.toFloat())
         }
     }
 
-    fun activateTab(index: Int) {
-        if (index !in 0 until tabsCount) return
-        if (currentIndex != index) {
-            currentIndex = index
-            onSelectedUpdated(index)
+    val activateTab: (Int) -> Unit = { index ->
+        if (index in 0 until tabsCount) {
+            if (currentIndex != index) {
+                currentIndex = index
+                onSelectedUpdated(index)
+            }
+            dampedDragAnimation.animateToValue(index.toFloat())
         }
-        dampedDragAnimation.animateToValue(index.toFloat())
     }
 
     // InteractiveHighlight 在构造时就编译 AGSL。实色栏不应加载着色器或创建采样层。
@@ -288,7 +293,7 @@ fun FloatingBottomBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CompositionLocalProvider(LocalContentColor provides tabContentColor) {
-                content(::activateTab)
+                content(activateTab)
             }
         }
 
@@ -324,7 +329,7 @@ fun FloatingBottomBar(
                         .height(56.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    content = { content(::activateTab) }
+                    content = { content(activateTab) }
                 )
             }
             rememberCombinedBackdrop(backdrop, tabsBackdrop)
@@ -370,7 +375,7 @@ fun FloatingBottomBar(
                                     translationX = if (isLtr) -progressOffset else progressOffset
                                 },
                             verticalAlignment = Alignment.CenterVertically,
-                            content = { content(::activateTab) },
+                            content = { content(activateTab) },
                         )
                     }
                 }
