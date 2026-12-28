@@ -85,7 +85,6 @@ import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.EntryTarget
 import com.sh1roko.sdjupocket.scheduleEntryDate
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import java.time.LocalDate
 import com.sh1roko.sdjupocket.automation.ReminderCoordinator
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
@@ -245,7 +244,7 @@ private fun SignedInScreen(
         Builtin.entries.associateWith { owners[it.ordinal] }
     }
     val overviewActivation = remember(
-        modules.activation(Builtin.ScheduleData), modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
+        modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
     ) { Any() }
     val overviewStore = rememberStore(factory, dataRevision, overviewActivation)
     val sessionOwner = stores.getValue(Builtin.Host)
@@ -766,10 +765,9 @@ private fun HomeScreen(
                                                 onOpen = onOpen,
                                                 onOpenPlugin = onOpenPlugin,
                                                 onManagePlugin = onManagePlugin,
-                                                onOpenSchedule = { tomorrow ->
+                                                onOpenSchedule = { date ->
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
-                                                        val date = LocalDate.now(campusTimeZone).plusDays(if (tomorrow) 1L else 0L)
                                                         ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
                                                     }
                                                     onSelect(MainTab.Schedule)

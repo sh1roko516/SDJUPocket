@@ -14,7 +14,6 @@ import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
 import com.sh1roko.sdjupocket.platform.api.Scope
-import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
@@ -229,15 +228,13 @@ private val catalog: Catalog = Catalog().apply {
         page("about", Destination.About, "关于", Section.App, 40, icon = { MiuixIcons.Info })
         page("study-account", Destination.StudyAccount, "学习通账号")
     }
-    Builtin.Clock.card("time", OverviewItem.Clock, SummaryContent(usesClock = true) { _ ->
-        { input -> ClockSummary(input.inView, input.semester, input.options) }
-    })
+    Builtin.Clock.card("time", OverviewItem.Clock, clockSummary())
     Builtin.Notice.readerPage(Destination.Notices, Section.School, NoticeRegistration.inbox) {
         noticeWindow(it)
     }
     with(Builtin.ScheduleData) {
         val reader = ScheduleRegistration.reader
-        card(ScheduleRegistration.day, OverviewItem.Schedule)
+        card(ScheduleRegistration.day, OverviewItem.Schedule, daySummary())
         service(reader.module, reader.offer, reader.title)
     }
     with(Builtin.ScheduleView) {

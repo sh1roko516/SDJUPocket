@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.modules
 
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
@@ -59,6 +61,10 @@ class ScheduleRegistrationTest {
             for (id in listOf(card, "schedule")) {
                 assertEquals(OverviewItem.Schedule.takeIf { withData }, state.resolveCard(id))
             }
+            val summary = state.summary(OverviewItem.Schedule)
+            assertEquals(withData, summary?.manual != null)
+            assertEquals(withData, summary?.usesClock == true)
+            assertNull(summary?.destination)
             assertEquals(showView, state.tabContent("Schedule") != null)
             assertEquals("Schedule".takeIf { showView }, state.resolveTab(week))
             assertEquals(showView, state.allowsTab("Schedule"))
@@ -77,6 +83,21 @@ class ScheduleRegistrationTest {
             assertEquals(!withData, card in workspace.missing(state))
             assertEquals(!showView, shortcut in workspace.missing(state))
         }
+    }
+
+    @Test fun onlyVisibleDatesAndTheWeekOptionAffectTheSubscription() {
+        val cards = WorkspaceCodec.importTemplate(template).cards
+        val today = cards.first()
+        val tomorrow = cards[1]
+        val duplicate = tomorrow.copy(options = today.options)
+        val week = WorkspaceCard.create(OverviewItem.Clock)
+        val noWeek = week.copy(options = OverviewOptions(setOf(OverviewOption.Week)))
+        assertEquals(CourseDemand(setOf(0, 1), false), CourseDemand.from(cards))
+        assertEquals(CourseDemand(setOf(0), false), CourseDemand.from(listOf(today, cards.last())))
+        assertEquals(CourseDemand(setOf(1), true), CourseDemand.from(listOf(tomorrow, duplicate, week)))
+        assertEquals(CourseDemand(emptySet(), true), CourseDemand.from(listOf(week)))
+        assertNull(CourseDemand.from(listOf(noWeek, cards.last())))
+        assertEquals(CourseDemand.from(cards), CourseDemand.from(cards.reversed() + duplicate + noWeek))
     }
 
     @Test fun restoringTheReaderDoesNotResetExplicitChoicesOrDuplicateCardSettings() {

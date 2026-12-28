@@ -111,6 +111,7 @@ internal class ScheduleHost(
 
     suspend fun cachedTermKeys() = read { cachedTermKeys() }
     val sourceChanges get() = repository.sourceChanges
+    val ruleChanges get() = repository.ruleChanges
     // A restore rebuilds both ViewModel stores. Preserve each landing page's first local read.
     private val timetableRestores = ScheduleRevisions.RestoredTerms()
     private val overviewRestores = ScheduleRevisions.RestoredTerms()

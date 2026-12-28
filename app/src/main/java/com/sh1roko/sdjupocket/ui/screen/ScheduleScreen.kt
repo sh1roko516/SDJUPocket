@@ -226,7 +226,7 @@ fun ScheduleScreen(
                 state.origin == ScheduleOrigin.MANUAL -> "手动课表 · 点击空白格添加课程"
                 state.origin == ScheduleOrigin.ICS -> "ICS 课表 · 课程详情中可查看实际时间"
                 state.fromCache && state.updatedAt > 0L ->
-                    "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.updatedAt)
+                    "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt)
                 else -> null
             }
             cacheHint?.let { hint ->

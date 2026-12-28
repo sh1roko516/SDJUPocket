@@ -27,6 +27,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.ui.viewmodel.CourseDay
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
@@ -124,11 +125,6 @@ internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomor
     val now = remember { mutableStateOf(date.atTime(9, 50).atZone(campusTimeZone).toInstant()) }
     val sample = remember {
         OverviewUiState(
-            todayTitle = "下一节 10:00 · 高等数学", todayDetail = "10 分钟后 · C203",
-            todayCourses = listOf(
-                ScheduleEntry(date.toString(), "程序设计", "实验楼 A201", "08:10", "09:40", 5, 1, teacher = "李老师"),
-                ScheduleEntry(date.toString(), "高等数学", "教学楼 C203", "10:00", "11:30", 5, 2, teacher = "陈老师", note = "带上习题册"),
-            ),
             roomNo = "示例宿舍", electricityAvailable = true, remainingKwh = 86.54, estimatedDays = 14.7,
             yesterdayUsage = 4.26, powerDate = date.toString(),
             cardAvailable = true, cardBalance = 56.8, balanceDate = date.toString(),
@@ -137,7 +133,12 @@ internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomor
     }
     when (card) {
         OverviewItem.Clock -> ClockFace(true, options, Semester(Semester.startOf(date, 5), 18))
-        OverviewItem.Schedule -> TodayScheduleCard(sample.copy(tomorrowCourses = sample.todayCourses), now, options, null, tomorrow)
+        OverviewItem.Schedule -> TodayScheduleCard(CourseDay(
+            entries = listOf(
+                ScheduleEntry(date.toString(), "程序设计", "实验楼 A201", "08:10", "09:40", 5, 1, teacher = "李老师"),
+                ScheduleEntry(date.toString(), "高等数学", "教学楼 C203", "10:00", "11:30", 5, 2, teacher = "陈老师", note = "带上习题册"),
+            ),
+        ), now, options, null, tomorrow)
         OverviewItem.Card -> CampusCardSummary(Modifier, sample, options, null)
         OverviewItem.Electricity -> ElectricitySummary(Modifier, sample, options, null)
         OverviewItem.Station -> StationSummary(options, "2 件待取", "查看身份码与包裹详情", null)

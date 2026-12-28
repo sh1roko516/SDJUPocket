@@ -23,11 +23,7 @@ import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.adjacentTerm
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -446,15 +442,6 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
             !reset -> next
             retained != null -> next.copy(weekRequest = ScheduleWeekRequest(retained))
             else -> resolveWeek(next)
-        }
-    }
-
-    companion object {
-        /** UI 用：把缓存时间格式化成「MM-dd HH:mm」 */
-        fun formatUpdatedAt(millis: Long): String {
-            if (millis <= 0L) return ""
-            val time = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime()
-            return time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT))
         }
     }
 }
