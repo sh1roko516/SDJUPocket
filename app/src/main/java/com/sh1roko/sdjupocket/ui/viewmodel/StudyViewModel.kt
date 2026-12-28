@@ -190,7 +190,7 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun Throwable.loginMessage() = when (this) {
-        is StudyBrowserUnsupported -> "请更新系统 WebView，或使用网页登录"
+        is StudyBrowserUnsupported -> "此设备无法隔离密码登录，请使用网页登录或更新系统 WebView"
         is StudyInteractionRequired, is StudySignInRequired -> "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
         else -> "学习通登录未完成，请检查网络后重试，或使用网页登录"
     }
