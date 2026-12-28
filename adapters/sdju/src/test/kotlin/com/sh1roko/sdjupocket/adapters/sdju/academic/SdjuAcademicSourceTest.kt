@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.adapters.sdju.academic
 
 import com.sh1roko.sdjupocket.contracts.academic.AcademicError
+import com.sh1roko.sdjupocket.contracts.academic.AcademicReadGuard
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -92,6 +93,32 @@ class SdjuAcademicSourceTest {
         expired = false
         source.exams()
         assertEquals(4, fixture.logins)
+    }
+
+    @Test fun revokedWhileWaitingForAnotherColumnNeverDispatchesAnExamRead() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val fixture = Session { path ->
+            if (path.endsWith("exam-arrange")) "暂无考试安排" else {
+                entered.complete(Unit)
+                release.await()
+                """<script>var model = {"moduleList":[]};</script>"""
+            }
+        }
+        val source = SdjuAcademicSource { fixture }
+        val plan = async { source.plan() }
+        withTimeout(5_000) { entered.await() }
+        val allowed = java.util.concurrent.atomic.AtomicBoolean(true)
+        val guard = AcademicReadGuard { if (!allowed.get()) throw kotlinx.coroutines.CancellationException() }
+        val pending = async(guard, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { source.exams() }
+        allowed.set(false)
+        release.complete(Unit)
+        assertTrue(withTimeout(5_000) { plan.await() }.modules.isEmpty())
+        assertTrue(runCatching { pending.await() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertTrue(fixture.paths.none { it.endsWith("exam-arrange") })
+        source.exams()
+        assertEquals(1, fixture.paths.count { it.endsWith("exam-arrange") })
+        assertEquals(1, fixture.logins)
     }
 
     @Test fun overlappingSectionsReuseLoginAndReleaseTheSessionOnCancellation() = runBlocking {

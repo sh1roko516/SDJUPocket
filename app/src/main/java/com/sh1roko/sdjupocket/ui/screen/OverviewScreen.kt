@@ -27,6 +27,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.SummaryInput
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
@@ -57,7 +59,6 @@ import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
-import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
@@ -88,7 +89,6 @@ internal fun OverviewScreen(
     onManagePlugin: (CardBinding, String) -> Unit,
     modifier: Modifier = Modifier,
     focus: OverviewFocus? = null,
-    academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: (Boolean) -> Unit = {},
@@ -106,13 +106,13 @@ internal fun OverviewScreen(
         actions.filter { id -> modules.resolveAction(id) != null || id in surface.pages }
     }
     val scroll = rememberLazyListState()
-    val officialExams = remember(cards) { cards.any { it.item == OverviewItem.Exams } }
-    val data = rememberPluginProjections(
-        active, pluginRows, modules, scroll, academic, automaticExams = !officialExams,
-        automaticAssignments = OverviewItem.Homework !in visible,
-    )
-    val clock = rememberCampusClock(active && (officialExams || data.examVisible || visible.any {
-        it == OverviewItem.Homework || it == OverviewItem.Schedule || it == OverviewItem.Clock
+    val summaries = remember(cards, modules) {
+        cards.mapNotNull { it.item?.let(modules::summary) }.distinct()
+    }
+    val renderers = summaries.associateWith { summary -> key(summary) { summary.bind(active) } }
+    val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
+    val clock = rememberCampusClock(active && (data.examVisible || visible.any {
+        it == OverviewItem.Homework || it == OverviewItem.Schedule || modules.summary(it)?.usesClock == true
     }))
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
@@ -121,13 +121,8 @@ internal fun OverviewScreen(
     if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
         studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
     }
-    LaunchedEffect(active, visible, viewModel, academic, officialExams) {
-        if (!active) return@LaunchedEffect
-        if (officialExams && academic.exams.value.needsRefresh()) academic.loadExams()
-        if (OverviewItem.Plan in visible && academic.plan.value.needsRefresh()) academic.loadPlan()
-        if (OverviewItem.Schedule in visible || OverviewItem.Clock in visible) {
-            snapshotFlow { clock.value }.collect { viewModel.onClockTick() }
-        }
+    if (active && (OverviewItem.Schedule in visible || OverviewItem.Clock in visible)) {
+        LaunchedEffect(clock, viewModel) { snapshotFlow { clock.value }.collect { viewModel.onClockTick() } }
     }
     // A single visible instance owns the WebView. All copies observe the same count.
     val stationLeader by remember(cards, scroll) {
@@ -212,12 +207,6 @@ internal fun OverviewScreen(
                     }
                     card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, { onOpenSchedule(instance.offset == 1) }, instance.offset == 1)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
-                    card == OverviewItem.Exams -> ExamSummary(academic.exams.collectAsState().value, clock, options) {
-                        onOpen(Destination.ExamsAndGrades)
-                    }
-                    card == OverviewItem.Plan -> PlanSummaryCard(academic.plan.collectAsState().value, options) {
-                        onOpen(Destination.TrainingPlan)
-                    }
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
                     card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
@@ -228,8 +217,14 @@ internal fun OverviewScreen(
                             }
                         } else StationSummary(options, null, "查看身份码与包裹详情", open)
                     }
-                    else -> modules.summary(card)?.invoke(active && inView, state, options)
-                        ?: OverviewDetail("暂时无法展示该卡片")
+                    else -> {
+                        val summary = modules.summary(card)
+                        val render = renderers[summary]
+                        if (summary != null && render != null) {
+                            val open = summary.destination?.let { target -> { onOpen(target) } }
+                            render(SummaryInput(active && inView, state.semester, clock, options, open))
+                        } else OverviewDetail("暂时无法展示该卡片")
+                    }
                 }
             }
         }

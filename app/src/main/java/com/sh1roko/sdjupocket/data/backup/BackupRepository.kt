@@ -97,9 +97,7 @@ internal class BackupRepository(
                 if (reminderSettings != null) "本地提醒规则" else null,
                 if (files?.original != null) "壁纸及原图" else if (files != null) "壁纸图片" else null,
                 if (study != null) "学习通账号密码" else null,
-            ).joinToString("、", prefix = "已导出 ") + if (data.courses.any { it.compacted }) {
-                "\n超大旧课表已按学期精简，保留全部课次和教学周。本机原始数据未改动。"
-            } else ""
+            ).joinToString("、", prefix = "已导出 ") + data.exportNotes()
         }
         if (includeWallpaper) wallpaper.export(includeOriginal, ::write) else write(null)
     }
@@ -213,5 +211,14 @@ internal class BackupRepository(
                 CampusDataChanges.notifyChanged()
             }
         }
+    }
+}
+
+internal fun AccountBackup.exportNotes() = buildString {
+    if (courses.any { it.compacted }) {
+        append("\n超大旧课表已按学期精简，保留全部课次和教学周。本机原始数据未改动。")
+    }
+    if (omittedGradeTerms > 0) {
+        append("\n已保留当前成绩目录及对应记录。受备份条数限制，目录外另有 ${omittedGradeTerms} 个学期的成绩仅保留在本机。")
     }
 }

@@ -1,0 +1,114 @@
+package com.sh1roko.sdjupocket.data.backup
+
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
+import com.sh1roko.sdjupocket.data.local.db.AcademicRow
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AcademicArchiveTest {
+    private val grades = AcademicSection.Grades
+    private val password = "example-password".toCharArray()
+
+    private fun term(id: Int, problem: String? = null) = GradeTerm(
+        "学期 $id", listOf(Grade("课程", "85", true, "2", "", emptyMap())), id.toString(), problem,
+    )
+
+    private fun rows(ids: IntRange, time: Long) = grades.encode(ids.map { term(it) }, time)
+
+    private fun backup(rows: List<AcademicRow>, omitted: Int = 0) =
+        AccountBackup("demo", "", emptyList(), emptyList(), emptyList(), emptyList(),
+            academic = rows, omittedGradeTerms = omitted)
+
+    private fun roundTrip(rows: List<AcademicRow>, omitted: Int = 0): List<AcademicRow> {
+        val data = backup(rows, omitted)
+        if (omitted > 0) assertTrue(data.exportNotes().contains("$omitted 个学期"))
+        val bytes = BackupCodec.encode(data, password)
+        assertEquals(4, bytes[7].toInt())
+        val restored = BackupCodec.decode(bytes.inputStream(), password, "demo")
+        assertEquals("", restored.exportNotes())
+        return restored.academic
+    }
+
+    // Like BackupDatabase.mergeNewer, rows compete by key and only a newer timestamp replaces a row.
+    private fun merge(first: List<AcademicRow>, second: List<AcademicRow>): List<AcademicRow> {
+        val result = first.associateBy { it.key }.toMutableMap()
+        for (row in second) {
+            val old = result[row.key]
+            if (old == null || old.fetchedAt < row.fetchedAt) result[row.key] = row
+        }
+        return result.values.toList()
+    }
+
+    @Test fun twoValidArchivesCanExceedTheWireLimitAfterMerge() {
+        val first = roundTrip(rows(1..66, 10))
+        val second = roundTrip(rows(67..132, 20))
+        val merged = merge(first, second)
+        assertEquals(133, merged.size)
+        assertThrows(BackupFailure::class.java) { BackupCodec.encode(backup(merged), password) }
+
+        val selected = academicForExport(merged)
+        val restored = roundTrip(selected, merged.size - selected.size)
+        assertEquals(131, restored.size)
+        assertEquals((67..132).map { it.toString() }, grades.restore(restored)!!.data.map { it.semester })
+        val previous = first.drop(1).mapTo(hashSetOf()) { it.key }
+        assertEquals(64, restored.count { it.key in previous })
+        assertEquals(selected.map { it.key }.toSet(), academicForExport(merged.reversed()).map { it.key }.toSet())
+        assertEquals(133, merged.size)
+    }
+
+    @Test fun theFullCurrentIndexCanUseEveryAvailableSlot() {
+        val exams = AcademicSection.Exams.encode(emptyList(), 20)
+        val plan = AcademicSection.Plan.encode(TrainingPlan("方案", Credits("1", "0", "", "", emptyMap()), emptyList()), 20)
+        val current = rows(1..128, 20) + exams + plan
+        val unexpected = rows(129..130, 30).drop(1)
+        assertEquals(current, academicForExport(unexpected + current))
+    }
+
+    @Test fun aFailedTermKeepsItsOlderRowAheadOfNewerUnlistedTerms() {
+        val old = rows(1..1, 1)
+        val history = rows(2..128, 20) + rows(129..131, 30).drop(1)
+        val current = grades.encode(listOf(term(1, "失败"), term(132, "失败")), 40)
+        val exams = AcademicSection.Exams.encode(emptyList(), 40)
+        val plan = AcademicSection.Plan.encode(TrainingPlan("方案", Credits("1", "0", "", "", emptyMap()), emptyList()), 40)
+        val merged = merge(merge(old, history), current) + exams + plan
+        val selected = academicForExport(merged)
+        assertEquals(AcademicRow.MAX_ROWS, selected.size)
+        assertEquals(40L, AcademicSection.Exams.restore(selected)!!.fetchedAt)
+        assertEquals(40L, AcademicSection.Plan.restore(selected)!!.fetchedAt)
+        assertEquals(1L, selected.single { it.key == "grade:1" }.fetchedAt)
+        assertEquals(3, selected.count { it.fetchedAt == 30L })
+        val terms = grades.restore(selected)!!.data
+        assertEquals("85", terms.first().entries.single().score)
+        assertNotNull(terms.first().problem)
+        assertEquals(0, terms.last().entries.size)
+        assertNotNull(terms.last().problem)
+    }
+
+    @Test fun withinLimitUnlistedRowsCanStillFillAnotherDevicesIncompleteIndex() {
+        val incoming = rows(1..128, 10) + rows(129..130, 5).drop(1)
+        assertEquals(AcademicRow.MAX_ROWS, incoming.size)
+        assertSame(incoming, academicForExport(incoming))
+        val newer = grades.encode(listOf(term(130, "失败")), 20)
+        val terms = grades.restore(merge(newer, incoming))!!.data
+        assertEquals("85", terms.single().entries.single().score)
+        assertNotNull(terms.single().problem)
+    }
+
+    @Test fun oversizedSnapshotsCannotGuessTheIndexOrDiscardInvalidRows() {
+        val history = rows(1..128, 10).drop(1) + rows(129..132, 15).drop(1)
+        val index = rows(1..1, 20).first()
+        val broken = AcademicRow("grades", 20, byteArrayOf(1, 0))
+        val invalid = AcademicRow("grade:133", 1, byteArrayOf(1, 0))
+        for (rows in listOf(history, history + broken, history + index + index, history + index + invalid)) {
+            assertThrows(BackupFailure::class.java) { academicForExport(rows) }
+        }
+    }
+}

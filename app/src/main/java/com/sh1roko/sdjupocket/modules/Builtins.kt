@@ -4,9 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.local.OverviewOptions
-import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
-import com.sh1roko.sdjupocket.features.academic.AcademicModule
+import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.features.schedule.ScheduleModule
@@ -20,7 +18,6 @@ import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
-import com.sh1roko.sdjupocket.ui.screen.academic.AcademicScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
 import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
@@ -30,7 +27,6 @@ import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
-import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Alarm
 import top.yukonga.miuix.kmp.icon.extended.Backup
@@ -52,7 +48,6 @@ import top.yukonga.miuix.kmp.icon.extended.Theme
 // inputs only when composed, never during startup, enumeration or dependency checks.
 internal typealias DetailContent = @Composable (active: Boolean, back: () -> Unit) -> Unit
 internal typealias TabContent = @Composable (Boolean, PaddingValues, () -> Unit, (String) -> Unit) -> Unit
-internal typealias SummaryContent = @Composable (Boolean, OverviewUiState, OverviewOptions) -> Unit
 
 /** Metadata only. Inspecting the catalog must not start a service, create a screen or read an account. */
 internal enum class Builtin(
@@ -68,7 +63,7 @@ internal enum class Builtin(
     ScheduleData(ScheduleCapabilities.MODULE_ID, "课程数据", "共享课表、课程规则、今日课程与桌面课表数据", { TabStudyIcon }),
     ScheduleView("official.schedule.view", "课表页面", "周课表、教学日历和课程规则编辑", { TabScheduleIcon }),
     Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要", { MiuixIcons.Tasks }),
-    Academic(AcademicCapabilities.MODULE_ID, "教务查询", "考试安排、学科成绩与培养方案", { MiuixIcons.Notes }),
+    Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
     Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
     Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要", { MiuixIcons.Store }),
@@ -193,7 +188,10 @@ private class Catalog {
     }
 
     fun Builtin.card(key: String, item: OverviewItem, content: SummaryContent? = null) {
-        if (content != null) summaries[item] = content
+        if (content != null) {
+            content.destination?.let { require(destinations[it]?.owner == this) }
+            summaries[item] = content
+        }
         val card = Contribution(this, "$id/$key", item.title, item.id)
         require(overview.put(item, card) == null)
         this@Catalog.cards += card
@@ -231,9 +229,9 @@ private val catalog: Catalog = Catalog().apply {
         page("about", Destination.About, "关于", Section.App, 40, icon = { MiuixIcons.Info })
         page("study-account", Destination.StudyAccount, "学习通账号")
     }
-    Builtin.Clock.card("time", OverviewItem.Clock) { active, state, options ->
-        ClockSummary(active, state.semester, options)
-    }
+    Builtin.Clock.card("time", OverviewItem.Clock, SummaryContent(usesClock = true) { _ ->
+        { input -> ClockSummary(input.inView, input.semester, input.options) }
+    })
     Builtin.Notice.readerPage(Destination.Notices, Section.School, NoticeRegistration.inbox) {
         noticeWindow(it)
     }
@@ -254,15 +252,14 @@ private val catalog: Catalog = Catalog().apply {
         service(StudyModule(), StudyCapabilities.reader, "作业与考试查询")
     }
     with(Builtin.Academic) {
-        page("results", Destination.ExamsAndGrades, "考试与成绩", Section.School, 10, "教务考试安排与已公布成绩", "open-results") {
-            _, back -> AcademicScreen(plan = false, onBack = back)
+        val reader = AcademicRegistration.reader
+        service(reader.module, reader.offer, reader.title)
+        for (route in AcademicRegistration.Page.entries) {
+            val entry = route.binding(icon)
+            page(entry.key, route.destination, entry.title, Section.School, entry.position,
+                entry.subtitle, entry.action, entry.icon, entry.content)
         }
-        page("plan", Destination.TrainingPlan, "培养方案", Section.School, 20, "学分进度与课程完成情况", "open-plan", icon = { TabStudyIcon }) {
-            _, back -> AcademicScreen(plan = true, onBack = back)
-        }
-        card("exams", OverviewItem.Exams)
-        card("progress", OverviewItem.Plan)
-        service(AcademicModule(), AcademicCapabilities.reader, "教务考试、成绩与培养方案")
+        for (summary in AcademicRegistration.Summary.entries) card(summary.key, summary.item, summary.content())
     }
     with(Builtin.Electricity) {
         page("usage", Destination.Electricity, title, Section.Life, 10, "剩余电量与用电趋势", "open") {

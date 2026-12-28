@@ -59,6 +59,8 @@ internal class AccountBackup(
     val rules: List<ScheduleRule> = emptyList(),
     val workspace: WorkspaceState? = null,
     val reminders: ReminderSettings? = null,
+    /** Local export summary only. Never serialized into the archive. */
+    val omittedGradeTerms: Int = 0,
 ) {
     val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
 

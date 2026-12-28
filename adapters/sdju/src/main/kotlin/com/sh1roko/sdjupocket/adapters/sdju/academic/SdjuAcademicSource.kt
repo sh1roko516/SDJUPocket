@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.adapters.sdju.academic
 
 import com.sh1roko.sdjupocket.contracts.academic.AcademicError
+import com.sh1roko.sdjupocket.contracts.academic.AcademicReadGuard
 import com.sh1roko.sdjupocket.contracts.academic.AcademicSource
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import java.io.IOException
@@ -34,6 +35,7 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
         val base = path.substringBefore('?').trimEnd('/')
         val student = sheet.student
         val normal = try {
+            AcademicReadGuard.check()
             AcademicRecords.normalGradeIds(web.read("$base/get-not-retake-grade/$student", path).body)
         } catch (expired: SdjuSessionExpired) {
             throw expired
@@ -44,6 +46,7 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
         }
         val terms = sheet.semesters.map { (id, label) ->
             currentCoroutineContext().ensureActive()
+            AcademicReadGuard.check()
             try {
                 val response = web.read("$base/info/$student?semester=$id", path)
                 AcademicRecords.grades(response.body, id, label, normal)
@@ -67,7 +70,12 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
                 val reuse = menu != null
                 suspend fun read(): T {
                     currentCoroutineContext().ensureActive()
-                    val paths = menu ?: menuPaths(JSONArray(web.login())).also { menu = it }
+                    // Waiting for another column may outlive this window's authorization.
+                    AcademicReadGuard.check()
+                    val paths = menu ?: menuPaths(JSONArray(web.login())).also {
+                        menu = it
+                        AcademicReadGuard.check()
+                    }
                     currentCoroutineContext().ensureActive()
                     return load(paths[title] ?: fallback).also { currentCoroutineContext().ensureActive() }
                 }
