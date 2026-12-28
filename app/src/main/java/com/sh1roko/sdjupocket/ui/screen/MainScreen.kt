@@ -456,10 +456,10 @@ private fun SignedInScreen(
                     }
                     // A paused window may miss the disabled frame entirely. Never rebind an
                     // existing editor or confirmation to a new activation's write permission.
-                    Destination.ScheduleRules -> key(cellKey, modules.activation(Builtin.ScheduleView), dataRevision) {
+                    Destination.ScheduleRules -> key(cellKey, schedulePageKey(modules), dataRevision) {
                         ScheduleRulesScreen(cellKey, active, back)
                     }
-                    Destination.ScheduleCalendar -> key(modules.activation(Builtin.ScheduleView), dataRevision) {
+                    Destination.ScheduleCalendar -> key(schedulePageKey(modules), dataRevision) {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
                         LaunchedEffect(schedule, active) { if (active) schedule.openSelected() }
                         var sources by rememberSaveable { mutableStateOf(false) }
@@ -577,6 +577,12 @@ internal val LocalOverviewStore = androidx.compose.runtime.compositionLocalOf<Vi
 
 @Composable
 internal fun moduleOwner(module: Builtin) = LocalModuleStores.current[module] ?: checkNotNull(LocalViewModelStoreOwner.current)
+
+// The activation is an in-process token. Its hash cannot identify a restored Compose group
+// in a new process. Save only a page key, never the editor or the permission to write.
+@Composable
+private fun schedulePageKey(modules: ModuleSnapshot): String =
+    rememberSaveable(modules.activation(Builtin.ScheduleView)) { java.util.UUID.randomUUID().toString() }
 
 @Composable
 private fun rememberStore(
