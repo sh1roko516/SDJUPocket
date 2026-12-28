@@ -47,13 +47,30 @@ internal fun String.jsValue(name: String): Any? {
             if (literal.nextClean() != '\u0000' || source.nextClean() != ')') invalid()
             decoded
         } else source.nextValue()
-        when (source.nextClean()) {
-            '\u0000', ';', ',', '}' -> value
-            else -> invalid()
-        }
+        if (!source.assignmentEnds()) invalid()
+        value
     } catch (_: JSONException) {
         invalid()
     }
+}
+
+private fun JSONTokener.assignmentEnds(): Boolean {
+    var c = next()
+    var lineBreak = false
+    while (c.isWhitespace()) {
+        if (c == '\n' || c == '\r') lineBreak = true
+        c = next()
+    }
+    if (c == '\u0000' || c == ';' || c == ',' || c == '}') return true
+    // Without a semicolon, a declaration on a new line cannot continue the expression.
+    if (!lineBreak) return false
+    val keyword = when (c) {
+        'v' -> "var"
+        'l' -> "let"
+        'c' -> "const"
+        else -> return false
+    }
+    return c + next(keyword.length - 1) == keyword && next().isWhitespace()
 }
 
 internal object AcademicRecords {

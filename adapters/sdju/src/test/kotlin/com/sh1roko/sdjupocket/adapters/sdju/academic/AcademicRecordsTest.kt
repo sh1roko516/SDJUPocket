@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -133,6 +134,16 @@ class AcademicRecordsTest {
         assertThrows(AcademicError::class.java) { menus(autumn, """<option value="1">春</option>""") }
     }
 
+    @Test fun aNewDeclarationOnTheNextLineTerminatesAnAssignment() {
+        for (declaration in listOf("var", "let", "const")) {
+            val source = "var model = {\"moduleList\":[]}\r\n  $declaration other = {}"
+            assertNotNull(PlanParser.parse(Jsoup.parse("<script>$source</script>")))
+            val script = "const semesters = JSON.parse('[]')\n$declaration obj = 1"
+            val page = SdjuAcademicPage("/for-std/sheet/42", "<script>$script</script>")
+            assertTrue(AcademicRecords.sheet(page).semesters.isEmpty())
+        }
+    }
+
     @Test fun onlyCompleteSemesterLiteralsCanRepresentAnEmptyTranscript() {
         fun items(value: String) = AcademicRecords.sheet(
             SdjuAcademicPage("/for-std/sheet/42", """<script>var semesters = $value</script><script>other()</script>"""),
@@ -141,7 +152,7 @@ class AcademicRecordsTest {
         assertTrue(items("JSON.parse('[]');").isEmpty())
         for (value in listOf(
             """[].concat([{"id":1}]);""", "JSON.parse('[]').concat(more)", "JSON.parse('[]'", "JSON.parse('[] !');",
-            """[{"id":1}] + other;""",
+            """[{"id":1}] + other;""", "[]\n.concat(more)", "[] const other = 0",
         )) {
             assertThrows(AcademicError::class.java) { items(value) }
         }
