@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.remote.notices
 
 import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.core.network.NetworkAccessDenied
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.Transport
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
@@ -91,6 +92,11 @@ internal class NoticeRequests(
                 return Page(url, response.bytes, response.headers["Content-Type"].orEmpty())
             }
             throw NoticeError("校园认证未完成，请稍后重试")
+        } catch (_: NetworkAccessDenied) {
+            // A redirect can encounter the same denial while renewing the gateway or obtaining a ticket.
+            currentCoroutineContext().ensureActive()
+            checkOwner()
+            throw NoticeError("无法联网，请检查应用的网络权限")
         } finally {
             if (exclusive) lock.unlock()
         }

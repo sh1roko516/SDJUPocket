@@ -10,7 +10,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.automation.ReminderKind
@@ -29,39 +28,12 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
-import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
-import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
-import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.BankCards
-import top.yukonga.miuix.kmp.icon.extended.GridView
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Location
-import top.yukonga.miuix.kmp.icon.extended.Notes
-import top.yukonga.miuix.kmp.icon.extended.Recent
-import top.yukonga.miuix.kmp.icon.extended.Store
-import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val managedModules = Builtin.entries.filterNot { it == Builtin.Host }
-
-private val Builtin.icon: ImageVector
-    get() = when (this) {
-        Builtin.Clock -> MiuixIcons.Recent
-        Builtin.Notice -> MiuixIcons.Info
-        Builtin.ScheduleData -> TabStudyIcon
-        Builtin.ScheduleView -> TabScheduleIcon
-        Builtin.Study -> MiuixIcons.Tasks
-        Builtin.Academic -> MiuixIcons.Notes
-        Builtin.Electricity -> ElectricityIcon
-        Builtin.Card -> MiuixIcons.BankCards
-        Builtin.Station -> MiuixIcons.Store
-        Builtin.Map -> MiuixIcons.Location
-        else -> MiuixIcons.GridView
-    }
 
 @Composable
 internal fun ModuleScreen(onBack: () -> Unit, active: Boolean) {
@@ -92,7 +64,7 @@ internal fun ModuleScreen(onBack: () -> Unit, active: Boolean) {
                                 item.id in snapshot.disabled -> "已停用"
                                 else -> "缺少依赖"
                             },
-                            leading = { FeatureIcon(item.icon) },
+                            leading = { FeatureIcon(item.icon()) },
                         ) { selection = item.id }
                     }
                 }

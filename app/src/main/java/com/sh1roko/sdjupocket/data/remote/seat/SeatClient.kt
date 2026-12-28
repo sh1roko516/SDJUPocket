@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote.seat
 
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
+import com.sh1roko.sdjupocket.core.network.handleNetworkDenial
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
@@ -35,7 +36,7 @@ internal class SeatClient(private val session: SessionStore, private val credent
     private val generation = session.generation
     private val lock = Mutex()
     private var token = ""
-    private val http = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
+    private val http = OkHttpClient.Builder().handleNetworkDenial().followRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(15, TimeUnit.SECONDS).build()
     private val transport = BoundedTransport(http)
 

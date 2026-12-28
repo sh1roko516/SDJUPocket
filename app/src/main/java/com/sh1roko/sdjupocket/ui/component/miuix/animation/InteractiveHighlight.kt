@@ -85,7 +85,7 @@ class InteractiveHighlight(
         }
 
     val gestureModifier: Modifier =
-        Modifier.pointerInput(animationScope) {
+        Modifier.pointerInput(this@InteractiveHighlight) {
             inspectDragGestures(
                 onDragStart = { down ->
                     startPosition = down.position

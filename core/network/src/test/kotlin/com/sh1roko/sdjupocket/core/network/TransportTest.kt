@@ -1,13 +1,20 @@
 package com.sh1roko.sdjupocket.core.network
 
 import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assert.*
@@ -49,6 +56,40 @@ class TransportTest {
         assertThrows(ResponseTooLarge::class.java) { read("abcd") }
         assertThrows(ResponseTooLarge::class.java) { read("a", "Content-Length: 50\r\n") }
         assertThrows(IOException::class.java) { read("a", "Content-Length: 3\r\n") }
+    }
+
+    @Test fun dnsPermissionDenialReachesTheCallerWithoutEscapingTheWorkerThread() {
+        val uncaught = AtomicReference<Throwable>()
+        val workers = CopyOnWriteArrayList<Thread>()
+        val pool = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "denied-dns-test").apply {
+                workers.add(this)
+                uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, failure -> uncaught.set(failure) }
+            }
+        }
+        val client = OkHttpClient.Builder()
+            .handleNetworkDenial()
+            .dispatcher(Dispatcher(pool))
+            .proxy(Proxy.NO_PROXY)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = throw SecurityException("denied by system")
+            }).build()
+        val request = Request.Builder().url("https://example.invalid/").build()
+        val failure = try {
+            runCatching { runBlocking { BoundedTransport(client).fetch(request, 64) } }.exceptionOrNull()
+        } finally {
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS))
+            // Executor termination can precede the uncaught exception handler.
+            for (worker in workers) {
+                worker.join(5_000)
+                assertFalse(worker.isAlive)
+            }
+            client.connectionPool.evictAll()
+        }
+        assertNull(uncaught.get())
+        assertTrue(failure is NetworkAccessDenied)
+        assertFalse(failure?.message.orEmpty().contains("denied by system"))
     }
 
     @Test fun idlePeerTimesOut() = server { _, client, request ->

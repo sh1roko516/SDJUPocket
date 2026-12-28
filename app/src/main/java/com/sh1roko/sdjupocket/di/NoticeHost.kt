@@ -11,7 +11,7 @@ import com.sh1roko.sdjupocket.data.mapping.NoticeIndexAdapter
 import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
-import com.sh1roko.sdjupocket.features.notice.NoticeModule
+import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
@@ -27,7 +27,7 @@ internal fun noticeRuntime(
     index: () -> NoticeIndexStore,
     campusSource: (() -> CampusNoticeSource)? = null,
 ) = assembleModules(buildList {
-    add(NoticeModule())
+    add(NoticeRegistration.reader.module)
     add(provider(NoticeCapabilities.publicSource, publicSource))
     add(provider(NoticeCapabilities.indexStore, index))
     if (campusSource != null) add(provider(NoticeCapabilities.campusSource, campusSource))
