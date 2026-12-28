@@ -106,7 +106,9 @@ internal class ScheduleHost(
     private val writes = MutableStateFlow(ScheduleRevisions.Empty)
     val schoolWrites = writes.asStateFlow()
 
-    suspend fun refresh(term: AcademicTerm) = read { refresh(term) }
+    suspend fun refresh(term: AcademicTerm, issued: ScheduleRevisions = sourceChanges.value) =
+        withContext(ScheduleRevisions.Issued(issued)) { read { refresh(term) } }
+
     suspend fun cachedTermKeys() = read { cachedTermKeys() }
     val sourceChanges get() = repository.sourceChanges
     // A restore rebuilds both ViewModel stores. Preserve each landing page's first local read.

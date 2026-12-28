@@ -332,6 +332,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         if (start.rulesError != null) schedule.retryRules()
         if (start.refreshing) return
         val term = start.term
+        val issued = schedule.sourceChanges.value
         request = viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
             val sourceChanged = mode == Load.Restore || mode == Load.Switch
@@ -360,7 +361,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                 }
             }
             try {
-                apply(term, schedule.refresh(term), refreshing = false)
+                apply(term, schedule.refresh(term, issued), refreshing = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

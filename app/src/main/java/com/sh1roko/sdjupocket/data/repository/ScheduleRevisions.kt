@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * StateFlow conflates updates. Remember the last change of each term so a simultaneous
@@ -15,6 +17,13 @@ internal class ScheduleRevisions private constructor(
     operator fun get(term: AcademicTerm): Change? = latest[term.key]
 
     fun changedSince(previous: ScheduleRevisions, term: AcademicTerm) = this[term] !== previous[term]
+
+    /** Carry the caller's selection across dispatcher/service boundaries without exposing it to the school. */
+    class Issued(private val seen: ScheduleRevisions) : AbstractCoroutineContextElement(Key) {
+        fun current(latest: ScheduleRevisions, term: AcademicTerm) = !latest.changedSince(seen, term)
+
+        companion object Key : CoroutineContext.Key<Issued>
+    }
 
     /** One per entry point and account activation. Explicit refreshes never go through this guard. */
     class RestoredTerms {

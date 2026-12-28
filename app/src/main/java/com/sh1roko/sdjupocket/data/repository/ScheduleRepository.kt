@@ -170,7 +170,11 @@ internal class ScheduleRepository(
             return ScheduleRefresh { term ->
                 // Capture the entry before reading the selection or joining a request. A source
                 // switch (even away and back) and a restore both retire this exact entry.
-                val entry = operation.commit(currentCoroutineContext()) { memory.entry(owner, term.key) }
+                val context = currentCoroutineContext()
+                val issued = checkNotNull(context[ScheduleRevisions.Issued])
+                val entry = operation.commit(context) {
+                    if (issued.current(changes.value, term)) memory.entry(owner, term.key) else null
+                } ?: return@ScheduleRefresh cached(term, readOnly = true) ?: error("课表来源已变更，请重新读取")
                 snapshot(term).result ?: refreshSchool(term, entry, requests, committed)
             }
         }

@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScheduleRevisionsTest {
+    @Test fun waitingForIoOrTheCommitGateDoesNotRetargetARefresh() {
+        val first = AcademicTerm(2026, 1)
+        val other = AcademicTerm(2026, 2)
+        val initial = ScheduleRevisions.Empty
+        val request = ScheduleRevisions.Issued(initial)
+        val unrelated = initial.record(setOf(other.key))
+        val replaced = unrelated.record(setOf(first.key), restored = true)
+        val back = replaced.record(setOf(first.key))
+        assertTrue(request.current(unrelated, first))
+        assertFalse(request.current(replaced, first))
+        assertFalse(request.current(back, first))
+        assertTrue(ScheduleRevisions.Issued(back).current(back, first))
+    }
+
     @Test fun firstViewIsIsolatedByPageTermAndRestoreGeneration() {
         val fall = AcademicTerm(2026, 1)
         val spring = AcademicTerm(2026, 2)

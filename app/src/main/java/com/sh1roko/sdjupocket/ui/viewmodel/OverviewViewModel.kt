@@ -362,7 +362,7 @@ class OverviewViewModel internal constructor(private val schedules: () -> Schedu
         // A local calendar can already cover today before the nominal term has started.
         if (origin != null && origin != ScheduleOrigin.SCHOOL) return
         try {
-            loaded[term] = host.refresh(term)
+            loaded[term] = host.refresh(term, version)
             readNeighbours()
             failure = null
         } catch (cancelled: CancellationException) {
