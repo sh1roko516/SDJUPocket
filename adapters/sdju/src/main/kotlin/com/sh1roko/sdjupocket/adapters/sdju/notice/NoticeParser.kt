@@ -7,12 +7,11 @@ import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
 import com.sh1roko.sdjupocket.contracts.notice.NoticeResourceKind
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import java.time.Instant
 import java.time.ZoneId
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONException
-import org.json.JSONObject
-import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.safety.Safelist
 
@@ -56,15 +55,16 @@ internal object NoticeParser {
     } catch (_: JSONException) {
         // Some platform implementations include the full response in their exception message.
         throw NoticeError("暂时无法解析校内通知")
+    } catch (_: IllegalArgumentException) {
+        throw NoticeError("暂时无法解析校内通知")
     }
 
     private fun parseCampus(body: String, index: Int): NoticeList {
         val text = body.trim().removeSuffix(";").trim()
         val json = if (text.startsWith("notice(") && text.endsWith(")")) text.substring(7, text.lastIndex) else text
-        val input = JSONTokener(json)
-        val root = input.nextValue() as? JSONObject ?: throw NoticeError("暂时无法解析校内通知")
+        val root = boundedJsonObject(json, maxDepth = 16)
         val succeeded = root.opt("success")?.toString()
-        if (input.nextClean() != '\u0000' || (succeeded != null && succeeded != "1" && !succeeded.equals("true", true))) {
+        if (succeeded != null && succeeded != "1" && !succeeded.equals("true", true)) {
             throw NoticeError("暂时无法解析校内通知")
         }
         val data = root.getJSONObject("data")

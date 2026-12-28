@@ -104,6 +104,9 @@ class SdjuNoticeSourcesTest {
             listOf(
                 empty.replace("\"data\"", "\"success\":false,\"data\""),
                 """{"data":{"count":1,"articles":[{"title":null,"articleUrl":"$school"}]}}""",
+                """{"data":{"count":1,"count":0,"articles":[]}}""",
+                """{"data":{"count":1,"c\u006funt":0,"articles":[]}}""",
+                """{"data":{"count":0,"articles":[]},"extra":""" + "[".repeat(10000) + "]".repeat(10000) + "}",
                 "other($empty);", "notice($empty);more", "$empty{}", "invalid-secret",
             )
         for (text in invalid) {

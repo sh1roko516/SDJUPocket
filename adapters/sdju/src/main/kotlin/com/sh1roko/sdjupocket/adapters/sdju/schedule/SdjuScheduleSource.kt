@@ -1,8 +1,9 @@
 package com.sh1roko.sdjupocket.adapters.sdju.schedule
 
-import com.sh1roko.sdjupocket.data.model.SchedulePayload
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleDocument
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
@@ -11,9 +12,7 @@ import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
 import java.time.YearMonth
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 
 /** The authenticated host request accepts only a month. It never exposes tokens or an HTTP client. */
 class SdjuScheduleSource(private val readMonth: suspend (YearMonth) -> String) : SchoolScheduleSource {
@@ -84,35 +83,11 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
         }
     }
 
-    private fun readObject(payload: String): JSONObject {
-        // Existing snapshots may predate the byte limit. Only newly stored documents enforce it.
-        try {
-            val fields = SchedulePayload.countJsonFields(payload, maxDepth = 32, includeNested = true)
-            val input = JSONTokener(payload)
-            val json = JSONObject(input)
-            require(fieldCount(json) == fields)
-            require(input.nextClean() == '\u0000')
-            return json
-        } catch (_: JSONException) {
-            // JSON diagnostics can contain course details. Never forward them to UI or logs.
-            throw SchoolScheduleError("教务课表格式无效")
-        } catch (_: IllegalArgumentException) {
-            throw SchoolScheduleError("教务课表格式无效")
-        }
-    }
-
-    // Count object fields including individual lessons. A duplicate anywhere in the tree
-    // would otherwise be silently discarded by Android's JSONObject (even an escaped key).
-    private fun fieldCount(value: Any?): Int {
-        var count = 0
-        when (value) {
-            is JSONObject -> {
-                count = value.length()
-                for (key in value.keys()) count += fieldCount(value.opt(key))
-            }
-            is JSONArray -> for (i in 0 until value.length()) count += fieldCount(value.opt(i))
-        }
-        return count
+    // Old rows may predate the byte limit. Validate structure independently of the new-write policy.
+    private fun readObject(payload: String): JSONObject = try {
+        boundedJsonObject(payload, maxDepth = 32)
+    } catch (_: IllegalArgumentException) {
+        throw SchoolScheduleError("教务课表格式无效")
     }
 
     private class Calendar {
