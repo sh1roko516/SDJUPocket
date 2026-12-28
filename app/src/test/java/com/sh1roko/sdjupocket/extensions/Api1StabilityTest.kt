@@ -78,7 +78,8 @@ class Api1StabilityTest {
             })
         }
         assertEquals(true, accepts { it.getJSONObject("api").put("max", 2) })
-        assertEquals(false, accepts { it.getJSONObject("api").put("min", 2).put("max", 2) })
+        assertEquals(true, accepts { it.getJSONObject("api").put("min", 2).put("max", 2) })
+        assertEquals(false, accepts { it.getJSONObject("api").put("min", 3).put("max", 3) })
         assertEquals(false, accepts { it.put("permissions", org.json.JSONArray()) })
         assertEquals(false, accepts { it.put("requires", JSONObject()) })
         assertEquals(false, accepts { it.put("permissions", org.json.JSONArray()).put("requires", JSONObject()) })

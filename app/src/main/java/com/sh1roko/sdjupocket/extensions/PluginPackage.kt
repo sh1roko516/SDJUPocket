@@ -25,4 +25,5 @@ internal sealed interface PluginNode {
     data class Progress(val text: String, val percent: Int) : PluginNode
     data class Button(val text: String) : PluginNode
     data object NextExam : PluginNode
+    data object NextCourse : PluginNode
 }

@@ -36,7 +36,7 @@
     "name": "wrong-api",
     "valid": false,
     "files": {
-      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
       "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
     }
   },
@@ -208,6 +208,118 @@
     "files": {
       "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":1,\"max\":1},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
       "views/main.json": "{\"type\":\"button\",\"action\":\"openExams\",\"text\":\"View\"}"
+    }
+  },
+  {
+    "name": "next-course",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "next-course-mixed",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"academic.exams\":\">=1.0.0 <2.0.0\",\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\",\"academic.exams.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"group\",\"children\":[{\"type\":\"nextCourse\"},{\"type\":\"title\",\"text\":\"考试倒计时\"},{\"type\":\"nextExam\"},{\"type\":\"button\",\"text\":\"查看考试安排\",\"action\":\"openExams\"}]}"
+    }
+  },
+  {
+    "name": "api2-static",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
+    }
+  },
+  {
+    "name": "api1-next-course",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":1,\"max\":1},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "api1-to-2-next-course",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":1,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "api2-inverted",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":1},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "next-course-missing-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "next-course-missing-requirement",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "next-course-unused-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
+    }
+  },
+  {
+    "name": "next-course-wrong-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"academic.exams.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "next-course-version",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=0.9.0 <1.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\"}"
+    }
+  },
+  {
+    "name": "next-course-no-action",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\",\"action\":\"openExams\"}"
+    }
+  },
+  {
+    "name": "next-course-no-teacher",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"nextCourse\",\"teacher\":\"test\"}"
+    }
+  },
+  {
+    "name": "next-course-no-button",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":2,\"max\":2},\"requires\":{\"schedule.next\":\">=1.0.0 <2.0.0\"},\"permissions\":[\"schedule.next.read\"],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"list\",\"children\":[{\"type\":\"nextCourse\"},{\"type\":\"button\",\"text\":\"open\",\"action\":\"openExams\"}]}"
     }
   }
 ]

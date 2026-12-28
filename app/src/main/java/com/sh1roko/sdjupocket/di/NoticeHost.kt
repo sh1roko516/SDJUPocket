@@ -13,8 +13,6 @@ import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
 import com.sh1roko.sdjupocket.data.remote.notices.PublicNotices
 import com.sh1roko.sdjupocket.features.notice.NoticeModule
 import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
-import com.sh1roko.sdjupocket.platform.api.*
-import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -79,7 +77,7 @@ internal class NoticeHost(
     private val checkOwner: () -> Unit,
 ) : NoticeReaderService, AutoCloseable {
     private val closed = AtomicBoolean()
-    private val runtime = ModuleRuntime(buildList {
+    private val runtime = assembleModules(buildList {
         add(NoticeModule())
         add(provider(NoticeCapabilities.publicSource, publicSource))
         add(provider(NoticeCapabilities.indexStore, index))
@@ -128,16 +126,5 @@ internal class NoticeHost(
             // ViewModel cleanup runs after its scope is cancelled. Runtime shutdown is bounded and idempotent.
             CoroutineScope(Dispatchers.Default).launch { runtime.app.close() }
         }
-    }
-}
-
-private fun <T : Any> provider(offer: Offer<T>, factory: () -> T) = object : PocketModule {
-    override val descriptor = Descriptor(
-        id = "host." + offer.key.id, version = offer.version, scope = Scope.ACCOUNT, provides = listOf(offer),
-    )
-
-    override fun create(inputs: Inputs) = object : ModuleSession {
-        override suspend fun start(outputs: Outputs) = outputs.bind(offer, factory())
-        override suspend fun stop() = Unit
     }
 }

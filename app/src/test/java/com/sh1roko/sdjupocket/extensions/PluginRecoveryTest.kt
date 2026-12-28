@@ -27,7 +27,7 @@ class PluginRecoveryTest {
 
     private fun PluginStore.activate(owner: String) {
         apply(owner, PluginChange.Install(original))
-        apply(owner, PluginChange.Grant(pkg.id, true))
+        apply(owner, PluginChange.Grant(pkg.id, PluginCodec.EXAMS_READ, true))
         apply(owner, PluginChange.Enable(pkg.id, true))
     }
 
@@ -75,7 +75,7 @@ class PluginRecoveryTest {
         restarted.apply("A", PluginChange.Install(original))
         restarted.apply("A", PluginChange.Pause(false))
         val recovered = open()
-        assertEquals(InstalledPlugin(pkg, false, false, false), recovered.observe("A").value.plugins.single())
+        assertEquals(InstalledPlugin(pkg, false, emptySet(), false), recovered.observe("A").value.plugins.single())
         assertTrue(recovered.observe("B").value.allows(pkg, PluginCodec.EXAMS_READ))
     }
 

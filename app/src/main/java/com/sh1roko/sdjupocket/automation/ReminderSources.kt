@@ -1,15 +1,9 @@
 package com.sh1roko.sdjupocket.automation
 
-import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
-import com.sh1roko.sdjupocket.data.local.db.scheduleRules
-import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
-import com.sh1roko.sdjupocket.data.model.ScheduleRule
-import com.sh1roko.sdjupocket.data.model.ScheduleRules
-import com.sh1roko.sdjupocket.data.remote.jwgl.ScheduleParser
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.time.Instant
 import java.time.LocalDate
@@ -26,11 +20,8 @@ private const val DAY_MS = 86_400_000L
 internal fun ReminderSettings.shouldRead(kind: ReminderKind, modules: ModuleSnapshot): Boolean {
     val rule = rule(kind)
     if (paused || !rule.enabled || !rule.valid) return false
-    return when (kind) {
-        ReminderKind.COURSE -> modules.enabled(Builtin.ScheduleData) && modules.enabled(Builtin.ScheduleView)
-        ReminderKind.HOMEWORK -> modules.enabled(Builtin.Study)
-        ReminderKind.ELECTRICITY -> modules.enabled(Builtin.Electricity)
-    }
+    // A disabled destination (e.g. the week view) does not retire its data source.
+    return modules.enabled(kind.sourceModule)
 }
 
 /** Called on IO. Preview and delivery share strictly read-only, account-scoped queries. */
@@ -51,9 +42,7 @@ internal suspend fun reminderInputs(
     // A learning-only rule does not need a local SQLite account or an initialized network client.
     val accountId by lazy { readLocal { ServiceLocator.appDatabase.findAccount(owner)?.id } }
     val courses = if (settings.shouldRead(ReminderKind.COURSE, modules)) readLocal {
-        val id = accountId ?: return@readLocal null
-        val db = ServiceLocator.appDatabase
-        courseReminders(now, id, db.scheduleRules(id)) { term -> db.loadCourseCache(id, term.key) }
+        courseReminders(now, ServiceLocator.schedule.localWindow(campusDate(now)))
     } else null
     val room = if (settings.shouldRead(ReminderKind.ELECTRICITY, modules) && current()) {
         readLocal { ServiceLocator.readElectricityRoom().takeIf(String::isNotBlank) }
@@ -83,37 +72,25 @@ private inline fun <T> readLocal(block: () -> T?): T? = try {
     null
 }
 
-internal fun courseReminders(
-    now: Long,
-    accountId: Long,
-    rules: List<ScheduleRule>,
-    load: (AcademicTerm) -> CourseCacheRow?,
-): List<ReminderItem>? {
+internal fun courseReminders(now: Long, window: ScheduleWindow): List<ReminderItem>? {
     val today = campusDate(now)
-    // At a semester boundary tomorrow may need a different response and a different ruleset.
-    val days = listOf(today, today.plusDays(1)).groupBy { AcademicTerm.current(it) }
-    val terms = days.mapNotNull { (term, dates) ->
-        val cache = load(term) ?: return@mapNotNull null
-        if (cache.accountId != accountId || cache.term != term.key || cache.fetchedAt !in 1L..now ||
-            now - cache.fetchedAt >= 7 * DAY_MS) return@mapNotNull null
-        val index = readLocal { ScheduleParser.cachedIndex(accountId, cache.payloadJson, term) } ?: return@mapNotNull null
-        val projection = ScheduleRules(rules, index.semester)
-        dates.flatMap { date ->
-            projection.entriesOn(index, date).mapNotNull lesson@{ entry ->
-                val start = try {
-                    LocalTime.parse(entry.startTime)
-                } catch (_: DateTimeParseException) {
-                    return@lesson null
-                }
-                val at = date.atTime(start).atZone(ReminderEngine.DEFAULT_ZONE).toInstant().toEpochMilli()
-                // Renaming a lesson or correcting its room should not create a second occurrence.
-                val id = entry.customId?.let { reminderDigest("custom", it) }
-                    ?: reminderDigest("lesson", entry.originalName)
-                ReminderItem(id, at)
+    val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
+        val projection = window[date] ?: return@mapNotNull null
+        if (projection.updatedAt !in 1L..now || now - projection.updatedAt >= 7 * DAY_MS) return@mapNotNull null
+        projection.entriesOn(date).mapNotNull lesson@{ entry ->
+            val start = try {
+                LocalTime.parse(entry.startTime)
+            } catch (_: DateTimeParseException) {
+                return@lesson null
             }
+            val at = date.atTime(start).atZone(ReminderEngine.DEFAULT_ZONE).toInstant().toEpochMilli()
+            // Renaming a lesson or correcting its room should not create a second occurrence.
+            val id = entry.customId?.let { reminderDigest("custom", it) }
+                ?: reminderDigest("lesson", entry.originalName)
+            ReminderItem(id, at)
         }
     }
-    return if (terms.isEmpty()) null else terms.flatten().distinct()
+    return if (days.isEmpty()) null else days.flatten().distinct()
 }
 
 /** The meter stores a reading day, not a refresh timestamp. The engine enforces the 48h limit. */

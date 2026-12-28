@@ -193,7 +193,7 @@ fun ScheduleScreen(
                     }
                 }
             }
-            !state.rulesReady || state.refreshing -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            state.rulesError == null && (!state.rulesReady || state.refreshing) -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 LoadingHint("正在读取课表")
             }
             else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -234,7 +234,7 @@ fun ScheduleScreen(
                 )
             }
 
-            state.error?.let { error ->
+            (state.rulesError ?: state.error)?.let { error ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

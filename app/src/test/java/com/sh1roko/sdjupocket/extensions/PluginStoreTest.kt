@@ -38,7 +38,7 @@ class PluginStoreTest {
 
     private fun PluginStore.installEnabled() {
         apply(Install(pack()))
-        apply(Grant(ID, true))
+        apply(Grant(ID, READ, true))
         apply(Enable(ID, true))
     }
 
@@ -52,7 +52,7 @@ class PluginStoreTest {
         assertSame(before, store.state())
         store.installEnabled()
         val enabled = store.state()
-        for (change in listOf(Remove(ID), Pause(true), Grant(ID, false))) {
+        for (change in listOf(Remove(ID), Pause(true), Grant(ID, READ, false))) {
             assertThrows(IllegalStateException::class.java) {
                 store.change(A, enabled, change) { error("account changed") }
             }
@@ -68,9 +68,9 @@ class PluginStoreTest {
         val bytes = pack()
         store.apply(Install(bytes))
         val pkg = store.single().pkg
-        assertEquals(InstalledPlugin(pkg, false, false, false), store.single())
+        assertEquals(InstalledPlugin(pkg, false, emptySet(), false), store.single())
         store.reject(Enable(ID, true))
-        store.apply(Grant(ID, true))
+        store.apply(Grant(ID, READ, true))
         assertFalse(flow.value.allows(pkg, READ))
         store.apply(Enable(ID, true))
         val running = flow.value
@@ -81,23 +81,75 @@ class PluginStoreTest {
         assertFalse(running.allows(pkg.copy(sha256 = "0".repeat(64)), READ))
         store.apply(Install(bytes), B)
         assertFalse(store.state(B).allows(pkg, READ))
-        assertThrows(IllegalArgumentException::class.java) { store.change(B, running, Grant(ID, true)) }
-        store.apply(Grant(ID, false))
+        assertThrows(IllegalArgumentException::class.java) { store.change(B, running, Grant(ID, READ, true)) }
+        store.apply(Grant(ID, READ, false))
         assertFalse(flow.value.allows(pkg, READ))
         assertFalse(store.single().enabled)
-        store.apply(Grant(ID, true))
+        store.apply(Grant(ID, READ, true))
         store.apply(Enable(ID, true))
         assertTrue(flow.value.allows(pkg, READ))
         assertFalse(flow.value.allows(pkg, READ, running.revision))
         assertThrows(IllegalArgumentException::class.java) { store.change(A, running, Remove(ID)) }
         store.apply(Enable(ID, false))
-        assertFalse(open().single().granted)
-        store.apply(Grant(ID, true))
+        assertTrue(open().single().grants.isEmpty())
+        store.apply(Grant(ID, READ, true))
         store.apply(Enable(ID, false))
-        assertFalse(open().single().granted)
+        assertTrue(open().single().grants.isEmpty())
         store.apply(Remove(ID))
         assertTrue(open().state().plugins.isEmpty())
         assertEquals(pkg, open().state(B).plugins.single().pkg)
+    }
+
+    @Test fun upgradingAnExamPluginDoesNotGrantCoursesAndPartialGrantsSurviveRestart() {
+        val store = open()
+        store.installEnabled()
+        val original = store.single().pkg
+        assertEquals("11", pointer.readText().split(' ')[3])
+        store.reject(Grant(ID, COURSE, true))
+        store.apply(Install(pack(version = "2.0.0", course = true), original.sha256))
+        assertTrue(open().single().grants.isEmpty())
+        store.apply(Grant(ID, READ, true))
+        store.reject(Enable(ID, true))
+        val next = open()
+        assertEquals(setOf(READ), next.single().grants)
+        next.apply(Grant(ID, COURSE, true))
+        next.apply(Enable(ID, true))
+        val running = open().state()
+        val pkg = running.plugins.single().pkg
+        assertTrue(running.allows(pkg, COURSE) && running.allows(pkg, READ))
+        next.apply(Grant(ID, READ, false))
+        val revoked = open()
+        assertEquals(setOf(COURSE), revoked.single().grants)
+        assertFalse(revoked.state().allows(pkg, COURSE))
+        revoked.reject(Enable(ID, true))
+        revoked.apply(Grant(ID, READ, true))
+        revoked.apply(Enable(ID, true))
+        assertFalse(revoked.state().allows(pkg, COURSE, running.revision))
+        revoked.apply(Grant(ID, COURSE, false))
+        assertEquals(setOf(READ), open().single().grants)
+        assertFalse(revoked.state().allows(pkg, READ))
+        revoked.apply(Rollback(ID))
+        assertEquals(InstalledPlugin(original, false, emptySet(), false), open().single())
+        assertEquals("00", pointer.readText().split(' ')[3])
+    }
+
+    @Test fun courseOnlyGrantsNeverAuthorizeExamActionsOrAnotherAccount() {
+        val store = open()
+        val bytes = pack(exams = false, course = true)
+        store.apply(Install(bytes))
+        store.reject(Grant(ID, READ, true))
+        store.apply(Grant(ID, COURSE, true))
+        store.apply(Enable(ID, true))
+        val pkg = store.single().pkg
+        assertTrue(open().state().allows(pkg, COURSE))
+        assertFalse(store.state().allows(pkg, READ))
+        store.apply(Install(bytes), B)
+        assertFalse(store.state(B).allows(pkg, COURSE))
+        store.apply(Pause(true))
+        assertFalse(open().state().allows(pkg, COURSE))
+        store.apply(Pause(false))
+        store.apply(Enable(ID, false))
+        assertTrue(open().single().grants.isEmpty())
     }
 
     @Test fun safeModeSurvivesRestartAndResumingInvalidatesOldRequests() {
@@ -106,7 +158,7 @@ class PluginStoreTest {
         val pkg = store.single().pkg
         val revision = store.state().revision
         store.apply(Pause(true))
-        assertTrue(store.single().enabled && store.single().granted)
+        assertTrue(store.single().enabled && store.single().grants.isNotEmpty())
         assertFalse(store.state().allows(pkg, READ))
         assertFalse(store.state(B).paused)
         val next = open()
@@ -116,7 +168,7 @@ class PluginStoreTest {
         assertTrue(next.state().allows(pkg, READ))
         assertFalse(next.state().allows(pkg, READ, revision))
         next.apply(Pause(true))
-        next.apply(Grant(ID, false))
+        next.apply(Grant(ID, READ, false))
         next.apply(Pause(false))
         assertFalse(next.state().allows(pkg, READ))
     }
@@ -137,12 +189,12 @@ class PluginStoreTest {
         assertEquals(1, archives.size)
         store.apply(Install(update, digest))
         val next = open()
-        assertEquals(InstalledPlugin(PluginCodec.parse(update), false, false, true), next.single())
+        assertEquals(InstalledPlugin(PluginCodec.parse(update), false, emptySet(), true), next.single())
         assertEquals(2, archives.size)
-        next.apply(Grant(ID, true))
+        next.apply(Grant(ID, READ, true))
         next.apply(Enable(ID, true))
         next.apply(Rollback(ID))
-        assertEquals(before.copy(enabled = false, granted = false), open().single())
+        assertEquals(before.copy(enabled = false, grants = emptySet()), open().single())
         next.reject(Rollback(ID))
         assertEquals(1, archives.size)
         next.apply(Remove(ID))
@@ -163,7 +215,7 @@ class PluginStoreTest {
         val reopened = open()
         assertFalse(reopened.single().canRollback)
         assertEquals("3.0.0", reopened.single().pkg.version)
-        reopened.apply(Grant(ID, true))
+        reopened.apply(Grant(ID, READ, true))
         reopened.apply(Enable(ID, true))
         assertTrue(open().single().enabled)
     }
@@ -177,7 +229,7 @@ class PluginStoreTest {
         quota.reject(Install(update, original.pkg.sha256))
         val staging = accountDir.resolve("staging")
         assertTrue(staging.mkdir())
-        val failure = assertThrows(IllegalArgumentException::class.java) { store.apply(Grant(ID, false)) }
+        val failure = assertThrows(IllegalArgumentException::class.java) { store.apply(Grant(ID, READ, false)) }
         assertFalse(failure.message.orEmpty().contains(root.path))
         assertEquals(original, store.single())
         // Simulate termination after writing the new blob but before committing the pointer.
@@ -201,8 +253,8 @@ class PluginStoreTest {
         assertEquals(setOf(ID), next.state().quarantined)
         assertEquals(OTHER, next.single().pkg.id)
         assertTrue(next.single().enabled)
-        next.reject(Grant(OTHER, true))
-        next.reject(Grant(ID, true))
+        next.reject(Grant(OTHER, READ, true))
+        next.reject(Grant(ID, READ, true))
         next.reject(Enable(ID, true))
         next.reject(Rollback(ID))
         next.reject(Install(pack("2.0.0")))
@@ -263,14 +315,25 @@ class PluginStoreTest {
         source: String = "test.author",
         id: String = ID,
         exams: Boolean = true,
+        course: Boolean = false,
     ): ByteArray {
-        val requires = if (exams) """{"academic.exams":">=1.0.0 <2.0.0"}""" else "{}"
-        val permissions = if (exams) """["$READ"]""" else "[]"
+        val api = if (course) 2 else 1
+        val capabilities = buildList {
+            if (exams) add("academic.exams")
+            if (course) add("schedule.next")
+        }
+        val requires = capabilities.joinToString(",", "{", "}") { """"$it":">=1.0.0 <2.0.0"""" }
+        val permissions = capabilities.joinToString(",", "[", "]") { """"$it.read"""" }
         val manifest = """
-            {"id":"$id","version":"$version","source":"$source","kind":"declarative","api":{"min":1,"max":1},
+            {"id":"$id","version":"$version","source":"$source","kind":"declarative","api":{"min":$api,"max":$api},
              "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"}]}
         """.trimIndent()
-        val view = if (exams) """{"type":"nextExam"}""" else """{"type":"text","text":"test"}"""
+        val view = when {
+            course && exams -> """{"type":"list","children":[{"type":"nextExam"},{"type":"nextCourse"}]}"""
+            course -> """{"type":"nextCourse"}"""
+            exams -> """{"type":"nextExam"}"""
+            else -> """{"type":"text","text":"test"}"""
+        }
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
             for ((name, text) in listOf("manifest.json" to manifest, "views/one.json" to view)) {
@@ -288,5 +351,6 @@ class PluginStoreTest {
         const val ID = "test.exams"
         const val OTHER = "test.hello"
         const val READ = PluginCodec.EXAMS_READ
+        const val COURSE = PluginCodec.COURSE_READ
     }
 }

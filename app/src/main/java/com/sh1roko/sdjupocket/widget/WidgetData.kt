@@ -59,14 +59,14 @@ internal data class WidgetAgenda(
             index: ScheduleIndex?,
             rules: ScheduleRules,
             now: LocalDateTime,
+            separateTomorrow: Boolean = AcademicTerm.current(now.toLocalDate().plusDays(1)) != AcademicTerm.current(now.toLocalDate()),
             readAdjacent: (AcademicTerm, LocalDate) -> List<ScheduleEntry>? = { _, _ -> null },
         ): WidgetAgenda {
             val date = now.toLocalDate()
             val nextDate = date.plusDays(1)
             val nextTerm = AcademicTerm.current(nextDate)
-            val crossesTerm = nextTerm != AcademicTerm.current(date)
             if (index == null) {
-                val lessons = if (crossesTerm) readAdjacent(nextTerm, nextDate) else null
+                val lessons = if (separateTomorrow) readAdjacent(nextTerm, nextDate) else null
                 return WidgetAgenda(
                     now, null, List(7) { emptyList() }, lessons?.minByOrNull { it.startTime },
                     tomorrowCached = lessons != null, todayCached = false,
@@ -76,7 +76,7 @@ internal data class WidgetAgenda(
             val week = semester.weekOf(date)
             val days = semester.datesOf(week).map { rules.entriesOn(index, it).sortedBy { row -> row.startTime } }
             val lessons = when {
-                crossesTerm -> readAdjacent(nextTerm, nextDate)
+                separateTomorrow -> readAdjacent(nextTerm, nextDate)
                 date.dayOfWeek.value == 7 -> rules.entriesOn(index, nextDate)
                 else -> days[date.dayOfWeek.value]
             }

@@ -34,6 +34,14 @@ internal fun isCurrentLowReading(reading: PowerReading, rule: ReminderRule, now:
     reading.measuredAt in 1L..now && now - reading.measuredAt < 48 * 60 * 60_000L &&
         reading.value >= 0 && reading.value < rule.threshold
 
+// A visible notification can outlive a destination. MainScreen resolves the target at tap time.
+internal val ReminderKind.notificationText: String
+    get() = when (this) {
+        ReminderKind.COURSE -> "有课即将开始，点此查看"
+        ReminderKind.HOMEWORK -> "有作业将在 24 小时内截止，点此查看"
+        ReminderKind.ELECTRICITY -> "宿舍电量已低于设定值，点此查看"
+    }
+
 internal class ReminderNotifications(private val app: Context) {
     private val manager = app.getSystemService(NotificationManager::class.java)
 
@@ -85,11 +93,6 @@ internal class ReminderNotifications(private val app: Context) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) return false
         if (!ReminderCoordinator.notificationsAllowed(app)) return false
-        val message = when (action.kind) {
-            ReminderKind.COURSE -> "有课即将开始，点此查看课表"
-            ReminderKind.HOMEWORK -> "有作业将在 24 小时内截止，点此查看"
-            ReminderKind.ELECTRICITY -> "宿舍电量已低于设定值，点此查看"
-        }
         val item = action.item
         val scope = if (item == null) reminderDigest(inputs.power?.sourceId ?: return false)
             else reminderDigest(item.id, item.at.toString())
@@ -113,7 +116,7 @@ internal class ReminderNotifications(private val app: Context) {
             val slot = action.kind.ordinal
             val notification = Notification.Builder(app, ReminderCoordinator.CHANNEL)
                 .setSmallIcon(R.drawable.widget_ic_date).setContentTitle("口袋电机")
-                .setContentText(message).setContentIntent(target)
+                .setContentText(action.kind.notificationText).setContentIntent(target)
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setOnlyAlertOnce(true).setAutoCancel(true).setTimeoutAfter(ttl)
                 .setCategory(Notification.CATEGORY_REMINDER)

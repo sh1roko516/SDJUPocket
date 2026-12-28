@@ -1,7 +1,12 @@
 package com.sh1roko.sdjupocket.automation
 
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ScheduleSource
+import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
+import com.sh1roko.sdjupocket.data.repository.asSchedule
+import kotlinx.coroutines.runBlocking
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebParser
@@ -20,7 +25,7 @@ class ReminderSourcesTest {
     private val day = 86_400_000L
     private val owner = "synthetic-owner"
 
-    @Test fun readsOnlyEnabledRulesWithAvailableSourcesAndDestinations() {
+    @Test fun readsOnlyEnabledRulesWithAvailableSources() {
         val all = ModuleSnapshot()
         val settings = ReminderSettings(rules = ReminderKind.entries.associateWith { ReminderRule(enabled = true) })
         for (kind in ReminderKind.entries) {
@@ -32,7 +37,7 @@ class ReminderSourcesTest {
             assertFalse(settings.shouldRead(kind, ModuleSnapshot(setOf(kind.source))))
         }
         val noTimetable = all.changed(Builtin.ScheduleView, false)
-        assertFalse(settings.shouldRead(ReminderKind.COURSE, noTimetable))
+        assertTrue(settings.shouldRead(ReminderKind.COURSE, noTimetable))
         assertTrue(settings.shouldRead(ReminderKind.HOMEWORK, noTimetable))
     }
 
@@ -116,4 +121,19 @@ class ReminderSourcesTest {
         assertNull(studyReminders(owner, "{}", now))
         assertEquals(emptyList<ReminderItem>(), studyReminders(owner, encodeStudyReminders(owner, emptyList(), now), now))
     }
+}
+
+private fun courseReminders(
+    now: Long,
+    accountId: Long,
+    rules: List<ScheduleRule>,
+    load: (AcademicTerm) -> CourseCacheRow?,
+) = runBlocking {
+    val source = object : ScheduleSource {
+        override suspend fun cached(term: AcademicTerm, readOnly: Boolean) = load(term)?.asSchedule(accountId, term)
+        override suspend fun rules() = rules
+        override suspend fun cachedTermKeys() = error("Unexpected term query")
+    }
+    val date = Instant.ofEpochMilli(now).atZone(ReminderEngine.DEFAULT_ZONE).toLocalDate()
+    courseReminders(now, readScheduleWindow(source, date, includeTomorrow = true))
 }

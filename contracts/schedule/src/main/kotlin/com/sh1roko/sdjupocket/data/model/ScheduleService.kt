@@ -1,0 +1,80 @@
+package com.sh1roko.sdjupocket.data.model
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeParseException
+
+/**
+ * 一次课表读取的结果。
+ *
+ * @param updatedAt 数据写入本地缓存的时间（毫秒）；[fromCache] 为 true 表示本次展示的是缓存
+ * @param error 后台刷新失败时的原因（有缓存时只作为小字提示，不阻断展示）
+ */
+data class ScheduleLoadResult(
+    val schedule: ScheduleIndex,
+    val updatedAt: Long,
+    val fromCache: Boolean,
+    val error: String? = null,
+)
+
+/** A single account's cache. readOnly consumers must not migrate, create accounts or sign in. */
+interface ScheduleSource {
+    suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult?
+    suspend fun cachedTermKeys(): List<String>
+    suspend fun rules(): List<ScheduleRule>
+}
+
+fun interface ScheduleRefresh {
+    suspend fun refresh(term: AcademicTerm): ScheduleLoadResult
+}
+
+interface ScheduleService {
+    suspend fun loadCached(term: AcademicTerm): ScheduleLoadResult?
+    suspend fun refresh(term: AcademicTerm): ScheduleLoadResult
+    suspend fun cachedTermKeys(): List<String>
+    suspend fun rules(): List<ScheduleRule>
+    suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true): ScheduleWindow
+}
+
+class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
+    val schedule = result.schedule
+    val updatedAt = result.updatedAt
+    val rules = ScheduleRules(rows, schedule.semester)
+
+    fun covers(date: LocalDate) =
+        schedule.semester.weekOf(date) in 1..maxOf(schedule.totalWeeks, rules.lastWeek)
+
+    fun entriesOn(date: LocalDate) = rules.entriesOn(schedule, date).sortedBy { it.startTime }
+}
+
+/** Keep an unavailable semester distinct from a cached day without classes. */
+class ScheduleWindow(terms: Map<AcademicTerm, ScheduleProjection>) {
+    private val terms = terms.toMap()
+
+    fun termFor(date: LocalDate): AcademicTerm {
+        val nominal = AcademicTerm.current(date)
+        if (terms[nominal]?.covers(date) == true) return nominal
+        return terms.entries.firstOrNull { it.value.covers(date) }?.key ?: nominal
+    }
+
+    operator fun get(date: LocalDate): ScheduleProjection? = terms[termFor(date)]
+    fun entriesOn(date: LocalDate) = get(date)?.entriesOn(date)
+
+    /** Only future starts, in campus time. A class already in progress belongs to the widget's own view. */
+    fun nextCourse(now: LocalDateTime, displayable: (String) -> Boolean = String::isNotBlank): ScheduleEntry? {
+        val today = now.toLocalDate()
+        for (date in listOf(today, today.plusDays(1))) {
+            val next = entriesOn(date)?.firstOrNull { entry ->
+                if (entry.date != date.toString() || !displayable(entry.name)) return@firstOrNull false
+                try {
+                    date.atTime(LocalTime.parse(entry.startTime)) > now
+                } catch (_: DateTimeParseException) {
+                    false
+                }
+            }
+            if (next != null) return next
+        }
+        return null
+    }
+}

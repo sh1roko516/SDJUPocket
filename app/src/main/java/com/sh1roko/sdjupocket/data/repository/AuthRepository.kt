@@ -16,6 +16,9 @@ import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import com.sh1roko.sdjupocket.data.session.JwglSession
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import com.sh1roko.sdjupocket.data.session.cleanAccount
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,7 +30,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
-class AuthRepository(
+/** Only prefetch for a consumer that stayed enabled since this login. On-demand requests are unaffected. */
+internal fun ModuleSnapshot.needsWarmUp(scope: SessionManager.Scope, current: ModuleSnapshot): Boolean {
+    fun active(module: Builtin) = enabled(module) && activation(module) === current.activation(module)
+    return when (scope) {
+        SessionManager.Scope.MPORTAL -> false // Campus login already established this session.
+        SessionManager.Scope.JWGL -> active(Builtin.ScheduleData) // Academic queries use a separate web session.
+        SessionManager.Scope.EPAY -> active(Builtin.Card) || active(Builtin.Electricity)
+    }
+}
+
+class AuthRepository internal constructor(
     private val mportalClient: MportalClient,
     private val sessionStore: SessionStore,
     private val cookieJar: PersistentCookieJar,
@@ -35,6 +48,7 @@ class AuthRepository(
     private val epaySession: () -> EpaySession,
     private val credentialStore: CredentialStore,
     private val sessionManager: SessionManager,
+    private val moduleStore: () -> ModuleStore,
     private val elecTokenStore: ElecTokenStore,
     private val context: Context,
 ) {
@@ -61,7 +75,9 @@ class AuthRepository(
                 sessionStore.saveSession(username, user.loginName.ifBlank { username }, user.userName)
             }
         }
-        sessionManager.warmUp(generation)
+        val modules = moduleStore()
+        val atLogin = modules.current
+        sessionManager.warmUp(generation) { scope -> atLogin.needsWarmUp(scope, modules.current) }
         generation
     }
 

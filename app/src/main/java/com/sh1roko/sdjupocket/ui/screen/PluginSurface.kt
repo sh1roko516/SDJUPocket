@@ -6,38 +6,46 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.State
+import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.PluginNode
+import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
+import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 internal data class CardBinding(val install: InstalledPlugin, val card: PluginCard) {
     val showsExam = card.root.containsExam()
+    val showsCourse = card.root.containsNode(PluginNode.NextCourse)
 }
 
-internal fun PluginNode.containsExam(): Boolean = when (this) {
-    PluginNode.NextExam -> true
-    is PluginNode.Group -> children.any { it.containsExam() }
-    is PluginNode.Items -> children.any { it.containsExam() }
-    else -> false
+internal fun PluginNode.containsExam(): Boolean = containsNode(PluginNode.NextExam)
+
+private fun PluginNode.containsNode(target: PluginNode): Boolean = when (this) {
+    is PluginNode.Group -> children.any { it.containsNode(target) }
+    is PluginNode.Items -> children.any { it.containsNode(target) }
+    else -> this == target
 }
 
 internal class PluginSurface(
     val state: PluginState? = null,
+    private val currentModules: () -> ModuleSnapshot? = { null },
+    private val nextCourse: suspend (LocalDateTime) -> ScheduleEntry? = { null },
     val current: () -> Boolean = { false },
 ) {
     val cards = buildMap<String, CardBinding> {
         if (state != null && !state.paused) {
-            for (plugin in state.plugins.filter { it.enabled && !it.blocked && it.pkg.id !in state.quarantined }) {
+            for (plugin in state.plugins.filter { it.enabled && it.ready && !it.blocked && it.pkg.id !in state.quarantined }) {
                 for (card in plugin.pkg.cards) put(card.id, CardBinding(plugin, card))
             }
         }
@@ -46,23 +54,43 @@ internal class PluginSurface(
     fun readsExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
         modules.enabled(Builtin.Academic) && current() &&
             state?.allows(binding.install.pkg, PluginCodec.EXAMS_READ) == true
+
+    fun readsCourse(binding: CardBinding, modules: ModuleSnapshot): Boolean =
+        binding.showsCourse && cards[binding.card.id] === binding && modules.enabled(Builtin.ScheduleData) &&
+            currentModules()?.activation(Builtin.ScheduleData) === modules.activation(Builtin.ScheduleData) &&
+            current() && state?.allows(binding.install.pkg, PluginCodec.COURSE_READ) == true
+
+    suspend fun courseText(binding: CardBinding, modules: ModuleSnapshot, now: LocalDateTime): String? {
+        if (!readsCourse(binding, modules)) return null
+        val entry = nextCourse(now)
+        if (!readsCourse(binding, modules)) return null
+        return entry?.let { nextCourseText(it, now) } ?: "今天和明天暂无后续课程或缺少离线课表"
+    }
 }
 
 internal val LocalPlugins = compositionLocalOf { PluginSurface() }
 
-private val campusZone = ZoneId.of("Asia/Shanghai")
-private val examTime = DateTimeFormatter.ofPattern("M月d日 HH:mm", java.util.Locale.ROOT)
+private val campusTime = DateTimeFormatter.ofPattern("M月d日 HH:mm", java.util.Locale.ROOT)
 
-// API 1 caps the title in UTF-16 units. Do not expose half a surrogate pair.
-private fun String.examTitle() = take(80).dropLastWhile { it.isHighSurrogate() }
+/** No room, teacher, notes or original title cross the projection boundary. */
+internal fun nextCourseText(entry: ScheduleEntry, now: LocalDateTime): String? {
+    val start = try {
+        LocalDateTime.parse("${entry.date}T${entry.startTime}")
+    } catch (_: java.time.format.DateTimeParseException) {
+        return null
+    }
+    if (start <= now || start.toLocalDate() > now.toLocalDate().plusDays(1)) return null
+    val title = visibleCourseName(entry.name)
+    return if (title.isEmpty()) null else "$title · ${start.format(campusTime)}"
+}
 
 /** Projection never carries seat, place, account identifiers, credentials or server error text. */
 internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
-    val local = now.atZone(campusZone).toLocalDateTime()
+    val local = now.atZone(campusTimeZone).toLocalDateTime()
     val pending = examStarts(groups, local)
     val next = pending.firstOrNull { it.second > local && it.second.toLocalTime() != java.time.LocalTime.MAX }
         ?: return pending.firstOrNull { it.second.toLocalTime() == java.time.LocalTime.MAX }
-            ?.let { "${it.first.title.examTitle()} · 时间待公布" }
+            ?.let { "${it.first.title.limitedPluginTitle()} · 时间待公布" }
     val minutes = Duration.between(local, next.second).minusNanos(1).toMinutes() + 1
     val hours = (minutes + 59L) / 60L
     val wait = when {
@@ -70,13 +98,13 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
         minutes >= 60 -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
         else -> "$minutes 分钟"
     }
-    return "${next.first.title.examTitle()} · ${next.second.format(examTime)} · 还有 $wait"
+    return "${next.first.title.limitedPluginTitle()} · ${next.second.format(campusTime)} · 还有 $wait"
 }
 
 @Composable
 internal fun ExtensionSummary(
     binding: CardBinding, modules: ModuleSnapshot, clock: State<Instant>,
-    academic: AcademicViewModel, open: (Destination) -> Unit,
+    course: State<String?>?, academic: AcademicViewModel, open: (Destination) -> Unit,
 ) {
     val surface = LocalPlugins.current
     val permitted = surface.readsExams(binding, modules)
@@ -97,9 +125,15 @@ internal fun ExtensionSummary(
             }
         }
     }
+    val courseText = when {
+        !binding.showsCourse -> null
+        !modules.enabled(Builtin.ScheduleData) -> "课程数据已停用"
+        !surface.readsCourse(binding, modules) -> "未授权"
+        else -> course?.value ?: "正在读取离线课表"
+    }
     if (!surface.current()) return
     PluginSummary(
-        binding.install, binding.card, text,
+        binding.install, binding.card, text, courseText,
         onExams = if (!permitted) null else ({
             if (surface.readsExams(binding, modules)) open(Destination.ExamsAndGrades)
             else open(Destination.Plugins)

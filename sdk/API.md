@@ -1,10 +1,10 @@
-# 口袋电机声明式插件 API 1
+# 口袋电机声明式插件 API 1 与 API 2
 
-SDK 0.1.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
+SDK 0.2.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
 
 入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。
 
-API 1 对所有对象执行封闭字段校验。省略可选字段使用其默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。实验消息仅限模拟器，暂无弃用字段。
+API 1 和 2 均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。api.min 为 1 的包只能使用 API 1 能力，即使 api.max 为 2。实验消息仅限模拟器，暂无弃用字段。
 
 ## 能力目录
 
@@ -13,11 +13,12 @@ API 1 对所有对象执行封闭字段校验。省略可选字段使用其默�
 | manifest 1 | 1 | 稳定 | 无 | 整个包。单包 1–8 张卡，版本为非负整数三元组 | JSON, FIELD, LIMIT, INCOMPATIBLE |
 | View 1 | 1 | 稳定 | 静态组件无权限 | 单张卡。只允许内联树，无视图引用、循环、表达式、脚本和 HTML。按钮由宿主处理 | FIELD, REFERENCE, LIMIT |
 | academic.exams 1.0.0 | 1 | 稳定 | academic.exams.read | 当前账号与插件授权。nextExam 只显示宿主格式化的一场考试，openExams 只打开宿主考试页。无分页、轮询、缓存时间查询和原始记录导出。撤权时同时停用插件并隐藏所有卡片 | DEPENDENCY, INCOMPATIBLE, denied, offline, unavailable |
+| schedule.next 1.0.0 | 2 | 稳定 | schedule.next.read | 当前账号与插件授权。nextCourse 仅显示本地课表中下一节课的课程名和开始时间，无教师、地点、原始记录、联网或导航。撤权时停用插件并隐藏其卡片 | DEPENDENCY, INCOMPATIBLE, denied, empty |
 | Preview 1 | SDK 0.1.0 | 实验 | 无账号，纯合成数据 | 本地离线预览。按给定时钟重放至多 16 帧，无宿主消息接口。支持状态独立于授权状态 | denied, offline, unavailable, empty |
 
 当前不支持以下能力。
 
-- 课程、成绩和实时 GPA 数据
+- 课表明细、成绩和实时 GPA 数据
 - 自定义表单、实例参数与插件私有存储
 - 运行时能力枚举、外部脚本与联网
 - 通用动作、分页读取与主动刷新
@@ -57,7 +58,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | denied | 否 | 当前账号无授权，前往模块管理核对权限 |
 | offline | 是 | 连接恢复后在宿主内刷新 |
 | unavailable | 是 | 等待数据源恢复后在宿主内重试 |
-| empty | 否 | 暂无待参加的考试，检查宿主考试安排 |
+| empty | 否 | 暂无符合条件的记录，可在宿主检查课表或考试安排 |
 
 ## 类型
 
@@ -74,20 +75,20 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | `source` | `string` | 否 | 作者声明的来源标识，默认 local，不证明发布者身份 · `^[a-z][a-z0-9._-]{0,95}$` |
 | `version` | `string` | 是 | 三段非负整数，各段上限 2147483647，不允许多余前导零 · `^(0\|[1-9][0-9]{0,9})(\.(0\|[1-9][0-9]{0,9})){2}$` |
 | `kind` | `"declarative"` | 是 | 仅声明式 |
-| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1 |
+| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2 |
 | `requires` | `Requirements` | 是 | 能力范围，零权限时使用空对象 |
-| `permissions` | `Array<"academic.exams.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–1 项 · 不可重复 |
+| `permissions` | `Array<"academic.exams.read" \| "schedule.next.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–2 项 · 不可重复 |
 | `network` | `[]` | 是 | 固定为空数组 · 0–0 项 |
 | `resources` | `Array<ResourcePath>` | 否 | 可选，列出所有使用的文本资源 · 0–256 项 · 不可重复 |
 | `cards` | `Array<Card>` | 是 | 插件贡献的卡片 · 1–8 项 |
 
 ### Api
 
-宿主 API 闭区间，须覆盖 1
+宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `min` | `number` | 是 | 包含下限 · 1–1 |
+| `min` | `number` | 是 | 包含下限 · 1–2 |
 | `max` | `number` | 是 | 包含上限 · 1–2147483647 |
 
 ### Requirements
@@ -97,6 +98,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
 | `academic.exams` | `string` | 否 | 单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
+| `schedule.next` | `string` | 否 | 仅 API 2，单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
 
 ### Card
 
@@ -120,7 +122,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一
 
-`Container | Label | Progress | NextExam | Button`
+`Container | Label | Progress | NextExam | NextCourse | Button`
 
 ### Container
 
@@ -160,6 +162,14 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | --- | --- | --- | --- |
 | `type` | `"nextExam"` | 是 | 组件类型 |
 
+### NextCourse
+
+仅 API 2，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"nextCourse"` | 是 | 组件类型 |
+
 ### Button
 
 打开宿主考试页，需要考试读取授权
@@ -173,12 +183,14 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 ### Preview
 
-离线模拟器的单帧消息，不是插件输入。仅在考试就绪时包含 exam
+离线模拟器的单帧消息，仅供开发者查看。考试、课程就绪时分别包含 exam、course
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `fixture` | `"exams-empty" \| "exams-next" \| "offline" \| "revoked" \| "cross-term" \| "long-title" \| "source-unavailable"` | 是 | 合成场景 |
+| `fixture` | `"exams-empty" \| "exams-next" \| "offline" \| "revoked" \| "cross-term" \| "long-title" \| "source-unavailable" \| "courses-next" \| "courses-tomorrow" \| "courses-empty"` | 是 | 合成场景 |
 | `at` | `string` | 是 | 带 UTC 偏移的 ISO 8601 时间，统一展示为 +08:00 |
 | `authorization` | `"granted" \| "denied" \| "none"` | 是 | 本帧合成授权状态 |
-| `result` | `"ok" \| "empty" \| "denied" \| "offline" \| "unavailable"` | 是 | 模拟数据结果，静态卡返回 ok |
+| `result` | `"ok" \| "empty" \| "denied" \| "offline" \| "unavailable"` | 是 | 考试模拟结果，纯课程包为课程结果，静态卡返回 ok |
 | `exam` | `string` | 否 | 合成考试显示文案，缺失时不保留旧文案 |
+| `courseResult` | `"ok" \| "empty" \| "denied"` | 否 | 仅在包内使用 nextCourse 时提供此项，独立于考试结果 |
+| `course` | `string` | 否 | 合成课程显示文案，缺失时不保留旧文案 |

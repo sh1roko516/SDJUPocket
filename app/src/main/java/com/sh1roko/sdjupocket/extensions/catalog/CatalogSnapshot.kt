@@ -79,6 +79,6 @@ internal data class CatalogEntry(
     val revokedVersions: Set<String>,
     internal val signature: String,
 ) {
-    val compatible get() = 1 in apiMin..apiMax && permissions.all { it == PluginCodec.EXAMS_READ }
+    val compatible get() = PluginCodec.compatible(apiMin, apiMax, permissions)
     val installable get() = compatible && status == "active"
 }

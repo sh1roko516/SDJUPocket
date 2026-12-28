@@ -9,12 +9,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SdkCompatibilityTest {
-    @Test fun sharedFixturesAgreeWithApiOne() {
+    @Test fun sharedFixturesAgreeWithSupportedApis() {
         val cases = javaClass.getResourceAsStream("/cases.json")!!.bufferedReader().use { JSONArray(it.readText()) }
-        assertTrue(cases.length() >= 26)
+        assertTrue(cases.length() >= 40)
         val names = (0 until cases.length()).map { cases.getJSONObject(it).getString("name") }.toSet()
         assertEquals(cases.length(), names.size)
-        assertTrue(names.containsAll(listOf("button-only-authorized-manifest", "button-only-missing-permission")))
+        assertTrue(names.containsAll(listOf(
+            "button-only-authorized-manifest", "button-only-missing-permission", "next-course",
+            "next-course-mixed", "api1-to-2-next-course", "next-course-no-button",
+        )))
         for (index in 0 until cases.length()) {
             val case = cases.getJSONObject(index)
             val files = case.getJSONObject("files")
@@ -27,7 +30,18 @@ class SdkCompatibilityTest {
                 }
             }
             val valid = try {
-                PluginCodec.parse(output.toByteArray())
+                val pkg = PluginCodec.parse(output.toByteArray())
+                when (case.getString("name")) {
+                    "next-course" -> {
+                        assertEquals(setOf(PluginCodec.COURSE_READ), pkg.permissions)
+                        assertEquals(PluginNode.NextCourse, pkg.cards.single().root)
+                    }
+                    "next-course-mixed" -> {
+                        assertEquals(setOf(PluginCodec.COURSE_READ, PluginCodec.EXAMS_READ), pkg.permissions)
+                        val children = (pkg.cards.single().root as PluginNode.Group).children
+                        assertTrue(PluginNode.NextCourse in children && PluginNode.NextExam in children)
+                    }
+                }
                 true
             } catch (_: IllegalArgumentException) {
                 false

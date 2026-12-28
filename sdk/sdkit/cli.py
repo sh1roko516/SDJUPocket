@@ -9,11 +9,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .archive import archive_files, bundle, project_files, read_file
-from .contract import EXAMS, EXAM_API, LIMITS, MANIFEST, PROTOCOL, ROOT, Invalid, unpack
+from .contract import CAPABILITIES, LIMITS, MANIFEST, PROTOCOL, ROOT, Invalid, unpack
 from .generate import generate
 from .preview import DEFAULT_TIME, FIXTURES, clock, preview
 
-TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary")
+TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course")
 
 
 def parser():
@@ -23,7 +23,7 @@ def parser():
     create = commands.add_parser("create", help="从离线模板创建新目录")
     create.add_argument("path", type=Path)
     create.add_argument("--template", choices=TEMPLATES, default="declarative",
-                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例")
+                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为 API 2 课程卡")
     check = commands.add_parser("check", help="校验项目或插件包")
     check.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="校验插件包并输出来源、能力、权限和原始包摘要")
@@ -90,9 +90,13 @@ def execute(options):
         raw = bundle(files)
     project = unpack(archive_files(raw))
     manifest, _, _ = project
+    # Report only the capabilities usable within this package's declared compatibility range.
+    support = {"api": min(PROTOCOL["api"], manifest["api"]["max"])}
+    support.update({key: api["version"] for key, api in CAPABILITIES.items()
+                    if int(api["since"]) <= manifest["api"]["min"]})
     summary = {key: manifest[key] for key in ("id", "version", "api", "requires", "permissions", "network")}
     summary.update(source=manifest.get("source", "local"), cards=[card["id"] for card in manifest["cards"]],
-                   sdkSupport={"api": PROTOCOL["api"], EXAMS: EXAM_API["version"]},
+                   sdkSupport=support,
                    authorization="unknown" if manifest["permissions"] else "none",
                    sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
     if options.command in ("build", "dev"):

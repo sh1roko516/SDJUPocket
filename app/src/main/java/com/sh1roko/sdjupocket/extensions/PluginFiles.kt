@@ -38,7 +38,7 @@ internal data class PluginRecord(
     val pkg: PluginPackage,
     val previousDigest: String? = null,
     val enabled: Boolean = false,
-    val granted: Boolean = false,
+    val grants: Set<String> = emptySet(),
     val origin: CatalogOrigin? = null,
     val previousOrigin: CatalogOrigin? = null,
     val previousPackage: PluginPackage? = null,
@@ -46,7 +46,9 @@ internal data class PluginRecord(
     fun installed(index: CatalogSnapshot?): InstalledPlugin {
         val blocked = origin?.blocks(index, pkg) == true
         val canRollback = previousPackage != null && previousOrigin?.blocks(index, previousPackage) != true
-        return InstalledPlugin(pkg, enabled && !blocked, granted && !blocked, canRollback, origin?.channel, blocked)
+        return InstalledPlugin(
+            pkg, enabled && !blocked, if (blocked) emptySet() else grants, canRollback, origin?.channel, blocked,
+        )
     }
 }
 
@@ -157,7 +159,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             require(!target.exists()) { "此插件已安装，请重新打开插件管理" }
         } else {
             require(readOrNull { metadata(id) } == encode(old)) { "插件记录已变化，请重新打开插件管理" }
-            if (bytes != null || next.enabled || next.granted) {
+            if (bytes != null || next.enabled || !old.grants.containsAll(next.grants)) {
                 require(readOrNull { archive(id, old.pkg.sha256) } == old.pkg) {
                     "当前插件文件已损坏，请移除后重新安装"
                 }
@@ -232,13 +234,16 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             pkg,
             previousDigest = previous,
             enabled = fields[3].startsWith("1"),
-            granted = fields[3].endsWith("1"),
+            grants = buildSet {
+                if (fields[3].getOrNull(1) == '1') add(PluginCodec.EXAMS_READ)
+                if (fields[3].getOrNull(2) == '1') add(PluginCodec.COURSE_READ)
+            },
             origin = if (signed) origin(fields[4]) else null,
             previousOrigin = if (signed && previous != null) origin(fields[5]) else null,
         )
         require(raw == encode(record))
-        require(!record.granted || pkg.permissions == setOf(PluginCodec.EXAMS_READ))
-        require(!record.enabled || pkg.permissions.isEmpty() || record.granted)
+        require(pkg.permissions.containsAll(record.grants))
+        require(!record.enabled || record.grants == pkg.permissions)
         return if (previous != null) {
             record.copy(previousPackage = readOrNull { previous(record) })
         } else record
@@ -255,7 +260,15 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     private fun CatalogOrigin.encode() = "$channel:$sequence:$fingerprint"
 
     private fun encode(record: PluginRecord): String {
-        val flags = (if (record.enabled) "1" else "0") + (if (record.granted) "1" else "0")
+        // Preserve the original two bytes (enabled, exam) and checksum for existing installations.
+        // A course grant is always explicit and never inferred from an old exam grant.
+        val flags = buildString {
+            append(if (record.enabled) '1' else '0')
+            append(if (PluginCodec.EXAMS_READ in record.grants) '1' else '0')
+            if (PluginCodec.COURSE_READ in record.pkg.permissions) {
+                append(if (PluginCodec.COURSE_READ in record.grants) '1' else '0')
+            }
+        }
         val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
         val payload = if (record.origin == null) "$LOCAL $common" else {
             "$SIGNED $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"

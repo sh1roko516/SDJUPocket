@@ -50,6 +50,7 @@ import androidx.lifecycle.ViewModelProvider
 import android.app.Application
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
@@ -291,8 +292,12 @@ private fun SignedInScreen(
         }.value
     } else null
     val catalog = installed?.collectAsState()?.value
-    val extensions = remember(catalog, recovery, generation) {
-        if (recovery || catalog == null) PluginSurface() else PluginSurface(catalog) {
+    val extensions = remember(catalog, recovery, generation, dataRevision) {
+        if (recovery || catalog == null) PluginSurface() else PluginSurface(
+            state = catalog,
+            currentModules = { moduleStore.current },
+            nextCourse = { now -> nextLocalCourse(account, generation, now) },
+        ) {
             installed.value === catalog && session.generation == generation && session.loginName == account
         }
     }

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.automation.ReminderRecord
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.automation.sourceModule
 import com.sh1roko.sdjupocket.ui.component.*
 import java.time.LocalTime
 import top.yukonga.miuix.kmp.basic.Button
@@ -34,7 +35,7 @@ internal fun ReminderRuleEditor(
     trial: ReminderRecord?,
     back: () -> Unit,
     onSave: () -> Unit,
-    onTrial: () -> Unit,
+    onTrial: (() -> Unit)?,
 ) {
     val focus = LocalFocusManager.current
     val saved = settings.rule(draft.kind)
@@ -58,6 +59,7 @@ internal fun ReminderRuleEditor(
                 SettingSwitchRow(
                     "启用规则", draft.enabled, { draft.enabled = it }, enabled = enabled,
                     subtitle = when {
+                        onTrial == null -> "“${draft.kind.sourceModule.title}”已停用。仍可保存设置，模块停用期间不会发送提醒。"
                         settings.paused -> "全部提醒已暂停，恢复后才会发送通知"
                         draft.enabled -> "保存后会检查本机数据，符合条件时发送通知"
                         else -> null
@@ -85,7 +87,8 @@ internal fun ReminderRuleEditor(
             SettingsSection("仅试算") {
                 SettingsRow(
                     "假设已启用此规则并解除暂停",
-                    subtitle = "只读取本机数据，不会保存更改或发送通知。",
+                    subtitle = if (onTrial == null) "请先在模块管理中启用“${draft.kind.sourceModule.title}”再试算。"
+                    else "只读取本机数据，不会保存更改或发送通知。",
                 )
                 if (trial != null) {
                     SettingsRowDivider()
@@ -98,9 +101,9 @@ internal fun ReminderRuleEditor(
                 Button(
                     onClick = {
                         focus.clearFocus()
-                        onTrial()
+                        onTrial?.invoke()
                     },
-                    enabled = enabled && problem == null,
+                    enabled = enabled && problem == null && onTrial != null,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 ) { Text(if (trial == null) "试算" else "重新试算") }
             }

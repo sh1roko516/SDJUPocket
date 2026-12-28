@@ -86,12 +86,14 @@ class SessionManager(
         if (!isValid(scope)) refresh(scope, generation, null)
     }
 
-    internal fun warmUp(generation: Long) {
+    internal fun warmUp(generation: Long, needed: (Scope) -> Boolean) {
         val tasks = accounts.scope(generation)
         for (scope in listOf(Scope.JWGL, Scope.EPAY)) {
+            if (!needed(scope)) continue
             tasks.launch {
                 try {
-                    ensure(scope, generation)
+                    // Dispatch can race a module change. Keep in-flight renewals shared with real requests.
+                    if (needed(scope)) ensure(scope, generation)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

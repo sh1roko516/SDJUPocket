@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.sh1roko.sdjupocket.automation.*
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.ui.component.*
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -36,11 +38,15 @@ internal fun ReminderScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val moduleStore = ModuleStore.get(context)
+    val modules by moduleStore.state.collectAsState()
     var state by remember(coordinator) { mutableStateOf<ReminderState?>(null) }
     var selected by rememberSaveable { mutableStateOf<ReminderKind?>(null) }
     var operation by remember { mutableStateOf<Operation?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var trial by remember { mutableStateOf<ReminderRecord?>(null) }
+    var trial by remember(coordinator, selected, selected?.trialActivation(modules)) {
+        mutableStateOf<ReminderRecord?>(null)
+    }
     var leaving by remember(active) { mutableStateOf(false) }
     val stillActive by rememberUpdatedState(active)
 
@@ -154,20 +160,23 @@ internal fun ReminderScreen(
     ) { page ->
         if (page == null) {
             ReminderList(
-                current, permission, active && !locked && draft == null, back,
+                current, modules, permission, active && !locked && draft == null, back,
                 onPause = { save(saved.copy(paused = it)) },
                 onEdit = { selected = it }, onCheck = ::checkRules,
             )
         } else {
+            val activation = page.kind.trialActivation(modules)
             ReminderRuleEditor(
                 page, saved, active && !locked && draft === page, operation == Operation.SAVE,
-                permission, trial, back,
+                permission, trial.takeIf { activation != null && draft === page }, back,
                 onSave = { save(saved.withRule(page.kind, page.rule)) },
-                onTrial = {
+                onTrial = if (activation == null) null else ({
                     run(Operation.TRIAL) {
-                        trial = coordinator.preview(page.trial()).records.getValue(page.kind)
+                        if (page.kind.trialActivation(moduleStore.current) !== activation) return@run
+                        val result = coordinator.preview(page.trial()).records.getValue(page.kind)
+                        if (page.kind.trialActivation(moduleStore.current) === activation) trial = result
                     }
-                },
+                }),
             )
         }
     }
@@ -187,6 +196,7 @@ internal fun ReminderScreen(
 @Composable
 private fun ReminderList(
     state: ReminderState,
+    modules: ModuleSnapshot,
     permission: @Composable () -> Unit,
     enabled: Boolean,
     back: () -> Unit,
@@ -208,12 +218,19 @@ private fun ReminderList(
             ReminderKind.entries.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
                 val rule = settings.rule(kind)
-                val summary = when (kind) {
+                val source = kind.sourceModule
+                val available = modules.enabled(source)
+                val summary = if (!available) "请在模块管理中启用“${source.title}”" else when (kind) {
                     ReminderKind.COURSE -> "上课前 15 分钟"
                     ReminderKind.HOMEWORK -> "距截止不足 24 小时"
                     ReminderKind.ELECTRICITY -> "宿舍剩余电量降至 ${rule.threshold.degrees()} 度以下"
                 }
-                SettingNavRow(kind.title, summary, value = if (rule.enabled) "已启用" else "未启用") {
+                val status = when {
+                    !rule.enabled -> "未启用"
+                    settings.paused || !available -> "已暂停"
+                    else -> "已启用"
+                }
+                SettingNavRow(kind.title, summary, value = status) {
                     if (enabled) onEdit(kind)
                 }
             }
@@ -221,9 +238,11 @@ private fun ReminderList(
         SettingsSection("最近检查 · 北京时间") {
             ReminderKind.entries.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
-                SettingsRow(kind.title, subtitle = state.last[kind]?.description() ?: "尚未检查")
+                val record = state.last[kind]
+                val last = if (settings.shouldRead(kind, modules)) record else record?.copy(nextAt = null)
+                SettingsRow(kind.title, subtitle = last?.description() ?: "尚未检查")
             }
-            if (settings.active) {
+            if (ReminderKind.entries.any { settings.shouldRead(it, modules) }) {
                 SettingsRowDivider()
                 SettingsRow("立即检查", subtitle = "符合条件时会发送通知", onClick = onCheck.takeIf { enabled })
             }

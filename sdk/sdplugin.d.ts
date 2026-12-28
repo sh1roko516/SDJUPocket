@@ -9,13 +9,13 @@ export type Manifest = {
   "kind": "declarative";
   "api": Api;
   "requires": Requirements;
-  "permissions": Array<"academic.exams.read">;
+  "permissions": Array<"academic.exams.read" | "schedule.next.read">;
   "network": [];
   "resources"?: Array<ResourcePath>;
   "cards": Array<Card>;
 };
 
-/** 宿主 API 闭区间，须覆盖 1 */
+/** 宿主 API 闭区间，须覆盖 1 或 2。下限不能超过上限，使用下一节课时下限必须是 2 */
 export type Api = {
   "min": number;
   "max": number;
@@ -24,6 +24,7 @@ export type Api = {
 /** 能力范围，零权限时使用空对象 */
 export type Requirements = {
   "academic.exams"?: string;
+  "schedule.next"?: string;
 };
 
 /** 单张卡片 */
@@ -37,7 +38,7 @@ export type Card = {
 export type ResourcePath = string;
 
 /** 递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一 */
-export type View = Container | Label | Progress | NextExam | Button;
+export type View = Container | Label | Progress | NextExam | NextCourse | Button;
 
 /** 分组或列表 */
 export type Container = {
@@ -74,6 +75,11 @@ export type NextExam = {
   "type": "nextExam";
 };
 
+/** 仅 API 2，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或明天尚未开始的下一节课，展示单行课程名（最多 80 个 UTF-16 码元）及 M月d日 HH:mm。无后续课程或缺少本地课表时显示空态 */
+export type NextCourse = {
+  "type": "nextCourse";
+};
+
 /** 打开宿主考试页，需要考试读取授权 */
 export type Button = {
   "type": "button";
@@ -87,11 +93,13 @@ export type Button = {
   "resource": ResourcePath;
 };
 
-/** 离线模拟器的单帧消息，不是插件输入。仅在考试就绪时包含 exam */
+/** 离线模拟器的单帧消息，仅供开发者查看。考试、课程就绪时分别包含 exam、course */
 export type Preview = {
-  "fixture": "exams-empty" | "exams-next" | "offline" | "revoked" | "cross-term" | "long-title" | "source-unavailable";
+  "fixture": "exams-empty" | "exams-next" | "offline" | "revoked" | "cross-term" | "long-title" | "source-unavailable" | "courses-next" | "courses-tomorrow" | "courses-empty";
   "at": string;
   "authorization": "granted" | "denied" | "none";
   "result": "ok" | "empty" | "denied" | "offline" | "unavailable";
   "exam"?: string;
+  "courseResult"?: "ok" | "empty" | "denied";
+  "course"?: string;
 };

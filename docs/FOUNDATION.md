@@ -12,16 +12,35 @@
                    ├─ implementation ──▶ :core:network
                    ├─ implementation ──▶ :core:storage
                    ├─ implementation ──▶ :platform:runtime
-                   └─ implementation ──▶ :features:notice
+                   ├─ implementation ──▶ :features:notice
+                   └─ implementation ──▶ :features:schedule
+:features:schedule ── api ─────────────▶ :contracts:schedule
+                   └─ api ─────────────▶ :platform:api
 :platform:runtime  ── api ─────────────▶ :platform:api
 :features:notice   ── api ─────────────▶ :contracts:notice
                    └─ implementation ──▶ :core:designsystem
 :contracts:notice  ── api ─────────────▶ :platform:api
 ```
 
-例如，课表已经共享模型，仓库与页面仍在 `:app`。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。目前注册的是编译进应用的 Kotlin 实现，不支持从文件加载第三方代码。
+课表的模型和账号服务分别放在两个 JVM 工程中，仓库与页面仍在 `:app`。资讯模块可以依赖设计系统和业务契约，无法直接访问应用的凭据、数据库或 `ServiceLocator`。目前注册的是编译进应用的 Kotlin 实现，不支持从文件加载第三方代码。
 
 依赖检查会跟随公开的 `api`。例如，`:contracts:notice` 目前公开了 `:platform:api` 中的注册类型。学校适配器仍留在宿主内。日后若单独提取 `:adapters:sdju`，应先把平台注册键与业务数据接口分开，避免适配器经契约间接引用平台。
+
+## 课表的来源、服务和使用者
+
+[课表契约](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/ScheduleService.kt)只依赖 JVM，保留原 `ScheduleLoadResult` 包名。[课程模块](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleModule.kt)声明三个版本为 1.0.0 的接口，接收 1.x 提供方。
+
+| 接口 | 谁提供 | 何时使用 |
+| --- | --- | --- |
+| `campus.schedule.source` | 宿主提供当前账号的 `ScheduleSource` | 按学期读缓存、学期列表和课程规则。只读请求禁止初始化登录、迁移或写库 |
+| `campus.schedule.refresh` | 宿主可选提供 `ScheduleRefresh` | 只在前台主动刷新时使用。未装配时回读本地，缺缓存时明确报错 |
+| `campus.schedule.read` | `official.schedule` 提供 `ScheduleService` | 周课表与概览读学期快照。小组件、提醒与插件摘要使用相同的离线日历和显示规则 |
+
+[ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt)在首次后台读取时组装服务。每个登录代次和课程模块启用周期共享一个账号作用域。停用、重新启用或切换账号后，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
+
+离线窗口按上海日期查今天和明天，同一学期最多读一次，规则按实际教学周投影。遇到一月、二月、八月或九月的学期交界，若名义学期不覆盖当天，再尝试相邻学期。上课提醒拒绝未来或满七天的时间戳。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
+
+[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。此样例只解析测试中固定格式的 VEVENT，应用未开放 ICS 导入。内置目录登记课表和资讯时核对模块 ID、账号作用域和实际提供的接口。其他业务仍由宿主直接装配。
 
 ## 从资讯页面追到账号服务
 
@@ -65,6 +84,7 @@ try {
 | 驿站会话 | `ui/screen/station/` 下的 `StationScreen`、`StationCount`、`StationDocument`、`AddParcelScreen`、`TaobaoAccountScreen` | 统一注入当前账号的驿站会话，旧页面无法更新或解绑新会话 |
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
+| 课程插件 | `di/PluginSchedule` 中的 `nextLocalCourse` | 将受当前账号保护的读取函数直接交由插件展示层使用，保持授权检查和最小展示范围 |
 | 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 由账号和模块快照保护，后续由服务注册表注入只读快照 |
 | 桌面小组件 | `widget/CampusWidget` | 系统独立唤起时可按当前账号读取本地快照 |
 

@@ -105,9 +105,16 @@ object ServiceLocator {
 
     internal fun academicRepository() = AcademicRepository(JwglWeb(sessionStore, credentialStore), appDatabase, modules)
 
-    val scheduleRepository: ScheduleRepository by lazy {
-        ScheduleRepository(jwglClient, jwglCacheStore, sessionStore, appDatabase, jwglSession, sessionManager, modules)
+    private val scheduleRepository by lazy {
+        ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules) { generation, term ->
+            sessionManager.run(SessionManager.Scope.JWGL, generation) {
+                jwglClient.fetchSchedulesRaw(jwglSession.token(generation), term.queryMonth)
+            }
+        }
     }
+
+    private val schedules by lazy { ScheduleSessions(sessionStore, modules, scheduleRepository) }
+    internal val schedule get() = schedules.current()
 
     val authRepository: AuthRepository by lazy {
         AuthRepository(
@@ -118,6 +125,7 @@ object ServiceLocator {
             epaySession = { epaySession },
             credentialStore = credentialStore,
             sessionManager = sessionManager,
+            moduleStore = { modules },
             elecTokenStore = elecTokenStore,
             context = appContext,
         )

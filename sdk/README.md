@@ -1,8 +1,18 @@
 # 口袋电机离线插件 SDK
 
-SDK 0.1.0 面向声明式插件 API 1。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
+SDK 0.2.0 支持声明式插件 API 1 和 API 2。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
 
-[API 1 兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。[历史样例和兼容用例](compat/api1/README.md) 可独立复验。
+[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md) 和 [API 2 课程卡边界](compat/api2/README.md)。
+
+## 单独使用 SDK
+
+从仓库根目录执行以下命令，可把已提交的工具、示例、契约、测试和许可证一起导出。
+
+```sh
+git archive --format=zip --output=sdjupocket-sdk.zip HEAD -- sdk LICENSE
+```
+
+解压后，在包含 `sdk/` 的目录运行 `python sdk/sdplugin generate --check`，再进入 `sdk/` 执行 `python -B -m unittest discover -s tests`。这两步都不需要 Android 工程。宿主和 SDK 维护者应在同一版本中核对共享用例，避免卡片只通过其中一端的检查。
 
 ## 第一次做考试卡片
 
@@ -38,9 +48,25 @@ sdplugin inspect ./dist/exam-card.sdplugin
 
 刷新预览。第一帧为空，第二帧距合成考试还有一小时，第三帧撤销权限并隐藏卡片。重放文件保留之前的合成帧，后续帧不会继承其数据。重新运行 `dev` 或 `build` 会替换对应输出，默认放在命令工作目录的 `dist/`，可用 `--out-dir` 更改。
 
-`create` 只创建新目录。模板 `declarative` 与 `exam-countdown` 相同，只声明考试读取。初始 ID 从目录名的小写字母和数字派生，非英文目录可能得到相同 ID。分发前请自行填写唯一 ID、名称、作者来源和版本号。脚本、网络目标与其他数据读取权限均不可用。
+`create` 只创建新目录。模板 `declarative` 与 `exam-countdown` 相同，只声明考试读取。初始 ID 从目录名的小写字母和数字派生，非英文目录可能得到相同 ID。分发前请自行填写唯一 ID、名称、作者来源和版本号。所有模板都禁用脚本和联网。
 
-## 三份示例
+## 制作下一节课卡片
+
+在支持 API 2 的宿主上，用 [next-course 模板](examples/next-course) 显示当前账号本地课表的下一节课。
+
+```text
+sdplugin create course-card --template next-course
+sdplugin check ./course-card
+sdplugin dev ./course-card --replay courses-next,courses-tomorrow,courses-empty,offline,revoked
+sdplugin build ./course-card
+sdplugin inspect ./dist/course-card.sdplugin
+```
+
+打开 `dist/course-card.preview.html`，依次检查当天、明天、无课、离线仍有课表、撤权五种状态。模板的 `views/next.json` 只需写 `{"type":"nextCourse"}`。清单中将 `api` 设为 `{"min":2,"max":2}`，在 `requires` 声明 `"schedule.next": ">=1.0.0 <2.0.0"`，在 `permissions` 添加 `"schedule.next.read"`。若要同时展示考试，可保留 `nextExam` 并独立声明考试依赖及权限，见[混合示例](COMPATIBILITY.md#在同一张卡展示课程和考试)。
+
+宿主按上海时间检查今天和明天的课表，跳过已经开始的课，仅显示一条形如「示例物理 · 1月4日 08:10」的文字。无课或本地课表缺失时显示提示。该组件没有动作，不读取教师、教室或备注，也不触发课表联网刷新。实际课表请在宿主中更新。
+
+## 四份示例
 
 在空目录中完成下列流程。对每个目录执行 `sdplugin check 目录`、`sdplugin dev 目录`、`sdplugin build 目录` 和 `sdplugin inspect ./dist/目录.sdplugin`。
 
@@ -48,16 +74,17 @@ sdplugin inspect ./dist/exam-card.sdplugin
 | --- | --- |
 | `sdplugin create hello --template hello-world` | 无权限，读取包内纯文本资源，展示标题和进度 |
 | `sdplugin create exam --template exam-countdown` | 声明唯一的考试读取权限，使用 `--fixture exams-next` 模拟授权后的显示 |
+| `sdplugin create course --template next-course` | 仅声明下一节课读取，使用 `--fixture courses-next` 模拟授权后的显示 |
 | `sdplugin create gpa --template gpa-summary` | 无权限，静态展示合成 GPA 3.70，计入两门课、共五学分 |
 
-GPA 示例只演示已投影成绩的展示。API 1 不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
+GPA 示例只演示已投影成绩的展示。API 1 和 2 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
 
 ### 手动导入
 
-1. 将 `dist/` 中三份 `.sdplugin` 文件复制到安装了兼容版本口袋电机的手机。进入「更多 → 个性化 → 插件管理」→「从文件安装」，分别选择文件。
+1. 将 `dist/` 中需要测试的 `.sdplugin` 文件复制到安装了兼容版本口袋电机的手机。进入「更多 → 个性化 → 插件管理」→「从文件安装」，分别选择文件。
 2. 核对来源标识、版本、卡片、联网目标和权限。包未签名，来源由作者填报。SHA-256 只标识整份文件的字节，不能证明作者身份。
-3. 安装后默认停用。Hello 与 GPA 无需数据授权即可启用。考试插件需先授权当前账号的考试读取，再打开「启用插件」。考试内容只由宿主投影，按钮只打开宿主考试页。
-4. 撤销考试权限后检查插件是否停用、受保护卡片是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
+3. 安装后默认停用。Hello 与 GPA 无需数据授权即可启用。考试卡和课程卡需分别授权当前账号的考试读取和下一节课读取，再打开「启用插件」。考试按钮只打开宿主考试页。
+4. 撤销任一所需权限后检查插件是否停用、受保护卡片是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
 
 ## 模拟时钟和重放
 
@@ -67,20 +94,25 @@ GPA 示例只演示已投影成绩的展示。API 1 不能读取真实成绩。�
 | --- | --- |
 | `exams-empty` | 默认场景，已有授权但没有待考 |
 | `exams-next` | 2027 年 1 月 6 日 09:30 的示例数学 |
-| `offline` | 设备离线且无缓存 |
-| `revoked` | 撤销考试权限，停用插件并隐藏卡片 |
+| `courses-next` | 2027 年 1 月 4 日 08:10 的示例物理，下一场为 1 月 5 日 10:00 的示例英语 |
+| `courses-tomorrow` | 课表仅有 2027 年 1 月 5 日 10:00 的示例英语 |
+| `courses-empty` | 没有后续课程 |
+| `offline` | 设备离线，考试无缓存，仍可展示本地课程 |
+| `revoked` | 撤销授权，停用插件并隐藏卡片 |
 | `cross-term` | 下一学期 2027 年 3 月 1 日 13:00 的考试 |
-| `long-title` | 与示例数学相同的开考时间，使用超长合成科目名 |
-| `source-unavailable` | 数据来源不可用且无缓存 |
+| `long-title` | 合成考试与当天课程使用超长名称 |
+| `source-unavailable` | 数据来源不可用，无考试缓存或离线课表 |
 
-零权限卡忽略考试场景。模拟器不运行 Android UI，也不执行按钮动作、导航、账号切换或真实缓存策略。HTML 字体、截断、颜色和无障碍效果可能与真机不同。局部错误用合成结果码标注。真机只向受控组件提供宿主格式化的科目名（最多 80 个 UTF-16 码元）、开考时间、倒计时或状态文案。考场、座位、账号、凭据和原始记录均不传给插件。
+考试专项场景沿用 `courses-next` 的课程，课程专项场景沿用 `exams-next` 的考试。设置 `--at` 只移动时钟，不移动模拟数据。混合卡的 `frames` 分别用 `result` 和 `courseResult` 报告考试与课程的结果，`exam` 和 `course` 仅在对应内容可见时出现。零权限卡忽略数据和撤权场景。
+
+模拟器不运行 Android UI，也不执行按钮动作、导航、账号切换或真实缓存策略。HTML 字体、截断、颜色和无障碍效果可能与真机不同。真机只向受控组件提供宿主格式化的名称（最多 80 个 UTF-16 码元）、开始时间、考试倒计时或状态文案。地点、座位、账号、凭据和原始记录均不传给插件。
 
 ## 包、兼容性和诊断
 
 - [字段参考](API.md) 和 [编辑器声明](sdplugin.d.ts) 由 [Schema](schema.json) 生成。清单入口是根对象，视图入口为 `#/$defs/View`。编辑器可关联本地 Schema，请勿给插件文件添加 `$schema` 字段。CLI 另查跨文件引用、版本范围、UTF-16 长度、权限与树的复杂度。最终校验由宿主执行。
 - 项目根目录只放 `manifest.json`、`views/*.json` 和可选的 `resources/*.txt`。使用无 BOM 的 UTF-8，JSON 只接受对象、数组、字符串和非负十进制整数。视图必须为内联树，任何视图引用和引用环都会被拒绝。普通子目录中的额外文件也会被拒绝。根目录的 `.git/` 和 `dist/` 不参与构建。
 - 单包最多 256 个条目，压缩包最多 4 MiB，解压总量最多 8 MiB。构建按 ASCII 路径排序，保留源文件字节，使用 ZIP32 存储模式、固定文件权限及 1980 年 1 月 1 日零时的 DOS 时间戳。换行或空白变化也会改变摘要。检查现有包时核对本地头、中央目录、CRC、路径、解压边界和文件类型，不向磁盘解压。
-- `check` 接受项目目录或现有包。`inspect` 只接收包。成功时标准输出为 JSON，`sdkSupport` 表示工具认识的 API 和能力版本，`permissions` 表示声明，`authorization` 对真实账号只能返回 `unknown` 或 `none`。预览的 `frames` 只包含合成状态。
+- `check` 接受项目目录或现有包。`inspect` 只接收包。成功时标准输出为 JSON，`sdkSupport.api` 为包和工具共同支持的最高 API，列出的能力按包声明的最低 API 限制。`permissions` 表示声明，`authorization` 对真实账号只能返回 `unknown` 或 `none`。预览的 `frames` 只包含合成状态。
 - 退出码 0 表示成功，1 表示数据校验失败，2 表示命令参数错误，3 表示文件操作失败。错误输出包含相关文件或包、字段位置和修复建议。示例 `views/next.json $.children[2].action` 指向第三个子组件的动作，应使用 `openExams`。降级处理时保留旧编辑器与本地手动导入，等工具与宿主都支持新字段再启用。
 
 ## 维护与自检
@@ -92,7 +124,7 @@ python sdplugin generate --check
 python -B -m unittest discover -s tests -v
 ```
 
-[共享用例](compat/cases.json) 保存每个文件的原始文本，保留重复 JSON 键和非法数值写法，便于宿主与 CLI 对照接受和拒绝结果。测试还从空目录创建三个项目，验证重放、打包、检查和重复构建字节一致性。真机安装、授权与回滚需要按上面的手动导入步骤另行验证。
+[共享用例](compat/cases.json) 保存每个文件的原始文本，保留重复 JSON 键和非法数值写法，便于宿主与 CLI 对照接受和拒绝结果。测试还从空目录创建四种示例，验证重放、打包、检查和重复构建字节一致性。真机安装、授权与回滚需要按上面的手动导入步骤另行验证。
 
 ## 发布离线目录
 
