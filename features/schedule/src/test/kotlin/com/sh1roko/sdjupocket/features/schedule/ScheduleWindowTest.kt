@@ -80,6 +80,52 @@ class ScheduleWindowTest {
         }
     }
 
+    @Test fun weeklyGridLoadsEachTermOnceAndAppliesEachDaysOwnRules() = runBlocking {
+        val aug = LocalDate.of(2026, 8, 31)
+        val sep = aug.plusDays(1)
+        val spring = AcademicTerm(2025, 2)
+        val springStart = LocalDate.of(2026, 2, 23)
+        val late = ScheduleIndex.Builder(Semester(springStart, 30)).apply {
+            add(aug.toString(), 28, "春季课", "", "08:10", "09:40")
+            add(sep.toString(), 28, "旧学期", "", "08:10", "09:40")
+        }.build()
+        val early = ScheduleIndex.Builder(Semester(aug, 18)).apply {
+            add(sep.toString(), 1, "新学期", "", "08:10", "09:40")
+        }.build()
+        val reads = mutableListOf<AcademicTerm>()
+        var rules = 0
+        val source = source({ rules++; emptyList() }) { term ->
+            reads += term
+            if (term == spring) late else early
+        }
+        for (date in listOf(aug, sep, aug.plusDays(6))) {
+            reads.clear()
+            val week = readScheduleWeek(source, date, includeTomorrow = true)
+            assertEquals(listOf(spring, autumn), reads)
+            assertEquals("春季课", week.entriesOn(aug)!!.single().name)
+            assertEquals("新学期", week.entriesOn(sep)!!.single().name)
+        }
+        assertEquals(3, rules)
+    }
+
+    @Test fun sundayReadsTheFollowingTermOnlyIfTheNextLessonNeedsIt() = runBlocking {
+        val sunday = LocalDate.of(2025, 8, 31)
+        val old = AcademicTerm.current(sunday)
+        val next = AcademicTerm.current(sunday.plusDays(1))
+        val spring = ScheduleIndex.Builder(Semester(LocalDate.of(2025, 2, 24), 27)).build()
+        val reads = mutableListOf<AcademicTerm>()
+        val source = source { term ->
+            reads += term
+            if (term == old) spring else null
+        }
+        readScheduleWeek(source, sunday, includeTomorrow = false)
+        assertEquals(listOf(old), reads)
+        reads.clear()
+        val withNext = readScheduleWeek(source, sunday, includeTomorrow = true)
+        assertEquals(listOf(old, next), reads)
+        assertNull(withNext.entriesOn(sunday.plusDays(1)))
+    }
+
     @Test fun januaryCanBelongToEitherTeachingCalendar() = runBlocking {
         val start = LocalDate.of(2027, 1, 25)
         val early = ScheduleIndex.Builder(Semester(start, 16)).build()

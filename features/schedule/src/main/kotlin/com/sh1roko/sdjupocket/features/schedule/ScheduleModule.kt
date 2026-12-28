@@ -58,6 +58,8 @@ class ScheduleModule : PocketModule {
         override suspend fun rules() = source.rules()
         override suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean) =
             readScheduleWindow(source, date, includeTomorrow)
+        override suspend fun localWeek(date: LocalDate, includeTomorrow: Boolean) =
+            readScheduleWeek(source, date, includeTomorrow)
     }
 }
 
@@ -70,8 +72,16 @@ fun adjacentTerm(date: LocalDate): AcademicTerm? = when (date.monthValue) {
     else -> null
 }
 
-suspend fun readScheduleWindow(source: ScheduleSource, date: LocalDate, includeTomorrow: Boolean): ScheduleWindow {
-    val days = if (includeTomorrow) listOf(date, date.plusDays(1)) else listOf(date)
+suspend fun readScheduleWindow(source: ScheduleSource, date: LocalDate, includeTomorrow: Boolean): ScheduleWindow =
+    readDays(source, if (includeTomorrow) listOf(date, date.plusDays(1)) else listOf(date))
+
+internal suspend fun readScheduleWeek(source: ScheduleSource, date: LocalDate, includeTomorrow: Boolean): ScheduleWindow {
+    val monday = date.minusDays(date.dayOfWeek.value - 1L)
+    val count = if (includeTomorrow && date.dayOfWeek.value == 7) 8 else 7
+    return readDays(source, List(count) { monday.plusDays(it.toLong()) })
+}
+
+private suspend fun readDays(source: ScheduleSource, days: List<LocalDate>): ScheduleWindow {
     val terms = days.mapTo(linkedSetOf()) { AcademicTerm.current(it) }
     val loaded = mutableMapOf<AcademicTerm, ScheduleLoadResult>()
     for (term in terms) source.cached(term, readOnly = true)?.let { loaded[term] = it }

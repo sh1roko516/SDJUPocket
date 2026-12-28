@@ -34,8 +34,13 @@ internal enum class WidgetKind(
     }
 
     internal fun agendaFor(data: WidgetData, style: WidgetAppearance): WidgetAgenda? =
-        data.agenda?.takeIf {
-            data.hidden == null && (it.todayCached || (this == Next && style[WidgetOption.Tomorrow] && it.tomorrow != null))
+        data.agenda?.takeIf { agenda ->
+            data.hidden == null && when (this) {
+                Week -> agenda.days.indices.any { agenda.cached(it) }
+                Next -> agenda.todayCached || (style[WidgetOption.Tomorrow] && agenda.tomorrow != null)
+                Day -> agenda.todayCached
+                Power -> false
+            }
         }
 
     internal fun targetDate(data: WidgetData, style: WidgetAppearance): String? {
@@ -89,10 +94,10 @@ internal enum class WidgetKind(
             }
             Day, Week -> {
                 val empty = problem ?: when {
+                    this == Week && agenda != null -> weekMessage(agenda)
                     agenda?.week == null -> "当前不在教学周"
-                    this == Day && agenda.today.isEmpty() -> "今天没有安排课程"
-                    this == Day && style[WidgetOption.DayRemaining] && agenda.remaining.isEmpty() -> "今天的课已结束"
-                    this == Week && agenda.days.all { it.isEmpty() } -> "这周没有安排课程"
+                    agenda.today.isEmpty() -> "今天没有安排课程"
+                    style[WidgetOption.DayRemaining] && agenda.remaining.isEmpty() -> "今天的课已结束"
                     else -> null
                 }
                 views.setTextViewText(R.id.widget_message, empty.orEmpty())
@@ -184,6 +189,13 @@ internal enum class WidgetKind(
             }
         }
 
+        internal fun weekMessage(agenda: WidgetAgenda): String? = when {
+            agenda.days.any { it.isNotEmpty() } -> null
+            agenda.days.indices.any { !agenda.cached(it) } -> "本周部分日期的课表不可用"
+            agenda.week == null -> "当前不在教学周"
+            else -> "这周没有安排课程"
+        }
+
         private fun RemoteViews.weekly(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?, style: WidgetAppearance) {
             setTextViewText(R.id.widget_badge, week?.let { "第 $it 周" }.orEmpty())
             palette.badge(this, false)
@@ -195,8 +207,11 @@ internal enum class WidgetKind(
             days.forEachIndexed { i, id ->
                 val date = agenda.now.toLocalDate().plusDays((i - agenda.dayIndex).toLong())
                 val dayName = "一二三四五六日"[i].toString()
-                setTextViewText(id, if (style[WidgetOption.WeekDates]) date.dayOfMonth.toString() else dayName)
-                setContentDescription(id, "${date.monthValue} 月 ${date.dayOfMonth} 日 星期$dayName")
+                val cached = agenda.cached(i)
+                val label = if (style[WidgetOption.WeekDates]) date.dayOfMonth.toString() else dayName
+                setTextViewText(id, if (cached) label else "—")
+                val description = "${date.monthValue} 月 ${date.dayOfMonth} 日 星期$dayName"
+                setContentDescription(id, if (cached) description else "$description，课表不可用")
                 setInt(id, "setBackgroundResource", if (i == agenda.dayIndex) R.drawable.widget_active else 0)
                 palette.tint(this, id, R.color.widget_monet_active)
                 palette.text(this, id, if (i == agenda.dayIndex) palette.onActive else palette.muted)

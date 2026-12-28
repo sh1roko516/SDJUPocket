@@ -116,14 +116,25 @@ internal class ScheduleHost(
     fun keepRestoredTimetable(term: AcademicTerm) = timetableRestores.firstView(sourceChanges.value, term)
     fun keepRestoredOverview(term: AcademicTerm) = overviewRestores.firstView(sourceChanges.value, term)
 
-    suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true) = read {
-        var seen: ScheduleRevisions
+    suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true) =
+        readWindow { localWindow(date, includeTomorrow) }
+
+    suspend fun localWeek(date: LocalDate, includeTomorrow: Boolean) =
+        readWindow { localWeek(date, includeTomorrow) }
+
+    /** A source, school document or rule can change halfway through a two-term lookup. */
+    private suspend fun readWindow(load: suspend ScheduleService.() -> ScheduleWindow) = read {
+        var sources: ScheduleRevisions
+        var documents: ScheduleRevisions
+        var rules: Long
         var window: ScheduleWindow
         do {
             checkActive()
-            seen = sourceChanges.value
-            window = localWindow(date, includeTomorrow)
-        } while (sourceChanges.value != seen)
+            sources = sourceChanges.value
+            documents = schoolWrites.value
+            rules = repository.ruleChanges.value
+            window = load()
+        } while (sources !== sourceChanges.value || documents !== schoolWrites.value || rules != repository.ruleChanges.value)
         window
     }
 

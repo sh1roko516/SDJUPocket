@@ -1,10 +1,10 @@
 package com.sh1roko.sdjupocket.widget
 
-import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -20,15 +20,18 @@ internal fun dayRowCount(heightDp: Int, fontScale: Float): Int {
     return (available / (24 * scale)).toInt().coerceIn(1, 5)
 }
 
-internal data class WidgetAgenda(
+internal class WidgetAgenda private constructor(
     val now: LocalDateTime,
     val week: Int?,
-    val days: List<List<ScheduleEntry>>,
-    val tomorrow: ScheduleEntry?,
-    val tomorrowCached: Boolean = true,
-    val todayCached: Boolean = true,
+    private val projected: List<List<ScheduleEntry>?>,
+    tomorrowEntries: List<ScheduleEntry>?,
 ) {
     val dayIndex = now.dayOfWeek.value - 1
+    val days = projected.map { it.orEmpty() }
+    fun cached(day: Int) = projected[day] != null
+    val todayCached = cached(dayIndex)
+    val tomorrowCached = tomorrowEntries != null
+    val tomorrow = tomorrowEntries?.firstOrNull()
     val today = days[dayIndex]
     private val time = now.format(clockFormat)
     val remaining = today.filter { it.endTime.take(5) > time }
@@ -55,35 +58,46 @@ internal data class WidgetAgenda(
     }
 
     companion object {
+        /** Each date uses the same term selection and rules as the other offline readers. */
         fun from(
-            index: ScheduleIndex?,
-            rules: ScheduleRules,
+            window: ScheduleWindow,
             now: LocalDateTime,
-            separateTomorrow: Boolean = AcademicTerm.current(now.toLocalDate().plusDays(1)) != AcademicTerm.current(now.toLocalDate()),
-            readAdjacent: (AcademicTerm, LocalDate) -> List<ScheduleEntry>? = { _, _ -> null },
+            wholeWeek: Boolean = true,
+            includeTomorrow: Boolean = true,
         ): WidgetAgenda {
             val date = now.toLocalDate()
-            val nextDate = date.plusDays(1)
-            val nextTerm = AcademicTerm.current(nextDate)
-            if (index == null) {
-                val lessons = if (separateTomorrow) readAdjacent(nextTerm, nextDate) else null
-                return WidgetAgenda(
-                    now, null, List(7) { emptyList() }, lessons?.minByOrNull { it.startTime },
-                    tomorrowCached = lessons != null, todayCached = false,
-                )
+            val week = window[date]?.takeIf { it.covers(date) }?.schedule?.semester?.weekOf(date)
+            return project(now, week, wholeWeek, includeTomorrow, window::entriesOn)
+        }
+
+        /** The gallery has a single fictional timetable and no account window. */
+        fun from(index: ScheduleIndex, rules: ScheduleRules, now: LocalDateTime): WidgetAgenda {
+            val week = index.semester.weekOf(now.toLocalDate()).takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }
+            return project(now, week, wholeWeek = true, includeTomorrow = true) { date ->
+                rules.entriesOn(index, date).sortedBy { it.startTime }
             }
-            val semester = index.semester
-            val week = semester.weekOf(date)
-            val days = semester.datesOf(week).map { rules.entriesOn(index, it).sortedBy { row -> row.startTime } }
-            val lessons = when {
-                separateTomorrow -> readAdjacent(nextTerm, nextDate)
-                date.dayOfWeek.value == 7 -> rules.entriesOn(index, nextDate)
-                else -> days[date.dayOfWeek.value]
+        }
+
+        private fun project(
+            now: LocalDateTime,
+            week: Int?,
+            wholeWeek: Boolean,
+            includeTomorrow: Boolean,
+            entriesOn: (LocalDate) -> List<ScheduleEntry>?,
+        ): WidgetAgenda {
+            val today = now.dayOfWeek.value - 1
+            val monday = now.toLocalDate().minusDays(today.toLong())
+            val days = List(7) { day ->
+                if (wholeWeek || day == today || (includeTomorrow && day == today + 1)) {
+                    entriesOn(monday.plusDays(day.toLong()))
+                } else null
             }
-            return WidgetAgenda(
-                now, week.takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }, days,
-                lessons?.minByOrNull { it.startTime }, tomorrowCached = lessons != null,
-            )
+            val tomorrow = when {
+                !includeTomorrow -> null
+                today == 6 -> entriesOn(monday.plusWeeks(1))
+                else -> days[today + 1]
+            }
+            return WidgetAgenda(now, week, days, tomorrow)
         }
     }
 }

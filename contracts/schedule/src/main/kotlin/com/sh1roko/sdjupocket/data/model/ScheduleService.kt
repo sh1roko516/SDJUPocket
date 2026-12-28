@@ -40,6 +40,8 @@ interface ScheduleService {
     suspend fun cachedTermKeys(): List<String>
     suspend fun rules(): List<ScheduleRule>
     suspend fun localWindow(date: LocalDate, includeTomorrow: Boolean = true): ScheduleWindow
+    /** A Monday–Sunday grid. A Sunday next-lesson widget may also need the following Monday. */
+    suspend fun localWeek(date: LocalDate, includeTomorrow: Boolean = false): ScheduleWindow
 }
 
 class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {

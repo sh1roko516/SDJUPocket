@@ -14,7 +14,6 @@ import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.WidgetOption
-import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -133,16 +132,12 @@ internal object WidgetUpdates {
             val accountId = if (WidgetKind.Power in active) db.findAccount(owner)?.id else null
             val agenda = if (active.any { it != WidgetKind.Power } && modules.current === snapshot) runCatching {
                 val date = now.toLocalDate()
-                val window = ServiceLocator.schedule.localWindow(
-                    date, includeTomorrow = WidgetKind.Next in active && appearance[WidgetOption.Tomorrow],
-                )
-                val current = window[date]
-                WidgetAgenda.from(
-                    current?.schedule, current?.rules ?: ScheduleRules.Empty, now,
-                    separateTomorrow = window.termFor(date) != window.termFor(date.plusDays(1)),
-                ) { _, adjacent ->
-                    window.entriesOn(adjacent)
-                }
+                val wholeWeek = WidgetKind.Week in active
+                val includeTomorrow = WidgetKind.Next in active && appearance[WidgetOption.Tomorrow]
+                val host = ServiceLocator.schedule
+                val window = if (wholeWeek) host.localWeek(date, includeTomorrow)
+                    else host.localWindow(date, includeTomorrow)
+                WidgetAgenda.from(window, now, wholeWeek, includeTomorrow)
             }.getOrNull() else null
             val power = if (WidgetKind.Power in active && accountId != null && room.isNotBlank() &&
                 modules.current === snapshot) runCatching {
