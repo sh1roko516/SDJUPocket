@@ -1,10 +1,10 @@
-# 口袋电机声明式插件 API 1–3
+# 口袋电机声明式插件 API 1–4
 
-SDK 0.3.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
+SDK 0.4.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
 
 入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。
 
-各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3。只提高 api.max 不会开启新功能。
+各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3，设置和条件组件至少为 4。只提高 api.max 不会开启新功能。
 
 ## 能力目录
 
@@ -20,7 +20,7 @@ SDK 0.3.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
 当前不支持以下能力。
 
 - 课表明细、成绩和实时 GPA 数据
-- 自定义表单、实例参数与插件私有存储
+- 自定义表单、自由表达式与插件私有存储
 - 运行时能力枚举、外部脚本与联网
 - 通用动作、分页读取与主动刷新
 
@@ -76,7 +76,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | `source` | `string` | 否 | 作者声明的来源标识，默认 local，不证明发布者身份 · `^[a-z][a-z0-9._-]{0,95}$` |
 | `version` | `string` | 是 | 三段非负整数，各段上限 2147483647，不允许多余前导零 · `^(0\|[1-9][0-9]{0,9})(\.(0\|[1-9][0-9]{0,9})){2}$` |
 | `kind` | `"declarative"` | 是 | 仅声明式 |
-| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限 |
+| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限 |
 | `requires` | `Requirements` | 是 | 能力范围，零权限时使用空对象 |
 | `permissions` | `Array<"academic.exams.read" \| "schedule.next.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–2 项 · 不可重复 |
 | `network` | `[]` | 是 | 固定为空数组 · 0–0 项 |
@@ -86,11 +86,11 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 ### Api
 
-宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限
+宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `min` | `number` | 是 | 包含下限 · 1–3 |
+| `min` | `number` | 是 | 包含下限 · 1–4 |
 | `max` | `number` | 是 | 包含上限 · 1–2147483647 |
 
 ### Requirements
@@ -111,6 +111,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | `id` | `string` | 是 | 包内唯一，运行标识为 插件ID/卡片ID · `^[a-z][a-z0-9_-]{0,47}$` |
 | `title` | `string` | 否 | 标题，默认取插件名 · 最多 64 个 UTF-16 码元 |
 | `view` | `string` | 是 | 本包内的视图 JSON，允许多张卡引用同一文件 · `^views/[a-z][a-z0-9_-]{0,47}\.json$` |
+| `settings` | `Settings` | 否 | API 4 起。逐张配置，字段必须在本卡视图中使用。与包版本和宿主 API 独立 |
 
 ### ResourcePath
 
@@ -122,9 +123,9 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 ### View
 
-递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一
+递归组件树，无跨视图引用。静态文案在 text 和 resource 中二选一，用户备注仅由 settingText 渲染
 
-`Container | Label | Progress | NextExam | NextCourse | Button | OpenPage`
+`Container | Label | Progress | NextExam | NextCourse | Button | OpenPage | IfSetting | SettingText`
 
 ### Container
 
@@ -215,3 +216,89 @@ API 3 起。概览卡可打开本插件声明的页面，按钮标题由宿主�
 | --- | --- | --- | --- |
 | `type` | `"openPage"` | 是 | 组件类型 |
 | `page` | `string` | 是 | 目标页面的局部 ID · 最多 48 个 UTF-16 码元 · `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$` |
+
+### SettingKey
+
+卡片内的稳定设置标识或单选项标识
+
+`string`
+
+`^[a-z][a-z0-9_-]{0,31}$`
+
+### Settings
+
+API 4 起。逐张配置，字段必须在本卡视图中使用。与包版本和宿主 API 独立
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `version` | `number` | 是 | 配置版本，变更字段结构时递增 · 1–2147483647 |
+| `fields` | `Array<SettingField>` | 是 | 宿主按声明顺序显示。标识和去除首尾空白后的标题均不可重复 · 1–8 项 |
+
+### SettingField
+
+固定类型。不接受凭据、任意输入控件或执行回调
+
+`ToggleField | ChoiceField | TextField`
+
+### ToggleField
+
+开关
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"toggle"` | 是 | 字段类型 |
+| `id` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `label` | `string` | 是 | 设置标题 · 最多 32 个 UTF-16 码元 |
+| `default` | `"on" \| "off"` | 是 | 初始开关状态 |
+
+### ChoiceField
+
+单选
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"choice"` | 是 | 字段类型 |
+| `id` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `label` | `string` | 是 | 设置标题 · 最多 32 个 UTF-16 码元 |
+| `default` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `options` | `Array<ChoiceOption>` | 是 | 选项标识和去除首尾空白后的标题均不可重复，默认值须匹配一个选项标识 · 2–6 项 |
+
+### TextField
+
+短备注
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"text"` | 是 | 字段类型 |
+| `id` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `label` | `string` | 是 | 设置标题 · 最多 32 个 UTF-16 码元 |
+| `default` | `string` | 是 | 初始文案 · 最多 80 个 UTF-16 码元 |
+
+### ChoiceOption
+
+单选项
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `label` | `string` | 是 | 选项文案 · 最多 24 个 UTF-16 码元 |
+
+### IfSetting
+
+API 4 起。仅在开关或单选字段等于指定值时显示分组。所有分支都接受完整校验
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"ifSetting"` | 是 | 组件类型 |
+| `field` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `equals` | `string` | 是 | on、off 或已声明的单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+| `children` | `Array<View>` | 是 | 条件成立时显示的子项 · 1–16 项 |
+
+### SettingText
+
+API 4 起。宿主把本卡文本设置直接显示为单行来源的普通文案，不能作为条件或动作参数
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"settingText"` | 是 | 组件类型 |
+| `field` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |

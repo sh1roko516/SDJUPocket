@@ -6,14 +6,14 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline APIs 1–3. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1–4. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
     private const val EXAMS = "academic.exams"
     const val COURSE_READ = "schedule.next.read"
     private const val COURSE = "schedule.next"
-    private const val API = 3
+    private const val API = 4
     private val capabilities = mapOf(EXAMS to EXAMS_READ, COURSE to COURSE_READ)
     private val capabilityVersion = Version(1, 0, 0)
 
@@ -86,7 +86,7 @@ internal object PluginCodec {
         require(cards.size in 1..8) { "插件需提供 1 至 8 张卡片" }
         val contributions = cards.map { item ->
             require(item is PluginObject) { "插件卡片声明无效" }
-            item.only("id", "title", "view")
+            item.only("id", "title", "view", "settings")
             val local = item.string("id")
             require(cardId.matches(local) && ids.add(local)) { "插件卡片标识无效或重复" }
             val title = if ("title" in item) label(item.string("title"), 64) else name
@@ -95,7 +95,9 @@ internal object PluginCodec {
             expected += path
             val view = requireNotNull(files[path]) { "插件缺少已声明的视图" }
             val key = "$id/$local"
-            PluginCard(key, title, views.parse(view, allowLinks = key !in pageCards))
+            val settings = item.settings(api.int("min"))
+            val root = views.parse(view, settings, allowLinks = key !in pageCards)
+            PluginCard(key, title, root, settings)
         }
         require(contributions.map { it.id }.containsAll(pageCards)) { "插件页面引用了不存在的卡片" }
         require(files.keys == expected) { "插件包含未声明的文件" }
@@ -171,11 +173,20 @@ internal object PluginCodec {
     ) {
         private val usedResources = mutableSetOf<String>()
         private val usedPermissions = mutableSetOf<String>()
+        private val usedFields = mutableSetOf<String>()
         private var nodes = 0
 
-        fun parse(raw: String, allowLinks: Boolean): PluginNode {
+        fun parse(raw: String, settings: PluginSettings?, allowLinks: Boolean): PluginNode {
             nodes = 0
-            return node(PluginJson(raw).parse(), 1, allowLinks)
+            usedFields.clear()
+            val root = node(PluginJson(raw).parse(), 1, allowLinks, settings)
+            require(usedFields.size == (settings?.fields?.size ?: 0)) { "卡片包含未使用的设置" }
+            return root
+        }
+
+        private fun field(obj: PluginObject, settings: PluginSettings?): SettingField {
+            val schema = requireNotNull(settings) { "组件需要本卡片的设置声明" }
+            return schema.field(obj.string("field")).also { usedFields += it.id }
         }
 
         fun verifyUsage() {
@@ -191,18 +202,38 @@ internal object PluginCodec {
             return requireNotNull(resources[path]) { "组件引用了未声明的资源" }
         }
 
-        private fun node(obj: PluginObject, depth: Int, allowLinks: Boolean): PluginNode {
+        private fun node(
+            obj: PluginObject, depth: Int, allowLinks: Boolean, settings: PluginSettings?,
+        ): PluginNode {
             require(depth <= 16 && ++nodes <= 64) { "插件视图层级或节点数超出限制" }
             return when (val type = obj.string("type")) {
-                "group", "list" -> {
-                    obj.only("type", "children")
+                "settingText" -> {
+                    obj.only("type", "field")
+                    val field = field(obj, settings)
+                    require(field.kind == SettingKind.Text) { "只有文本设置可以用作卡片文案" }
+                    PluginNode.SettingText(field.id)
+                }
+                "group", "list", "ifSetting" -> {
+                    if (type == "ifSetting") obj.only("type", "field", "equals", "children")
+                    else obj.only("type", "children")
                     val children = obj.list("children")
                     require(children.size in 1..16) { "分组和列表需包含 1 至 16 个子项" }
                     val items = children.map { child ->
                         require(child is PluginObject) { "子组件格式无效" }
-                        node(child, depth + 1, allowLinks)
+                        node(child, depth + 1, allowLinks, settings)
                     }
-                    if (type == "group") PluginNode.Group(items) else PluginNode.Items(items)
+                    when (type) {
+                        "group" -> PluginNode.Group(items)
+                        "list" -> PluginNode.Items(items)
+                        else -> {
+                            val field = field(obj, settings)
+                            val expected = obj.string("equals")
+                            require(field.kind != SettingKind.Text && field.accepts(expected)) {
+                                "显示条件只能匹配开关或单选设置的有效值"
+                            }
+                            PluginNode.IfSetting(field.id, expected, items)
+                        }
+                    }
                 }
                 "title", "text", "status" -> {
                     obj.only("type", "text", "resource")

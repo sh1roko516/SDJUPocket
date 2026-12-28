@@ -9,11 +9,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .archive import archive_files, bundle, project_files, read_file
-from .contract import CAPABILITIES, LIMITS, MANIFEST, PROTOCOL, ROOT, Invalid, unpack
+from .contract import CAPABILITIES, LIMITS, MANIFEST, PROTOCOL, ROOT, Invalid, document, unpack
 from .generate import generate
 from .preview import DEFAULT_TIME, FIXTURES, clock, preview
 
-TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course", "campus-agenda")
+TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course", "campus-agenda", "study-focus")
 
 
 def parser():
@@ -23,7 +23,7 @@ def parser():
     create = commands.add_parser("create", help="从离线模板创建新目录")
     create.add_argument("path", type=Path)
     create.add_argument("--template", choices=TEMPLATES, default="declarative",
-                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为课程卡，campus-agenda 为 API 3 页面")
+                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为课程卡，campus-agenda 为页面，study-focus 为可配置卡片")
     check = commands.add_parser("check", help="校验项目或插件包")
     check.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="校验插件包并输出来源、能力、权限和原始包摘要")
@@ -36,6 +36,7 @@ def parser():
             group = command.add_mutually_exclusive_group()
             group.add_argument("--fixture", choices=FIXTURES, default="exams-empty")
             group.add_argument("--replay", help="以逗号分隔的场景列表，最多 16 帧")
+            command.add_argument("--settings", type=Path, help="从独立 JSON 文件读取卡片和页面的模拟设置，最多 64 KiB")
             command.add_argument("--at", default=DEFAULT_TIME, help="带时区的 ISO 8601 合成时钟")
     gen = commands.add_parser("generate", help="从 schema.json 生成编辑器声明和参考文档")
     gen.add_argument("--check", action="store_true", help="仅检查是否过期")
@@ -104,11 +105,15 @@ def execute(options):
                    sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
     if "pages" in manifest:
         summary["pages"] = [p["id"] for p in manifest["pages"]]
+    configurable = {c["id"]: c["settings"]["version"] for c in manifest["cards"] if "settings" in c}
+    if configurable:
+        summary["settingsVersions"] = configurable
     if options.command in ("build", "dev"):
         stem = path.absolute().name
         if options.command == "dev":
             fixtures = options.replay.split(",") if options.replay is not None else [options.fixture]
-            data, summary["frames"] = preview(project, fixtures, clock(options.at))
+            settings = document(read_file(options.settings, 65536), "--settings") if options.settings else None
+            data, summary["frames"] = preview(project, fixtures, clock(options.at), settings)
             target = options.out_dir / (stem + ".preview.html")
         else:
             data = raw

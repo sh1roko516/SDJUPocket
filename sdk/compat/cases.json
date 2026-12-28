@@ -36,7 +36,7 @@
     "name": "wrong-api",
     "valid": false,
     "files": {
-      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":5,\"max\":5},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\"}]}",
       "views/main.json": "{\"type\":\"text\",\"text\":\"Hi\"}"
     }
   },
@@ -463,6 +463,150 @@
       "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":3},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"launcher\",\"view\":\"views/main.json\"},{\"id\":\"summary\",\"view\":\"views/body.json\"}],\"pages\":[{\"id\":\"today\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-0\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-1\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-2\",\"title\":\"今日\",\"cards\":[\"summary\"]},{\"id\":\"day-3\",\"title\":\"今日\",\"cards\":[\"summary\"]}]}",
       "views/main.json": "{\"type\":\"openPage\",\"page\":\"today\"}",
       "views/body.json": "{\"type\":\"text\",\"text\":\"示例\"}"
+    }
+  },
+  {
+    "name": "settings-all",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"},{\"type\":\"choice\",\"id\":\"mode\",\"label\":\"样式\",\"default\":\"a\",\"options\":[{\"id\":\"a\",\"label\":\"完整\"},{\"id\":\"b\",\"label\":\"精简\"}]},{\"type\":\"text\",\"id\":\"note\",\"label\":\"备注\",\"default\":\"示例\"}]}}]}",
+      "views/main.json": "{\"type\":\"group\",\"children\":[{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]},{\"type\":\"ifSetting\",\"field\":\"mode\",\"equals\":\"a\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]},{\"type\":\"settingText\",\"field\":\"note\"}]}"
+    }
+  },
+  {
+    "name": "settings-versioned",
+    "valid": true,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":2147483647,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"备注\",\"default\":\"📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "settings-old-api",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":3,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-invalid-version",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":0,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-undeclared",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"other\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-bad-boolean",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":true}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-bool-as-text",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"show\"}"
+    }
+  },
+  {
+    "name": "settings-text-as-condition",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"备注\",\"default\":\"示例\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"note\",\"equals\":\"abc\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-invalid-option",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"choice\",\"id\":\"mode\",\"label\":\"样式\",\"default\":\"a\",\"options\":[{\"id\":\"a\",\"label\":\"完整\"},{\"id\":\"b\",\"label\":\"精简\"}]}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"mode\",\"equals\":\"missing\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-unknown-default",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"choice\",\"id\":\"mode\",\"label\":\"样式\",\"default\":\"missing\",\"options\":[{\"id\":\"a\",\"label\":\"完整\"},{\"id\":\"b\",\"label\":\"精简\"}]}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"mode\",\"equals\":\"a\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-repeated-option",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"choice\",\"id\":\"mode\",\"label\":\"样式\",\"default\":\"a\",\"options\":[{\"id\":\"a\",\"label\":\"完整\"},{\"id\":\"b\",\"label\":\"精简\"},{\"id\":\"a\",\"label\":\"完整\"},{\"id\":\"b\",\"label\":\"精简\"}]}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"mode\",\"equals\":\"a\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-extra-field",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"备注\",\"default\":\"示例\",\"action\":\"openExams\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "settings-unused",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"},{\"type\":\"text\",\"id\":\"note\",\"label\":\"备注\",\"default\":\"示例\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-text-too-long",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"text\",\"id\":\"note\",\"label\":\"备注\",\"default\":\"📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚📚字\"}]}}]}",
+      "views/main.json": "{\"type\":\"settingText\",\"field\":\"note\"}"
+    }
+  },
+  {
+    "name": "settings-conditional-permission",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"off\"}]}}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"nextCourse\"}]}"
+    }
+  },
+  {
+    "name": "settings-shared-view",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"}]}},{\"id\":\"second\",\"view\":\"views/main.json\"}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]}"
+    }
+  },
+  {
+    "name": "settings-hidden-link",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"off\"}]}}],\"pages\":[{\"id\":\"day\",\"title\":\"今日\",\"cards\":[\"sample\"]}]}",
+      "views/main.json": "{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"openPage\",\"page\":\"day\"}]}"
+    }
+  },
+  {
+    "name": "settings-duplicate-label",
+    "valid": false,
+    "files": {
+      "manifest.json": "{\"id\":\"community.demo\",\"version\":\"0.1.0\",\"kind\":\"declarative\",\"api\":{\"min\":4,\"max\":4},\"requires\":{},\"permissions\":[],\"network\":[],\"cards\":[{\"id\":\"sample\",\"view\":\"views/main.json\",\"settings\":{\"version\":1,\"fields\":[{\"type\":\"toggle\",\"id\":\"show\",\"label\":\"显示\",\"default\":\"on\"},{\"type\":\"text\",\"id\":\"note\",\"label\":\"显示 \",\"default\":\"示例\"}]}}]}",
+      "views/main.json": "{\"type\":\"group\",\"children\":[{\"type\":\"ifSetting\",\"field\":\"show\",\"equals\":\"on\",\"children\":[{\"type\":\"text\",\"text\":\"内容\"}]},{\"type\":\"settingText\",\"field\":\"note\"}]}"
     }
   }
 ]

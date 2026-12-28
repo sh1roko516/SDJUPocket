@@ -17,6 +17,7 @@ class SdkCompatibilityTest {
         assertTrue(names.containsAll(listOf(
             "button-only-authorized-manifest", "button-only-missing-permission", "next-course",
             "next-course-mixed", "api1-to-2-next-course", "next-course-no-button",
+            "settings-all", "settings-shared-view", "settings-conditional-permission", "settings-hidden-link",
             "page-overview", "page-api2", "page-nested", "page-shared-view",
         )))
         for (index in 0 until cases.length()) {
@@ -33,6 +34,13 @@ class SdkCompatibilityTest {
             val valid = try {
                 val pkg = PluginCodec.parse(output.toByteArray())
                 when (case.getString("name")) {
+                    "settings-all" -> {
+                        val card = pkg.cards.single()
+                        val schema = requireNotNull(card.settings)
+                        val selected = schema.save(mapOf("show" to "off", "mode" to "b", "note" to "自定义"))
+                        assertEquals(3, (card.display().root as PluginNode.Group).children.size)
+                        assertEquals(PluginNode.Group(listOf(PluginNode.Text("自定义"))), card.display(selected).root)
+                    }
                     "page-overview" -> {
                         val page = pkg.pages.single()
                         assertEquals("community.demo/page.today", page.id)

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "口袋电机声明式插件 API 1–3",
+  "title": "口袋电机声明式插件 API 1–4",
   "description": "入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。",
   "$ref": "#/$defs/Manifest",
   "x-protocol": {
-    "sdk": "0.3.0",
-    "api": 3,
+    "sdk": "0.4.0",
+    "api": 4,
     "kind": "declarative",
-    "compatibility": "各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3。只提高 api.max 不会开启新功能。",
+    "compatibility": "各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3，设置和条件组件至少为 4。只提高 api.max 不会开启新功能。",
     "limits": {
       "archiveBytes": 4194304,
       "expandedBytes": 8388608,
@@ -116,7 +116,7 @@
     ],
     "unsupported": [
       "课表明细、成绩和实时 GPA 数据",
-      "自定义表单、实例参数与插件私有存储",
+      "自定义表单、自由表达式与插件私有存储",
       "运行时能力枚举、外部脚本与联网",
       "通用动作、分页读取与主动刷新"
     ],
@@ -269,12 +269,12 @@
     },
     "Api": {
       "type": "object",
-      "description": "宿主 API 闭区间，须覆盖 1、2 或 3。下限不能超过上限",
+      "description": "宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限",
       "properties": {
         "min": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 3,
+          "maximum": 4,
           "description": "包含下限"
         },
         "max": {
@@ -328,6 +328,9 @@
           "type": "string",
           "description": "本包内的视图 JSON，允许多张卡引用同一文件",
           "pattern": "^views/[a-z][a-z0-9_-]{0,47}\\.json$"
+        },
+        "settings": {
+          "$ref": "#/$defs/Settings"
         }
       },
       "required": [
@@ -342,7 +345,7 @@
       "pattern": "^resources/[a-z][a-z0-9_-]{0,47}\\.txt$"
     },
     "View": {
-      "description": "递归组件树，无跨视图引用。所有含文案的组件必须且只能设置 text 和 resource 之一",
+      "description": "递归组件树，无跨视图引用。静态文案在 text 和 resource 中二选一，用户备注仅由 settingText 渲染",
       "oneOf": [
         {
           "$ref": "#/$defs/Container"
@@ -364,6 +367,12 @@
         },
         {
           "$ref": "#/$defs/OpenPage"
+        },
+        {
+          "$ref": "#/$defs/IfSetting"
+        },
+        {
+          "$ref": "#/$defs/SettingText"
         }
       ]
     },
@@ -689,6 +698,248 @@
       "required": [
         "type",
         "page"
+      ],
+      "additionalProperties": false
+    },
+    "SettingKey": {
+      "type": "string",
+      "description": "卡片内的稳定设置标识或单选项标识",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "Settings": {
+      "type": "object",
+      "description": "API 4 起。逐张配置，字段必须在本卡视图中使用。与包版本和宿主 API 独立",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "配置版本，变更字段结构时递增"
+        },
+        "fields": {
+          "type": "array",
+          "description": "宿主按声明顺序显示。标识和去除首尾空白后的标题均不可重复",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/SettingField"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "SettingField": {
+      "description": "固定类型。不接受凭据、任意输入控件或执行回调",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ToggleField"
+        },
+        {
+          "$ref": "#/$defs/ChoiceField"
+        },
+        {
+          "$ref": "#/$defs/TextField"
+        }
+      ]
+    },
+    "ToggleField": {
+      "type": "object",
+      "description": "开关",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "字段类型",
+          "enum": [
+            "toggle"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "label": {
+          "type": "string",
+          "description": "设置标题",
+          "minLength": 1,
+          "maxLength": 32,
+          "x-plain": true
+        },
+        "default": {
+          "type": "string",
+          "description": "初始开关状态",
+          "enum": [
+            "on",
+            "off"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "default"
+      ],
+      "additionalProperties": false
+    },
+    "ChoiceField": {
+      "type": "object",
+      "description": "单选",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "字段类型",
+          "enum": [
+            "choice"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "label": {
+          "type": "string",
+          "description": "设置标题",
+          "minLength": 1,
+          "maxLength": 32,
+          "x-plain": true
+        },
+        "default": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "options": {
+          "type": "array",
+          "description": "选项标识和去除首尾空白后的标题均不可重复，默认值须匹配一个选项标识",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/ChoiceOption"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "default",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "TextField": {
+      "type": "object",
+      "description": "短备注",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "字段类型",
+          "enum": [
+            "text"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "label": {
+          "type": "string",
+          "description": "设置标题",
+          "minLength": 1,
+          "maxLength": 32,
+          "x-plain": true
+        },
+        "default": {
+          "type": "string",
+          "description": "初始文案",
+          "minLength": 1,
+          "maxLength": 80,
+          "x-plain": true
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "default"
+      ],
+      "additionalProperties": false
+    },
+    "ChoiceOption": {
+      "type": "object",
+      "description": "单选项",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "label": {
+          "type": "string",
+          "description": "选项文案",
+          "minLength": 1,
+          "maxLength": 24,
+          "x-plain": true
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "IfSetting": {
+      "type": "object",
+      "description": "API 4 起。仅在开关或单选字段等于指定值时显示分组。所有分支都接受完整校验",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "组件类型",
+          "enum": [
+            "ifSetting"
+          ]
+        },
+        "field": {
+          "$ref": "#/$defs/SettingKey"
+        },
+        "equals": {
+          "type": "string",
+          "description": "on、off 或已声明的单选项标识",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        },
+        "children": {
+          "type": "array",
+          "description": "条件成立时显示的子项",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/View"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "field",
+        "equals",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "SettingText": {
+      "type": "object",
+      "description": "API 4 起。宿主把本卡文本设置直接显示为单行来源的普通文案，不能作为条件或动作参数",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "组件类型",
+          "enum": [
+            "settingText"
+          ]
+        },
+        "field": {
+          "$ref": "#/$defs/SettingKey"
+        }
+      },
+      "required": [
+        "type",
+        "field"
       ],
       "additionalProperties": false
     }

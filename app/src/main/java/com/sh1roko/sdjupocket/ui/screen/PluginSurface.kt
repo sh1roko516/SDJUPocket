@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.display
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -26,10 +28,23 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-internal data class CardBinding(val install: InstalledPlugin, val card: PluginCard) {
-    val showsExam = card.root.containsExam()
-    val linksExams = card.root.anyNode { it is PluginNode.Button }
-    val showsCourse = card.root.anyNode { it == PluginNode.NextCourse }
+/** Every configured instance remains tied to the exact binding admitted by this surface. */
+internal class CardBinding private constructor(
+    val install: InstalledPlugin,
+    val card: PluginCard,
+    base: CardBinding?,
+    preferences: CardPreferences?,
+) {
+    constructor(install: InstalledPlugin, card: PluginCard) : this(install, card, null, null)
+
+    val origin = base ?: this
+    val display = card.display(preferences)
+    val showsExam = display.root?.containsExam() == true
+    val linksExams = display.root?.anyNode { it is PluginNode.Button } == true
+    val showsCourse = display.root?.anyNode { it == PluginNode.NextCourse } == true
+
+    fun configured(saved: CardPreferences?): CardBinding =
+        if (saved == null) origin else CardBinding(install, card, origin, saved)
 }
 
 /** Page and card bindings are owned by exactly one account/catalog snapshot. */
@@ -107,12 +122,12 @@ internal class PluginSurface(
     }
 
     fun link(binding: CardBinding, page: PluginPageSpec): PluginPageBinding? = pages[page.id]?.takeIf {
-        it.spec === page && cards[binding.card.id] === binding && it.install === binding.install &&
-            binding.card.root.anyNode { it is PluginNode.OpenPage && it.page === page } && canOpen(it)
+        it.spec === page && cards[binding.card.id] === binding.origin && it.install === binding.install &&
+            binding.display.root?.anyNode { it is PluginNode.OpenPage && it.page === page } == true && canOpen(it)
     }
 
     private fun permits(binding: CardBinding, modules: ModuleSnapshot, owner: Builtin, permission: String): Boolean =
-        cards[binding.card.id] === binding && modules.enabled(owner) && current() &&
+        cards[binding.card.id] === binding.origin && modules.enabled(owner) && current() &&
             currentModules()?.activation(owner) === modules.activation(owner) &&
             state?.allows(binding.install.pkg, permission) == true
 
@@ -174,7 +189,7 @@ internal fun ExtensionSummary(
     showManage: Boolean = true,
 ) {
     val surface = LocalPlugins.current
-    if (!surface.current() || surface.cards[binding.card.id] !== binding) return
+    if (!surface.current() || surface.cards[binding.card.id] !== binding.origin) return
     val text = when {
         !binding.showsExam -> null
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
@@ -201,7 +216,7 @@ internal fun ExtensionSummary(
     }
     if (!surface.current()) return
     PluginSummary(
-        binding.install, binding.card, text, courseText,
+        binding, text, courseText,
         onExams = if (!surface.opensExams(binding, modules)) null else ({
             if (surface.opensExams(binding, modules)) open(Destination.ExamsAndGrades)
         }),

@@ -139,7 +139,7 @@ class CatalogVerifierTest {
             preview.replace("active", "revoked"),
         )
         conflictingRows.forEach { rejects { verify(sign(body(items = "$entry,$it"))) } }
-        val future = verify(sign(body(items = entry.replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":4,\"apiMax\":4"))))
+        val future = verify(sign(body(items = entry.replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":5,\"apiMax\":5"))))
         assertFalse(future.entries.single().compatible)
         rejects { CatalogVerifier.verifyPackage(future, future.entries.single(), archive, NOW) }
     }

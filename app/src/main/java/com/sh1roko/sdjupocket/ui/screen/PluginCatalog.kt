@@ -42,7 +42,7 @@ private class Listing(val entry: CatalogEntry, state: PluginState) {
     val restriction = when {
         entry.status == "revoked" -> "安全撤回" to entry.reason
         entry.status == "delisted" -> "普通下架" to "停止分发，已安装的安全版本可继续使用。\n${entry.reason}"
-        !entry.compatible -> "不兼容" to "当前宿主支持 API 1 至 3，请核对插件的版本范围、依赖和权限。"
+        !entry.compatible -> "不兼容" to "当前宿主支持 API 1 至 4，请核对插件的版本范围、依赖和权限。"
         entry.id in state.quarantined -> "已隔离" to "请先在插件管理中移除标识相同的损坏插件。"
         installed == null -> null
         installed.channel == null -> "手动安装" to "目录版本不能覆盖手动安装的插件。"

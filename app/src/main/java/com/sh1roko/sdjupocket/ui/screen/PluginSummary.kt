@@ -24,7 +24,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.extensions.InstalledPlugin
+import com.sh1roko.sdjupocket.extensions.CardPreferences
+import com.sh1roko.sdjupocket.extensions.PluginDisplay
+import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
@@ -37,14 +39,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun PluginSummary(
-    plugin: InstalledPlugin,
-    card: PluginCard,
+    binding: CardBinding,
     exam: String?,
     course: String?,
     onExams: (() -> Unit)?,
     onManage: (() -> Unit)?,
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
+    val plugin = binding.install
+    val card = binding.card
     if (!plugin.enabled || card !in plugin.pkg.cards) return
     val locked = !plugin.ready
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
@@ -63,15 +66,27 @@ internal fun PluginSummary(
         // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
             if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
-            else PluginContent(plugin.pkg, card.root, exam, course, onExams, onPage)
+            else PluginDisplayContent(plugin.pkg, binding.display, exam, course, onExams, onPage)
         }
     }
 }
 
 @Composable
-internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard) {
+internal fun PluginCardPreview(pkg: PluginPackage, card: PluginCard, preferences: CardPreferences? = null) {
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        PluginContent(pkg, card.root, exam = "授权后显示下一场考试和倒计时", course = null, onExams = null)
+        PluginDisplayContent(pkg, card.display(preferences), "授权后显示下一场考试和倒计时", null, null)
+    }
+}
+
+@Composable
+private fun PluginDisplayContent(
+    pkg: PluginPackage, display: PluginDisplay, exam: String?, course: String?, onExams: (() -> Unit)?,
+    onPage: ((PluginPageSpec) -> Unit)? = null,
+) {
+    when {
+        display.review -> OverviewDetail("插件设置已变化，请核对这张卡片的显示设置。")
+        display.root == null -> OverviewDetail("内容已隐藏，可在显示设置中开启。")
+        else -> PluginContent(pkg, display.root, exam, course, onExams, onPage)
     }
 }
 
@@ -84,6 +99,8 @@ private fun PluginContent(
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     when (node) {
+        // Templates must be resolved before any projection or rendering.
+        is PluginNode.IfSetting, is PluginNode.SettingText -> return
         is PluginNode.Group -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             node.children.forEach { PluginContent(pkg, it, exam, course, onExams, onPage) }
         }
