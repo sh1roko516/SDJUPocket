@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginNode
+import com.sh1roko.sdjupocket.extensions.PluginPageSpec
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import top.yukonga.miuix.kmp.basic.Button
@@ -40,27 +41,28 @@ internal fun PluginSummary(
     exam: String?,
     course: String?,
     onExams: (() -> Unit)?,
-    onManage: () -> Unit,
+    onManage: (() -> Unit)?,
+    onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
     if (!plugin.enabled || card !in plugin.pkg.cards) return
     val locked = !plugin.ready
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(
+                if (onManage != null) Text(
                     "本地插件 · ${plugin.pkg.name}",
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Text(card.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
             }
-            TopBarAction(if (locked) "管理权限" else "管理插件", onClick = onManage)
+            if (onManage != null) TopBarAction(if (locked) "管理权限" else "管理插件", onClick = onManage)
         }
         // Drop the entire protected subtree synchronously on revocation. No remembered
         // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
             if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
-            else PluginContent(card.root, exam, course, onExams)
+            else PluginContent(card.root, exam, course, onExams, onPage)
         }
     }
 }
@@ -72,14 +74,17 @@ internal fun PluginCardPreview(card: PluginCard) {
     }
 }
 
-/** The codec bounds depth and node count. Only the host provides data and the single permitted action. */
+/** Decoded nodes can only invoke the fixed host handlers supplied to this surface. */
 @Composable
-private fun PluginContent(node: PluginNode, exam: String?, course: String?, onExams: (() -> Unit)?) {
+private fun PluginContent(
+    node: PluginNode, exam: String?, course: String?, onExams: (() -> Unit)?,
+    onPage: ((PluginPageSpec) -> Unit)? = null,
+) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     when (node) {
         is PluginNode.Group -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            node.children.forEach { PluginContent(it, exam, course, onExams) }
+            node.children.forEach { PluginContent(it, exam, course, onExams, onPage) }
         }
         is PluginNode.Items -> Column(
             Modifier.fillMaxWidth().semantics { collectionInfo = CollectionInfo(node.children.size, 1) },
@@ -88,7 +93,7 @@ private fun PluginContent(node: PluginNode, exam: String?, course: String?, onEx
             node.children.forEachIndexed { index, child ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.onSurface.copy(alpha = 0.1f)))
                 Box(Modifier.fillMaxWidth().semantics { collectionItemInfo = CollectionItemInfo(index, 1, 0, 1) }) {
-                    PluginContent(child, exam, course, onExams)
+                    PluginContent(child, exam, course, onExams, onPage)
                 }
             }
         }
@@ -126,7 +131,14 @@ private fun PluginContent(node: PluginNode, exam: String?, course: String?, onEx
             exam == null -> OverviewDetail("暂无待参加的考试")
             else -> Text(exam, style = styles.body1, color = colors.primary)
         }
-        is PluginNode.OpenPage -> OverviewDetail("打开插件页面 · ${node.page.title}")
+        is PluginNode.OpenPage -> {
+            val label = "打开插件页面 · ${node.page.title}"
+            if (onPage == null) OverviewDetail(label)
+            else Button(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                onClick = { onPage(node.page) },
+            ) { Text(label, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        }
         is PluginNode.Button -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // Keep the host action visible even when the supplied caption is misleading.
             if (node.text != "查看考试安排") {

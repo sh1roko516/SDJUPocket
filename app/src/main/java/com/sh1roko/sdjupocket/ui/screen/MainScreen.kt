@@ -89,6 +89,7 @@ import com.sh1roko.sdjupocket.automation.ReminderCoordinator
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import kotlinx.coroutines.launch
+import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import kotlinx.coroutines.flow.StateFlow
@@ -116,7 +117,7 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
-    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins, Reminders,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins, Reminders, PluginPage,
 }
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
@@ -241,6 +242,8 @@ private fun SignedInScreen(
     var destination by rememberSaveable {
         mutableStateOf(if (recovery) Destination.OverviewSettings else null)
     }
+    var pageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pageDigest by rememberSaveable { mutableStateOf<String?>(null) }
     var guardWorkspace by remember { mutableStateOf(false) }
     var guardReminder by remember { mutableStateOf(false) }
     var savingSource by remember { mutableStateOf(false) }
@@ -278,7 +281,8 @@ private fun SignedInScreen(
     // Recovery allows explicit management only and never renders third-party cards.
     val managePlugins = route == Destination.Plugins
     val needsPlugins = managePlugins || (!recovery &&
-        (route == Destination.OverviewSettings || remember(workspace) { workspace.usesPlugins() }))
+        (route == Destination.OverviewSettings || route == Destination.PluginPage || effectiveTab == MainTab.More ||
+            remember(workspace) { workspace.usesPlugins() }))
     var readFailure by remember { mutableStateOf(false) }
     val installed = if (needsPlugins) {
         androidx.compose.runtime.produceState<StateFlow<PluginState>?>(null, generation, managePlugins) {
@@ -287,6 +291,7 @@ private fun SignedInScreen(
                 try {
                     value = withContext(Dispatchers.IO) { ServiceLocator.plugins.observe(account) }
                 } catch (_: IllegalArgumentException) {
+                    value = null
                     readFailure = true
                 }
             }
@@ -300,6 +305,20 @@ private fun SignedInScreen(
             nextCourse = { now -> nextLocalCourse(account, generation, now) },
         ) {
             installed.value === catalog && session.generation == generation && session.loginName == account
+        }
+    }
+    fun openPluginPage(page: PluginPageBinding) {
+        if (recovery || destination != null || !extensions.canOpen(page) || moduleStore.current !== modules) return
+        pageId = page.spec.id
+        pageDigest = page.install.pkg.sha256
+        open(Destination.PluginPage)
+    }
+    suspend fun applyPluginChange(expected: PluginState, change: PluginChange) = withContext(Dispatchers.IO) {
+        ServiceLocator.plugins.change(account, expected, change) { publish ->
+            session.accounts.commit(generation) {
+                require(session.loginName == account) { "当前账号已变更" }
+                publish()
+            }
         }
     }
     val editing = route == Destination.OverviewSettings || route == Destination.Reminders || savingSource
@@ -353,6 +372,7 @@ private fun SignedInScreen(
                             modules = modules,
                             onSelect = ::selectTab,
                             onOpen = ::open,
+                            onOpenPlugin = ::openPluginPage,
                             onOpenCell = {
                                 open(Destination.ScheduleRules)
                                 if (destination == Destination.ScheduleRules) cellKey = it
@@ -398,16 +418,15 @@ private fun SignedInScreen(
                         }
                     }
                     Destination.DadaStyle -> DadaStyleScreen(back)
-                    Destination.Plugins -> when {
-                        catalog != null -> PluginScreen(catalog, applyChange = { change ->
-                            withContext(Dispatchers.IO) {
-                                ServiceLocator.plugins.change(account, catalog, change) { publish ->
-                                    session.accounts.commit(generation) {
-                                        require(session.loginName == account) { "当前账号已变更" }
-                                        publish()
-                                    }
-                                }
+                    Destination.Plugins, Destination.PluginPage -> when {
+                        page == Destination.PluginPage && recovery -> if (active) LaunchedEffect(Unit) { back() }
+                        catalog != null && page == Destination.PluginPage -> key(pageId, pageDigest) {
+                            PluginPageScreen(pageId, pageDigest, catalog, modules, active, back) { change ->
+                                applyPluginChange(catalog, change)
                             }
+                        }
+                        catalog != null -> PluginScreen(catalog, applyChange = { change ->
+                            applyPluginChange(catalog, change)
                         }, active = active, onBack = back)
                         readFailure -> LaunchedEffect(Unit) {
                             readFailure = false
@@ -512,6 +531,7 @@ private fun HomeScreen(
     modules: ModuleSnapshot,
     onSelect: (MainTab) -> Unit,
     onOpen: (Destination) -> Unit,
+    onOpenPlugin: (PluginPageBinding) -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
     active: Boolean,
@@ -666,6 +686,7 @@ private fun HomeScreen(
                                                 sources = sources,
                                                 modules = modules,
                                                 onOpen = onOpen,
+                                                onOpenPlugin = onOpenPlugin,
                                                 onOpenSchedule = { tomorrow ->
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
@@ -696,6 +717,7 @@ private fun HomeScreen(
                                                 contentPadding = padding,
                                                 scrollUnderTopBar = scrollUnderTopBar,
                                                 onOpen = onOpen,
+                                                onOpenPlugin = onOpenPlugin,
                                                 workspaceName = workspace.name,
                                             )
                                             else -> modules.tabContent(page.name)?.invoke(pageActive, padding, onOpenCalendar, onOpenCell)

@@ -81,6 +81,7 @@ internal fun OverviewScreen(
     sources: List<OverviewItem>,
     modules: ModuleSnapshot,
     onOpen: (Destination) -> Unit,
+    onOpenPlugin: (PluginPageBinding) -> Unit,
     modifier: Modifier = Modifier,
     academic: AcademicViewModel = viewModel(moduleOwner(Builtin.Academic)),
     active: Boolean = true,
@@ -95,8 +96,9 @@ internal fun OverviewScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val visible = sources
-    val shortcuts = remember(modules, actions) {
-        actions.mapNotNull { id -> modules.actions.find { it.id == id } }
+    val surface = LocalPlugins.current
+    val shortcuts = remember(modules, actions, surface) {
+        actions.filter { id -> modules.resolveAction(id) != null || id in surface.pages }
     }
     val clock = rememberCampusClock(active && visible.any { it == OverviewItem.Homework ||
         it == OverviewItem.Schedule || it == OverviewItem.Exams || it == OverviewItem.Clock })
@@ -150,9 +152,11 @@ internal fun OverviewScreen(
             if (shortcuts.isNotEmpty()) item("shortcuts") {
                 AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(horizontal = 6.dp)) {
                     LazyRow {
-                        items(shortcuts, key = { it.id }) { action ->
-                            TopBarAction(action.title, enabled = active) {
-                                modules.resolveAction(action.id)?.let(onOpen)
+                        items(shortcuts, key = { it }) { id ->
+                            val page = surface.pages[id]
+                            val title = if (page == null) workspaceLabel(id) else "插件 · ${page.spec.title}"
+                            TopBarAction(title, enabled = active) {
+                                if (page == null) modules.resolveAction(id)?.let(onOpen) else onOpenPlugin(page)
                             }
                         }
                     }
@@ -172,7 +176,7 @@ internal fun OverviewScreen(
                 if (card == null) {
                     if (!instance.supported) return@items
                     val binding = LocalPlugins.current.cards[instance.type] ?: return@items
-                    ExtensionSummary(binding, modules, clock, course, academic, onOpen)
+                    ExtensionSummary(binding, modules, clock, course, academic, onOpen, openPage = onOpenPlugin)
                     return@items
                 }
                 val options = instance.options

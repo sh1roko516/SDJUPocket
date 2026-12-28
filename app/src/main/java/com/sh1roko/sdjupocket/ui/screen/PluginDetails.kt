@@ -46,7 +46,7 @@ private const val RESET_NOTICE = "插件将停用，当前账号对它的授权�
 
 internal fun removePluginPrompt(id: String) = PluginPrompt(
     "移除插件？",
-    "将从当前账号移除 $id 并清除历史版本和授权。工作区保留卡片位置。原始安装文件和教务数据会保留。",
+    "将从当前账号移除 $id 并清除历史版本和授权。工作区保留卡片与快捷动作的位置。原始安装文件和教务数据会保留。",
     "移除", PluginChange.Remove(id),
 )
 
@@ -94,7 +94,7 @@ internal fun PluginDetails(
                     val action = if (grant) "授权" else "撤销"
                     val message = when {
                         grant -> notice + "插件不能联网。"
-                        plugin.enabled -> "撤销后会同时停用插件，隐藏它的所有卡片。"
+                        plugin.enabled -> "撤销后会同时停用插件，隐藏它的卡片、页面和快捷动作。"
                         else -> "再次启用前需要重新授权。"
                     }
                     request(PluginPrompt(
@@ -110,18 +110,20 @@ internal fun PluginDetails(
             subtitle = when {
                 plugin.blocked -> "隔离期间无法启用插件或授予权限。"
                 !plugin.ready -> "请先允许${missing.joinToString("、", transform = ::permissionName)}。"
-                paused -> "全部插件已暂停。恢复后将按此设置显示卡片。"
+                paused -> "全部插件已暂停，恢复后将按此设置显示。"
                 plugin.enabled && pkg.permissions.isNotEmpty() -> "停用时会同时撤销此插件的所有权限。"
-                else -> "启用后可在概览查看插件卡片。"
+                pkg.pages.isNotEmpty() -> "启用后在「更多」显示插件页面，可在工作区添加快捷动作。"
+                else -> "启用后可在工作区添加插件卡片。"
             },
             checked = plugin.enabled,
             enabled = interactive && !plugin.blocked && (plugin.ready || plugin.enabled),
             onCheckedChange = { enable ->
                 val action = if (enable) "启用" else "停用"
                 val message = when {
-                    !enable && pkg.permissions.isNotEmpty() -> "插件卡片将隐藏，当前账号对此插件的所有授权会同时撤销。"
-                    !enable -> "插件卡片将隐藏，安装包仍会保留。"
-                    paused -> "全部插件仍处于暂停状态。恢复后将显示此插件的卡片。"
+                    !enable && pkg.permissions.isNotEmpty() -> "插件的全部入口将隐藏，当前账号对此插件的所有授权会同时撤销。"
+                    !enable -> "插件的全部入口将隐藏，安装包仍会保留。"
+                    paused -> "全部插件仍处于暂停状态，恢复后此插件才会生效。"
+                    pkg.pages.isNotEmpty() -> "插件将在「更多」显示 ${pkg.pages.size} 个页面，并提供 ${pkg.cards.size} 张可选概览卡片。"
                     else -> "此插件将为当前账号提供 ${pkg.cards.size} 张概览卡片。"
                 }
                 request(PluginPrompt("${action}插件？", "$id\n\n$message", action, PluginChange.Enable(id, enable)))
@@ -190,7 +192,7 @@ internal fun PluginInstallPreview(
             }
             SettingsRow(change, subtitle = "${notice}插件不能联网或在后台运行。")
             SettingsRowDivider()
-            SettingsRow("配置与回滚", subtitle = "保留工作区的卡片位置。只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。")
+            SettingsRow("配置与回滚", subtitle = "保留工作区的卡片和快捷动作位置。只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。")
         }
     }
     PluginManifest(pkg, previous, installed = false, channel = entry?.channel)
@@ -265,6 +267,15 @@ private fun PluginManifest(pkg: PluginPackage, previous: PluginPackage?, install
 
 @Composable
 private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean) {
+    if (pkg.pages.isNotEmpty()) {
+        val titles = remember(pkg) { pkg.cards.associate { it.id to it.title } }
+        SettingsSection("插件页面 · 启用后显示在「更多」") {
+            pkg.pages.forEachIndexed { index, page ->
+                if (index > 0) SettingsRowDivider()
+                SettingsRow(page.title, subtitle = page.cardIds.joinToString(" → ") { titles.getValue(it) })
+            }
+        }
+    }
     var expanded by remember(pkg.sha256, expandFirst) {
         mutableStateOf(pkg.cards.firstOrNull()?.id?.takeIf { expandFirst })
     }

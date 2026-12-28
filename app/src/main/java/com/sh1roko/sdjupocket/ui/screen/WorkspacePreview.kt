@@ -50,14 +50,15 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
     val colors = MiuixTheme.colorScheme
     val tabs = workspace.availableTabs(modules)
     val start = workspace.safeStart(modules)
-    val external = LocalPlugins.current.cards
+    val plugins = LocalPlugins.current
+    val external = plugins.cards
     val cards = workspace.cards.filter { it.visible && it.available(modules, external.keys) }
     fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.takeIf { card.supported }?.card?.title ?: card.label
-    val actions = workspace.actions.filter { modules.resolveAction(it) != null }
+    val actions = workspace.actions.filter { modules.resolveAction(it) != null || it in plugins.pages }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val labels = when (section) {
         2 -> cards.map(::title)
-        3 -> actions.map(::workspaceLabel)
+        3 -> actions.map(plugins::actionLabel)
         else -> tabs.map { workspaceLabel(it) + if (it == start) " · 起始页" else "" }
     }
     AppCard(
@@ -83,7 +84,7 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
         }
     }
     if (expanded) WorkspaceDialog("概览预览 · 示例数据", { expanded = false }) {
-        SettingsRow("快捷动作", subtitle = actions.joinToString(" · ", transform = ::workspaceLabel).ifEmpty { "无" })
+        SettingsRow("快捷动作", subtitle = actions.joinToString(" · ", transform = plugins::actionLabel).ifEmpty { "无" })
         if (cards.isEmpty()) SettingsRow("未显示卡片")
         else {
             // Only compose one sample at a time, even if a template contains many clocks.
@@ -105,7 +106,7 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             }
         }
         SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString(" · ", transform = ::workspaceLabel))
-        val missing = workspace.missing(modules, external.keys)
+        val missing = workspace.missing(modules, external.keys, plugins.pages.keys)
         if (missing.isNotEmpty()) SettingsRow("暂不可用", subtitle = missing.joinToString("、", transform = ::workspaceLabel))
     }
 }

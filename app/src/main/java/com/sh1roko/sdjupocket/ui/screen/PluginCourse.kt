@@ -43,7 +43,17 @@ internal fun rememberPluginCourse(
             }
         }
     }
+    return rememberVisibleCourse(candidates, modules, scroll)
+}
+
+@Composable
+internal fun rememberVisibleCourse(
+    candidates: Map<String, CardBinding>,
+    modules: ModuleSnapshot,
+    scroll: LazyListState,
+): State<String?>? {
     if (candidates.isEmpty()) return null
+    val surface = LocalPlugins.current
     val visible by remember(scroll, surface, candidates) {
         derivedStateOf {
             scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] }

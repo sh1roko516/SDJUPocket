@@ -141,14 +141,18 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
 @Composable
 internal fun ExtensionSummary(
     binding: CardBinding, modules: ModuleSnapshot, clock: State<Instant>,
-    course: State<String?>?, academic: AcademicViewModel, open: (Destination) -> Unit,
+    course: State<String?>?, academic: AcademicViewModel?, open: (Destination) -> Unit,
+    openPage: ((PluginPageBinding) -> Unit)? = null,
+    showManage: Boolean = true,
 ) {
     val surface = LocalPlugins.current
+    if (!surface.current() || surface.cards[binding.card.id] !== binding) return
     val permitted = surface.readsExams(binding, modules)
     val text = when {
         !binding.showsExam -> null
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
         !permitted -> "未授权"
+        academic == null -> "正在读取考试安排"
         else -> {
             val exams by academic.exams.collectAsState()
             val now by clock
@@ -173,8 +177,10 @@ internal fun ExtensionSummary(
         binding.install, binding.card, text, courseText,
         onExams = if (!permitted) null else ({
             if (surface.readsExams(binding, modules)) open(Destination.ExamsAndGrades)
-            else open(Destination.Plugins)
         }),
-        onManage = { open(Destination.Plugins) },
+        onManage = if (showManage) ({ if (surface.current()) open(Destination.Plugins) }) else null,
+        onPage = openPage?.let { navigate ->
+            { spec -> surface.link(binding, spec)?.let(navigate) }
+        },
     )
 }
