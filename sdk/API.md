@@ -1,10 +1,10 @@
-# 口袋电机声明式插件 API 1–4
+# 口袋电机声明式插件 API 1–5
 
-SDK 0.4.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
+SDK 0.5.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
 
 入口为 manifest.json，视图文件入口为 #/$defs/View。离线模拟消息不放入包内。
 
-各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3，设置和条件组件至少为 4。只提高 api.max 不会开启新功能。
+各版本均执行封闭字段校验。省略可选字段使用默认值。出现未知字段、类型、动作、必需能力或不兼容版本时拒绝整个包。按 api.min 限制功能，下一节课至少为 2，页面和页面入口至少为 3，设置和条件组件至少为 4，待交作业至少为 5。只提高 api.max 不会开启新功能。
 
 ## 能力目录
 
@@ -15,7 +15,8 @@ SDK 0.4.0 · 由 `sdplugin generate` 从 [schema.json](schema.json) 生成。
 | academic.exams 1.0.0 | 1 | 稳定 | academic.exams.read | 当前账号与插件授权。nextExam 只显示宿主格式化的一场考试，openExams 只打开宿主考试页。无分页、轮询、缓存时间查询和原始记录导出。撤权时同时停用插件并隐藏所有卡片 | DEPENDENCY, INCOMPATIBLE, denied, offline, unavailable |
 | schedule.next 1.0.0 | 2 | 稳定 | schedule.next.read | 当前账号与插件授权。nextCourse 仅显示本地课表中下一节课的课程名和开始时间，无教师、地点、原始记录、联网或导航。撤权时停用插件并隐藏其卡片 | DEPENDENCY, INCOMPATIBLE, denied, empty |
 | pages 1 | 3 | 稳定 | 无新权限 | 本插件内的页面和概览入口。每包 1–4 个页面，每页按顺序复用 1–8 张不同卡片。页面中的卡片不可含 openPage。授权与停用对整个包生效 | FIELD, INCOMPATIBLE, REFERENCE, LIMIT |
-| Preview 1 | SDK 0.1.0 | 实验 | 无账号，纯合成数据 | 本地离线预览。按给定时钟重放至多 16 帧，无宿主消息接口。支持状态独立于授权状态 | denied, offline, unavailable, empty |
+| study.assignments 1.0.0 | 5 | 稳定 | study.assignments.read | 当前账号与插件授权。nextAssignment 仅展示待交数量和最早截止的一份作业摘要。无原始列表、正文、链接、跳转或提交。撤权时停用整个插件 | DEPENDENCY, INCOMPATIBLE, denied, offline, unavailable, empty, logged-out, stale |
+| Preview 1 | SDK 0.1.0 | 实验 | 无账号，纯合成数据 | 本地离线预览。按给定时钟重放至多 16 帧，无宿主消息接口。支持状态独立于授权状态 | denied, offline, unavailable, empty, logged-out, stale |
 
 当前不支持以下能力。
 
@@ -59,7 +60,9 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | denied | 否 | 当前账号无授权，前往模块管理核对权限 |
 | offline | 是 | 连接恢复后在宿主内刷新 |
 | unavailable | 是 | 等待数据源恢复后在宿主内重试 |
-| empty | 否 | 暂无符合条件的记录，可在宿主检查课表或考试安排 |
+| empty | 否 | 暂无符合条件的记录，可在宿主检查课表、考试安排或待交作业 |
+| logged-out | 否 | 登录学习通后查看待交作业 |
+| stale | 是 | 上次结果，更新失败。可在学习页刷新 |
 
 ## 类型
 
@@ -76,9 +79,9 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | `source` | `string` | 否 | 作者声明的来源标识，默认 local，不证明发布者身份 · `^[a-z][a-z0-9._-]{0,95}$` |
 | `version` | `string` | 是 | 三段非负整数，各段上限 2147483647，不允许多余前导零 · `^(0\|[1-9][0-9]{0,9})(\.(0\|[1-9][0-9]{0,9})){2}$` |
 | `kind` | `"declarative"` | 是 | 仅声明式 |
-| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限 |
+| `api` | `Api` | 是 | 宿主 API 闭区间，须覆盖 1、2、3、4 或 5。下限不能超过上限 |
 | `requires` | `Requirements` | 是 | 能力范围，零权限时使用空对象 |
-| `permissions` | `Array<"academic.exams.read" \| "schedule.next.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–2 项 · 不可重复 |
+| `permissions` | `Array<"academic.exams.read" \| "schedule.next.read" \| "study.assignments.read">` | 是 | 与 requires 和组件使用一一对应。声明不等于授权 · 0–3 项 · 不可重复 |
 | `network` | `[]` | 是 | 固定为空数组 · 0–0 项 |
 | `resources` | `Array<ResourcePath>` | 否 | 可选，列出所有使用的文本资源 · 0–256 项 · 不可重复 |
 | `cards` | `Array<Card>` | 是 | 插件贡献的卡片 · 1–8 项 |
@@ -86,11 +89,11 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 ### Api
 
-宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限
+宿主 API 闭区间，须覆盖 1、2、3、4 或 5。下限不能超过上限
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `min` | `number` | 是 | 包含下限 · 1–4 |
+| `min` | `number` | 是 | 包含下限 · 1–5 |
 | `max` | `number` | 是 | 包含上限 · 1–2147483647 |
 
 ### Requirements
@@ -100,7 +103,8 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
 | `academic.exams` | `string` | 否 | 单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
-| `schedule.next` | `string` | 否 | 仅 API 2，单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
+| `schedule.next` | `string` | 否 | API 2 起，单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
+| `study.assignments` | `string` | 否 | API 5 起，单个 ASCII 空格分隔，左闭右开，须覆盖 1.0.0，例如 >=1.0.0 <2.0.0 · `^>=[0-9.]+ <[0-9.]+$` |
 
 ### Card
 
@@ -125,7 +129,7 @@ Bytes 表示字节，Units 表示 UTF-16 码元，层级从 1 开始。
 
 递归组件树，无跨视图引用。静态文案在 text 和 resource 中二选一，用户备注仅由 settingText 渲染
 
-`Container | Label | Progress | NextExam | NextCourse | Button | OpenPage | IfSetting | SettingText`
+`Container | Label | Progress | NextExam | NextCourse | Button | OpenPage | IfSetting | SettingText | NextAssignment`
 
 ### Container
 
@@ -186,17 +190,19 @@ API 2 起，需下一节课读取授权。宿主按 Asia/Shanghai 取今天或�
 
 ### Preview
 
-离线模拟器的单帧消息，仅供开发者查看。考试、课程就绪时分别包含 exam、course
+离线模拟器的单帧消息，仅使用合成数据。考试、课程和作业结果相互独立
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `fixture` | `"exams-empty" \| "exams-next" \| "offline" \| "revoked" \| "cross-term" \| "long-title" \| "source-unavailable" \| "courses-next" \| "courses-tomorrow" \| "courses-empty"` | 是 | 合成场景 |
-| `at` | `string` | 是 | 带 UTC 偏移的 ISO 8601 时间，统一展示为 +08:00 |
+| `fixture` | `"exams-empty" \| "exams-next" \| "offline" \| "revoked" \| "cross-term" \| "long-title" \| "source-unavailable" \| "courses-next" \| "courses-tomorrow" \| "courses-empty" \| "assignments-next" \| "assignments-estimated" \| "assignments-empty" \| "assignments-logged-out" \| "assignments-boundary" \| "assignments-stale"` | 是 | 合成场景 |
+| `at` | `string` | 是 | 带 UTC 偏移的 ISO 8601 时间，秒的小数部分最多 6 位，统一展示为 +08:00 |
 | `authorization` | `"granted" \| "denied" \| "none"` | 是 | 本帧合成授权状态 |
-| `result` | `"ok" \| "empty" \| "denied" \| "offline" \| "unavailable"` | 是 | 考试模拟结果，纯课程包为课程结果，静态卡返回 ok |
+| `result` | `"ok" \| "empty" \| "denied" \| "offline" \| "unavailable" \| "logged-out" \| "stale"` | 是 | 取可见考试、课程、作业中的首个结果，静态卡返回 ok，撤权返回 denied |
 | `exam` | `string` | 否 | 合成考试显示文案，缺失时不保留旧文案 |
 | `courseResult` | `"ok" \| "empty" \| "denied"` | 否 | 仅在包内使用 nextCourse 时提供此项，独立于考试结果 |
 | `course` | `string` | 否 | 合成课程显示文案，缺失时不保留旧文案 |
+| `assignmentResult` | `"ok" \| "empty" \| "denied" \| "offline" \| "unavailable" \| "logged-out" \| "stale"` | 否 | 仅在有可见 nextAssignment 时提供，更新失败但有上次结果时为 stale，即使旧作业均已到期 |
+| `assignment` | `PreviewAssignment` | 否 | 一份合成待交作业摘要，仅在作业结果为 ok 或 stale 且仍有待交项时出现 |
 
 ### Page
 
@@ -302,3 +308,24 @@ API 4 起。宿主把本卡文本设置直接显示为单行来源的普通文�
 | --- | --- | --- | --- |
 | `type` | `"settingText"` | 是 | 组件类型 |
 | `field` | `SettingKey` | 是 | 卡片内的稳定设置标识或单选项标识 · `^[a-z][a-z0-9_-]{0,31}$` |
+
+### NextAssignment
+
+API 5 起，需 study.assignments.read。按上海时间展示最早截止的一项待交作业，严格排除已经截止的作业。仅剩余时间在不足 24 小时时预警。不接受参数、链接或动作
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `type` | `"nextAssignment"` | 是 | 组件类型 |
+
+### PreviewAssignment
+
+一份合成待交作业摘要，仅在作业结果为 ok 或 stale 且仍有待交项时出现
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `title` | `string` | 是 | 清理空白后的作业名，空时为未命名作业 · 最多 80 个 UTF-16 码元 |
+| `course` | `string` | 是 | 清理空白后的课程名，空时不展示 · 最多 80 个 UTF-16 码元 |
+| `deadline` | `string` | 是 | 截止或预计截止，上海时区 yyyy-MM-dd HH:mm |
+| `remaining` | `string` | 是 | 向下取整至分钟，未满一分钟显示不足 1 分钟 |
+| `urgent` | `boolean` | 是 | 严格少于 24 小时，仅强调剩余时间 |
+| `count` | `number` | 是 | 未到截止时刻的待交数量 · 1–2147483647 |

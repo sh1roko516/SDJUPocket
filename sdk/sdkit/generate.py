@@ -21,7 +21,7 @@ def ts(node):
     if "type" not in node:
         return " | ".join(map(ts, node["oneOf"]))
     if node["type"] != "object":
-        return "number" if node["type"] == "integer" else "string"
+        return "number" if node["type"] == "integer" else node["type"]
 
     def fields(choice):
         extra = set(choice.get("required", []))

@@ -1,8 +1,8 @@
 # 口袋电机离线插件 SDK
 
-SDK 0.4.0 支持声明式插件 API 1 至 4。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
+SDK 0.5.0 支持声明式插件 API 1 至 5。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
 
-[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md)、[API 2 课程卡边界](compat/api2/README.md)、[API 3 页面用例](tests/test_api3_pages.py) 和 [API 4 设置用例](tests/test_api4_settings.py)。
+[兼容政策](COMPATIBILITY.md) 列出已支持的能力与迁移窗口。可以独立复验 [API 1 历史样例](compat/api1/README.md)、[API 2 课程卡边界](compat/api2/README.md)、[API 3 页面用例](tests/test_api3_pages.py)、[API 4 设置用例](tests/test_api4_settings.py) 和 [API 5 作业时间边界](compat/api5/next-assignment.json)。
 
 ## 单独使用 SDK
 
@@ -113,7 +113,29 @@ python sdk/sdplugin inspect ./dist/focus.sdplugin
 3. 在 [视图](examples/study-focus/views/focus.json) 中用 `ifSetting` 匹配开关或选项的确切值，用 `settingText` 展示文本。文本不能作为条件、网址、动作参数或代码。变换顺序可把同一组显示内容放到不同条件下，无需脚本。
 4. 全部分支都计入节点上限和权限校验。即使默认收起，也要声明使用的权限。隐藏后不渲染对应内容，不因该分支查询宿主数据。复用一个视图文件时，各张卡的声明都须独立通过校验。
 
-## 六份示例
+## 展示最近一份待交作业
+
+[作业便签](examples/assignment-focus) 只使用 `study.assignments` 1.0.0。默认情况下，概览卡片和「作业提醒」页面都显示作业摘要与提示。可用 `--settings` 分别调整两个位置。以下命令在仓库根目录执行。
+
+```sh
+python sdk/sdplugin create ./homework --template assignment-focus
+python sdk/sdplugin check ./homework
+python sdk/sdplugin dev ./homework --replay assignments-next,assignments-estimated,assignments-empty,assignments-boundary,assignments-logged-out,offline,assignments-stale,revoked
+python sdk/sdplugin build ./homework
+python sdk/sdplugin inspect ./dist/homework.sdplugin
+```
+
+打开 `dist/homework.preview.html`。默认时刻有两项待交，第一帧应只出现「实验报告」和课程「示例物理」，显示「截止 2027-01-04 08:30」「剩余 30 分钟」和「2 项待交」。第二帧预计截止时间距现在恰好一天，剩余时间应使用普通颜色。再运行下列命令，核对概览只显示作业、页面只显示提示。
+
+```sh
+python sdk/sdplugin dev ./homework --fixture assignments-next --settings sdk/fixtures/assignment-focus.json
+```
+
+添加到自己的卡片时，设置 `api.min` 至少为 5，在 `requires` 中加入 `"study.assignments": ">=1.0.0 <2.0.0"`，在 `permissions` 中加入 `"study.assignments.read"`。唯一的新节点为 `{"type":"nextAssignment"}`，不接受额外字段。隐藏分支仍须声明权限，实际渲染先应用可见条件。若概览和每个页面都隐藏此节点，模拟器不会生成作业数据。
+
+按[时间边界用例](compat/api5/next-assignment.json)核对截止行为。宿主从已筛选的待交列表中排除已到截止时刻的项目，按最早截止时间选择一项，同一时刻取原顺序的第一项。作业名和课程名各最多 80 个 UTF-16 码元，空作业名显示「未命名作业」，空课程名省略。展示截止或预计截止时间，格式为上海时区的 `yyyy-MM-dd HH:mm`。剩余时间向下取整，不满一分钟显示「不足 1 分钟」。严格少于 24 小时才强调剩余时间。作业节点没有链接、宿主跳转或提交操作。
+
+## 七份示例
 
 在空目录中完成下列流程。对每个目录执行 `sdplugin check 目录`、`sdplugin dev 目录`、`sdplugin build 目录` 和 `sdplugin inspect ./dist/目录.sdplugin`。
 
@@ -124,9 +146,10 @@ python sdk/sdplugin inspect ./dist/focus.sdplugin
 | `sdplugin create course --template next-course` | 仅声明下一节课读取，使用 `--fixture courses-next` 模拟授权后的显示 |
 | `sdplugin create agenda --template campus-agenda` | 课程和考试分别授权。启用后在「更多」打开学习日程 |
 | `sdplugin create focus --template study-focus` | 课程、考试和提醒可以在概览和「今日学习」分别设置 |
+| `sdplugin create homework --template assignment-focus` | 仅声明待交作业读取，使用 `--fixture assignments-next` 预览 |
 | `sdplugin create gpa --template gpa-summary` | 无权限，静态展示合成 GPA 3.70，计入两门课、共五学分 |
 
-GPA 示例只演示已投影成绩的展示。API 1 至 4 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
+GPA 示例只演示已投影成绩的展示。API 1 至 5 均不能读取真实成绩。在仓库根目录执行 `python sdk/examples/gpa_fixture.py` 可复算示例视图。它用合成的有效绩点乘学分再除以总学分，四舍五入保留两位。三学分对应 3.9，两学分对应 3.4。跳过缺失或非正学分、无绩点和不可计入的行。样例假设上游已经完成学期内去重和绩点换算，没有自建学校换算表。Python 文件留在示例包外，手机只展示静态结果。
 
 ### 手动导入
 
@@ -135,11 +158,12 @@ GPA 示例只演示已投影成绩的展示。API 1 至 4 均不能读取真实�
 3. 安装后默认停用。Hello 与 GPA 无需数据授权即可启用。考试卡和课程卡需分别授权当前账号的考试读取和下一节课读取，再打开「启用插件」。考试按钮只打开宿主考试页。
 4. 启用课前手册后，打开「更多」底部的「学习日程」，点「查看考试安排」，返回时应留在原来的插件页面。「管理」打开当前插件详情。还可在「工作区 → 动作」添加页面，或在「工作区 → 卡片」添加课前速览。
 5. 启用学习便签。在「工作区 → 卡片」添加学习速览，点齿轮复制一份后保存。只在第一张卡上点「设置」关闭考试，修改备注，检查第二张卡仍保持默认。打开「更多 → 今日学习」，单独设置考试优先。重启后核对三个位置，分别尝试取消、恢复默认和更换方案。备注会直接显示在界面上，请勿填写敏感信息。
-6. 撤销任一所需权限后检查插件是否停用、受保护卡片、页面和快捷动作是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
+6. 安装作业便签，分别检查未授权、已授权但未登录学习通、登录后有待交作业的状态。把「待交作业」添加到概览，在「更多 → 作业提醒」单独关闭「显示待交作业」，保留提交提示。确认概览不受影响。
+7. 撤销任一所需权限后检查插件是否停用、受保护卡片、页面和快捷动作是否消失。升级时保持 ID 和来源不变并提高版本号，重新核对权限。可在详情页回滚到上一可用版本或移除插件。SDK 不操作手机，也不能判断某个账号的实际授权。
 
 ## 模拟时钟和重放
 
-默认合成时刻为 `2027-01-04T08:00:00+08:00`。用 `--at` 指定带 UTC 偏移的 ISO 8601 时间，支持 `Z`。模拟器按固定 UTC+08:00 显示现代上海时间。距离考试按实际时差向上取整到分钟，满一天再向上取整到小时，已到开考时间按无待考处理。可用 `--fixture` 查看单个场景，或用 `--replay` 按顺序重放至多 16 个场景。时钟在同一次重放中固定。
+默认合成时刻为 `2027-01-04T08:00:00+08:00`。用 `--at` 指定带 UTC 偏移的 ISO 8601 时间，支持 `Z`，秒的小数部分最多 6 位。模拟器按固定 UTC+08:00 显示现代上海时间。距离考试按实际时差向上取整到分钟，满一天再向上取整到小时，已到开考时间按无待考处理。可用 `--fixture` 查看单个场景，或用 `--replay` 按顺序重放至多 16 个场景。时钟在同一次重放中固定。
 
 | 场景 | 合成输入 |
 | --- | --- |
@@ -148,15 +172,21 @@ GPA 示例只演示已投影成绩的展示。API 1 至 4 均不能读取真实�
 | `courses-next` | 2027 年 1 月 4 日 08:10 的示例物理，下一场为 1 月 5 日 10:00 的示例英语 |
 | `courses-tomorrow` | 课表仅有 2027 年 1 月 5 日 10:00 的示例英语 |
 | `courses-empty` | 没有后续课程 |
-| `offline` | 设备离线，考试无缓存，仍可展示本地课程 |
+| `assignments-next` | 两份待交，第一份于 2027 年 1 月 4 日 08:30 截止 |
+| `assignments-estimated` | 预计 2027 年 1 月 5 日 08:00 截止 |
+| `assignments-empty` | 暂无待交作业 |
+| `assignments-boundary` | 唯一一项在默认合成时刻截止，可将 `--at` 设为 `2027-01-04T07:59:59+08:00` 对比 |
+| `assignments-logged-out` | 有插件授权，但未登录学习通 |
+| `assignments-stale` | 作业更新失败，有上次结果 |
+| `offline` | 设备离线，考试和作业均无缓存，仍可展示本地课程 |
 | `revoked` | 撤销授权，停用插件并隐藏卡片及页面 |
 | `cross-term` | 下一学期 2027 年 3 月 1 日 13:00 的考试 |
-| `long-title` | 合成考试与当天课程使用超长名称 |
-| `source-unavailable` | 数据来源不可用，无考试缓存或离线课表 |
+| `long-title` | 合成考试、课程和作业使用超长名称 |
+| `source-unavailable` | 数据来源不可用，无考试缓存、离线课表或作业数据 |
 
-考试专项场景沿用 `courses-next` 的课程，课程专项场景沿用 `exams-next` 的考试。设置 `--at` 只移动时钟，不移动模拟数据。混合卡的 `frames` 分别用 `result` 和 `courseResult` 报告考试与课程的结果，`exam` 和 `course` 仅在对应内容可见时出现。零权限卡忽略数据和撤权场景。
+单项场景中，其他数据沿用 `exams-next`、`courses-next` 和 `assignments-next` 的合成输入。`--at` 只移动时钟。混合卡的 `frames` 中，`result` 依考试、课程、作业顺序取首个可见数据源的结果。课程和作业还分别提供 `courseResult`、`assignmentResult`。有内容时才出现 `exam`、`course` 和 `assignment`。作业结果为 `stale` 时附「上次结果，更新失败」。即使旧作业均已截止，仍保留失败提示并省略 `assignment`。撤权场景隐藏整个需授权插件。零权限卡忽略数据和撤权场景。
 
-模拟器不运行 Android UI，也不执行按钮动作、导航、账号切换或真实缓存策略。HTML 字体、截断、颜色和无障碍效果可能与真机不同。真机只向受控组件提供宿主格式化的名称（最多 80 个 UTF-16 码元）、开始时间、考试倒计时或状态文案。地点、座位、账号、凭据和原始记录均不传给插件。
+模拟器不运行 Android UI，也不执行按钮动作、导航、账号切换或真实缓存策略。HTML 字体、截断、颜色和无障碍效果可能与真机不同。真机只向受控组件提供宿主格式化的名称（最多 80 个 UTF-16 码元）、开始或截止时间、剩余时间、待交数量或状态文案。地点、座位、账号、凭据和原始记录均不传给插件。
 
 ## 包、兼容性和诊断
 

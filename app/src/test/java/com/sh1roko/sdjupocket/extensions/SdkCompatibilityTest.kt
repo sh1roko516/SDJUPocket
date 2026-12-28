@@ -11,10 +11,12 @@ import org.junit.Test
 class SdkCompatibilityTest {
     @Test fun sharedFixturesAgreeWithSupportedApis() {
         val cases = javaClass.getResourceAsStream("/cases.json")!!.bufferedReader().use { JSONArray(it.readText()) }
-        assertTrue(cases.length() >= 40)
+        assertTrue(cases.length() >= 97)
         val names = (0 until cases.length()).map { cases.getJSONObject(it).getString("name") }.toSet()
         assertEquals(cases.length(), names.size)
         assertTrue(names.containsAll(listOf(
+            "assignment-only", "assignment-no-declarations", "assignment-old-api", "assignment-hidden",
+            "assignment-hidden-ungranted", "assignment-action", "assignment-all-three", "assignment-extra-permission",
             "button-only-authorized-manifest", "button-only-missing-permission", "next-course",
             "next-course-mixed", "api1-to-2-next-course", "next-course-no-button",
             "settings-all", "settings-shared-view", "settings-conditional-permission", "settings-hidden-link",
@@ -34,6 +36,16 @@ class SdkCompatibilityTest {
             val valid = try {
                 val pkg = PluginCodec.parse(output.toByteArray())
                 when (case.getString("name")) {
+                    "assignment-only" -> {
+                        assertEquals(5, pkg.apiMin)
+                        assertEquals(setOf(PluginCodec.ASSIGNMENTS_READ), pkg.permissions)
+                        assertEquals(PluginNode.NextAssignment, pkg.cards.single().root)
+                    }
+                    "assignment-all-three" -> {
+                        assertEquals(setOf(PluginCodec.ASSIGNMENTS_READ, PluginCodec.EXAMS_READ, PluginCodec.COURSE_READ), pkg.permissions)
+                        val nodes = (pkg.cards.single().root as PluginNode.Items).children
+                        assertEquals(listOf(PluginNode.NextAssignment, PluginNode.NextExam, PluginNode.NextCourse), nodes)
+                    }
                     "settings-all" -> {
                         val card = pkg.cards.single()
                         val schema = requireNotNull(card.settings)

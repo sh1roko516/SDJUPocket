@@ -245,6 +245,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             grants = buildSet {
                 if (fields[3].getOrNull(1) == '1') add(PluginCodec.EXAMS_READ)
                 if (fields[3].getOrNull(2) == '1') add(PluginCodec.COURSE_READ)
+                if (fields[3].getOrNull(3) == '1') add(PluginCodec.ASSIGNMENTS_READ)
             },
             origin = if (signed) origin(fields[4]) else null,
             previousOrigin = if (signed && previous != null) origin(fields[5]) else null,
@@ -269,14 +270,16 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     private fun CatalogOrigin.encode() = "$channel:$sequence:$fingerprint"
 
     private fun encode(record: PluginRecord): String {
-        // Preserve the original two bytes (enabled, exam) and checksum for existing installations.
-        // A course grant is always explicit and never inferred from an old exam grant.
+        // Preserve legacy checksums. Only API 5 assignment readers get a fourth flag,
+        // with an explicit course placeholder so older grants can never imply this one.
+        val assignments = PluginCodec.ASSIGNMENTS_READ in record.pkg.permissions
         val flags = buildString {
             append(if (record.enabled) '1' else '0')
             append(if (PluginCodec.EXAMS_READ in record.grants) '1' else '0')
-            if (PluginCodec.COURSE_READ in record.pkg.permissions) {
+            if (assignments || PluginCodec.COURSE_READ in record.pkg.permissions) {
                 append(if (PluginCodec.COURSE_READ in record.grants) '1' else '0')
             }
+            if (assignments) append(if (PluginCodec.ASSIGNMENTS_READ in record.grants) '1' else '0')
         }
         val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
         val payload = when {

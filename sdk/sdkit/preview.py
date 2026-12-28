@@ -1,11 +1,12 @@
 """Replay local synthetic states as an inert, standalone HTML document."""
 
+import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from html import escape
 from io import BytesIO
 
-from .contract import COURSES, DEFS, EXAMS, PROTOCOL, Invalid, label, valid_condition, validate
+from .contract import ASSIGNMENTS, COURSES, DEFS, EXAMS, PROTOCOL, Invalid, label, valid_condition, validate
 
 ZONE = timezone(timedelta(hours=8))
 DEFAULT_TIME = "2027-01-04T08:00:00+08:00"
@@ -14,16 +15,25 @@ MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 THEMES = {"light": "浅色", "dark": "深色", "large": "大字体"}
 EMPTY = "暂无待参加的考试"
 COURSE_EMPTY = "今天和明天暂无后续课程或缺少离线课表"
+ASSIGNMENT_EMPTY = "暂无待交作业"
+ASSIGNMENT_LOGIN = "登录学习通后查看待交作业"
+ASSIGNMENT_ERROR = "暂时无法读取作业，请在学习页刷新"
+ASSIGNMENT_STALE = "上次结果，更新失败"
 
 
 def clock(value):
     try:
+        # Python 3.11+ silently drops sub-microseconds, which can reverse an exact
+        # deadline or urgency comparison. Older versions require 3 or 6 digits.
+        if re.search(r"[.,][0-9]{7}", value):
+            raise ValueError
+        value = re.sub(r"[.,]([0-9]{1,6})(?=[Z+-]|$)", lambda m: "." + m[1].ljust(6, "0"), value)
         parsed = datetime.fromisoformat(value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else ""))
         if parsed.tzinfo is None:
             raise ValueError
         return parsed.astimezone(ZONE)
     except (ValueError, OverflowError):
-        raise Invalid("dev", "--at", "请使用带时区的 ISO 8601 时间") from None
+        raise Invalid("dev", "--at", "请使用带时区的 ISO 8601 时间，秒的小数部分最多 6 位") from None
 
 
 def countdown(start, now):
@@ -59,6 +69,58 @@ def next_course(fixture, now):
         if start > now and (start.date() - now.date()).days in (0, 1):
             return f"{course_title(name)} · {start.month}月{start.day}日 {start:%H:%M}"
     return None
+
+
+def next_assignment(items, now):
+    """Project just one item from synthetic pending work. The first deadline wins ties."""
+    first, deadline, count = None, None, 0
+    for item in items:
+        due = clock(item["deadline"])
+        if due <= now:
+            continue
+        count += 1
+        if first is None or due < deadline:
+            first, deadline = item, due
+    if first is None:
+        return None
+    left = deadline - now
+    minutes = left // timedelta(minutes=1)
+    hours, mins = divmod(minutes, 60)
+    if hours >= 24:
+        remaining = f"剩余 {hours // 24} 天 {hours % 24} 小时"
+    elif hours:
+        remaining = f"剩余 {hours} 小时 {mins} 分钟"
+    elif minutes:
+        remaining = f"剩余 {minutes} 分钟"
+    else:
+        remaining = "不足 1 分钟"
+    prefix = "预计截止" if first["approximate"] else "截止"
+    return {"title": course_title(first["title"]) or "未命名作业", "course": course_title(first["course"]),
+            "deadline": f"{prefix} {deadline:%Y-%m-%d %H:%M}", "remaining": remaining,
+            "urgent": left < timedelta(days=1), "count": count}
+
+
+def assignment_frame(fixture, now):
+    if fixture == "assignments-logged-out":
+        return "logged-out", None
+    if fixture in ("offline", "source-unavailable"):
+        return ("offline" if fixture == "offline" else "unavailable"), None
+    if fixture == "assignments-empty":
+        return "empty", None
+    items = [
+        {"title": "实验报告", "course": "示例物理", "deadline": "2027-01-04T08:30:00+08:00", "approximate": False},
+        {"title": "阅读笔记", "course": "示例英语", "deadline": "2027-01-06T10:00:00+08:00", "approximate": False},
+    ]
+    if fixture == "assignments-boundary":
+        items = [dict(items[0], deadline=DEFAULT_TIME)]
+    elif fixture == "assignments-estimated":
+        items = [dict(items[1], deadline="2027-01-05T08:00:00+08:00", approximate=True)]
+    elif fixture == "long-title":
+        items[0].update(title="综合实验报告" * 15, course="工程应用基础与综合实践" * 10)
+    projected = next_assignment(items, now)
+    if fixture == "assignments-stale":
+        return "stale", projected
+    return ("empty" if projected is None else "ok"), projected
 
 
 def configured_views(manifest, views, overrides):
@@ -115,16 +177,19 @@ def shows(node, kind):
     return node is not None and (node["type"] == kind or any(shows(item, kind) for item in node.get("children", ())))
 
 
-def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False, needs_courses=False):
+def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False, needs_courses=False,
+          reads_assignments=False, needs_assignments=False):
     if fixture not in FIXTURES:
         raise Invalid("dev", "--fixture", "未知合成场景，请见 dev --help")
-    protected = needs_exams or needs_courses or reads_courses
+    protected = needs_exams or needs_courses or reads_courses or needs_assignments or reads_assignments
     state = {"fixture": fixture, "at": now.isoformat(), "result": "ok",
              "authorization": "granted" if protected else "none"}
     if fixture == "revoked" and protected:
         state.update(authorization="denied", result="denied")
         if reads_courses:
             state["courseResult"] = "denied"
+        if reads_assignments:
+            state["assignmentResult"] = "denied"
     elif reads_courses:
         course = next_course(fixture, now)
         state["courseResult"] = "ok" if course else "empty"
@@ -144,6 +209,13 @@ def frame(fixture, now, needs_exams, *, reads_exams=True, reads_courses=False, n
                 name = {"cross-term": "新学期模拟考试", "long-title": "跨学科综合能力与实践应用课程期末考核" * 8}.get(
                     fixture, "示例数学")
                 state["exam"] = f"{exam_title(name)} · {start.month}月{start.day}日 {start:%H:%M} · {countdown(start, now)}"
+    if reads_assignments and state["authorization"] == "granted":
+        result, assignment = assignment_frame(fixture, now)
+        state["assignmentResult"] = result
+        if assignment is not None:
+            state["assignment"] = assignment
+        if not reads_courses and not (needs_exams and reads_exams):
+            state["result"] = result
     validate(state, DEFS["Preview"], "dev")
     return state
 
@@ -162,6 +234,18 @@ def render(node, resources, state, page_links=None):
         return f'<p class="accent">{escape(state.get("exam", fallback))}</p>'
     if kind == "nextCourse":
         return f'<p class="accent">{escape(state.get("course", COURSE_EMPTY))}</p>'
+    if kind == "nextAssignment":
+        result = state["assignmentResult"]
+        if "assignment" not in state:
+            text = {"empty": ASSIGNMENT_EMPTY, "logged-out": ASSIGNMENT_LOGIN,
+                    "stale": f"{ASSIGNMENT_EMPTY} · {ASSIGNMENT_STALE}"}.get(result, ASSIGNMENT_ERROR)
+            return f"<p>{text}</p>"
+        item = state["assignment"]
+        course = f'<p>{escape(item["course"])}</p>' if item["course"] else ""
+        emphasis = ' class="urgent"' if item["urgent"] else ""
+        warning = f"<p>{ASSIGNMENT_STALE}</p>" if result == "stale" else ""
+        return (f'<strong>{escape(item["title"])}</strong>{course}<p{emphasis}>{escape(item["remaining"])}</p>'
+                f'<p>{escape(item["deadline"])}</p><p>{item["count"]} 项待交</p>{warning}')
     if kind == "openPage":
         # Generated local anchors only. An authored string never becomes a URL.
         anchor, title = page_links[node["page"]]
@@ -185,6 +269,8 @@ h4{font-size:1.2em}
 .dark{--accent:#b5caff;background:#1c2230;color:#fff}
 .large{font-size:150%}
 .accent,strong{color:var(--accent)}
+.urgent{color:#af2c21;font-weight:600}
+.dark .urgent{color:#ffaea6}
 button{color:inherit;font:inherit;border:1px solid;padding:.45em 1em;border-radius:2em;background:transparent}
 progress{display:block;width:100%;accent-color:var(--accent)}
 ul{padding:0}
@@ -224,15 +310,19 @@ def preview(project, fixtures, now, settings=None):
     rows = configured_views(manifest, views, {} if settings is None else settings)
     reads_exams = any(shows(node, "nextExam") for node in rows.values())
     reads_courses = any(shows(node, "nextCourse") for node in rows.values())
+    reads_assignments = any(shows(node, "nextAssignment") for node in rows.values())
     for i, fixture in enumerate(fixtures, 1):
         state = frame(fixture, now, EXAMS in manifest["requires"], reads_exams=reads_exams,
-                      reads_courses=reads_courses, needs_courses=COURSES in manifest["requires"])
+                      reads_courses=reads_courses, needs_courses=COURSES in manifest["requires"],
+                      reads_assignments=reads_assignments, needs_assignments=ASSIGNMENTS in manifest["requires"])
         frames.append(state)
         result = state["result"]
         if reads_exams and "courseResult" in state:
             result = f'考试 {result} · 课程 {state["courseResult"]}'
+        if reads_assignments and (reads_exams or reads_courses):
+            result += f' · 作业 {state["assignmentResult"]}'
         emit(f'<h2>{i} · {fixture}</h2><p>{state["at"]} · {state["authorization"]} · {result}</p>')
-        if state["result"] in ("offline", "unavailable"):
+        if reads_exams and state["result"] in ("offline", "unavailable"):
             emit(f'<p>{PROTOCOL["errors"][state["result"]][1]}。此场景无考试缓存。</p>')
         if state["authorization"] == "denied":
             emit("<p>已撤销授权。宿主同步停用插件并隐藏卡片，前往管理权限后可重新启用。</p>")

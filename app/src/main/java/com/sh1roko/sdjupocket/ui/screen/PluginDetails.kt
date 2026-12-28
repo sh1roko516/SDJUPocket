@@ -30,12 +30,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun permissionName(permission: String) = when (permission) {
     PluginCodec.EXAMS_READ -> "读取考试安排"
     PluginCodec.COURSE_READ -> "读取下一节课"
+    PluginCodec.ASSIGNMENTS_READ -> "读取待交作业摘要"
     else -> permission
 }
 
 private fun permissionNotice(permission: String) = when (permission) {
     PluginCodec.EXAMS_READ -> "读取当前账号下一场考试的名称和时间，用于展示倒计时，可打开口袋电机的考试安排。"
     PluginCodec.COURSE_READ -> "从当前账号的离线课表读取今天或明天尚未开始的下一节课，仅展示课程名和开始时间。"
+    PluginCodec.ASSIGNMENTS_READ -> "展示学习通待交总数、最近一项的标题、课程、截止时间和倒计时。显示卡片时，口袋电机可按学习页的登录设置联网同步。"
     else -> error("Unsupported permission")
 }
 

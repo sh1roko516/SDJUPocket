@@ -342,6 +342,50 @@ class PluginStoreTest {
         assertTrue(publisher.accepts(publisher.copy(digest = original.digest)))
     }
 
+    @Test fun assignmentPermissionIsIndependentAcrossUpgradeReopenAndRollback() {
+        val store = open()
+        store.apply(Install(pack(course = true)))
+        store.apply(Grant(ID, READ, true))
+        store.apply(Grant(ID, COURSE, true))
+        store.apply(Enable(ID, true))
+        assertEquals("111", pointer.readText().split(' ')[3])
+        val before = store.single().pkg
+        store.reject(Grant(ID, ASSIGNMENTS, true))
+        store.apply(Install(pack(version = "2.0.0", course = true, assignments = true), before.sha256))
+        assertEquals("0000", pointer.readText().split(' ')[3])
+        store.apply(Grant(ID, COURSE, true))
+        store.apply(Grant(ID, READ, true))
+        store.reject(Enable(ID, true))
+        val upgraded = open()
+        assertEquals(setOf(COURSE, READ), upgraded.single().grants)
+        upgraded.apply(Grant(ID, ASSIGNMENTS, true))
+        upgraded.apply(Enable(ID, true))
+        assertEquals("1111", pointer.readText().split(' ')[3])
+        assertTrue(open().state().allows(upgraded.single().pkg, ASSIGNMENTS))
+        upgraded.apply(Grant(ID, ASSIGNMENTS, false))
+        assertEquals(setOf(READ, COURSE), open().single().grants)
+        assertFalse(open().single().enabled)
+        upgraded.apply(Rollback(ID))
+        assertEquals("000", pointer.readText().split(' ')[3])
+        assertEquals(InstalledPlugin(before, false, emptySet(), false), open().single())
+    }
+
+    @Test fun assignmentOnlyReaderCannotAccidentallyGrantExamOrCourse() {
+        val store = open()
+        store.apply(Install(pack(exams = false, assignments = true)))
+        store.reject(Grant(ID, COURSE, true))
+        store.reject(Grant(ID, READ, true))
+        store.apply(Grant(ID, ASSIGNMENTS, true))
+        store.apply(Enable(ID, true))
+        assertEquals("1001", pointer.readText().split(' ')[3])
+        val restored = open().single()
+        assertEquals(setOf(ASSIGNMENTS), restored.grants)
+        assertTrue(open().state().allows(restored.pkg, ASSIGNMENTS))
+        assertFalse(open().state(B).allows(restored.pkg, ASSIGNMENTS))
+        store.apply(Enable(ID, false))
+        assertEquals("0000", pointer.readText().split(' ')[3])
+    }
+
     private fun pack(
         version: String = "1.2.0",
         source: String = "test.author",
@@ -349,12 +393,14 @@ class PluginStoreTest {
         exams: Boolean = true,
         course: Boolean = false,
         settings: Boolean = false,
+        assignments: Boolean = false,
     ): ByteArray {
-        val api = if (settings) 4 else if (course) 2 else 1
+        val api = if (assignments) 5 else if (settings) 4 else if (course) 2 else 1
         val fields = if (settings) ""","settings":{"version":1,"fields":[{"type":"text","id":"note","label":"备注","default":"test"}]}""" else ""
         val capabilities = buildList {
             if (exams) add("academic.exams")
             if (course) add("schedule.next")
+            if (assignments) add("study.assignments")
         }
         val requires = capabilities.joinToString(",", "{", "}") { """"$it":">=1.0.0 <2.0.0"""" }
         val permissions = capabilities.joinToString(",", "[", "]") { """"$it.read"""" }
@@ -364,9 +410,14 @@ class PluginStoreTest {
         """.trimIndent()
         val view = when {
             settings -> """{"type":"settingText","field":"note"}"""
-            course && exams -> """{"type":"list","children":[{"type":"nextExam"},{"type":"nextCourse"}]}"""
-            course -> """{"type":"nextCourse"}"""
-            exams -> """{"type":"nextExam"}"""
+            capabilities.isNotEmpty() -> {
+                val nodes = buildList {
+                    if (exams) add("""{"type":"nextExam"}""")
+                    if (course) add("""{"type":"nextCourse"}""")
+                    if (assignments) add("""{"type":"nextAssignment"}""")
+                }
+                nodes.singleOrNull() ?: nodes.joinToString(",", """{"type":"list","children":[""", "]}")
+            }
             else -> """{"type":"text","text":"test"}"""
         }
         val output = ByteArrayOutputStream()
@@ -387,5 +438,6 @@ class PluginStoreTest {
         const val OTHER = "test.hello"
         const val READ = PluginCodec.EXAMS_READ
         const val COURSE = PluginCodec.COURSE_READ
+        const val ASSIGNMENTS = PluginCodec.ASSIGNMENTS_READ
     }
 }

@@ -103,7 +103,10 @@ internal fun OverviewScreen(
     }
     val scroll = rememberLazyListState()
     val officialExams = remember(cards) { cards.any { it.item == OverviewItem.Exams } }
-    val data = rememberPluginProjections(active, pluginRows, modules, scroll, academic, automaticExams = !officialExams)
+    val data = rememberPluginProjections(
+        active, pluginRows, modules, scroll, academic, automaticExams = !officialExams,
+        automaticAssignments = OverviewItem.Homework !in visible,
+    )
     val clock = rememberCampusClock(active && (officialExams || data.examVisible || visible.any {
         it == OverviewItem.Homework || it == OverviewItem.Schedule || it == OverviewItem.Clock
     }))
@@ -180,7 +183,7 @@ internal fun OverviewScreen(
                     if (!instance.supported) return@items
                     val binding = pluginRows[instance.instance] ?: return@items
                     ExtensionSummary(
-                        binding, modules, clock, data.course, data.academic, onOpen,
+                        binding, modules, clock, data, onOpen,
                         rowKey = instance.instance, openPage = onOpenPlugin,
                     )
                     return@items

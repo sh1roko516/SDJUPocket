@@ -9,14 +9,14 @@ export type Manifest = {
   "kind": "declarative";
   "api": Api;
   "requires": Requirements;
-  "permissions": Array<"academic.exams.read" | "schedule.next.read">;
+  "permissions": Array<"academic.exams.read" | "schedule.next.read" | "study.assignments.read">;
   "network": [];
   "resources"?: Array<ResourcePath>;
   "cards": Array<Card>;
   "pages"?: Array<Page>;
 };
 
-/** 宿主 API 闭区间，须覆盖 1、2、3 或 4。下限不能超过上限 */
+/** 宿主 API 闭区间，须覆盖 1、2、3、4 或 5。下限不能超过上限 */
 export type Api = {
   "min": number;
   "max": number;
@@ -26,6 +26,7 @@ export type Api = {
 export type Requirements = {
   "academic.exams"?: string;
   "schedule.next"?: string;
+  "study.assignments"?: string;
 };
 
 /** 单张卡片 */
@@ -40,7 +41,7 @@ export type Card = {
 export type ResourcePath = string;
 
 /** 递归组件树，无跨视图引用。静态文案在 text 和 resource 中二选一，用户备注仅由 settingText 渲染 */
-export type View = Container | Label | Progress | NextExam | NextCourse | Button | OpenPage | IfSetting | SettingText;
+export type View = Container | Label | Progress | NextExam | NextCourse | Button | OpenPage | IfSetting | SettingText | NextAssignment;
 
 /** 分组或列表 */
 export type Container = {
@@ -95,15 +96,17 @@ export type Button = {
   "resource": ResourcePath;
 };
 
-/** 离线模拟器的单帧消息，仅供开发者查看。考试、课程就绪时分别包含 exam、course */
+/** 离线模拟器的单帧消息，仅使用合成数据。考试、课程和作业结果相互独立 */
 export type Preview = {
-  "fixture": "exams-empty" | "exams-next" | "offline" | "revoked" | "cross-term" | "long-title" | "source-unavailable" | "courses-next" | "courses-tomorrow" | "courses-empty";
+  "fixture": "exams-empty" | "exams-next" | "offline" | "revoked" | "cross-term" | "long-title" | "source-unavailable" | "courses-next" | "courses-tomorrow" | "courses-empty" | "assignments-next" | "assignments-estimated" | "assignments-empty" | "assignments-logged-out" | "assignments-boundary" | "assignments-stale";
   "at": string;
   "authorization": "granted" | "denied" | "none";
-  "result": "ok" | "empty" | "denied" | "offline" | "unavailable";
+  "result": "ok" | "empty" | "denied" | "offline" | "unavailable" | "logged-out" | "stale";
   "exam"?: string;
   "courseResult"?: "ok" | "empty" | "denied";
   "course"?: string;
+  "assignmentResult"?: "ok" | "empty" | "denied" | "offline" | "unavailable" | "logged-out" | "stale";
+  "assignment"?: PreviewAssignment;
 };
 
 /** 在更多中提供的独立页面，用户可选择添加为工作区快捷动作 */
@@ -174,4 +177,19 @@ export type IfSetting = {
 export type SettingText = {
   "type": "settingText";
   "field": SettingKey;
+};
+
+/** API 5 起，需 study.assignments.read。按上海时间展示最早截止的一项待交作业，严格排除已经截止的作业。仅剩余时间在不足 24 小时时预警。不接受参数、链接或动作 */
+export type NextAssignment = {
+  "type": "nextAssignment";
+};
+
+/** 一份合成待交作业摘要，仅在作业结果为 ok 或 stale 且仍有待交项时出现 */
+export type PreviewAssignment = {
+  "title": string;
+  "course": string;
+  "deadline": string;
+  "remaining": string;
+  "urgent": boolean;
+  "count": number;
 };

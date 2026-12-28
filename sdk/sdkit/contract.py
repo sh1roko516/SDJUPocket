@@ -12,7 +12,8 @@ LIMITS = PROTOCOL["limits"]
 MANIFEST = "manifest.json"
 EXAMS = "academic.exams"
 COURSES = "schedule.next"
-NODE_CAPABILITIES = {"nextExam": EXAMS, "button": EXAMS, "nextCourse": COURSES}
+ASSIGNMENTS = "study.assignments"
+NODE_CAPABILITIES = {"nextExam": EXAMS, "button": EXAMS, "nextCourse": COURSES, "nextAssignment": ASSIGNMENTS}
 CAPABILITIES = {c["id"]: c for c in PROTOCOL["capabilities"] if c["id"] in NODE_CAPABILITIES.values()}
 
 
@@ -110,7 +111,7 @@ def validate(value, schema, file, path="$"):
         reason = "不支持此设置类型" if schema is DEFS["SettingField"] else "不支持此组件，视图必须是内联树，不能引用其他视图"
         raise Invalid(file, path + ".type", reason)
     kind = schema["type"]
-    if type(value) is not {"integer": int, "array": list, "object": dict, "string": str}[kind]:
+    if type(value) is not {"integer": int, "array": list, "object": dict, "string": str, "boolean": bool}[kind]:
         raise Invalid(file, path, f"字段类型应为 {kind}")
     if ("const" in schema and value != schema["const"]) or ("enum" in schema and value not in schema["enum"]):
         raise Invalid(file, path, schema["description"] + "取值不受支持")
@@ -141,7 +142,7 @@ def validate(value, schema, file, path="$"):
             schema.get("pattern", r"(?s).*"), value
         ):
             raise Invalid(file, path, schema["description"])
-    elif not schema["minimum"] <= value <= schema["maximum"]:
+    elif kind == "integer" and not schema["minimum"] <= value <= schema["maximum"]:
         raise Invalid(file, path, f"整数范围应为 {schema['minimum']} 至 {schema['maximum']}",
                       "INCOMPATIBLE" if path.startswith("$.api.") else "FIELD")
 

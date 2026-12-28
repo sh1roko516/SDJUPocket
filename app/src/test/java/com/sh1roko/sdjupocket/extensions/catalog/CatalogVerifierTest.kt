@@ -139,7 +139,7 @@ class CatalogVerifierTest {
             preview.replace("active", "revoked"),
         )
         conflictingRows.forEach { rejects { verify(sign(body(items = "$entry,$it"))) } }
-        val future = verify(sign(body(items = entry.replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":5,\"apiMax\":5"))))
+        val future = verify(sign(body(items = entry.replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":6,\"apiMax\":6"))))
         assertFalse(future.entries.single().compatible)
         rejects { CatalogVerifier.verifyPackage(future, future.entries.single(), archive, NOW) }
     }
@@ -155,6 +155,20 @@ class CatalogVerifierTest {
         val wrongApi = verify(sign(body(items = course.replace("\"apiMin\":2", "\"apiMin\":1"))))
         assertFalse(wrongApi.entries.single().compatible)
         val different = verify(sign(body(items = course.replace("schedule.next.read", "academic.exams.read"))))
+        rejects { CatalogVerifier.verifyPackage(different, different.entries.single(), bytes, NOW) }
+    }
+
+    @Test fun aSignedAssignmentReaderMustAdvertiseItsActualMinimumAndPermission() {
+        val bytes = archive(assignments = true, requires = """{"study.assignments":">=1.0.0 <2.0.0"}""")
+        val reader = entry(bytes = bytes)
+            .replace("\"apiMin\":1,\"apiMax\":1", "\"apiMin\":5,\"apiMax\":5")
+            .replace("\"permissions\":[]", "\"permissions\":[\"study.assignments.read\"]")
+        val index = verify(sign(body(items = reader)))
+        val pkg = CatalogVerifier.verifyPackage(index, index.entries.single(), bytes, NOW)
+        assertEquals(setOf(PluginCodec.ASSIGNMENTS_READ), pkg.permissions)
+        val old = verify(sign(body(items = reader.replace("\"apiMin\":5", "\"apiMin\":4"))))
+        assertFalse(old.entries.single().compatible)
+        val different = verify(sign(body(items = reader.replace("study.assignments.read", "schedule.next.read"))))
         rejects { CatalogVerifier.verifyPackage(different, different.entries.single(), bytes, NOW) }
     }
 
@@ -288,11 +302,15 @@ class CatalogVerifierTest {
         """.trimIndent()
     }
 
-    private fun archive(version: String = "1.0.0", requires: String = "{}", course: Boolean = false): ByteArray {
+    private fun archive(
+        version: String = "1.0.0", requires: String = "{}", course: Boolean = false, assignments: Boolean = false,
+    ): ByteArray {
         val output = ByteArrayOutputStream()
-        val api = if (course) 2 else 1
-        val permissions = if (course) """["schedule.next.read"]""" else "[]"
-        val view = if (course) """{"type":"nextCourse"}""" else """{"type":"text","text":"Hello"}"""
+        val (api, permissions, view) = when {
+            assignments -> Triple(5, """["study.assignments.read"]""", """{"type":"nextAssignment"}""")
+            course -> Triple(2, """["schedule.next.read"]""", """{"type":"nextCourse"}""")
+            else -> Triple(1, "[]", """{"type":"text","text":"Hello"}""")
+        }
         val manifest = """
             {"id":"community.hello","name":"Hello","source":"community.examples","version":"$version",
              "kind":"declarative","api":{"min":$api,"max":$api},"requires":$requires,"permissions":$permissions,"network":[],

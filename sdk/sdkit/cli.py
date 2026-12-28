@@ -13,7 +13,8 @@ from .contract import CAPABILITIES, LIMITS, MANIFEST, PROTOCOL, ROOT, Invalid, d
 from .generate import generate
 from .preview import DEFAULT_TIME, FIXTURES, clock, preview
 
-TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course", "campus-agenda", "study-focus")
+TEMPLATES = ("declarative", "hello-world", "exam-countdown", "gpa-summary", "next-course",
+             "campus-agenda", "study-focus", "assignment-focus")
 
 
 def parser():
@@ -23,7 +24,8 @@ def parser():
     create = commands.add_parser("create", help="从离线模板创建新目录")
     create.add_argument("path", type=Path)
     create.add_argument("--template", choices=TEMPLATES, default="declarative",
-                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为课程卡，campus-agenda 为页面，study-focus 为可配置卡片")
+                        help="默认 declarative 为考试倒计时，hello-world 为零权限示例，next-course 为课程卡，"
+                             "campus-agenda 为页面，study-focus 为可配置卡片，assignment-focus 为待交作业")
     check = commands.add_parser("check", help="校验项目或插件包")
     check.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="校验插件包并输出来源、能力、权限和原始包摘要")
