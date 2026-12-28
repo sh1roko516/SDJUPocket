@@ -142,6 +142,30 @@ class AcademicHostTest {
         }
     }
 
+    @Test fun unreadableSchoolIndexNeverReplacesCachedGrades() = runBlocking {
+        val previous = GradeTerm("秋", listOf(Grade("数学", "85", true, "2", "", emptyMap())), "1")
+        val storage = AcademicStorage(Local(), Local(listOf(previous)), Local())
+        val source = SdjuAcademicSource {
+            object : SdjuAcademicSession {
+                override suspend fun login() = "[]"
+                override suspend fun read(path: String, referer: String?) = SdjuAcademicPage(
+                    "$path/42",
+                    """<select id="semester"><option value="bad">秋季</option></select>""",
+                )
+            }
+        }
+        val runtime = academicRuntime(storage, source)
+        try {
+            val grades = runtime.app.child().service(Builtin.Academic.id, AcademicCapabilities.reader).grades
+            val original = grades.cached()
+            assertTrue(runCatching { grades.refresh() }.exceptionOrNull() is AcademicError)
+            assertSame(original, grades.cached())
+            assertSame(previous, grades.cached()!!.data.single())
+        } finally {
+            runtime.app.close()
+        }
+    }
+
     @Test fun unsavedGradesSurviveRepeatedPartialWritesWithTheRealRowFormat() = runBlocking {
         fun term(id: String, score: String) =
             GradeTerm(id, listOf(Grade("课程", score, true, "1", "", emptyMap())), id)

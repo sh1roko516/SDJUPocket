@@ -87,30 +87,60 @@ internal object AcademicRecords {
 
     class Sheet(val student: String, val semesters: Map<String, String>)
 
+    private val studentId = Regex("""\bstudentId\s*=\s*(['"]?)([0-9]{1,20})\1(?=[ \t]*(?:[,;}\r\n]|$))""")
+    private val placeholderValues = setOf("", "0", "-1", "all")
+    private val placeholders = setOf("", "全部", "全部学期", "所有学期", "请选择", "请选择学期", "选择学期", "不限")
+
     fun sheet(page: SdjuAcademicPage): Sheet {
         val doc = page.doc
-        val script = doc.scripts()
+        val script by lazy { doc.scripts() }
         val student = page.lastSegment.takeIf { it.isId() }
-            ?: Regex("""\bstudentId\s*=\s*['"]?(\d+)""").find(script)?.groupValues?.get(1)
+            ?: studentId.find(script)?.groupValues?.get(2)
             ?: throw AcademicError("教务成绩单缺少学生标识")
         val semesters = linkedMapOf<String, String>()
-        doc.select("select#semester option").forEach { option ->
-            val id = option.attr("value")
-            if (id.isId()) semesters[id] = option.text().trim()
+        // Publishing a shortened index would hide semesters already stored on this device.
+        fun add(id: String, label: String) {
+            if (!id.isId() || (id in semesters && semesters[id] != label)) {
+                throw AcademicError("成绩单学期信息异常，请稍后刷新")
+            }
+            semesters[id] = label
+            if (semesters.size > 128) throw AcademicError("成绩单学期数量异常")
+        }
+        val select = doc.selectFirst("select#semester")
+        select?.select("option")?.forEach { option ->
+            val id = option.attr("value").trim()
+            val label = option.text().trim()
+            if (label in placeholders && id in placeholderValues) return@forEach
+            add(id, label)
         }
         if (semesters.isEmpty()) {
-            (script.jsValue("semesters") as? JSONArray)?.objects()?.forEach {
-                val id = it.value("id")
-                if (id.isId()) semesters[id] = it.value("nameZh")
+            when (val items = script.jsValue("semesters")) {
+                null -> if (select == null) throw AcademicError("未找到成绩单的学期列表")
+                is JSONArray -> items.objects().forEach { add(it.value("id"), it.value("nameZh")) }
+                else -> throw AcademicError("无法识别成绩单的学期列表")
             }
-        }
-        if (semesters.isEmpty() && doc.selectFirst("select#semester") == null) {
-            throw AcademicError("未找到成绩单的学期列表")
         }
         return Sheet(student, semesters)
     }
 
     private fun String.isId() = isNotEmpty() && length <= 20 && all { it in '0'..'9' }
+
+    /** Android and the JVM JSON library do not coerce numeric array elements in the same way.
+     * If any identifier is unusable, skip the optional retake label for the whole response. */
+    fun normalGradeIds(raw: String): Set<String> {
+        val ids = JSONObject(raw).getJSONArray("notRetakeGradeIds")
+        return buildSet {
+            for (i in 0 until ids.length()) {
+                val id = when (val item = ids.get(i)) {
+                    is String -> item.trim()
+                    is Int, is Long -> item.toString()
+                    else -> return emptySet()
+                }
+                if (id.isBlank()) return emptySet()
+                add(id)
+            }
+        }
+    }
 
     fun grades(raw: String, semester: String, label: String, normalIds: Set<String>): GradeTerm {
         val json = JSONObject(raw)

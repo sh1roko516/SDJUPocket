@@ -90,6 +90,38 @@ class AcademicRecordsTest {
         assertThrows(AcademicError::class.java) { AcademicRecords.sheet(invalid) }
     }
 
+    @Test fun scriptStudentIdRequiresAnEntireDecimalValue() {
+        fun sheet(value: String) = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet", """<select id="semester"></select><script>let studentId = $value;</script>"""),
+        )
+        assertEquals("42", sheet("'42'").student)
+        assertEquals("42", sheet("42").student)
+        for (invalid in listOf("'42bad'", "42.5", "42 + 1", "'123456789012345678901'", "'42")) {
+            assertThrows(AcademicError::class.java) { sheet(invalid) }
+        }
+    }
+
+    @Test fun malformedSemesterMenusAreNotTreatedAsAnEmptyOrPartialTranscript() {
+        fun sheet(options: String, extra: String = "") = AcademicRecords.sheet(
+            SdjuAcademicPage("/for-std/sheet/42", """<select id="semester">$options</select>$extra"""),
+        )
+        val all = """<option value="">全部</option>"""
+        val valid = """<option value="1">秋季</option>"""
+        val broken = """<option value="bad">春季</option>"""
+        assertTrue(sheet(all).semesters.isEmpty())
+        assertTrue(sheet("").semesters.isEmpty())
+        assertEquals(mapOf("1" to "秋季"), sheet(all + valid + valid).semesters)
+        for (options in listOf(
+            broken, valid + broken, valid + """<option value="1">春季</option>""",
+            """<option value="">秋季</option>""", "<option>春季</option>",
+        )) {
+            assertThrows(AcademicError::class.java) { sheet(options) }
+        }
+        for (value in listOf("""[{"id":1},{"id":"bad"}]""", "{}", """[{"nameZh":"春季"}]""")) {
+            assertThrows(AcademicError::class.java) { sheet(all, "<script>var semesters = $value;</script>") }
+        }
+    }
+
     @Test fun scriptFallbackParsesOnlyData() {
         val page = SdjuAcademicPage(
             "/for-std/grade/sheet",

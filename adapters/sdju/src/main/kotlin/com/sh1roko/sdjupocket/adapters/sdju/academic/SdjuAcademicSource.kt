@@ -13,7 +13,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONException
-import org.json.JSONObject
 
 /** One source per account activation. Cached reads never create a browser session or join this lock. */
 class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSource {
@@ -35,9 +34,7 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
         val base = path.substringBefore('?').trimEnd('/')
         val student = sheet.student
         val normal = try {
-            val ids = JSONObject(web.read("$base/get-not-retake-grade/$student", path).body)
-                .getJSONArray("notRetakeGradeIds")
-            (0 until ids.length()).mapTo(mutableSetOf()) { ids.getString(it) }
+            AcademicRecords.normalGradeIds(web.read("$base/get-not-retake-grade/$student", path).body)
         } catch (expired: SdjuSessionExpired) {
             throw expired
         } catch (_: JSONException) {

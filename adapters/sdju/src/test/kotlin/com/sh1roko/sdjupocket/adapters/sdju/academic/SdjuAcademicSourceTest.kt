@@ -136,6 +136,29 @@ class SdjuAcademicSourceTest {
         assertEquals(List(3) { "/for-std/grade/sheet" }, fixture.referers.drop(1))
     }
 
+    @Test fun numericAndStringGradeIdsHaveTheSameRetakeSemantics() = runBlocking {
+        suspend fun labels(ids: String): List<String?> {
+            val fixture = Session { path ->
+                when {
+                    path.endsWith("sheet") -> sheet
+                    path.contains("get-not-retake-grade") -> """{"notRetakeGradeIds":$ids}"""
+                    path.endsWith("semester=5") -> """{"semesterId2studentGrades":{"5":[
+                        {"id":1,"published":true},{"id":"2","published":true},{"id":3,"published":true}
+                    ]}}"""
+                    else -> """{"semesterId2studentGrades":{"4":[]}}"""
+                }
+            }
+            return SdjuAcademicSource { fixture }.grades().first().entries.map { it.fields["修读方式"] }
+        }
+        val expected = listOf(null, null, "重修")
+        assertEquals(expected, labels("[1,2]"))
+        assertEquals(expected, labels("""["1","2"]"""))
+        assertEquals(expected, labels("""[1,"2"]"""))
+        for (invalid in listOf("[1,{}]", "[1,null]", "[1,false]", "[1,2.5]", "[]")) {
+            assertEquals(listOf(null, null, null), labels(invalid))
+        }
+    }
+
     @Test fun aCompletelyUnavailableTranscriptIsAnError() = runBlocking {
         val fixture = Session { path ->
             if (path.endsWith("sheet")) sheet else "invalid"
