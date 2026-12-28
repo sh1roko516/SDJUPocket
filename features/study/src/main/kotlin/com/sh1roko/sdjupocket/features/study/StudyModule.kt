@@ -52,7 +52,7 @@ internal class StudyQueries(
     private val clock: () -> Instant = Instant::now,
 ) : StudyService {
     private val renewal = Mutex()
-    private class Attempt(val succeeded: Boolean)
+    private class Attempt(val result: StudyRenewal)
     @Volatile private var lastAttempt: Attempt? = null
 
     override suspend fun deadlines(now: Long) = reminders?.read(now)
@@ -60,16 +60,16 @@ internal class StudyQueries(
     override suspend fun refresh(
         linked: Boolean,
         canRenew: Boolean,
-        renew: suspend (partial: Boolean) -> Boolean,
+        renew: suspend () -> StudyRenewal,
         progress: (StudyProgress) -> Unit,
-    ): StudyBatch? {
+    ): StudyRefresh {
         val before = lastAttempt
-        return loadStudyBatch(linked, canRenew, { fetch(progress) }) { partial ->
+        return loadStudyBatch(linked, canRenew, { fetch(progress) }) {
             renewal.withLock {
                 // A second window may have completed renewal while this batch was waiting.
                 val other = lastAttempt
-                if (other !== before && other != null) other.succeeded
-                else renew(partial).also { lastAttempt = Attempt(it) }
+                if (other !== before && other != null) other.result
+                else renew().also { lastAttempt = Attempt(it) }
             }
         }
     }
@@ -113,15 +113,13 @@ internal suspend fun loadStudyBatch(
     linked: Boolean,
     canRenew: Boolean,
     fetch: suspend () -> StudyBatch,
-    renew: suspend (partial: Boolean) -> Boolean,
-): StudyBatch? {
-    if (linked) {
-        val batch = fetch()
-        if (!batch.expired || !canRenew) return batch
-        // One endpoint can require verification while the other still works. Keep the
-        // usable list even if the host cannot renew, and never submit credentials twice.
-        val partial = batch.homework.isSuccess || batch.exams.isSuccess
-        return if (renew(partial)) fetch() else batch.takeIf { partial }
-    }
-    return if (canRenew && renew(false)) fetch() else null
+    renew: suspend () -> StudyRenewal,
+): StudyRefresh {
+    val initial = if (linked) fetch() else null
+    if (!canRenew || initial?.expired == false) return StudyRefresh(initial)
+    val result = renew()
+    if (result == StudyRenewal.SUCCESS) return StudyRefresh(fetch(), result)
+    // Keep useful data. A transient transport failure never suspends future renewals.
+    val usable = initial?.takeIf { it.homework.isSuccess || it.exams.isSuccess }
+    return StudyRefresh(usable, result)
 }

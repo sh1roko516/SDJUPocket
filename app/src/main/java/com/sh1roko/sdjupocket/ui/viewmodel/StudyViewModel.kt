@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.contracts.study.StudyRenewal
 import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +27,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+
+private const val UPDATE_STUDY_BROWSER = "请更新系统 WebView，或使用网页登录"
+private const val VERIFY_STUDY_LOGIN = "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
 
 data class StudyUiState(
     val connected: Boolean = false,
@@ -113,29 +117,39 @@ class StudyViewModel : ViewModel() {
                 }
             }
             if (!isCurrentOwner() || !binding.current()) return@launchFor
-            val batch = outcome.getOrNull()
-            if (batch == null) {
-                val previous = mutableState.value
-                val error = outcome.exceptionOrNull()
-                mutableState.value = previous.copy(
-                    refreshing = false,
-                    accountBusy = false,
-                    assignmentError = error?.userMessage("作业") ?: previous.assignmentError,
-                    examError = error?.userMessage("考试") ?: previous.examError,
+            val result = outcome.getOrNull()
+            val batch = result?.batch
+            val renewalMessage = when (result?.renewal) {
+                StudyRenewal.RETRY_LATER -> "暂时无法登录学习通，请检查网络后刷新重试"
+                StudyRenewal.VERIFICATION -> VERIFY_STUDY_LOGIN
+                StudyRenewal.BROWSER_UNSUPPORTED -> UPDATE_STUDY_BROWSER
+                else -> null
+            }
+            if (batch == null || batch.bothListsExpired) {
+                val pause = result?.pauseRenewal == true
+                if (pause || result?.renewal == StudyRenewal.RETRY_LATER) {
+                    if (!session.expireStudy(owner, generation, revision, pause)) return@launchFor
+                }
+                if (pause) {
+                    revision++
+                    mutableState.value = accountState(renewalMessage ?: "学习通登录已过期，请在账号页重新登录")
+                    return@launchFor
+                }
+                val message = renewalMessage ?: "暂时无法同步学习通，请刷新重试"
+                mutableState.value = mutableState.value.copy(
+                    refreshing = false, accountBusy = false, accountMessage = message,
+                    assignmentError = message, examError = message,
                 )
                 return@launchFor
             }
             loaded = true
-            if (batch.bothListsExpired) {
-                if (!session.expireStudy(owner, generation, revision, pause = true)) return@launchFor
-                revision++
-                mutableState.value = accountState("学习通登录已过期，请在账号页重新登录")
-                return@launchFor
-            }
-            // A single unavailable service must not hide the other list or trigger repeated logins.
-            if (batch.expired && session.canRenewStudy) {
+            if (result.pauseRenewal && session.canRenewStudy) {
                 session.pauseStudyRenewal(owner, generation, revision)
-                mutableState.value = mutableState.value.copy(accountMessage = "部分学习通服务仍要求验证，自动登录已暂停")
+                mutableState.value = mutableState.value.copy(
+                    accountMessage = renewalMessage ?: "部分学习通服务仍要求验证，自动登录已暂停",
+                )
+            } else if (renewalMessage != null) {
+                mutableState.value = mutableState.value.copy(accountMessage = renewalMessage)
             }
             val previous = mutableState.value
             mutableState.value = previous.copy(
@@ -159,8 +173,9 @@ class StudyViewModel : ViewModel() {
         )
     }
 
-    private suspend fun renew(partial: Boolean): Boolean {
-        if (modules.current.activation(Builtin.Study) !== activation || !isCurrentOwner() || !session.canRenewStudy) return false
+    private suspend fun renew(): StudyRenewal {
+        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) throw CancellationException()
+        if (!session.canRenewStudy) return StudyRenewal.VERIFICATION
         mutableState.value = mutableState.value.copy(accountBusy = true, accountMessage = "正在自动登录学习通…")
         val result = attempt {
             val credentials = withContext(Dispatchers.IO) {
@@ -173,25 +188,14 @@ class StudyViewModel : ViewModel() {
             }
             login(credentials, renewing = true)
         }
-        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) return false
-        val error = result.exceptionOrNull()
-        if (error == null) {
-            mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = null)
-            return true
+        if (!isCurrentOwner() || modules.current.activation(Builtin.Study) !== activation) throw CancellationException()
+        mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = null)
+        return when (result.exceptionOrNull()) {
+            null -> StudyRenewal.SUCCESS
+            is StudyBrowserUnsupported -> StudyRenewal.BROWSER_UNSUPPORTED
+            is StudyInteractionRequired, is StudySignInRequired -> StudyRenewal.VERIFICATION
+            else -> StudyRenewal.RETRY_LATER
         }
-        val pause = error is StudyInteractionRequired || error is StudySignInRequired || error is StudyBrowserUnsupported
-        if (partial) {
-            if (pause) session.pauseStudyRenewal(owner, generation, revision)
-            mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = error.loginMessage())
-            return false
-        }
-        if (!session.expireStudy(owner, generation, revision, pause)) return false
-        if (pause) revision++
-        val message = error.loginMessage()
-        mutableState.value = if (pause) accountState(message) else mutableState.value.copy(
-            refreshing = false, accountBusy = false, accountMessage = message, assignmentError = message, examError = message,
-        )
-        return false
     }
 
     fun signIn(account: String, password: String) {
@@ -234,8 +238,8 @@ class StudyViewModel : ViewModel() {
     }
 
     private fun Throwable.loginMessage() = when (this) {
-        is StudyBrowserUnsupported -> "请更新系统 WebView，或使用网页登录"
-        is StudyInteractionRequired, is StudySignInRequired -> "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
+        is StudyBrowserUnsupported -> UPDATE_STUDY_BROWSER
+        is StudyInteractionRequired, is StudySignInRequired -> VERIFY_STUDY_LOGIN
         else -> "学习通登录未完成，请检查网络后重试，或使用网页登录"
     }
 

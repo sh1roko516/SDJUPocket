@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.features.study
 
+import com.sh1roko.sdjupocket.contracts.study.StudyRenewal
 import com.sh1roko.sdjupocket.contracts.study.StudyBatch
 import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
 import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
@@ -29,8 +30,8 @@ class StudyBatchTest {
         loadStudyBatch(
             linked, enabled,
             fetch = { calls += "read"; if (reads++ == 0) first else retry },
-            renew = { calls += "login"; authorized },
-        )
+            renew = { calls += "login"; if (authorized) StudyRenewal.SUCCESS else StudyRenewal.VERIFICATION },
+        ).batch
     }
 
     @Test fun concurrentExpiryRenewsOnceAndReplaysOnce() {

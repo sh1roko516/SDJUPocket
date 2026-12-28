@@ -69,6 +69,33 @@ class BackupCodecTest {
         return buffer.toByteArray()
     }
 
+    @Test fun unillustratedStudyBackupRejectsIdentityChangesDuringOpenWriteAndClose() {
+        for (step in listOf("open", "write", "close")) {
+            var active = true
+            var closed = false
+            val stream = object : ByteArrayOutputStream() {
+                override fun write(bytes: ByteArray, off: Int, len: Int) {
+                    if (step == "write") active = false
+                    super.write(bytes, off, len)
+                }
+
+                override fun close() {
+                    if (step == "close") active = false
+                    closed = true
+                    super.close()
+                }
+            }
+            assertThrows(IllegalStateException::class.java) {
+                BackupCodec.write(sample, password, null, { check(active) }) {
+                    if (step == "open") active = false
+                    stream
+                }
+            }
+            assertTrue(closed)
+            if (step == "open") assertEquals(0, stream.size())
+        }
+    }
+
     @Test fun dadaStyleIncludesLogoEvenWithoutWallpaperAndCoexistsWithRules() {
         val tile = java.util.Base64.getEncoder().encodeToString(ByteArray(96 * 96 * 4) { it.toByte() })
         val style = DadaStyle(DadaShape.Horizontal, 0xff147592.toInt(), true, 0xff244297.toInt(),

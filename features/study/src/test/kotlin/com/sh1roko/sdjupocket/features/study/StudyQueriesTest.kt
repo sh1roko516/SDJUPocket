@@ -64,7 +64,7 @@ class StudyQueriesTest {
             assertEquals(first.fetchedAt, mapped.fetchedAt)
             assertFalse(batch.isCompleted)
             exams.complete(Unit)
-            assertSame(exam, batch.await()!!.exams.getOrThrow().single())
+            assertSame(exam, batch.await().batch!!.exams.getOrThrow().single())
         }
     }
 
@@ -73,7 +73,7 @@ class StudyQueriesTest {
         val result = service.refresh(true, true, { error("no login") }) {
             assertEquals("全名", it.assignments(listOf(work))!!.single().course)
             assertNull(it.fetchedAt)
-        }!!
+        }.batch!!
         assertNull(saved.single())
         assertTrue(result.homework.isFailure)
         assertEquals(exam, result.exams.getOrThrow().single())
@@ -83,7 +83,7 @@ class StudyQueriesTest {
         failToSave = true
         queryCourses = { throw StudyPageChangedException() }
         queryExams = { assertTrue(it.isEmpty()); listOf(exam) }
-        val result = service.refresh(true, true, { error("no login") }) {}!!
+        val result = service.refresh(true, true, { error("no login") }) {}.batch!!
         assertTrue(result.courses.isFailure)
         assertEquals(listOf(work), result.homework.getOrThrow())
         assertEquals(listOf(exam), result.exams.getOrThrow())
@@ -91,11 +91,47 @@ class StudyQueriesTest {
 
     @Test fun failedRenewalDoesNotHideTheWorkingList() = runBlocking {
         queryWork = { throw StudySignInRequired() }
-        val result = service.refresh(true, true, { assertTrue(it); false }) {}!!
+        val failed = service.refresh(true, true, { StudyRenewal.RETRY_LATER }) {}
+        val result = failed.batch!!
+        assertFalse(failed.pauseRenewal)
         assertTrue(result.expired)
         assertFalse(result.bothListsExpired)
         assertEquals(listOf(exam), result.exams.getOrThrow())
         assertEquals(1, opens)
+        val retried = service.refresh(true, true, {
+            queryWork = { listOf(work) }
+            StudyRenewal.SUCCESS
+        }) {}
+        assertFalse(retried.pauseRenewal)
+        assertTrue(retried.batch!!.homework.isSuccess)
+    }
+
+    @Test fun restoredCredentialsShareTransientFailureWithWaitingWindows() = runBlocking {
+        val allow = CompletableDeferred<Unit>()
+        var calls = 0
+        val rounds = List(2) {
+            async(start = CoroutineStart.UNDISPATCHED) {
+                service.refresh(false, true, { calls++; allow.await(); StudyRenewal.RETRY_LATER }) {}
+            }
+        }
+        allow.complete(Unit)
+        for (round in rounds) {
+            val response = round.await()
+            assertEquals(StudyRenewal.RETRY_LATER, response.renewal)
+            assertFalse(response.pauseRenewal)
+            assertNull(response.batch)
+        }
+        assertEquals(1, calls)
+        assertEquals(0, opens)
+    }
+
+    @Test fun onlyVerificationOrRepeatedExpiryPausesAutomaticLogin() = runBlocking {
+        queryWork = { throw StudySignInRequired() }
+        val verification = service.refresh(true, true, { StudyRenewal.VERIFICATION }) {}
+        assertTrue(verification.pauseRenewal)
+        assertNotNull(verification.batch)
+        val repeated = service.refresh(true, true, { StudyRenewal.SUCCESS }) {}
+        assertTrue(repeated.pauseRenewal)
     }
 
     @Test fun twoConcurrentExpirationsOnlyAuthorizeOnceAndBothReopen() = runBlocking {
@@ -109,14 +145,14 @@ class StudyQueriesTest {
                     calls++
                     allow.await()
                     loggedIn = true
-                    true
+                    StudyRenewal.SUCCESS
                 }) {}
             }
         }
         withTimeout(5_000) {
             while (calls == 0 || saved.size != 2) yield()
             allow.complete(Unit)
-            for (round in rounds) assertEquals(listOf(work), round.await()!!.homework.getOrThrow())
+            for (round in rounds) assertEquals(listOf(work), round.await().batch!!.homework.getOrThrow())
         }
         assertEquals(1, calls)
         assertEquals(4, opens)

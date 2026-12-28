@@ -52,14 +52,25 @@ interface StudyReminderStore {
     suspend fun read(now: Long): List<StudyDeadline>?
 }
 
+enum class StudyRenewal { SUCCESS, RETRY_LATER, VERIFICATION, BROWSER_UNSUPPORTED }
+
+/** A partial response and the renewal outcome belong to the same round, including for waiters. */
+class StudyRefresh(val batch: StudyBatch?, val renewal: StudyRenewal? = null) {
+    val pauseRenewal: Boolean get() = when (renewal) {
+        StudyRenewal.RETRY_LATER -> false
+        StudyRenewal.VERIFICATION, StudyRenewal.BROWSER_UNSUPPORTED -> true
+        else -> batch?.expired == true
+    }
+}
+
 interface StudyService {
     /** User interaction, credentials and cookies are confined to the host renewal callback. */
     suspend fun refresh(
         linked: Boolean,
         canRenew: Boolean,
-        renew: suspend (partial: Boolean) -> Boolean,
+        renew: suspend () -> StudyRenewal,
         progress: (StudyProgress) -> Unit,
-    ): StudyBatch?
+    ): StudyRefresh
 
     /** Read a verified local snapshot without opening a web client or refreshing the login. */
     suspend fun deadlines(now: Long): List<StudyDeadline>?
