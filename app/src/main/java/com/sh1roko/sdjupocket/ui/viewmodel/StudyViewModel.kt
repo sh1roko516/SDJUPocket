@@ -30,7 +30,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
-private const val UPDATE_STUDY_BROWSER = "请更新系统 WebView，或使用网页登录"
+private const val UPDATE_STUDY_BROWSER = "此设备无法隔离密码登录，请使用网页登录或更新系统 WebView"
 private const val VERIFY_STUDY_LOGIN = "请核对账号和密码。如需验证码或二次验证，请使用网页登录"
 
 data class StudyUiState(
@@ -62,8 +62,10 @@ class StudyViewModel : ViewModel() {
     private var browserAttached = false
     private val mutableState = MutableStateFlow(accountState())
     val state = mutableState.asStateFlow()
+    internal val usesLegacyWebSession get() = session.studyLinked && session.importedStudy == null
     private var refreshJob: Job? = null
     private var accountJob: Job? = null
+    private var passwordJob: Job? = null
     private var loaded = false
     private val link = MutableStateFlow(revision)
     internal val linkChanges = link.asStateFlow()
@@ -243,6 +245,7 @@ class StudyViewModel : ViewModel() {
             mutableState.value = accountState()
             sync(allowRenewal = false)
         }
+        passwordJob = accountJob
     }
 
     private suspend fun login(credentials: StudyCredentials, renewing: Boolean) {
@@ -288,6 +291,13 @@ class StudyViewModel : ViewModel() {
     }
 
     fun cancelSignIn() {
+        // This model outlives the page. Cancel only a manual submission, never a refresh's renewal.
+        val password = passwordJob
+        if (password != null && password === accountJob && password.isActive) {
+            password.cancel()
+            passwordJob = null
+            mutableState.value = mutableState.value.copy(accountBusy = false, accountMessage = null)
+        }
         if (!session.studyBrowser.owns(browserToken)) return
         if (mutableState.value.signingIn || mutableState.value.accountBusy) {
             accountJob?.cancel()
@@ -297,7 +307,7 @@ class StudyViewModel : ViewModel() {
     }
 
     override fun onCleared() {
-        clearBrowser()
+        cancelSignIn()
     }
 
     fun verifySignIn(onConnected: () -> Unit) {
@@ -344,7 +354,9 @@ class StudyViewModel : ViewModel() {
         accountJob?.cancel()
         refreshJob?.cancel()
         loaded = false
-        if (!openLogin || !session.hasStudyPassword) {
+        // Retain a sealed session on cancellation. Old builds kept the live jar as the only
+        // session, which must be unlinked before the page is allowed to mutate that jar.
+        if (!openLogin || usesLegacyWebSession) {
             if (!access.commit { session.replaceStudyWebSession(null, owner, generation, revision) }) {
                 session.studyBrowser.release(browserToken)
                 return
