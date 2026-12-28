@@ -86,7 +86,7 @@ private fun PluginExamples(
     var expanded by rememberSaveable(empty) { mutableStateOf(empty) }
     SettingsSection("内置示例") {
         SettingsRow(
-            "从示例开始", subtitle = "先预览效果，再决定是否安装。示例不会自动启用或获得授权。",
+            "从示例开始", subtitle = "先预览再安装，是否授权和启用由你决定。",
             onClick = { if (interactive) expanded = !expanded },
             trailing = { ExpandLabel(expanded) },
         )

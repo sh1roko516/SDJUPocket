@@ -203,7 +203,12 @@ internal fun PluginInstallPreview(
             SettingsRow("配置与回滚", subtitle = "保留工作区的卡片和快捷动作位置。只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。")
         }
     }
-    PluginManifest(pkg, previous, installed = false, channel = entry?.channel, bundled = bundled)
+    if (bundled) {
+        SettingsSection("内置示例 · 预览使用模拟数据") {
+            SettingsRow(pkg.name, subtitle = "版本 ${pkg.version}")
+            pkg.cards.forEach { PluginCardPreview(pkg, it) }
+        }
+    } else PluginManifest(pkg, previous, installed = false, channel = entry?.channel)
     if (entry != null) {
         SettingsSection("第三方目录 · ${entry.author}") {
             SettingsRow("变更说明", subtitle = entry.changes)
@@ -211,8 +216,8 @@ internal fun PluginInstallPreview(
             SettingsRow("作者说明的数据用途", subtitle = entry.dataUse)
         }
     }
-    if (blocked == null) PluginCards(pkg, expandFirst = true)
-    SettingsSection("安装检查") {
+    if (!bundled && blocked == null) PluginCards(pkg, expandFirst = true)
+    SettingsSection(if (bundled) "当前账号" else "安装检查") {
         if (blocked != null) {
             SettingsRow(if (current == null) "无法安装" else "已保留当前版本", subtitle = blocked)
             if (current != null) {
@@ -222,7 +227,13 @@ internal fun PluginInstallPreview(
                 ) { Text("查看已安装版本") }
             }
         } else {
-            SettingsRow(
+            if (bundled) {
+                SettingsRow(if (pkg.permissions.isEmpty()) "无需数据授权" else "权限用途", subtitle = pkg.accessNotice())
+                SettingsRowDivider()
+                val usage = if (pkg.pages.isEmpty()) "可在插件详情中将卡片添加到概览。"
+                    else "可添加概览卡片，还可在「更多」打开「${pkg.pages.joinToString("、") { pkg.pageTitle(it) }}」。"
+                SettingsRow("启用后", subtitle = usage)
+            } else SettingsRow(
                 if (upgrade) "更新当前账号的插件" else "安装到当前账号",
                 subtitle = if (upgrade) "${notice}取消可保留现有版本。" else notice,
             )
@@ -248,6 +259,7 @@ internal fun PluginInstallPreview(
             }
         }
     }
+    if (bundled) SettingsSection("关于示例") { TechnicalInfo(pkg, includeId = true) }
 }
 
 @Composable
@@ -256,18 +268,14 @@ private fun PluginManifest(
     previous: PluginPackage?,
     installed: Boolean,
     channel: String?,
-    bundled: Boolean = false,
 ) {
-    var showDetails by remember(pkg.sha256) { mutableStateOf(false) }
     SettingsSection("插件信息") {
         if (!installed) {
             val versions = if (previous == null) pkg.version else "${previous.version} → ${pkg.version}"
             SettingsRow(pkg.name, subtitle = "${pkg.id} · $versions")
             SettingsRowDivider()
         }
-        if (bundled) {
-            SettingsRow("内置示例", subtitle = "随口袋电机提供，仅安装到当前账号，之后可随时移除。")
-        } else if (channel == null) {
+        if (channel == null) {
             val source = if (installed) "本地安装包括内置示例和手动导入的文件。手动导入时请自行核验来源。"
                 else "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。"
             SettingsRow("本地安装 · 声明来源 ${pkg.source}", subtitle = source)
@@ -285,19 +293,29 @@ private fun PluginManifest(
             )
         }
         SettingsRowDivider()
-        SettingsRow(
-            "技术信息", subtitle = "插件 API 与文件校验值",
-            onClick = { showDetails = !showDetails },
-            trailing = { ExpandLabel(showDetails) },
-        )
-        SettingsReveal(showDetails) {
+        TechnicalInfo(pkg)
+    }
+}
+
+@Composable
+private fun TechnicalInfo(pkg: PluginPackage, includeId: Boolean = false) {
+    var showDetails by remember(pkg.sha256) { mutableStateOf(false) }
+    SettingsRow(
+        "技术信息", subtitle = "插件 API 与文件校验值",
+        onClick = { showDetails = !showDetails },
+        trailing = { ExpandLabel(showDetails) },
+    )
+    SettingsReveal(showDetails) {
+        SettingsRowDivider()
+        if (includeId) {
+            SettingsRow("插件标识", subtitle = pkg.id)
             SettingsRowDivider()
-            SettingValueRow("宿主 API", if (pkg.apiMin == pkg.apiMax) "${pkg.apiMin}" else "${pkg.apiMin}–${pkg.apiMax}")
-            SettingsRowDivider()
-            SettingValueRow("联网与后台运行", "无")
-            SettingsRowDivider()
-            SelectionContainer { SettingsRow("文件 SHA-256", subtitle = pkg.sha256) }
         }
+        SettingValueRow("宿主 API", if (pkg.apiMin == pkg.apiMax) "${pkg.apiMin}" else "${pkg.apiMin}–${pkg.apiMax}")
+        SettingsRowDivider()
+        SettingValueRow("联网与后台运行", "无")
+        SettingsRowDivider()
+        SelectionContainer { SettingsRow("文件 SHA-256", subtitle = pkg.sha256) }
     }
 }
 
