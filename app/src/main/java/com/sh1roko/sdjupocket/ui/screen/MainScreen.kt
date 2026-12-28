@@ -326,7 +326,22 @@ private fun SignedInScreen(
             }
         }
     }
-    val editing = route == Destination.OverviewSettings || route == Destination.Reminders || savingSource || savingPlugin
+    suspend fun saveWorkspace(next: WorkspaceState, fromPlugin: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            session.accounts.commit(generation) {
+                moduleStore.current === modules && session.loginName == account &&
+                    (!fromPlugin || extensions.current()) && workspaces.replace(account, workspaceState, next)
+            }
+        }
+    val controls = rememberPluginCardControls(
+        window.restorationKey, workspaceState, extensions,
+        loading = needsPlugins && !recovery && catalog == null && !readFailure,
+        overview = !recovery && route == null && effectiveTab == MainTab.Overview,
+        page = if (route == Destination.PluginPage) extensions.resolvePage(pageId, pageDigest) else null,
+        save = { saveWorkspace(it, fromPlugin = true) },
+    )
+    val editing = route == Destination.OverviewSettings || route == Destination.Reminders ||
+        savingSource || savingPlugin || controls.editing
     LaunchedEffect(entryRequest, backup.busy, sessionOwner, modules, editing) {
         val request = entryRequest ?: return@LaunchedEffect
         if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
@@ -349,6 +364,7 @@ private fun SignedInScreen(
         LocalViewModelStoreOwner provides sessionOwner,
         LocalModuleStores provides stores,
         LocalPlugins provides extensions,
+        LocalPluginControls provides controls,
         LocalOverviewStore provides overviewStore,
     ) {
         val studyViewModel: StudyViewModel = viewModel(stores.getValue(Builtin.Study))
@@ -357,7 +373,8 @@ private fun SignedInScreen(
             isDetail = { it != null },
             modifier = modifier,
             label = "main destination",
-            active = !backup.busy && !savingSource && !savingPlugin && !(route == Destination.OverviewSettings && guardWorkspace) &&
+            active = !backup.busy && !savingSource && !savingPlugin && !controls.editing &&
+                !(route == Destination.OverviewSettings && guardWorkspace) &&
                 !(route == Destination.Reminders && guardReminder),
             retainBase = true,
             previousPage = { null },
@@ -427,7 +444,7 @@ private fun SignedInScreen(
                         page == Destination.PluginPage && recovery -> if (active) LaunchedEffect(Unit) { back() }
                         catalog != null && page == Destination.PluginPage -> key(pageId, pageDigest) {
                             PluginPageScreen(
-                                pageId, pageDigest, catalog, modules, active, back,
+                                pageId, pageDigest, catalog, workspace, modules, active, back,
                                 onSaving = { savingPlugin = it },
                                 applyChange = { applyPluginChange(catalog, it) },
                             )
@@ -448,17 +465,11 @@ private fun SignedInScreen(
                     )
                     Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
                     Destination.OverviewSettings -> WorkspaceScreen(
+                        owner = window.restorationKey,
                         state = workspaceState, modules = modules, active = active, onBack = back,
                         requestedExit = entryRequest != null, cancelExit = onEntryHandled,
                         recovery = recovery, guardExit = { guardWorkspace = it },
-                        onSave = { next ->
-                            withContext(Dispatchers.IO) {
-                                session.accounts.commit(generation) {
-                                    moduleStore.current === modules && session.loginName == account &&
-                                        workspaces.replace(account, workspaceState, next)
-                                }
-                            }
-                        },
+                        onSave = { saveWorkspace(it) },
                     )
                     Destination.Appearance -> AppearanceScreen(onBack = back)
                     Destination.Backup -> BackupScreen(back, backup) {
@@ -556,17 +567,22 @@ private fun HomeScreen(
     val visibleCards = remember(workspace, modules, plugins) {
         workspace.cards.filter { it.visible && it.available(modules, plugins.cards.keys) }
     }
-    val sources = remember(visibleCards, plugins, modules) {
+    val pluginRows = remember(visibleCards, plugins) { plugins.overviewRows(visibleCards) }
+    val sources = remember(visibleCards, modules) {
         buildSet {
             visibleCards.mapNotNullTo(this) { card ->
                 card.item?.takeUnless {
                     it == OverviewItem.Clock && (!card.options[OverviewOption.Week] || !modules.enabled(Builtin.ScheduleData))
                 }
             }
-            if (visibleCards.any { card -> plugins.cards[card.type]?.let { plugins.readsExams(it, modules) } == true }) {
-                add(OverviewItem.Exams)
-            }
         }.toList()
+    }
+    // Only the manual refresh includes plugin projections. Toggling one must not restart
+    // unrelated built-in subscriptions or retry a failed plan request.
+    val refreshSources = remember(sources, pluginRows, plugins, modules) {
+        if (OverviewItem.Exams !in sources && pluginRows.values.any { plugins.readsExams(it, modules) }) {
+            sources + OverviewItem.Exams
+        } else sources
     }
     val canBlur = supportsInkBars
     // 顶栏和底栏各自在「模糊」「悬浮」里二选一，没被选中的开关保留但不生效。
@@ -626,7 +642,7 @@ private fun HomeScreen(
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
                                     modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
-                                    actions = { TopBarActions(page, studyViewModel, onOpen, sources) },
+                                    actions = { TopBarActions(page, studyViewModel, onOpen, refreshSources) },
                                 )
                             }
                         }
@@ -639,7 +655,7 @@ private fun HomeScreen(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
                                 color = Color.Transparent,
-                                actions = { TopBarActions(page, studyViewModel, onOpen, sources) },
+                                actions = { TopBarActions(page, studyViewModel, onOpen, refreshSources) },
                             )
                         }
                     }
@@ -689,6 +705,7 @@ private fun HomeScreen(
                                                 contentPadding = padding,
                                                 scrollUnderTopBar = scrollUnderTopBar,
                                                 cards = visibleCards,
+                                                pluginRows = pluginRows,
                                                 actions = workspace.actions,
                                                 sources = sources,
                                                 modules = modules,

@@ -1,11 +1,13 @@
 package com.sh1roko.sdjupocket.ui.component
 
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -76,13 +79,26 @@ fun SettingsSection(
 
 /** Sub-options move with their parent setting. Retiring controls must not intercept taps. */
 @Composable
-fun SettingsReveal(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsReveal(visible: Boolean, content: @Composable ColumnScope.() -> Unit) =
+    SettingsReveal(visible, null, content)
+
+/** A scroll request needs the final child bounds, including when animations are disabled. */
+@Composable
+fun SettingsReveal(
+    visible: Boolean,
+    onRevealed: (suspend () -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(235), expandFrom = Alignment.Top) + fadeIn(tween(155, 45)),
         exit = shrinkVertically(tween(185), shrinkTowards = Alignment.Top) + fadeOut(tween(110)),
     ) {
         Column(Modifier.fillMaxWidth().pageInteraction(visible), content = content)
+        if (onRevealed != null && visible && transition.currentState == EnterExitState.Visible) {
+            val reveal by rememberUpdatedState(onRevealed)
+            LaunchedEffect(Unit) { reveal() }
+        }
     }
 }
 

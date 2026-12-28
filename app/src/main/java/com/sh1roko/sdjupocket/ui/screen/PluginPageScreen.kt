@@ -35,6 +35,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
+import com.sh1roko.sdjupocket.workspace.Workspace
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -46,6 +47,7 @@ internal fun PluginPageScreen(
     id: String?,
     digest: String?,
     state: PluginState,
+    workspace: Workspace,
     modules: ModuleSnapshot,
     active: Boolean,
     onBack: () -> Unit,
@@ -54,12 +56,13 @@ internal fun PluginPageScreen(
 ) {
     val surface = LocalPlugins.current
     val page = surface.resolvePage(id, digest)
+    val rows = remember(page, workspace.pageSettings) { page?.rows(workspace).orEmpty() }
     val owner = id?.substringBefore('/')
     val current = state.plugins.find { it.pkg.id == owner }
     val installed = current?.takeIf { it.pkg.sha256 == digest }
     var child by rememberSaveable(id, digest) { mutableStateOf<PageChild?>(null) }
     val canShowExams = page != null && modules.enabled(Builtin.Academic) &&
-        page.cards.any { surface.opensExams(it, modules) }
+        rows.values.any { surface.opensExams(it, modules) }
     val shown = when (child) {
         PageChild.Exams -> PageChild.Exams.takeIf { canShowExams }
         PageChild.Manage -> PageChild.Manage.takeIf { installed != null }
@@ -97,7 +100,7 @@ internal fun PluginPageScreen(
                     }
                 }
             } else key(page.spec.id, page.install.pkg.sha256) {
-                PageCards(page, modules, active && shown == null, onBack) { requested ->
+                PageCards(page, rows, modules, active && shown == null, onBack) { requested ->
                     if (active && child == null && surface.canOpen(page)) child = requested
                 }
             }
@@ -123,13 +126,13 @@ internal fun PluginPageScreen(
 @Composable
 private fun PageCards(
     page: PluginPageBinding,
+    rows: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     active: Boolean,
     onBack: () -> Unit,
     navigate: (PageChild) -> Unit,
 ) {
     val scroll = rememberLazyListState()
-    val rows = remember(page) { page.cards.associateBy { it.card.id } }
     val data = rememberPluginProjections(active, rows, modules, scroll)
     val clock = rememberCampusClock(data.examVisible)
     InkScaffold(
@@ -157,7 +160,7 @@ private fun PageCards(
             }
             items(page.cards, key = { it.card.id }) { card ->
                 ExtensionSummary(
-                    card, modules, clock, data.course, data.academic, showManage = false,
+                    rows.getValue(card.card.id), modules, clock, data.course, data.academic, showManage = false,
                     open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
                 )
             }

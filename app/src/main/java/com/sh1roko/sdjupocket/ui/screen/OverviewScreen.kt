@@ -77,6 +77,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun OverviewScreen(
     cards: List<WorkspaceCard>,
+    pluginRows: Map<String, CardBinding>,
     actions: List<String>,
     sources: List<OverviewItem>,
     modules: ModuleSnapshot,
@@ -102,13 +103,6 @@ internal fun OverviewScreen(
     }
     val scroll = rememberLazyListState()
     val officialExams = remember(cards) { cards.any { it.item == OverviewItem.Exams } }
-    val pluginRows = remember(cards, surface) {
-        buildMap {
-            if (surface.cards.isNotEmpty()) cards.forEach { item ->
-                if (item.visible && item.supported) surface.cards[item.type]?.let { put(item.instance, it) }
-            }
-        }
-    }
     val data = rememberPluginProjections(active, pluginRows, modules, scroll, academic, automaticExams = !officialExams)
     val clock = rememberCampusClock(active && (officialExams || data.examVisible || visible.any {
         it == OverviewItem.Homework || it == OverviewItem.Schedule || it == OverviewItem.Clock
@@ -184,8 +178,11 @@ internal fun OverviewScreen(
                 val card = instance.item
                 if (card == null) {
                     if (!instance.supported) return@items
-                    val binding = LocalPlugins.current.cards[instance.type] ?: return@items
-                    ExtensionSummary(binding, modules, clock, data.course, data.academic, onOpen, openPage = onOpenPlugin)
+                    val binding = pluginRows[instance.instance] ?: return@items
+                    ExtensionSummary(
+                        binding, modules, clock, data.course, data.academic, onOpen,
+                        rowKey = instance.instance, openPage = onOpenPlugin,
+                    )
                     return@items
                 }
                 val options = instance.options

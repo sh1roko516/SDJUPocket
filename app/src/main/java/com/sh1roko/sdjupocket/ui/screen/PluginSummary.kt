@@ -43,6 +43,7 @@ internal fun PluginSummary(
     course: String?,
     onExams: (() -> Unit)?,
     onManage: (() -> Unit)?,
+    onSettings: (() -> Unit)?,
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
     val plugin = binding.install
@@ -59,7 +60,10 @@ internal fun PluginSummary(
                 )
                 Text(card.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
             }
-            if (onManage != null) TopBarAction(if (locked) "管理权限" else "管理插件", onClick = onManage)
+            if (onSettings != null) TopBarAction("设置", onClick = onSettings)
+            if (onManage != null) TopBarAction(
+                if (locked) "管理权限" else if (onSettings != null) "管理" else "管理插件", onClick = onManage,
+            )
         }
         // Drop the entire protected subtree synchronously on revocation. No remembered
         // data, exit animation, or plugin-defined callback survives this branch.

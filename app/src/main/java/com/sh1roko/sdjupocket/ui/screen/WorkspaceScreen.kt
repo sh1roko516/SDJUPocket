@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -16,55 +15,9 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.ui.component.*
 import com.sh1roko.sdjupocket.workspace.*
-import java.io.ByteArrayOutputStream
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/** Keep the original alongside the draft so rotation cannot turn a stale edit into a fresh one. */
-internal data class WorkspaceDraft(val source: WorkspaceState, val value: WorkspaceState = source) {
-    val dirty get() = value != source
-
-    fun commit(modules: ModuleSnapshot): WorkspaceState {
-        val original = source.workspaces.associateBy { it.id }
-        return value.copy(workspaces = value.workspaces.map { item ->
-            val previous = original[item.id]
-            val next = if (item.id == value.activeId || previous != item)
-                item.copy(start = item.safeStart(modules)) else item
-            if (previous == null || next == previous) next else next.copy(revision = previous.revision + 1)
-        })
-    }
-
-    companion object {
-        val saver = Saver<WorkspaceDraft, ByteArray>(
-            save = { draft ->
-                if (!draft.dirty) null else try {
-                    val buffer = ByteArrayOutputStream()
-                    GZIPOutputStream(buffer).bufferedWriter().use {
-                        it.appendLine(WorkspaceCodec.encode(draft.source))
-                        it.write(WorkspaceCodec.encode(draft.value))
-                    }
-                    buffer.toByteArray().takeIf { it.size <= 128 * 1024 }
-                } catch (_: IllegalArgumentException) {
-                    // A draft can temporarily exceed the disk limit. Never crash while saving instance state.
-                    null
-                }
-            },
-            restore = { bytes ->
-                runCatching {
-                    GZIPInputStream(bytes.inputStream()).bufferedReader().use {
-                        WorkspaceDraft(
-                            WorkspaceCodec.decodeBackup(requireNotNull(it.readLine())),
-                            WorkspaceCodec.decodeBackup(requireNotNull(it.readLine())),
-                        )
-                    }
-                }.getOrNull()
-            },
-        )
-    }
-}
 
 internal data class RemovedWorkspaceCard(val card: WorkspaceCard, val position: Int) {
     fun restore(workspace: Workspace): Workspace {
@@ -75,6 +28,7 @@ internal data class RemovedWorkspaceCard(val card: WorkspaceCard, val position: 
 
 @Composable
 internal fun WorkspaceScreen(
+    owner: String,
     state: WorkspaceState,
     modules: ModuleSnapshot,
     onSave: suspend (WorkspaceState) -> Boolean,
@@ -88,7 +42,7 @@ internal fun WorkspaceScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val stillActive by rememberUpdatedState(active)
-    var draft by rememberSaveable(stateSaver = WorkspaceDraft.saver) { mutableStateOf(WorkspaceDraft(state)) }
+    var draft by rememberWorkspaceDraft(owner, state)
     // A write may have finished while Android was recreating the activity.
     val dirty = draft.dirty && (draft.source == state || draft.commit(modules) != state)
     val baseline = if (dirty) draft.source else state
@@ -99,6 +53,9 @@ internal fun WorkspaceScreen(
     var leaving by remember { mutableStateOf(false) }
     var operation by remember { mutableStateOf<String?>(null) }
     var section by rememberSaveable { mutableIntStateOf(0) }
+    val selectedCard = rememberSaveable(workspace.id, section) { mutableStateOf<String?>(null) }
+    // A widget or reminder may request navigation before Apply has made the workspace dirty.
+    val editingCard = section == 2 && workspace.cards.any { it.instance == selectedCard.value }
     var removed by remember(workspace.id) { mutableStateOf<RemovedWorkspaceCard?>(null) }
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(state) {
@@ -164,11 +121,11 @@ internal fun WorkspaceScreen(
             else -> onBack()
         }
     }
-    val intercepted = dirty || operation != null || requestedExit
+    val intercepted = dirty || operation != null || requestedExit || editingCard
     SideEffect { guardExit(active && intercepted) }
     BackHandler(enabled = active && intercepted, onBack = back)
-    LaunchedEffect(active, requestedExit, operation) {
-        if (active && requestedExit && operation == null) back()
+    LaunchedEffect(active, requestedExit, operation, editingCard) {
+        if (active && requestedExit && operation == null && !editingCard) back()
     }
     fun keepEditing() {
         leaving = false
@@ -223,9 +180,12 @@ internal fun WorkspaceScreen(
                             0 -> {
                                 if (recovery) WorkspaceHint("本次启动使用默认布局。保存的方案将在下次正常启动时应用。")
                                 WorkspacePlans(current, ::edit)
+                                SavedPageSettings(workspace, ::change)
                                 WorkspaceTemplates(current, modules, ::operate, ::edit)
                             }
-                            2 -> WorkspaceCards(workspace, modules, scroll, padding, ::change) { card ->
+                            2 -> WorkspaceCards(
+                                owner, workspace, selectedCard, modules, scroll, padding, ::change,
+                            ) { card ->
                                 change(workspace.copy(cards = workspace.cards - card))
                                 removed = RemovedWorkspaceCard(card, workspace.cards.indexOf(card))
                                 report("已删除${card.label}，可在右上角撤销。")

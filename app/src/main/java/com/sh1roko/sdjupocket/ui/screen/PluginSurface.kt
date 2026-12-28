@@ -188,6 +188,7 @@ internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
 internal fun ExtensionSummary(
     binding: CardBinding, modules: ModuleSnapshot, clock: State<Instant>,
     course: State<String?>?, academic: AcademicViewModel?, open: (Destination) -> Unit,
+    rowKey: String = binding.card.id,
     openPage: ((PluginPageBinding) -> Unit)? = null,
     showManage: Boolean = true,
 ) {
@@ -218,8 +219,12 @@ internal fun ExtensionSummary(
         else -> course?.value ?: "正在读取离线课表"
     }
     if (!surface.current()) return
+    val controls = LocalPluginControls.current
     PluginSummary(
         binding, text, courseText,
+        onSettings = if (binding.card.settings == null && !binding.display.review) null else ({
+            if (surface.current()) controls.open(binding, rowKey)
+        }),
         onExams = if (!surface.opensExams(binding, modules)) null else ({
             if (surface.opensExams(binding, modules)) open(Destination.ExamsAndGrades)
         }),

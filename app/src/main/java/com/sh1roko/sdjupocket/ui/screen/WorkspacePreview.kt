@@ -100,7 +100,7 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             Box(Modifier.fillMaxWidth().background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp)).padding(14.dp)) {
                 key(card.instance) {
                     val ext = external[card.type]?.takeIf { card.supported }
-                    if (ext != null) PluginCardPreview(ext.install.pkg, ext.card)
+                    if (ext != null) PluginCardPreview(ext.install.pkg, ext.configured(card.preferences).display)
                     else card.item?.let { OverviewPreview(it, card.options, tomorrow = card.offset == 1) }
                 }
             }

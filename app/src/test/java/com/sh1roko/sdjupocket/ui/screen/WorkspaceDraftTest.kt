@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.extensions.*
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.workspace.*
@@ -37,6 +38,37 @@ class WorkspaceDraftTest {
         val restored = removed.restore(initial.active.copy(cards = listOf(updated)))
         assertEquals(listOf(updated, tomorrow), restored.cards)
         assertEquals(restored, removed.restore(restored))
+    }
+
+    @Test fun smallDraftSurvivesProcessRestartWithAccountAndConflictChecks() {
+        val cache = WorkspaceDraftCache()
+        assertNull(cache.save("alice", WorkspaceDraft(initial)))
+        val draft = WorkspaceDraft(initial, initial.updateCurrent(initial.active.copy(name = "修改")))
+        val bytes = requireNotNull(cache.save("alice", draft))
+        assertNull(WorkspaceDraftCache().restore("bob", bytes))
+        assertEquals(draft, WorkspaceDraftCache().restore("alice", bytes))
+    }
+
+    @Test fun largePrivateDraftRotatesWithoutSerializingNotesIntoTheBundle() {
+        val many = (1..200).associate { slot ->
+            PageCardKey("demo.focus/page.daily", "demo.focus/entry$slot") to SavedCardPreferences(
+                SettingsOrigin("demo", "d".repeat(64)),
+                CardPreferences(1, (1..8).associate { "field$it" to SettingValue(SettingKind.Text, "提醒".repeat(40)) }),
+            )
+        }
+        val baseline = initial.updateCurrent(initial.active.copy(pageSettings = many))
+        assertTrue(WorkspaceCodec.encode(baseline).length < WorkspaceCodec.MAX_BYTES)
+        val draft = WorkspaceDraft(baseline, baseline.updateCurrent(baseline.active.copy(name = "重命名")))
+        val cache = WorkspaceDraftCache()
+        val bytes = requireNotNull(cache.save("alice", draft))
+        assertTrue(bytes.size < 64)
+        assertNull(cache.restore("bob", bytes))
+        assertNull(cache.restore("alice", bytes + 1.toByte()))
+        assertSame(draft, cache.restore("alice", bytes))
+        assertNull(cache.restore("alice", bytes))
+        val expired = requireNotNull(cache.save("alice", draft))
+        cache.clear("alice")
+        assertNull(cache.restore("alice", expired))
     }
 
     @Test fun templatePreflightBoundsTheStreamAndRequiresValidUtf8() {
