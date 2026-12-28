@@ -62,7 +62,10 @@ internal fun AppDatabase.snapshot(
             CardTx(getString(0), getString(1), getString(2), getDouble(3), getString(4))
         }
         balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) }
-        courses = read("course_cache", "term,fetchedAt,payloadJson") { schedule.readCourse(this) }
+        val allowed = minOf(remaining, BackupCodec.MAX_COURSES)
+        val raw = courseRows(id, limit = allowed + 1)
+        if (raw.size > allowed) throw BackupFailure("课表记录过多，已超出备份上限")
+        courses = raw.map(schedule::readCourse)
         academic = academicRows(id)
         rules = scheduleRules(id)
     }

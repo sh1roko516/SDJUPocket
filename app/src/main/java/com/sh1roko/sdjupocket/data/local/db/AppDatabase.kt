@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.local.db
 
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import android.content.ContentValues
@@ -217,22 +218,43 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         }
 
     /** Only the requested semester may be used as an offline fallback. */
+    fun loadCourseCache(accountId: Long, term: String): CourseCacheRow? =
+        courseRows(accountId, term, limit = 1).singleOrNull()
+
+    /**
+     * Older builds stored the full, unbounded reply. Keep normal rows in the same query,
+     * but never ask a CursorWindow to hold a multi-megabyte legacy TEXT value. A scalar
+     * statement avoids that window and is bound to both the local account and row ID.
+     */
     @Synchronized
-    fun loadCourseCache(accountId: Long, term: String): CourseCacheRow? {
-        if (accountId < 0L) return null
-        return readableDatabase.query(
-            "course_cache", arrayOf("accountId", "term", "fetchedAt", "payloadJson"),
-            "accountId = ? AND term = ?", arrayOf(accountId.toString(), term), null, null, null, "1",
-        ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                CourseCacheRow(
-                    accountId = cursor.getLong(0),
-                    term = cursor.getString(1),
-                    fetchedAt = cursor.getLong(2),
-                    payloadJson = cursor.getString(3),
-                )
-            } else {
-                null
+    internal fun courseRows(accountId: Long, term: String? = null, limit: Int): List<CourseCacheRow> {
+        if (accountId < 0L) return emptyList()
+        require(limit > 0)
+        val db = readableDatabase
+        val clause = if (term == null) "" else " AND term = ?"
+        val args = listOfNotNull(accountId.toString(), term, limit.toString()).toTypedArray()
+        val sql = """
+            SELECT id, term, fetchedAt, CASE WHEN length(CAST(payloadJson AS BLOB)) <= ${SchedulePayload.MAX_BYTES / 2}
+                THEN payloadJson END
+            FROM course_cache WHERE accountId = ?$clause ORDER BY id LIMIT ?
+        """.trimIndent()
+        return db.rawQuery(sql, args).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val payload = if (!cursor.isNull(3)) cursor.getString(3) else {
+                        db.compileStatement(
+                            "SELECT payloadJson FROM course_cache WHERE accountId = ? AND id = ? " +
+                                "AND length(CAST(payloadJson AS BLOB)) <= ?",
+                        ).use { statement ->
+                            statement.bindLong(1, accountId)
+                            statement.bindLong(2, cursor.getLong(0))
+                            statement.bindLong(3, 16L * SchedulePayload.MAX_BYTES)
+                            statement.simpleQueryForString()
+                                ?: throw android.database.sqlite.SQLiteException("旧课表过大，请刷新后重试")
+                        }
+                    }
+                    add(CourseCacheRow(accountId, cursor.getString(1), cursor.getLong(2), payload))
+                }
             }
         }
     }

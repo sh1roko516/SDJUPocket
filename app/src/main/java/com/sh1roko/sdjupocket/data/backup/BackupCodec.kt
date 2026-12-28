@@ -75,6 +75,7 @@ internal class BackupFailure(message: String) : Exception(message)
 
 /** Authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
 internal object BackupCodec {
+    const val MAX_COURSES = 128
     private val legacy = "SDJUPKT\u0001".toByteArray()
     private val v2 = "SDJUPKT\u0002".toByteArray()
     private val v3 = "SDJUPKT\u0003".toByteArray()
@@ -334,7 +335,7 @@ internal object BackupCodec {
                     readings = rows { ElecReading(field(), field(), readDouble(), if (readBoolean()) readDouble() else null) },
                     transactions = rows { CardTx(field(), field(), field(), readDouble(), field()) },
                     balances = rows { BalanceSnapshot(field(), readDouble()) },
-                    courses = rows(128) { CourseBackup(field(), readLong(), field(SchedulePayload.MAX_BYTES)) },
+                    courses = rows(MAX_COURSES) { CourseBackup(field(), readLong(), field(SchedulePayload.MAX_BYTES)) },
                     study = if (old) null else when (readInt()) {
                         0 -> null
                         2 -> StudyCredentials(field(), field())
@@ -425,7 +426,7 @@ internal object BackupCodec {
     }
 
     private fun validate(data: AccountBackup) {
-        require(data.owner.isNotBlank() && data.size <= MAX_ROWS && data.courses.size <= 128)
+        require(data.owner.isNotBlank() && data.size <= MAX_ROWS && data.courses.size <= MAX_COURSES)
         require(data.room.isEmpty() || (roomNumber.matches(data.room) && data.readings.any { it.roomId == data.room }))
         data.readings.forEach {
             LocalDate.parse(it.date)

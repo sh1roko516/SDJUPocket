@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.data.backup
 import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import android.content.ContentValues
-import android.database.Cursor
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
@@ -12,7 +12,7 @@ import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
 
 /** Mapping only. The caller owns account checks, row limits, conflict handling and the transaction. */
 internal interface ScheduleArchive {
-    fun readCourse(row: Cursor): CourseBackup
+    fun readCourse(row: CourseCacheRow): CourseBackup
     fun forExport(course: CourseBackup): CourseBackup
     fun preflight(courses: List<CourseBackup>): List<CourseBackup>
     fun preflightRules(rules: List<ScheduleRule>): List<ScheduleRule>
@@ -21,7 +21,7 @@ internal interface ScheduleArchive {
 }
 
 internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : ScheduleArchive {
-    override fun readCourse(row: Cursor) = CourseBackup(row.getString(0), row.getLong(1), row.getString(2))
+    override fun readCourse(row: CourseCacheRow) = CourseBackup(row.term, row.fetchedAt, row.payloadJson)
 
     override fun forExport(course: CourseBackup): CourseBackup {
         // Short strings fit even at three UTF-8 bytes per UTF-16 unit. Local records have
