@@ -14,7 +14,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.core.text.HtmlCompat
 import com.sh1roko.sdjupocket.contracts.notice.Article
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
@@ -30,8 +33,11 @@ internal fun SimpleNoticeReader(article: Article, preview: PdfPreview, padding: 
     val text by produceState<String?>(null, article) {
         value = withContext(Dispatchers.Default) {
             // The body is already sanitized. Keep plain text only, with no clickable spans or image fetches.
-            val html = article.body.replace("</td>", " </td>").replace("</th>", " </th>").replace("</tr>", "<br></tr>")
-            HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().replace('\uFFFC', ' ').trim()
+            // HtmlCompat drops table markup and collapses ASCII spaces. Keep each row legible.
+            val html = article.body.replace("</td>", "&#8195;</td>").replace("</th>", "&#8195;</th>")
+                .replace("</tr>", "<br></tr>")
+            HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+                .replace('\uFFFC', ' ').trim()
         }
     }
     LazyColumn(
@@ -42,7 +48,12 @@ internal fun SimpleNoticeReader(article: Article, preview: PdfPreview, padding: 
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text(article.heading, style = MiuixTheme.textStyles.title3) }
+        item {
+            Text(
+                article.heading,
+                style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold, lineBreak = LineBreak.Heading),
+            )
+        }
         if (article.meta.isNotBlank()) item {
             Text(article.meta, style = MiuixTheme.textStyles.footnote1, color = colors.onSurfaceVariantSummary)
         }
@@ -69,6 +80,8 @@ internal fun SimpleNoticeReader(article: Article, preview: PdfPreview, padding: 
                 )
             }
         }
-        if (!text.isNullOrBlank()) item { Text(text.orEmpty()) }
+        if (!text.isNullOrBlank()) item {
+            Text(text.orEmpty(), style = MiuixTheme.textStyles.body1.copy(lineHeight = 1.5.em))
+        }
     }
 }

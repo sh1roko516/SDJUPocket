@@ -66,16 +66,20 @@ internal class NoticeDocument(private val article: Article, private val preview:
         }
     }
 
-    // The host sanitizes article.body. Heading and meta are plain text, never markup.
+    // The source sanitizes article.body. Heading and meta are plain text, never markup.
+    // Software rendering in WebView 159 can fit a short document into its own ink bounds
+    // a second time. A near-transparent inset stroke includes both gutters in the paint
+    // bounds, without changing layout, intercepting gestures or forcing a scrollbar.
     fun html(style: ReaderStyle): String = buildString {
         append("""<!doctype html><html lang="zh"><head>
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <meta name="referrer" content="no-referrer">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
             <style>
-              body{margin:0;padding:${style.top}px 16px ${style.bottom}px;font:17px/1.8 sans-serif;color:${style.text};overflow-wrap:anywhere}
+              body{margin:0;padding:${style.top}px 16px ${style.bottom}px;font:17px/1.8 sans-serif;color:${style.text};
+                   overflow-wrap:anywhere;box-shadow:inset 0 0 0 1px rgba(128,128,128,.005)}
               h1,h2,h3,h4{font-size:1.12em;line-height:1.55;margin:1em 0 .6em}
-              header{font-size:1.28em;font-weight:600;line-height:1.5}
+              header{font-size:1.28em;font-weight:600;line-height:1.5;text-wrap:balance}
               aside{color:${style.secondary};font-size:.82em;margin:10px 0 18px}
               p{margin:.75em 0} img{display:block;max-width:100%;height:auto;margin:10px auto}
               a{color:${style.link}} table{border-collapse:collapse;font-size:.9em}
