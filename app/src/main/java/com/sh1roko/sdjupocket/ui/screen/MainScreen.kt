@@ -84,6 +84,9 @@ import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.EntryTarget
+import com.sh1roko.sdjupocket.scheduleEntryDate
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import java.time.LocalDate
 import com.sh1roko.sdjupocket.automation.ReminderCoordinator
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
@@ -135,6 +138,7 @@ internal fun MainScreen(
     entryRequest: EntryTarget? = null,
     onEntryHandled: () -> Unit = {},
     recovery: Boolean = false,
+    entryDate: LocalDate? = null,
 ) {
     val store = ServiceLocator.sessionStore
     var loggingOut by remember { mutableStateOf(false) }
@@ -161,7 +165,7 @@ internal fun MainScreen(
         exiting = loggingOut,
     ) { generation, window ->
         key(recovery) {
-            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery, window, generation) {
+            SignedInScreen(modifier, entryRequest, entryDate, onEntryHandled, recovery, window, generation) {
                 if (!loggingOut && generation == store.generation) {
                     loggingOut = true
                     scope.launch {
@@ -192,6 +196,7 @@ private class SignedInWindow(
 private fun SignedInScreen(
     modifier: Modifier,
     entryRequest: EntryTarget?,
+    entryDate: LocalDate?,
     onEntryHandled: () -> Unit,
     recovery: Boolean,
     window: SignedInWindow,
@@ -376,7 +381,7 @@ private fun SignedInScreen(
     )
     val editing = route == Destination.OverviewSettings || route == Destination.Reminders ||
         savingSource || savingPlugin || controls.editing
-    LaunchedEffect(entryRequest, backup.busy, sessionOwner, modules, editing) {
+    LaunchedEffect(entryRequest, entryDate, backup.busy, sessionOwner, modules, editing) {
         val request = entryRequest ?: return@LaunchedEffect
         if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
         if (request == EntryTarget.Power) {
@@ -387,7 +392,8 @@ private fun SignedInScreen(
             selectTab(MainTab.Study)
         } else if (modules.allowsTab(MainTab.Schedule.name)) {
             back()
-            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday(request == EntryTarget.Tomorrow)
+            val date = scheduleEntryDate(request, entryDate)
+            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
             selectTab(MainTab.Schedule)
         } else {
             explainDisabled()
@@ -759,7 +765,8 @@ private fun HomeScreen(
                                                 onOpenSchedule = { tomorrow ->
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
-                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday(tomorrow)
+                                                        val date = LocalDate.now(campusTimeZone).plusDays(if (tomorrow) 1L else 0L)
+                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
                                                     }
                                                     onSelect(MainTab.Schedule)
                                                 },

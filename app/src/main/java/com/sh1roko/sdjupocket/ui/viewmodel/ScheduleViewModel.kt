@@ -270,8 +270,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         return state.copy(weekRequest = ScheduleWeekRequest(week))
     }
 
-    fun showToday(tomorrow: Boolean = false) {
-        val date = LocalDate.now(campusTimeZone).plusDays(if (tomorrow) 1L else 0L)
+    fun showDate(date: LocalDate) {
         dateLookup?.cancel()
         dateLookup = viewModelScope.launch {
             val target = if (adjacentTerm(date) == null) AcademicTerm.current(date) else try {
