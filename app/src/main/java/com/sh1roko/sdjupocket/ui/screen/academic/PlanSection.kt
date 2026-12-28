@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.academic
 
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanCourse
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
 import java.text.BreakIterator
 
 /** Number the original tree before filtering. A search must never transfer expansion to another row. */

@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
-import java.io.IOException
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyExam
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
 import java.net.URLDecoder
 import java.time.Duration
 import java.time.Instant
@@ -11,29 +13,6 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
 internal val studyTimeZone: ZoneId = ZoneId.of("Asia/Shanghai")
-
-data class StudyAssignment(
-    val title: String,
-    val course: String,
-    val courseId: String?,
-    val deadline: Instant,
-    val approximateDeadline: Boolean,
-    /** Present only for a confirmed pending state and an absolute deadline. */
-    val reminderId: String? = null,
-) {
-    fun isDue(now: Instant) = deadline.isAfter(now)
-
-    fun isUrgent(now: Instant) = isDue(now) && Duration.between(now, deadline) < Duration.ofHours(24)
-}
-
-data class StudyExam(
-    val title: String,
-    val course: String,
-    val time: String,
-    val status: String,
-)
-
-internal class StudyPageChangedException : IOException()
 
 internal object StudyWebParser {
     private val dueStatus = Regex("待提交|未提交|待交|未交|待完成|待做|未完成|未做|进行中|作答中|待作答|未作答|待重做|打回重做")

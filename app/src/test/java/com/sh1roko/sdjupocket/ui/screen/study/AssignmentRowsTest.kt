@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen.study
 
 import androidx.compose.runtime.mutableStateOf
-import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import java.time.Instant
 import org.junit.Assert.assertEquals

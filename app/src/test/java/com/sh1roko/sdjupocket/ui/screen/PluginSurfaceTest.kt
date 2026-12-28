@@ -1,15 +1,14 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
-import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
-import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginCodec
@@ -17,6 +16,7 @@ import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
+import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.time.Instant

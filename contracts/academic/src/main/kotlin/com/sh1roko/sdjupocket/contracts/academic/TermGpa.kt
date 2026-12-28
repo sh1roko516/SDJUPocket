@@ -1,4 +1,4 @@
-package com.sh1roko.sdjupocket.data.remote.jwgl
+package com.sh1roko.sdjupocket.contracts.academic
 
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -31,7 +31,7 @@ private fun convertScore(score: String): BigDecimal? {
 private class Course(val index: Int, val credits: BigDecimal, val points: BigDecimal, val converted: Boolean)
 
 /** A snapshot of one published term, derived identically for network, cache and restored grades. */
-internal class TermGpa(entries: List<Grade>) {
+class TermGpa(entries: List<Grade>) {
     val average: BigDecimal?
     val credits: BigDecimal
     val count: Int

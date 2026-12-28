@@ -59,11 +59,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
-import com.sh1roko.sdjupocket.data.remote.jwgl.Fields
-import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
-import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Fields
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold

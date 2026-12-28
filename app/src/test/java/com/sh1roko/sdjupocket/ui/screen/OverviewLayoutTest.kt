@@ -1,11 +1,11 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
-import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
 import java.time.LocalDateTime
 import java.time.LocalTime
 import org.junit.Assert.assertEquals

@@ -1,8 +1,8 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
-import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
-import com.sh1roko.sdjupocket.data.remote.study.StudyExam
-import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyExam
+import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 
 internal class StudyBatch(
     val homework: Result<List<StudyAssignment>>,

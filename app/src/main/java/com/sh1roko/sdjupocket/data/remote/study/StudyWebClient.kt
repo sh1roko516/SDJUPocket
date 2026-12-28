@@ -1,6 +1,10 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
 import android.webkit.CookieManager
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyExam
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
+import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 import com.sh1roko.sdjupocket.core.storage.DeviceCipher
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
@@ -15,8 +19,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-
-internal class StudySignInRequired : IOException()
 
 /** Read-only requests using the session established by the official login page. */
 internal class StudyWebClient(

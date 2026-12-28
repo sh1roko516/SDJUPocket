@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import java.time.Instant
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

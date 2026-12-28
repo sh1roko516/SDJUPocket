@@ -2,12 +2,12 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.model.CasException
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
-import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
-import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
 import com.sh1roko.sdjupocket.data.remote.jwgl.WebExpired
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator

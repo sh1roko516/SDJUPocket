@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
-import com.sh1roko.sdjupocket.data.remote.study.StudyPageChangedException
-import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
+import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

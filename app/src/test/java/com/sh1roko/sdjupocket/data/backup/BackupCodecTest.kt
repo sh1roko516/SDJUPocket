@@ -3,6 +3,14 @@ package com.sh1roko.sdjupocket.data.backup
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.automation.ReminderRule
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.local.CardEffect
 import com.sh1roko.sdjupocket.data.local.CardEffects
 import com.sh1roko.sdjupocket.data.local.CardTuning
@@ -25,7 +33,6 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
-import com.sh1roko.sdjupocket.data.remote.jwgl.*
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard

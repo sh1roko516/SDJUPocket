@@ -1,18 +1,18 @@
 package com.sh1roko.sdjupocket.data.repository
 
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
-import com.sh1roko.sdjupocket.data.mapping.AcademicSection
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.saveAcademic
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicError
 import com.sh1roko.sdjupocket.data.remote.jwgl.AcademicRecords
-import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.remote.jwgl.PlanParser
 import com.sh1roko.sdjupocket.data.remote.jwgl.WebExpired
 import com.sh1roko.sdjupocket.data.remote.jwgl.value
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext

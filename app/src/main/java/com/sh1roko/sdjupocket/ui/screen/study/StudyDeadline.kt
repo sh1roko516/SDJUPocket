@@ -7,7 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.studyTimeZone
 import java.time.Duration
 import java.time.Instant

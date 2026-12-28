@@ -1,16 +1,16 @@
 package com.sh1roko.sdjupocket.data.mapping
 
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Fields
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.PlanCourse
+import com.sh1roko.sdjupocket.contracts.academic.PlanModule
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
+import com.sh1roko.sdjupocket.contracts.academic.byExamStatus
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
-import com.sh1roko.sdjupocket.data.remote.jwgl.Credits
-import com.sh1roko.sdjupocket.data.remote.jwgl.Exam
-import com.sh1roko.sdjupocket.data.remote.jwgl.ExamGroup
-import com.sh1roko.sdjupocket.data.remote.jwgl.Fields
-import com.sh1roko.sdjupocket.data.remote.jwgl.Grade
-import com.sh1roko.sdjupocket.data.remote.jwgl.GradeTerm
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanCourse
-import com.sh1roko.sdjupocket.data.remote.jwgl.PlanModule
-import com.sh1roko.sdjupocket.data.remote.jwgl.TrainingPlan
-import com.sh1roko.sdjupocket.data.remote.jwgl.byExamStatus
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream

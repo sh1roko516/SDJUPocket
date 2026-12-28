@@ -4,13 +4,13 @@ import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.automation.encodeStudyReminders
+import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
+import com.sh1roko.sdjupocket.contracts.study.StudyExam
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
+import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
-import com.sh1roko.sdjupocket.data.remote.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.remote.study.StudyBrowserUnsupported
-import com.sh1roko.sdjupocket.data.remote.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyInteractionRequired
-import com.sh1roko.sdjupocket.data.remote.study.StudyPageChangedException
-import com.sh1roko.sdjupocket.data.remote.study.StudySignInRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.session.launchFor

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.study
 
+import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
 import java.time.Instant
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
