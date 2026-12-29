@@ -53,6 +53,7 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.rememberAcademicFactory
 import com.sh1roko.sdjupocket.modules.rememberScheduleFactory
 import com.sh1roko.sdjupocket.modules.rememberSchoolKey
 import com.sh1roko.sdjupocket.modules.summarySource
@@ -239,7 +240,7 @@ private fun SignedInScreen(
         if (extra == null || extra in configured || !modules.allowsTab(extra.name)) configured
         else configured + extra
     }
-    // Retire the reader and both timetable owners together. Unrelated modules keep their state.
+    // Retire school-bound readers and editors together. Unrelated modules keep their state.
     val noticeBinding = if (modules.enabled(Builtin.Notice)) {
         rememberNoticeBinding(ServiceLocator.notices, modules.activation(Builtin.Notice))
     } else null
@@ -248,9 +249,11 @@ private fun SignedInScreen(
     val owners = Builtin.entries.map { owner ->
         val revision = if (owner == Builtin.Academic) 0 else dataRevision
         val activation = modules.activation(owner)
-        val creator = if (owner == Builtin.ScheduleView) key(schoolKey) {
-            rememberScheduleFactory(activation, revision)
-        } else factory
+        val creator = when (owner) {
+            Builtin.ScheduleView -> key(schoolKey) { rememberScheduleFactory(activation, revision) }
+            Builtin.Academic -> rememberAcademicFactory(school, generation, activation)
+            else -> factory
+        }
         val identity = when (owner) {
             Builtin.Notice -> noticeBinding ?: activation
             Builtin.ScheduleView, Builtin.ScheduleData -> remember(activation, school) { Any() }

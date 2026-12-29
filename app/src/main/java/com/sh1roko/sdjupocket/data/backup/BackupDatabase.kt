@@ -74,7 +74,7 @@ internal fun AppDatabase.snapshot(
         val raw = courseRows(source, limit = allowed + 1)
         if (raw.size > allowed) throw BackupFailure("课表记录过多，已超出备份上限")
         courses = raw.map(schedule::readCourse)
-        academic = if (original) academicRows(id) else emptyList()
+        academic = if (original) academicRows(source) else emptyList()
         rules = scheduleRules(source)
     }
     // Prepare oversized snapshots only after releasing the database lock.
@@ -215,8 +215,9 @@ internal fun AppDatabase.merge(
             }
             data.academic.forEach { row ->
                 val changed = mergeNewer(
-                    "academic_cache", row.values(id), "accountId = ? AND kind = ? AND fetchedAt < ?",
-                    arrayOf(id.toString(), row.key, row.fetchedAt.toString()),
+                    "academic_cache", row.values(source),
+                    "${SchoolAccountId.WHERE} AND kind = ? AND fetchedAt < ?",
+                    source.args(row.key, row.fetchedAt.toString()),
                 )
                 if (changed) academicModified.add(row.key)
             }
@@ -227,7 +228,7 @@ internal fun AppDatabase.merge(
                 invalidRuleTimes = data.rules.size - plan.rules.size,
             )
         }.also {
-            if (academicModified.isNotEmpty()) academicRestores.record(owner, academicModified)
+            if (academicModified.isNotEmpty()) academicRestores.record(schedule.school, owner, academicModified)
             if (changedTerms.isNotEmpty()) invalidateSchedule(changedTerms)
             if (rulesModified) rulesChanged(schedule.school)
         }

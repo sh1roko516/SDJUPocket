@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.update
  * - card_tx(accountId, txId, time, merchant, amount, type) UNIQUE(accountId, txId)
  * - balance_snapshot(accountId, date, balance) UNIQUE(accountId, date)
  * - course_cache、schedule_rule 的建表与历史迁移见 [createScheduleTables]。
+ * - academic_cache 按学校、账号和栏目隔离，分学期成绩保留独立采集时间。
  */
 class AppDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -114,10 +115,11 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      * v4：沿用 v3 表结构。历史查询起点由读写条件控制，升级时保留更早的本地记录。
      * v5：新增教务缓存。v6：新增账号隔离的课表规则，保留原始教务课表。
      * v7：按学校与账号隔离课表、来源和课程规则。旧数据归上海电机学院。
+     * v8：考试、成绩目录、每学期成绩和培养方案采用同一归属规则。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 7) createScheduleTables(db, oldVersion)
-        if (oldVersion < 5) createAcademicCache(db)
+        if (oldVersion < 8) createAcademicCache(db, oldVersion)
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE elec_reading RENAME TO elec_reading_old")
             db.execSQL("""
@@ -137,16 +139,29 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    private fun createAcademicCache(db: SQLiteDatabase) {
+    private fun createAcademicCache(db: SQLiteDatabase, oldVersion: Int = 0) {
+        // SQLiteOpenHelper owns the transaction. Copy opaque rows without decoding them or
+        // depending on the active school, a valid login, or Android's CursorWindow size.
+        val migrate = oldVersion >= 5
+        if (migrate) db.execSQL("ALTER TABLE academic_cache RENAME TO old_academic_cache")
         db.execSQL(
-            """CREATE TABLE IF NOT EXISTS academic_cache (
+            """CREATE TABLE academic_cache (
                 accountId INTEGER NOT NULL,
+                schoolId TEXT NOT NULL,
                 kind TEXT NOT NULL,
                 fetchedAt INTEGER NOT NULL,
                 payload BLOB NOT NULL,
-                PRIMARY KEY(accountId, kind)
+                PRIMARY KEY(accountId, schoolId, kind)
             )""",
         )
+        if (migrate) {
+            db.execSQL(
+                """INSERT INTO academic_cache(accountId, schoolId, kind, fetchedAt, payload)
+                   SELECT accountId, ?, kind, fetchedAt, payload FROM old_academic_cache""",
+                arrayOf(SchoolId.Sdju.value),
+            )
+            db.execSQL("DROP TABLE old_academic_cache")
+        }
     }
 
     // ---------------- course_cache（课表离线缓存） ----------------
@@ -617,7 +632,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 8
     }
 }
 

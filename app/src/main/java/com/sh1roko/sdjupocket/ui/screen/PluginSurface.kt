@@ -5,6 +5,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.OverviewItem
@@ -218,7 +219,7 @@ internal fun ExtensionSummary(
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
         !surface.readsExams(binding, modules) -> "未授权"
         examState == null -> "正在读取考试安排"
-        else -> {
+        else -> key(examState) {
             val exams by examState.collectAsState()
             val now by clock
             when {

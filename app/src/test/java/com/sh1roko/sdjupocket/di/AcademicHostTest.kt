@@ -1,10 +1,10 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSource
 import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicPage
 import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSession
-import com.sh1roko.sdjupocket.data.local.db.AcademicRestores
+import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSource
 import com.sh1roko.sdjupocket.contracts.academic.*
+import com.sh1roko.sdjupocket.data.local.db.AcademicRestores
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.mapping.validate
@@ -13,6 +13,7 @@ import com.sh1roko.sdjupocket.features.academic.AcademicCapabilities
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.school.SchoolId
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -205,23 +206,41 @@ class AcademicHostTest {
 
     @Test fun recoveryOnlyInvalidatesTheAffectedCampusAccountAndSection() {
         val revisions = AcademicRestores()
-        val a = AcademicUpdates("A") { revisions }
-        val b = AcademicUpdates("B") { revisions }
+        val a = AcademicUpdates(SchoolId.Sdju, "A") { revisions }
+        val b = AcademicUpdates(SchoolId.Sdju, "B") { revisions }
+        val otherSchool = SchoolId("example")
+        val other = AcademicUpdates(otherSchool, "A") { revisions }
         val gradeCatalog = a.grades
         val exams = a.exams
         val otherPlan = b.plan
-        revisions.record("A", setOf("grades", "grade:1", "grade:2"))
-        revisions.record("A", setOf("grade:2"))
-        revisions.record("B", setOf("plan"))
+        revisions.record(SchoolId.Sdju, "A", setOf("grades", "grade:1", "grade:2"))
+        revisions.record(SchoolId.Sdju, "A", setOf("grade:2"))
+        revisions.record(SchoolId.Sdju, "B", setOf("plan"))
+        assertEquals(0L, other.grades.value)
+        revisions.record(otherSchool, "A", setOf("grade:1", "grade:2", "plan", "exams"))
+        assertEquals(1L, other.grades.value)
+        assertEquals(1L, other.plan.value)
+        assertEquals(1L, other.exams.value)
         assertEquals(2L, gradeCatalog.value)
         assertEquals(0L, exams.value)
         assertEquals(1L, otherPlan.value)
         assertEquals(0L, b.grades.value)
-        assertEquals(2L, revisions.version("A", "grades"))
-        assertEquals(0L, revisions.version("B", "grades"))
-        assertEquals(0L, revisions.version("A", "plan"))
-        assertEquals(0L, revisions.version("A", "exams"))
-        assertEquals(1L, revisions.version("B", "plan"))
+        assertEquals(2L, revisions.version(SchoolId.Sdju, "A", "grades"))
+        assertEquals(0L, revisions.version(SchoolId.Sdju, "B", "grades"))
+        assertEquals(0L, revisions.version(SchoolId.Sdju, "A", "plan"))
+        assertEquals(0L, revisions.version(SchoolId.Sdju, "A", "exams"))
+        assertEquals(1L, revisions.version(SchoolId.Sdju, "B", "plan"))
+    }
+
+    @Test fun unrepresentableSemesterKeysCannotOverwriteTheLastReadableGradeIndex() {
+        fun term(id: String) = GradeTerm("同名学期", emptyList(), id)
+        val grades = AcademicSection.Grades
+        for (invalid in listOf("", " 1", "grade:2", "9".repeat(21))) {
+            assertThrows(IllegalArgumentException::class.java) { grades.encode(listOf(term(invalid)), 1L) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { grades.encode(listOf(term("1"), term("1")), 1L) }
+        val valid = grades.encode(listOf(term("1"), term("2")), 1L)
+        assertEquals(listOf("1", "2"), grades.restore(valid)!!.data.map { it.semester })
     }
 
     @Test fun damagedTermDoesNotHideOtherGradesOrPassArchiveValidation() {

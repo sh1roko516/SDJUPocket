@@ -41,6 +41,10 @@ internal class AccountServices<T : Any>(
 
         fun boundTo(source: Any) = revision === source
 
+        /** A window may first request its model after another window has replaced the login or module. */
+        fun boundTo(source: Any, expectedGeneration: Long, expectedActivation: Any) =
+            boundTo(source) && generation == expectedGeneration && activation === expectedActivation
+
         fun current() = accounts.generation == generation && revision == revisions?.value && modules.current.let {
             it.enabled(module) && it.activation(module) === activation
         }

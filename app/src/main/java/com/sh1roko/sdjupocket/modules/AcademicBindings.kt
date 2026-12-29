@@ -3,13 +3,18 @@ package com.sh1roko.sdjupocket.modules
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration.Page
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration.Summary
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
+import com.sh1roko.sdjupocket.school.SchoolSources
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.ExamSummary
 import com.sh1roko.sdjupocket.ui.screen.PlanSummaryCard
@@ -19,6 +24,15 @@ import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicColumn
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+
+/** Pin late model creation to the window's visit, even when a lazy row is leaving the screen. */
+@Composable
+internal fun rememberAcademicFactory(visit: SchoolSources.Visit<*>, generation: Long, activation: Any) =
+    remember(visit, generation, activation) {
+        viewModelFactory {
+            initializer { AcademicViewModel(visit, generation, activation) }
+        }
+    }
 
 internal val Page.destination get() = when (this) {
     Page.Results -> Destination.ExamsAndGrades
@@ -35,7 +49,10 @@ internal fun Page.binding(defaultIcon: () -> ImageVector): ReaderPage<ImageVecto
         action = action,
         icon = if (this == Page.Plan) ({ TabStudyIcon }) else defaultIcon,
     ) { active, back ->
-        AcademicScreen(plan = this == Page.Plan, active = active, onBack = back)
+        val model = viewModel<AcademicViewModel>()
+        key(rememberSchoolKey(model.visit)) {
+            AcademicScreen(plan = this == Page.Plan, active = active, onBack = back, model = model)
+        }
     }
 
 internal val Summary.item get() = when (this) {
@@ -66,14 +83,17 @@ private fun <T : Any> Summary.bind(
         usesClock = usesClock,
         manual = {
             val feed = column()
-            SummaryRefresh(feed.state.collectAsState().value.loading, feed::refreshIf)
+            key(feed) { SummaryRefresh(feed.state.collectAsState().value.loading, feed::refreshIf) }
         },
     ) { active ->
         val feed = column()
         if (active) LaunchedEffect(feed) { feed.observe() }
         // Exiting lazy rows must not resolve a new owner after the module was disabled.
         val state = feed.state
-        val render: SummaryRenderer = { input -> display(state.collectAsState().value, input) }
+        val render: SummaryRenderer = { input ->
+            // collectAsState retains its last value for a frame when the flow changes.
+            key(state) { display(state.collectAsState().value, input) }
+        }
         render
     }
 }

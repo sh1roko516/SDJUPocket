@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.repository
 import com.sh1roko.sdjupocket.contracts.academic.AcademicCache
 import com.sh1roko.sdjupocket.contracts.academic.AcademicStorage
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.saveAcademic
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
@@ -18,7 +19,7 @@ internal class AcademicLocalStore(
     val storage = AcademicStorage(cache(AcademicSection.Exams), cache(AcademicSection.Grades), cache(AcademicSection.Plan))
 
     private fun <T : Any> cache(section: AcademicSection<T>) = object : AcademicCache<T> {
-        override val revision get() = db.academicRestores.version(account.owner, section.key)
+        override val revision get() = db.academicRestores.version(account.school, account.owner, section.key)
         override suspend fun read() = cached(section)
         override suspend fun save(data: T, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
             save(section, data, fetchedAt, expectedRevision, committed)
@@ -28,7 +29,7 @@ internal class AcademicLocalStore(
     private suspend fun <T : Any> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
         account.check(coroutineContext)
         val id = db.findAccount(account.owner)?.id
-        val snapshot = id?.let { section.restore(db.academicRows(it, section.key)) }
+        val snapshot = id?.let { section.restore(db.academicRows(SchoolAccountId(account.school, it), section.key)) }
         account.check(coroutineContext)
         snapshot
     }
@@ -39,7 +40,7 @@ internal class AcademicLocalStore(
         account.check(coroutineContext)
         val rows = section.encode(value, time)
         account.commit(coroutineContext) {
-            val saved = db.saveAcademic(account.owner, account.name, rows, expectedRevision) {
+            val saved = db.saveAcademic(account.school, account.owner, account.name, rows, expectedRevision) {
                 account.check(coroutineContext)
             }
             if (saved) committed()
