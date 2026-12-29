@@ -104,8 +104,9 @@ class ScheduleViewModel internal constructor(
         ScheduleUiState(term = window.selected ?: schedule.selectedTerm().also { window.selected = it }),
     )
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
-    private var allRules: List<ScheduleRule>? = null
-    private var schoolRuleError: String? = null
+    private var ruleRead: ScheduleHost.RuleRead? = null
+    private val currentRules get() = ruleRead?.takeIf { it.version == schedule.ruleChanges.value }
+    private val schoolRuleError get() = currentRules?.takeIf { it.rows == null }?.let { "未能读取课程规则，请重试" }
     private var request: Job? = null
     var visibleWeek by mutableIntStateOf(1)
         private set
@@ -185,9 +186,10 @@ class ScheduleViewModel internal constructor(
 
     init {
         viewModelScope.launch {
-            schedule.rules.collect { rows ->
-                allRules = rows
-                schoolRuleError = if (rows == null) "未能读取课程规则，请重试" else null
+            schedule.rules.collect { read ->
+                if (read.version != schedule.ruleChanges.value) return@collect
+                ruleRead = read
+                val rows = read.rows
                 val state = _uiState.value
                 if (state.origin != ScheduleOrigin.SCHOOL) return@collect
                 if (rows == null) {
@@ -373,7 +375,7 @@ class ScheduleViewModel internal constructor(
         window.selected = term
         pendingRestore = null
         _uiState.value = ScheduleUiState(
-            term = term, rulesReady = allRules != null, rulesError = schoolRuleError,
+            term = term, rulesReady = currentRules?.rows != null, rulesError = schoolRuleError,
             cachedTermKeys = _uiState.value.cachedTermKeys,
         )
         load()
@@ -385,6 +387,7 @@ class ScheduleViewModel internal constructor(
         val issued = pendingRestore ?: return
         val state = _uiState.value
         if (!state.loaded || !state.rulesReady) return
+        if (state.origin == ScheduleOrigin.SCHOOL && currentRules?.rows == null) return
         pendingRestore = null
         if (!schedule.sourceChanges.value.changedSince(issued, state.term)) {
             restoredTerms.markShown(issued, state.term)
@@ -431,7 +434,7 @@ class ScheduleViewModel internal constructor(
                     _uiState.update {
                         ScheduleUiState(
                             term = term, cachedTermKeys = it.cachedTermKeys,
-                            refreshing = !restored, loading = !restored, rulesReady = allRules != null, rulesError = schoolRuleError,
+                            refreshing = !restored, loading = !restored, rulesReady = currentRules?.rows != null, rulesError = schoolRuleError,
                             error = if (restored) "当前来源暂无课表，请刷新重试" else null,
                         )
                     }
@@ -460,10 +463,12 @@ class ScheduleViewModel internal constructor(
         if (state.term != term) return
         val semester = result.schedule.semester
         val school = result.origin == ScheduleOrigin.SCHOOL
+        val rows = currentRules?.rows
         val rules = when {
             !school -> ScheduleRules(result.localRules, semester)
-            state.origin == result.origin && state.loaded && semester == state.semester -> state.rules
-            else -> ScheduleRules(allRules.orEmpty(), semester)
+            rows == null -> ScheduleRules.Empty
+            state.origin == result.origin && state.loaded && state.rulesReady && semester == state.semester -> state.rules
+            else -> ScheduleRules(rows, semester)
         }
         val reset = !state.loaded || state.origin != result.origin || state.semester != semester
         rememberChoice(term)
@@ -471,7 +476,7 @@ class ScheduleViewModel internal constructor(
             loading = false, refreshing = refreshing, loaded = true, error = null,
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
             rules = rules, origin = result.origin, sourceRevision = result.sourceRevision,
-            rulesReady = !school || allRules != null, rulesError = if (school) schoolRuleError else null,
+            rulesReady = !school || rows != null, rulesError = if (school) schoolRuleError else null,
         )
         // A background update can extend or shorten the same term after a calendar selection.
         val retained = if (reset && pendingDate == null) next.retainedWeek(state, visibleWeek) else null

@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRefresh
 import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.ScheduleService
@@ -141,15 +142,19 @@ internal class ScheduleHost(
     private val retries = MutableStateFlow(0L)
     fun retryRules() = retries.update { it + 1 }
 
-    // A damaged rule must not crash the collector or silently reveal hidden classes. Keep listening.
-    val rules = repository.ruleChanges.combine(retries) { _, _ ->
-        try {
+    // A restore may replace both the semester and its hide rules. Never apply the old
+    // list to the new document while the database is still delivering the new rules.
+    class RuleRead(val version: Long, val rows: List<ScheduleRule>?)
+
+    val rules = repository.ruleChanges.combine(retries) { version, _ ->
+        val rows = try {
             read { rules() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
+        RuleRead(version, rows)
     }.flowOn(Dispatchers.IO)
 
     // These mutations are deliberately outside the read capability.
