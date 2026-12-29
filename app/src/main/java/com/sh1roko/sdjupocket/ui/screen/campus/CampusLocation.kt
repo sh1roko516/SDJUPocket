@@ -1,7 +1,10 @@
 package com.sh1roko.sdjupocket.ui.screen.campus
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -15,12 +18,17 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import androidx.annotation.RequiresPermission
+import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
-// Permissions and providers may change after enumeration, even before the first cached fix.
+// Permissions and providers may change after enumeration, even before the first fix.
 internal inline fun <T> withLocationProviderOrNull(block: () -> T): T? = try {
     block()
 } catch (_: SecurityException) {
@@ -29,6 +37,27 @@ internal inline fun <T> withLocationProviderOrNull(block: () -> T): T? = try {
     null
 }
 
+internal fun Context.locationEnabled(): Boolean =
+    getSystemService(LocationManager::class.java)?.let { manager ->
+        withLocationProviderOrNull { LocationManagerCompat.isLocationEnabled(manager) }
+    } == true
+
+/** Keep listening for the switch while location is off, without retaining a location listener. */
+internal fun campusLocationModes(context: Context): Flow<Boolean> = callbackFlow {
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            trySend(context.locationEnabled())
+        }
+    }
+    ContextCompat.registerReceiver(
+        context, receiver, IntentFilter(LocationManager.MODE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
+    trySend(context.locationEnabled())
+    awaitClose { context.unregisterReceiver(receiver) }
+}.distinctUntilChanged()
+
+private const val FIX_LIFETIME_MILLIS = 40_000L
+
 @RequiresPermission(anyOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
 internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Location?> = callbackFlow {
     val manager = context.getSystemService(LocationManager::class.java)
@@ -36,13 +65,17 @@ internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Loc
         close()
         return@callbackFlow
     }
-    val available = manager.allProviders
+    val available = withLocationProviderOrNull { manager.allProviders }.orEmpty()
     val providers = listOf("fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         .filter { (precise || it != LocationManager.GPS_PROVIDER) && it in available }
 
     var best: Location? = null
+    var expiry: Job? = null
     val listener = object : LocationListener {
         override fun onLocationChanged(fix: Location) {
+            val age = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000L
+            if (age !in 0L until FIX_LIFETIME_MILLIS || !fix.accuracy.isFinite() || fix.accuracy < 0 ||
+                fix.latitude !in -90.0..90.0 || fix.longitude !in -180.0..180.0) return
             val previous = best
             if (previous != null) {
                 val elapsed = fix.elapsedRealtimeNanos - previous.elapsedRealtimeNanos
@@ -50,33 +83,33 @@ internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Loc
             }
             best = fix
             trySend(fix)
-        }
-
-        override fun onProviderDisabled(provider: String) {
-            if (!LocationManagerCompat.isLocationEnabled(manager)) {
+            expiry?.cancel()
+            expiry = launch {
+                delay(FIX_LIFETIME_MILLIS - age)
                 best = null
                 trySend(null)
             }
         }
 
-        override fun onProviderEnabled(provider: String) {
-            if (best == null) trySend(null)
+        override fun onProviderDisabled(provider: String) {
+            if (best?.provider == provider || !context.locationEnabled()) {
+                expiry?.cancel()
+                best = null
+                trySend(null)
+            }
         }
+
+        override fun onProviderEnabled(provider: String) = Unit
 
         @Deprecated("Platform callback for Android 8 and 9")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
     }
 
-    val cached = providers.mapNotNull { provider ->
-        withLocationProviderOrNull { manager.getLastKnownLocation(provider) }
-    }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..40_000_000_000L }
-        .minByOrNull { it.accuracy }
-    cached?.let(listener::onLocationChanged)
-
+    // Never replay a last-known position from a previous permission or foreground session.
     var registered = false
     for (provider in providers) {
         withLocationProviderOrNull {
-            manager.requestLocationUpdates(provider, 1_500L, 1f, listener, Looper.getMainLooper())
+            manager.requestLocationUpdates(provider, 1_500L, 0f, listener, Looper.getMainLooper())
             registered = true
         }
     }
@@ -84,7 +117,10 @@ internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Loc
         close()
         return@callbackFlow
     }
-    awaitClose { manager.removeUpdates(listener) }
+    awaitClose {
+        expiry?.cancel()
+        withLocationProviderOrNull { manager.removeUpdates(listener) }
+    }
 }
 
 internal fun campusMagneticHeading(context: Context, displayRotation: Int): Flow<Float?> = callbackFlow {
@@ -132,10 +168,12 @@ internal fun campusMagneticHeading(context: Context, displayRotation: Int): Flow
 internal fun shortestHeadingDelta(from: Float, to: Float): Float =
     ((to - from) % 360f + 540f) % 360f - 180f
 
-internal fun trueCampusHeading(location: Location, magneticHeading: Float?): Float? {
+internal fun Location.campusDeclination(): Float =
+    GeomagneticField(latitude.toFloat(), longitude.toFloat(), altitude.toFloat(), time).declination
+
+internal fun trueCampusHeading(location: Location, magneticHeading: Float?, declination: Float): Float? {
     if (magneticHeading == null) {
-        return location.bearing.takeIf { location.hasBearing() && location.speed >= 1f }
+        return location.bearing.takeIf { location.hasBearing() && it.isFinite() && location.speed >= 1f }
     }
-    val correction = GeomagneticField(location.latitude.toFloat(), location.longitude.toFloat(), location.altitude.toFloat(), location.time)
-    return ((magneticHeading + correction.declination) % 360f + 360f) % 360f
+    return (((magneticHeading + declination) % 360f + 360f) % 360f).takeIf { it.isFinite() }
 }

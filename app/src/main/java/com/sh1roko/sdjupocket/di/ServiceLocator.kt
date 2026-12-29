@@ -30,7 +30,6 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
-import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
 import com.sh1roko.sdjupocket.data.repository.AcademicLocalStore
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
@@ -146,7 +145,11 @@ object ServiceLocator {
         )
     }
 
-    internal fun seatClient() = SeatClient(sessionStore, credentialStore)
+    private val seatHost by lazy { SeatHost(sessionStore, credentialStore, modules) }
+    internal fun seatClient() = seatHost.open()
+
+    private val mapHost by lazy { MapHost(appContext, sessionStore.accounts, modules) }
+    internal val campusMap get() = mapHost.current()
 
     private val stationServices by lazy { stationReaders(sessionStore, modules) }
     internal val station get() = stationServices.current()

@@ -83,6 +83,7 @@ internal fun CampusMapCanvas(
     campusTitle: String,
     map: CampusMap,
     places: List<CampusPlace>,
+    locationEnabled: Boolean,
     position: MapPoint?,
     accuracy: Float,
     heading: State<Float?>,
@@ -245,31 +246,33 @@ internal fun CampusMapCanvas(
                 enabled = canZoomOut,
                 onClick = { camera = camera.copy(zoom = (camera.zoom / 1.5f).coerceAtLeast(1f)) },
             ) { Text("−", color = colors.onSurface) }
-            val canRecenter = position != null || onSwitchToLocatedCampus != null
-            Button(
-                modifier = Modifier.size(50.dp).semantics { contentDescription = "回到当前位置" },
-                insideMargin = PaddingValues(0.dp),
-                enabled = canRecenter,
-                onClick = {
-                    val fix = livePosition
-                    if (fix == null) onSwitchToLocatedCampus?.invoke()
-                    else camera = Camera(fix, maxOf(camera.zoom, LOCATION_ZOOM))
-                },
-            ) {
-                val tint = if (canRecenter) colors.primary else colors.onSurfaceVariantSummary
-                Box(Modifier.size(23.dp).drawWithCache {
-                    val radius = size.minDimension * .31f
-                    val stroke = 1.6.dp.toPx()
-                    val arm = size.minDimension * .46f
-                    onDrawBehind {
-                        val midpoint = size.center
-                        drawCircle(tint, radius, midpoint, style = Stroke(stroke))
-                        drawCircle(tint, radius * .38f, midpoint)
-                        for (axis in listOf(Offset(1f, 0f), Offset(-1f, 0f), Offset(0f, 1f), Offset(0f, -1f))) {
-                            drawLine(tint, midpoint + axis * radius, midpoint + axis * arm, stroke, StrokeCap.Round)
+            if (locationEnabled) {
+                val canRecenter = position != null || onSwitchToLocatedCampus != null
+                Button(
+                    modifier = Modifier.size(50.dp).semantics { contentDescription = "回到当前位置" },
+                    insideMargin = PaddingValues(0.dp),
+                    enabled = canRecenter,
+                    onClick = {
+                        val fix = livePosition
+                        if (fix == null) onSwitchToLocatedCampus?.invoke()
+                        else camera = Camera(fix, maxOf(camera.zoom, LOCATION_ZOOM))
+                    },
+                ) {
+                    val tint = if (canRecenter) colors.primary else colors.onSurfaceVariantSummary
+                    Box(Modifier.size(23.dp).drawWithCache {
+                        val radius = size.minDimension * .31f
+                        val stroke = 1.6.dp.toPx()
+                        val arm = size.minDimension * .46f
+                        onDrawBehind {
+                            val midpoint = size.center
+                            drawCircle(tint, radius, midpoint, style = Stroke(stroke))
+                            drawCircle(tint, radius * .38f, midpoint)
+                            for (axis in listOf(Offset(1f, 0f), Offset(-1f, 0f), Offset(0f, 1f), Offset(0f, -1f))) {
+                                drawLine(tint, midpoint + axis * radius, midpoint + axis * arm, stroke, StrokeCap.Round)
+                            }
                         }
-                    }
-                })
+                    })
+                }
             }
         }
     }

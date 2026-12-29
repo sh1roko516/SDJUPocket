@@ -210,6 +210,12 @@ internal fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): St
             add("概览余额和达达码仍按原有设置运行。要暂停查询和付款码，请停用校园卡数据。")
         } else if (!enable && module == Builtin.Payment) {
             add("停止显示付款码和接收付款提示。保留二维码样式，校园卡查询不受影响。")
+        } else if (!enable && module == Builtin.MapLocation) {
+            add("不再请求定位或显示位置和朝向。仍可切换校区、浏览离线地图。")
+        } else if (!enable && module == Builtin.SeatBooking) {
+            add("关闭应用内的学校表单，仍可查询场地、空位和预约记录。已提交的预约不会取消。")
+        } else if (!enable && module in listOf(Builtin.SeatsView, Builtin.Seats)) {
+            add("已提交的预约不会取消。")
         } else if (!enable && module == Builtin.StationView) {
             add("概览中的待取件数仍按原有设置更新。要暂停查询，请停用驿站数据。")
         }

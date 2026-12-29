@@ -16,6 +16,8 @@
                    ├─ implementation ──▶ :contracts:academic
                    ├─ implementation ──▶ :contracts:electricity
                    ├─ implementation ──▶ :contracts:card
+                   ├─ implementation ──▶ :contracts:seats
+                   ├─ implementation ──▶ :contracts:map
                    ├─ implementation ──▶ :contracts:notice
                    ├─ implementation ──▶ :core:common
                    ├─ implementation ──▶ :core:designsystem
@@ -28,12 +30,16 @@
                    ├─ implementation ──▶ :features:academic
                    ├─ implementation ──▶ :features:electricity
                    ├─ implementation ──▶ :features:card
+                   ├─ implementation ──▶ :features:seats
+                   ├─ implementation ──▶ :features:map
                    └─ implementation ──▶ :features:schedule
 :adapters:sdju     ── api ─────────────▶ :contracts:academic
                    ├─ api ─────────────▶ :contracts:notice
                    ├─ api ─────────────▶ :contracts:schedule
                    ├─ api ─────────────▶ :contracts:electricity
                    ├─ api ─────────────▶ :contracts:card
+                   ├─ api ─────────────▶ :contracts:seats
+                   ├─ api ─────────────▶ :contracts:map
                    └─ implementation ──▶ :core:common
 :adapters:chaoxing ── api ─────────────▶ :contracts:study
                    └─ implementation ──▶ :core:common
@@ -48,6 +54,10 @@
                    └─ api ─────────────▶ :platform:api
 :features:card     ── api ─────────────▶ :contracts:card
                    └─ api ─────────────▶ :platform:api
+:features:seats    ── api ─────────────▶ :contracts:seats
+                   └─ api ─────────────▶ :platform:api
+:features:map      ── api ─────────────▶ :contracts:map
+                   └─ api ─────────────▶ :platform:api
 :features:schedule ── api ─────────────▶ :contracts:schedule
                    └─ api ─────────────▶ :platform:api
 :platform:runtime  ── api ─────────────▶ :platform:api
@@ -57,7 +67,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站、用电、校园卡和资讯各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。`:adapters:sdju` 实现教务查询、课表月份选择、学校资讯解析、抄表记录校验和一卡通流水转换。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。`:adapters:sdju` 实现教务查询、课表月份选择、学校资讯解析、抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -130,6 +140,8 @@
 | [宿舍用电](../features/electricity/src/main/kotlin/com/sh1roko/sdjupocket/features/electricity/ElectricityRegistration.kt) | `official.electricity` | `official.electricity.view` | 概览电量、桌面小组件、低电量提醒和后台续期 |
 | [校园卡](../features/card/src/main/kotlin/com/sh1roko/sdjupocket/features/card/CardRegistration.kt) | `official.card` | `official.card.view` | 概览余额、消费统计和达达码 |
 | 达达码 | `official.card` | `official.card.payment` | 校园卡详情、流水和概览余额 |
+| [座位预约](../features/seats/src/main/kotlin/com/sh1roko/sdjupocket/features/seats/SeatRegistration.kt) | `official.seats` | `official.seats.view` | 数据服务仍可按需调用，学校预约表单随页面停用 |
+| [校园地图](../features/map/src/main/kotlin/com/sh1roko/sdjupocket/features/map/MapRegistration.kt) | `official.map` | `official.map.view` | 保留已保存的底图和地点，地图定位随页面停用 |
 
 开关控制内置功能的生命周期。目录只声明能力、依赖与入口，打开目录无需创建网页或查询账号。页面的所有者可以变，已有工作区和快捷方式使用的标识必须保持不变。关闭数据会一并停止依赖它的页面，重新打开数据后仍保留用户之前对页面的选择。学习通、淘宝和微信小程序的账号管理入口由宿主持有。
 
@@ -156,6 +168,14 @@
 | [official.academic](../features/academic/src/main/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicModule.kt) | `campus.academic.storage` 读取与提交分栏快照 | `campus.academic.source` 查询教务网页 | [campus.academic.read](../contracts/academic/src/main/kotlin/com/sh1roko/sdjupocket/contracts/academic/AcademicService.kt) |
 | [official.electricity](../features/electricity/src/main/kotlin/com/sh1roko/sdjupocket/features/electricity/ElectricityModule.kt) | `campus.electricity.local` 读取房间快照，`campus.electricity.source` 打开一次查询 | 无 | [campus.electricity.read](../contracts/electricity/src/main/kotlin/com/sh1roko/sdjupocket/contracts/electricity/ElectricityService.kt) |
 | [official.card](../features/card/src/main/kotlin/com/sh1roko/sdjupocket/features/card/CardModule.kt) | `campus.card.ledger` 同步、统计和分页读账 | 无 | [campus.card.read](../contracts/card/src/main/kotlin/com/sh1roko/sdjupocket/contracts/card/CardService.kt) |
+| [official.seats](../features/seats/src/main/kotlin/com/sh1roko/sdjupocket/features/seats/SeatModule.kt) | `campus.seats.source` 查询场地、时段、座位与记录 | 无 | [campus.seats.read](../contracts/seats/src/main/kotlin/com/sh1roko/sdjupocket/contracts/seats/SeatService.kt) |
+| [official.map](../features/map/src/main/kotlin/com/sh1roko/sdjupocket/features/map/MapModule.kt) | `campus.map.source` 下载并解析校区数据，`campus.map.cache` 读写离线文件 | 无 | [campus.map.read](../contracts/map/src/main/kotlin/com/sh1roko/sdjupocket/contracts/map/CampusMapService.kt) |
+
+### 校园地图和座位预约
+
+- [SeatHost](../app/src/main/java/com/sh1roko/sdjupocket/di/SeatHost.kt) 在一个账号启用周期内共享查询服务。[SdjuSeatSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SdjuSeatSource.kt) 构造学校的只读请求，宿主负责认证、取消和身份核对。`official.seats.booking` 依赖座位预约页。关闭它可以继续查询，不能从应用进入预约与取消表单。
+- [MapHost](../app/src/main/java/com/sh1roko/sdjupocket/di/MapHost.kt) 按账号生命周期管理读取任务，公开离线文件可在同一设备复用。[SdjuMapSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/map/SdjuMapSource.kt) 只接收校区与图层，宿主的独立网络客户端不携带校园凭据。`official.map.location` 依赖地图页，停用时仍能浏览和保存地图。位置与朝向仅供宿主在前台绘制。
+- 学校预约表单和地图定位默认开启。它们都不属于只读服务的能力，启用数据或页面不能绕过用户对这两个开关的单独选择。
 
 ### 用电、校园卡与付款码
 
