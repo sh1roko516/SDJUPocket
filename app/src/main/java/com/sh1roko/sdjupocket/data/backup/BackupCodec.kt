@@ -64,6 +64,7 @@ internal class AccountBackup(
     val reminders: ReminderSettings? = null,
     /** Local export summary only. Never serialized into the archive. */
     val omittedGradeTerms: Int = 0,
+    val omittedFutureTerms: Int = 0,
     val school: SchoolId = SchoolId.Sdju,
 ) {
     val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
@@ -82,7 +83,7 @@ internal class AccountBackup(
                 study != null || legacyStudy || appearance != null || workspace != null || reminders != null
             ) throw BackupFailure("当前学校仅支持备份和恢复课表、课程规则与教务记录")
         }
-        if (omittedGradeTerms < 0 || (omittedGradeTerms > 0 && academic.none { it.key == "grades" })) {
+        if (omittedFutureTerms !in 0..omittedGradeTerms || (omittedGradeTerms > 0 && academic.none { it.key == "grades" })) {
             throw BackupFailure("备份中的成绩目录信息无效")
         }
     }
@@ -90,7 +91,7 @@ internal class AccountBackup(
     /** Check before opening a destination or applying any part of an older archive. */
     fun checkAcademicTimes(latest: Long = SchoolTimestamps.latest()) {
         if (academic.any { it.fetchedAt > latest }) {
-            throw BackupFailure("教务记录的采集时间异常，请核对设备时间并刷新教务数据后重试")
+            throw BackupFailure.invalidAcademicTime()
         }
     }
 
@@ -116,7 +117,11 @@ private fun checkBackupOwner(owner: String, school: SchoolId, current: String, e
     if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
 }
 
-internal class BackupFailure(message: String) : Exception(message)
+internal class BackupFailure(message: String, val maySkipFutureHistory: Boolean = false) : Exception(message) {
+    companion object {
+        fun invalidAcademicTime() = BackupFailure("教务记录的采集时间异常，请核对设备时间并刷新教务数据后重试")
+    }
+}
 
 /** Authenticated magic/version + salt + nonce + encrypted, length-prefixed fields + GCM tag. */
 internal object BackupCodec {

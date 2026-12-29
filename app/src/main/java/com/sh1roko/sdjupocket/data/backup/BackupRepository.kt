@@ -69,6 +69,7 @@ internal class BackupRepository(
         includeAppearance: Boolean,
         includeWallpaper: Boolean,
         includeOriginal: Boolean,
+        skipFutureHistory: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         checkOptions(includeStudy, includeAppearance, includeWallpaper || includeOriginal)
         val studyRevision = session.studyRevisions.value
@@ -94,7 +95,8 @@ internal class BackupRepository(
         }
         val data = db.snapshot(
             owner, if (schoolDataOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
-            workspace = state, reminders = reminderSettings, checkActive = ::checkExport,
+            workspace = state, reminders = reminderSettings,
+            skipFutureHistory = skipFutureHistory, checkActive = ::checkExport,
         )
         fun write(files: WallpaperFiles?): String {
             if (data.size == 0 && study == null && appearance == null && files == null) {
@@ -242,6 +244,11 @@ internal fun AccountBackup.exportNotes() = buildString {
         append("\n超大旧课表已按学期精简，保留全部课次和教学周。本机原始数据未改动。")
     }
     if (omittedGradeTerms > 0) {
-        append("\n已保留当前成绩目录及对应记录。受备份条数限制，目录外另有 ${omittedGradeTerms} 个学期的成绩仅保留在本机。")
+        append("\n已保留当前成绩目录及对应记录。目录外有 $omittedGradeTerms 个学期的成绩仅保留在本机。")
+        when (omittedFutureTerms) {
+            0 -> append("这些记录超出了备份条数限制。")
+            omittedGradeTerms -> append("这些记录的采集时间异常。")
+            else -> append("其中 $omittedFutureTerms 个学期的采集时间异常，其余超出了备份条数限制。")
+        }
     }
 }

@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import java.util.concurrent.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -20,7 +21,7 @@ internal fun academicForExport(rows: List<AcademicRow>): List<AcademicRow> {
     val byKey = rows.associateBy { it.key }
     val headers = rows.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }
     fun read(keys: List<String>) = if (keys.size == rows.size) rows else keys.map(byKey::getValue)
-    val export = academicForExport(headers, ::read)
+    val export = academicForExport(headers, read = ::read)
     export.verifyOmitted({}, ::read)
     return export.rows
 }
@@ -152,7 +153,7 @@ class AcademicArchiveTest {
             requests.add(keys.size)
             return keys.reversed().map(byKey::getValue)
         }
-        val snapshot = academicForExport(data.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }, ::read)
+        val snapshot = academicForExport(data.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }, read = ::read)
         val selected = snapshot.rows
         assertEquals(listOf(1, AcademicRow.MAX_ROWS), requests)
         assertEquals(870, snapshot.omittedCount)
@@ -183,6 +184,33 @@ class AcademicArchiveTest {
             snapshot.verifyOmitted({}) { keys ->
                 keys.map { AcademicRow(it, 99, byKey.getValue(it).payload) }
             }
+        }
+    }
+
+    @Test fun onlyExplicitConsentCanOmitOutOfRangeTermsOutsideTheCurrentIndex() {
+        val stale = rows(1..1, Long.MAX_VALUE).last()
+        val current = rows(2..3, 10)
+        fun snapshot(data: List<AcademicRow>, consent: Boolean = false): AcademicExport {
+            val byKey = data.associateBy { it.key }
+            val headers = data.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }
+            fun read(keys: List<String>) = keys.map(byKey::getValue)
+            return academicForExport(headers, consent, ::read).also { it.verifyOmitted({}, ::read) }
+        }
+        for (eligible in listOf(current, current + rows(4..131, 20).drop(1))) {
+            val rows = eligible + stale
+            val error = assertThrows(BackupFailure::class.java) { snapshot(rows) }
+            assertTrue(error.maySkipFutureHistory)
+            val retry = snapshot(rows, consent = true)
+            assertEquals(1, retry.futureCount)
+            assertEquals(1, retry.omittedCount)
+            assertEquals(eligible.map { it.key }.toSet(), retry.rows.map { it.key }.toSet())
+        }
+        val nowListed = listOf(rows(1..1, 10).first(), stale)
+        val futureExam = AcademicSection.Exams.encode(emptyList(), Long.MAX_VALUE)
+        val corrupt = AcademicRow(stale.key, stale.fetchedAt, byteArrayOf(0))
+        for (data in listOf(nowListed, listOf(stale), current + stale + futureExam, current + corrupt)) {
+            val error = assertThrows(BackupFailure::class.java) { snapshot(data, consent = true) }
+            assertFalse(error.maySkipFutureHistory)
         }
     }
 

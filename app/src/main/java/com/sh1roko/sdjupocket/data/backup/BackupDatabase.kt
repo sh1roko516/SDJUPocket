@@ -43,6 +43,7 @@ internal fun AppDatabase.snapshot(
     schedule: ScheduleArchive,
     workspace: WorkspaceState? = null,
     reminders: ReminderSettings? = null,
+    skipFutureHistory: Boolean = false,
     checkActive: () -> Unit,
 ): AccountBackup {
     val readings: List<ElecReading>
@@ -81,7 +82,7 @@ internal fun AppDatabase.snapshot(
         if (raw.size > allowed) throw BackupFailure("课表记录过多，已超出备份上限")
         courses = raw.map(schedule::readCourse)
         val headers = academicHeaders(source, BackupCodec.MAX_ROWS + 1)
-        academic = academicForExport(headers) { keys -> academicRows(source, keys) }
+        academic = academicForExport(headers, skipFutureHistory) { keys -> academicRows(source, keys) }
         rules = scheduleRules(source)
     }
     // The exported rows are frozen. Do not hold the database monitor while decoding old history,
@@ -97,6 +98,7 @@ internal fun AppDatabase.snapshot(
         courses = courses.map(schedule::forExport),
         academic = academic.rows,
         omittedGradeTerms = academic.omittedCount,
+        omittedFutureTerms = academic.futureCount,
         rules = rules,
         appearance = appearance,
         workspace = workspace,
@@ -109,6 +111,7 @@ internal fun AppDatabase.snapshot(
 internal class AcademicExport(
     val rows: List<AcademicRow>,
     private val omitted: List<AcademicHeader> = emptyList(),
+    val futureCount: Int = 0,
 ) {
     val omittedCount get() = omitted.size
 
@@ -139,6 +142,7 @@ private inline fun <T> checkAcademicCache(read: () -> T): T = try {
 /** Freeze the current index, referenced terms and newest history that fits in a single snapshot. */
 internal fun academicForExport(
     headers: List<AcademicHeader>,
+    skipFutureHistory: Boolean = false,
     read: (List<String>) -> List<AcademicRow>,
 ): AcademicExport {
     if (headers.isEmpty()) return AcademicExport(emptyList())
@@ -149,7 +153,10 @@ internal fun academicForExport(
     }
     return checkAcademicCache {
         require(headers.all { it.bytes in 1..AcademicRow.MAX_BYTES })
-        if (headers.size <= AcademicRow.MAX_ROWS) return@checkAcademicCache AcademicExport(load(headers))
+        val latest = SchoolTimestamps.latest()
+        val oversized = headers.size > AcademicRow.MAX_ROWS
+        val futureTerm = headers.any { it.key.startsWith("grade:") && it.fetchedAt > latest }
+        if (!oversized && !futureTerm) return@checkAcademicCache AcademicExport(load(headers))
         require(headers.mapTo(hashSetOf()) { it.key }.size == headers.size)
         val index = headers.singleOrNull { it.key == AcademicSection.Grades.key }
             ?: throw BackupFailure("无法确定当前成绩目录，请刷新成绩后重新导出")
@@ -157,8 +164,18 @@ internal fun academicForExport(
         val (history, required) = headers.partition { it.key.startsWith("grade:") && it.key !in referenced }
         val remaining = AcademicRow.MAX_ROWS - required.size
         if (remaining < 0) throw BackupFailure("当前教务记录过多，已超出备份上限")
-        val ordered = history.sortedWith(compareByDescending<AcademicHeader> { it.fetchedAt }.thenBy { it.key })
-        AcademicExport(load(required + ordered.take(remaining)), ordered.drop(remaining))
+        val (future, valid) = history.partition { it.fetchedAt > latest }
+        // Only the current index can prove a term is historical. Never skip an active term,
+        // the index itself, a plan or an exam, even if permission was given on a previous attempt.
+        if (required.any { it.fetchedAt > latest }) throw BackupFailure.invalidAcademicTime()
+        if (future.isNotEmpty() && !skipFutureHistory) {
+            throw BackupFailure(
+                "目录外有 ${future.size} 个学期的成绩采集时间异常。请先核对设备时间，或选择跳过这些历史成绩后重新导出。",
+                maySkipFutureHistory = true,
+            )
+        }
+        val ordered = valid.sortedWith(compareByDescending<AcademicHeader> { it.fetchedAt }.thenBy { it.key })
+        AcademicExport(load(required + ordered.take(remaining)), future + ordered.drop(remaining), future.size)
     }
 }
 
