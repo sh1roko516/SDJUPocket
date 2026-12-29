@@ -90,12 +90,14 @@ internal class ElectricityReader(
         }
         currentCoroutineContext().ensureActive()
         val today = date()
+        val revision = query.revision
         val rows = if (room.isBlank()) emptyList() else query.readings(today)
         val through = today.toString()
         require(rows.all { it.roomId == room && it.date <= through }) { "房间或抄表日期不匹配" }
         val latest = rows.lastOrNull { it.balance?.isFinite() == true }
         val usage = dailyElectricityUsage(rows)
         return ElectricityReport(
+            revision = revision,
             origin = origin,
             latest = latest,
             rows = rows,

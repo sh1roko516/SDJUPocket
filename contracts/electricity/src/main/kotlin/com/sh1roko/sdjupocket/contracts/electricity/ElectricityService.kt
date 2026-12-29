@@ -16,6 +16,8 @@ fun interface ElectricitySource {
 
 /** Data acquisition, credential renewal and guarded cache writes are owned by the host. */
 interface ElectricityQuery {
+    /** Capture immediately before reading rows. Concurrent writes will trigger a newer revision. */
+    val revision: Long
     val preferLive: Boolean
     val meterAvailable: Boolean
     suspend fun readings(today: LocalDate): List<ElecReading>
@@ -32,6 +34,7 @@ sealed interface ElectricityUpdate {
 enum class ElectricityOrigin { LOCAL, METER, FALLBACK }
 
 class ElectricityReport(
+    val revision: Long,
     val origin: ElectricityOrigin,
     val latest: ElecReading?,
     val rows: List<ElecReading>,

@@ -77,7 +77,11 @@ internal class DadaRepository(
                 checkOwner()
             }
         }
-        request(SessionManager.Scope.MPORTAL) { PaymentCode(mportalClient.fetchDadaCode().qrcode, amount) }
+        request(SessionManager.Scope.MPORTAL) {
+            val code = mportalClient.fetchDadaCode().qrcode
+            val balance = amount?.takeIf { token != null && tokens.authorizedToken(owner) == token }
+            PaymentCode(code, balance)
+        }
     }
 
     override suspend fun balance(): Double = withContext(Dispatchers.IO) {

@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.modules
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -22,7 +23,7 @@ internal fun electricitySummary() = SummaryContent(
     destination = Destination.Electricity,
     manual = {
         val model = powerModel()
-        SummaryRefresh(model.uiState.collectAsState().value.loading) { allowed ->
+        SummaryRefresh(key(model) { model.uiState.collectAsState() }.value.loading) { allowed ->
             if (allowed()) model.load(true)
         }
     },
@@ -32,7 +33,7 @@ internal fun electricitySummary() = SummaryContent(
         model.show()
         onPauseOrDispose { model.hide() }
     }
-    val state = model.uiState.collectAsState()
+    val state = key(model) { model.uiState.collectAsState() }
     val render: SummaryRenderer = { input ->
         ElectricitySummary(Modifier, state.value, input.options, input.open)
     }
@@ -43,7 +44,7 @@ internal fun campusCardSummary() = SummaryContent(
     destination = Destination.Card,
     manual = {
         val model = cardModel()
-        SummaryRefresh(model.uiState.collectAsState().value.loading) { allowed ->
+        SummaryRefresh(key(model) { model.uiState.collectAsState() }.value.loading) { allowed ->
             if (allowed()) model.load(true)
         }
     },
@@ -53,7 +54,7 @@ internal fun campusCardSummary() = SummaryContent(
         model.show()
         onPauseOrDispose { model.hide() }
     }
-    val state = model.uiState.collectAsState()
+    val state = key(model) { model.uiState.collectAsState() }
     val render: SummaryRenderer = { input ->
         CampusCardSummary(Modifier, state.value, input.options, input.open)
     }

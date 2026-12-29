@@ -10,6 +10,8 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -49,21 +51,22 @@ internal class ElectricitySummaryViewModel : ViewModel() {
             launch { CampusDataChanges.events.collect { reconcile() } }
             val source = withContext(Dispatchers.IO) { ServiceLocator.electricityRepository }
             source.historyUpdates.collect { revision ->
-                if (revision == history) return@collect
+                if (revision <= history) return@collect
                 val running = request
                 running?.join()
-                if (request !== running || !binding.current()) return@collect
+                if (request !== running || !binding.current() || history >= revision) return@collect
                 val data = try {
                     source.load(localOnly = true)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
+                } catch (_: CancellationException) {
+                    // Changing rooms can retire an individual read. Retain the room observer.
+                    currentCoroutineContext().ensureActive()
+                    return@collect
                 } catch (_: Exception) {
                     return@collect
                 }
                 if (request !== running || !binding.current() || !data.available ||
                     data.roomId != ServiceLocator.electricityRoom || data.roomId != state.value.roomNo) return@collect
-                history = revision
-                state.update { it.copy(yesterdayUsage = data.yesterdayUsage, estimatedDays = data.estimatedDays) }
+                publish(data)
             }
         }
     }
@@ -124,6 +127,7 @@ internal class ElectricitySummaryViewModel : ViewModel() {
     }
 
     private fun publish(data: ElectricityRepository.ElectricityData) {
+        history = data.revision
         state.update {
             it.copy(
                 electricityAvailable = data.available,

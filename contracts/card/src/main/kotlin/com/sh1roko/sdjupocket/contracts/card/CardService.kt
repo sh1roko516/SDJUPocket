@@ -34,6 +34,9 @@ data class CardData(
     val earliestTransaction: String = "",
     val message: String? = null,
     val recentPending: Boolean = false,
+    /** Revision sampled before aggregation, so a racing write always triggers a reread. */
+    val revision: Long = 0L,
+    val asOf: java.time.LocalDate? = null,
 )
 
 /** 某个时间范围内的流水和合计 */

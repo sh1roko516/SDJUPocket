@@ -68,13 +68,18 @@ class ElectricityRepository internal constructor(
     val roomNo: String get() = epaySession.roomNo
     internal fun readRoomNo() = epaySession.readRoomNo()
 
-    fun saveRoomNo(value: String, expectedGeneration: Long): Boolean {
+    // Backup restore is a host operation. On-screen edits must also belong to the live view.
+    internal fun saveRoomNo(
+        value: String, expectedGeneration: Long, editor: ModuleStore.Admission? = null,
+    ): Boolean {
         val retired = synchronized(sessionStore) {
             if (expectedGeneration != sessionStore.generation || sessionStore.loginName.isBlank()) return false
             val previous = roomRevision
             val changed = roomNo != value.trim()
-            if (changed) roomRevision++
-            if (!epaySession.saveRoomNo(value, expectedGeneration)) return false
+            val persist = {
+                epaySession.saveRoomNo(value, expectedGeneration).also { if (it && changed) roomRevision++ }
+            }
+            if (!(editor?.commit(persist) ?: persist())) return false
             if (!changed) return true
             previous
         }
@@ -102,12 +107,12 @@ class ElectricityRepository internal constructor(
     val historyState: StateFlow<HistoryState> = _historyState.asStateFlow()
 
     /** 每补进一批历史数据就加一；页面据此重新读本地库 */
-    private val _historyUpdates = MutableStateFlow(0L)
-    val historyUpdates: StateFlow<Long> = _historyUpdates.asStateFlow()
+    val historyUpdates: StateFlow<Long> get() = db.meterChanges
     @Volatile private var historyJob: Job? = null
     private var historyKey: Pair<Long, Room>? = null
 
     data class ElectricityData(
+        internal val revision: Long = 0L,
         val available: Boolean = false,
         val roomId: String = "",
         val remainingKwh: Double = 0.0,
@@ -159,8 +164,14 @@ class ElectricityRepository internal constructor(
         val scope = sessionStore.accounts.scope(generation)
         val request = synchronized(inFlight) {
             checkRoom(room)
-            inFlight[key]?.takeUnless { it.isCancelled } ?: scope.async(start = CoroutineStart.LAZY) {
-                loadInternal(key, false)
+            // An automatic read may join a forced read. Upgrade an automatic cache hit
+            // only after it finishes, so an older request can never overwrite a newer one.
+            val forced = inFlight[key.copy(force = true)]?.takeUnless { it.isCancelled }
+            val automatic = inFlight[key.copy(force = false)]?.takeUnless { it.isCancelled }
+            forced ?: automatic?.takeUnless { forceRefresh } ?: scope.async(start = CoroutineStart.LAZY) {
+                val previous = automatic?.await()
+                checkRoom(room)
+                if (previous != null && previous.source != Source.NONE) previous else loadInternal(key, false)
             }.also { created ->
                 inFlight[key] = created
                 created.invokeOnCompletion {
@@ -205,6 +216,7 @@ class ElectricityRepository internal constructor(
             else -> null
         }
         ElectricityData(
+            revision = report.revision,
             available = latest != null,
             roomId = room.number,
             remainingKwh = latest?.balance ?: 0.0,
@@ -263,6 +275,8 @@ class ElectricityRepository internal constructor(
         override val meterAvailable: Boolean,
         private val online: Boolean,
     ) : ElectricityQuery {
+        override val revision get() = historyUpdates.value
+
         private fun guard(context: CoroutineContext) {
             operation.check(context)
             checkCurrent()
@@ -315,7 +329,9 @@ class ElectricityRepository internal constructor(
             require(payload.roomId == room.number && payload.readings.all { it.roomId == room.number }) {
                 "用电数据房间不匹配"
             }
-            commitRoom(operation, room, context) { db.upsertElecReadings(account.id, payload.readings) }
+            commitRoom(operation, room, context) {
+                if (db.upsertElecReadings(account.id, payload.readings) > 0) db.readingsChanged()
+            }
         }
     }
 
@@ -404,8 +420,7 @@ class ElectricityRepository internal constructor(
         backfill.run { _, readings ->
             checkActiveRoom()
             commitRoom(operation, room, context) {
-                db.upsertElecReadings(account.id, readings)
-                _historyUpdates.value++
+                if (db.upsertElecReadings(account.id, readings) > 0) db.readingsChanged()
             }
         }
     }

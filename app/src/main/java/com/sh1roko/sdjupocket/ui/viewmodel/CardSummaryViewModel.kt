@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.contracts.card.CardData
+import com.sh1roko.sdjupocket.contracts.card.cardToday
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.CancellationException
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 internal data class CardSummaryState(
     val loading: Boolean = false,
@@ -30,6 +32,8 @@ internal class CardSummaryViewModel : ViewModel() {
     val uiState = state.asStateFlow()
     private var observer: Job? = null
     private var request: Job? = null
+    private var appliedRevision = -1L
+    private var appliedDay: LocalDate? = null
 
     fun show() {
         if (!binding.current()) return
@@ -37,17 +41,16 @@ internal class CardSummaryViewModel : ViewModel() {
         if (request == null) load(false)
         observer = viewModelScope.launch {
             val updates = binding.read { historyUpdates }
-            updates.collect {
+            updates.collect { revision ->
                 val running = request
                 if (running?.isActive == true) {
                     running.join()
                     if (running !== request) return@collect
                 }
-                // A detail page or a different window may have refreshed while this card was hidden.
+                // Returning from details may cross midnight without a new ledger entry.
+                if (revision <= appliedRevision && appliedDay == cardToday()) return@collect
                 val data = cached()
-                if (running === request && data?.available == true) {
-                    publish(data, state.value.cardError?.takeIf { !data.recentPending && data.updatedAt == state.value.balanceDate })
-                }
+                if (running === request && data?.available == true) publish(data)
             }
         }
     }
@@ -82,7 +85,9 @@ internal class CardSummaryViewModel : ViewModel() {
         null
     }
 
-    private fun publish(data: CardData, warning: String? = null) {
+    private fun publish(data: CardData) {
+        appliedRevision = data.revision
+        appliedDay = data.asOf
         state.update {
             it.copy(
                 cardAvailable = data.available,
@@ -91,7 +96,7 @@ internal class CardSummaryViewModel : ViewModel() {
                 weekSpend = data.weekSpend,
                 monthSpend = data.monthSpend,
                 balanceDate = data.updatedAt,
-                cardError = warning ?: data.message,
+                cardError = data.message,
             )
         }
     }

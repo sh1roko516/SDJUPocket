@@ -74,8 +74,7 @@ class CardRepository internal constructor(
     override val historyState: StateFlow<HistoryState> = _historyState.asStateFlow()
 
     /** 余额、流水或最近一轮同步状态变化后，其他窗口据此重新读本地库。 */
-    private val _historyUpdates = MutableStateFlow(0L)
-    override val historyUpdates: StateFlow<Long> = _historyUpdates.asStateFlow()
+    override val historyUpdates: StateFlow<Long> get() = db.cardChanges
     private var historyJob: Job? = null
     private val recent = RecentCardSync(historyStore::recentCardPending, historyStore::setRecentCardPending)
 
@@ -138,12 +137,15 @@ class CardRepository internal constructor(
     }
 
     private fun aggregate(account: Account, overview: Boolean): CardData {
+        val revision = historyUpdates.value
+        val today = cardToday()
         val latest = db.latestBalanceSnapshot(account.id)
-        val stats = db.cardStats(account.id, cardToday(), overview)
+        val stats = db.cardStats(account.id, today, overview)
         if (latest == null && !stats.hasAny) {
-            return CardData(message = "校园卡数据获取失败，点右上角刷新重试")
+            return CardData(message = "校园卡数据获取失败，点右上角刷新重试", revision = revision, asOf = today)
         }
         val data = CardData(
+            revision = revision, asOf = today,
             available = true, balance = latest?.balance, updatedAt = latest?.date.orEmpty(),
             todaySpend = stats.today, weekSpend = stats.week, monthSpend = stats.month,
             yearSpend = stats.year, totalSpend = stats.total,
@@ -188,7 +190,7 @@ class CardRepository internal constructor(
                 if (restart) saveProgress(account, next)
             }
             val statusChanged = recent.record(account.studentNo, payload)
-            if (inserted > 0 || statusChanged || previousBalance != balance) _historyUpdates.value++
+            if (inserted > 0 || statusChanged || previousBalance != balance) db.cardChanged()
             restart
         }
         if (restart) historyJob?.cancel()
@@ -268,7 +270,7 @@ class CardRepository internal constructor(
                 synchronized(this) {
                     checkSession()
                     operation.commit(context) {
-                        db.insertCardTx(account.id, rows).also { if (it > 0) _historyUpdates.value++ }
+                        db.insertCardTx(account.id, rows).also { if (it > 0) db.cardChanged() }
                     }
                 }
             },

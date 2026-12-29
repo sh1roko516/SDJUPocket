@@ -137,12 +137,14 @@ class CardViewModel : ViewModel() {
             }
         }
         viewModelScope.launch {
-            observeCardHistory(binding.read { historyUpdates }, _uiState.subscriptionCount, onReturn = {
+            val updates = binding.read { historyUpdates }
+            observeCardHistory(updates, _uiState.subscriptionCount, onReturn = {
                 // An empty but successful statement must not trigger a new network request.
                 if (_uiState.value.data.recentPending) load()
             }) {
                 val refresh = refreshJob
                 refresh?.join()
+                if (refresh !== refreshJob || _uiState.value.data.revision >= updates.value) return@observeCardHistory
                 val data = try {
                     binding.read { localData() }
                 } catch (cancelled: CancellationException) {

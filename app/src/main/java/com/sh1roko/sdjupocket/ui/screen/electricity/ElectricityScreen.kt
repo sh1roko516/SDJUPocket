@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -101,8 +102,8 @@ fun ElectricityScreen(
     active: Boolean = true,
     viewModel: ElectricityViewModel = viewModel(),
 ) {
-    val live by viewModel.uiState.collectAsState()
-    var preview by remember { mutableStateOf<ElectricityUiState?>(null) }
+    val live by key(viewModel) { viewModel.uiState.collectAsState() }
+    var preview by remember(viewModel) { mutableStateOf<ElectricityUiState?>(null) }
     val state = preview ?: live
     val data = state.data
     var configuring by rememberSaveable { mutableStateOf(false) }

@@ -157,6 +157,8 @@ internal object WidgetUpdates {
             val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
                 else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, WEEK_MIN_DP)
             val hidden = privacyMessage() ?: kind.disabledMessage(snapshot)
+                ?: if (kind == WidgetKind.Power && data.hidden == null && data.power == null &&
+                    !snapshot.enabled(Builtin.ElectricityView)) "点按前往模块管理" else null
             fun build(content: WidgetData) = kind.build(context, content, height, appearance, width = width)
             val views = build(hidden?.let { WidgetData(hidden = it) } ?: data)
             runCatching {
