@@ -36,6 +36,7 @@ class NoticeSchoolsTest {
     private val bindings = NoticeBindings(accounts, modules, schools.project { it }, { login }) { Index(it) }
     private var beforeRequest: suspend (String) -> Unit = {}
     private var beforeCommit: suspend () -> Unit = {}
+    private var modifyPage: (NoticeList) -> NoticeList = { it }
 
     private inner class Index(private val access: NoticeAccess) : NoticeIndexStore {
         override suspend fun read(category: NoticeCategory): NoticeList? {
@@ -82,7 +83,7 @@ class NoticeSchoolsTest {
                 val record = "$number|$title".split('|')
                 Headline(record[1], "", base.resolve("/n/${record[0]}").toString())
             }
-            return NoticeList(listOf(item), next.takeIf { cursor == null }, 1L)
+            return modifyPage(NoticeList(listOf(item), next.takeIf { cursor == null }, 1L))
         }
 
         override suspend fun article(item: Headline): Article {
@@ -101,6 +102,24 @@ class NoticeSchoolsTest {
 
     @After fun retire() {
         accounts.rotate(accounts.generation) {}
+    }
+
+    @Test fun invalidProviderPagesNeverReplaceTheLastReadableSnapshot() = runBlocking {
+        val current = host()
+        val page = current.refresh(School).list
+        val expected = disk.toMap()
+        val item = page.items.single()
+        for (invalid in listOf(
+            page.copy(next = "invalid"),
+            page.copy(items = listOf(item.copy(url = "https://other.invalid/"))),
+            page.copy(items = listOf(item.copy(title = " "))),
+        )) {
+            modifyPage = { invalid }
+            assertTrue(runCatching { current.refresh(School) }.exceptionOrNull() is NoticeError)
+            assertSame(page, current.snapshot(School))
+            assertEquals(expected, disk)
+        }
+        current.close()
     }
 
     @Test fun unsupportedSectionsDoNotReadDiskStartProvidersOrOpenInTheBrowser() = runBlocking {

@@ -26,9 +26,37 @@ import kotlinx.coroutines.ensureActive
 /** Directory, source factories and authentication policy travel together. No global credential API. */
 internal class NoticeAdapter(
     val directory: NoticeDirectory,
-    val bind: (generation: Long, checkAccess: () -> Unit) -> NoticeProviders,
+    private val create: (generation: Long, checkAccess: () -> Unit) -> NoticeProviders,
 ) {
     val sections = directory.sections
+
+    // A failed cache write must leave valid news readable. Reject invalid rows before the
+    // service can publish them as an unsaved page, including pages beyond the disk limit.
+    private abstract class Checked(
+        private val source: NoticeSource,
+        private val directory: NoticeDirectory,
+    ) : NoticeSource by source {
+        override suspend fun list(category: NoticeCategory, cursor: String?): NoticeList {
+            if (category !in directory.sections.categories || cursor != null && !directory.acceptsCursor(category, cursor)) {
+                throw NoticeError("资讯栏目或页码已失效")
+            }
+            val page = source.list(category, cursor)
+            if (page.items.any { it.title.isBlank() || !directory.acceptsHeadline(it.url) } ||
+                page.next?.let { !directory.acceptsCursor(category, it) } == true
+            ) throw NoticeError("资讯内容异常，请稍后刷新")
+            return page
+        }
+    }
+
+    fun bind(generation: Long, checkAccess: () -> Unit): NoticeProviders {
+        val sources = create(generation, checkAccess)
+        return NoticeProviders(
+            publicSource = { object : Checked(sources.publicSource(), directory), PublicNoticeSource {} },
+            campusSource = sources.campusSource?.let { open ->
+                { object : Checked(open(), directory), CampusNoticeSource {} }
+            },
+        )
+    }
 }
 
 internal class NoticeProviders(

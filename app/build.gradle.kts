@@ -3,6 +3,15 @@ plugins {
     id("sdjupocket.android.compose")
 }
 
+// Explicit, local compatibility check against the SDK's reviewed Harbor starter.
+// Neither the example nor its test source set belongs on the application's classpath.
+providers.gradleProperty("harborAdapterJar").orNull?.let { path ->
+    val jar = rootProject.file(path)
+    require(jar.isFile && jar.extension == "jar") { "harborAdapterJar must point to the built Harbor example JAR" }
+    android.sourceSets.getByName("test").java.srcDir("src/harborTest/java")
+    dependencies.add("testImplementation", files(jar))
+}
+
 // Only the reviewed SDK examples ship. The signed recovery pair lives in assets/official-components.
 val pluginExamples = mapOf(
     "quick-note" to "note",

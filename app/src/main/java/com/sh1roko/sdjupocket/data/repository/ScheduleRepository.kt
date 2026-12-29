@@ -69,7 +69,6 @@ internal class ScheduleRepository(
     inner class Source : ScheduleSource {
         private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
         private val schoolSource by lazy {
-            checkAccess()
             visit.adapter.open(generation) { checkAccess() }
         }
 
@@ -238,7 +237,6 @@ internal class ScheduleRepository(
                     checkAccess(context)
                     val document = schoolSource.fetch(term)
                     checkAccess(context)
-                    require(document.term == term)
                     val result = ScheduleLoadResult(document.index, System.currentTimeMillis(), fromCache = false)
                     publish(context) {
                         entry.publish(result) {
