@@ -53,6 +53,8 @@ public final class FoundationPlugin implements Plugin<Project> {
         if (from.startsWith(":features:")) {
             return to.equals(":platform:api") || to.startsWith(":contracts:") || to.equals(":core:designsystem");
         }
+        // The card API exposes epay transaction rows. Only this consumer may re-export the parser.
+        if (from.equals(":adapters:sdju-card") && to.equals(":adapters:sdju-epay")) return true;
         if (from.startsWith(":adapters:")) {
             return to.startsWith(":contracts:") || to.equals(":core:network") || to.equals(":core:storage");
         }

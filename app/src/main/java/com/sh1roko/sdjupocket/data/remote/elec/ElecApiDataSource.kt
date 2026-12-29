@@ -12,11 +12,7 @@ import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 
 /**
- * 电机一卡通 真实电费数据源（M9b）：queryroominfo 拿剩余电量 + elecflow/list 拿每日用电。
- *
- * 令牌由 LSPosed 模块经广播提供（[ElecCredentialReceiver]），有效期约 2 小时；
- * 令牌缺失/过期时抛 [DataSourceUnavailableException]，由仓库回落到 epay 数据源或展示模块提示。
- *
+ * 先核对校园账号，再用小程序会话查询房间与流水。会话不可用时仓库可回落到 epay。
  * 首屏和后台补录共用同一次查询核验过的房间与凭据。
  */
 class ElecApiDataSource(
@@ -27,7 +23,7 @@ class ElecApiDataSource(
 
     internal class Query(
         val payload: ElectricityPayload,
-        val fetchMonth: (YearMonth) -> List<ElecReading>,
+        val fetchMonth: (YearMonth, () -> Unit) -> List<ElecReading>,
     )
 
     override suspend fun fetch(account: Account): ElectricityPayload? = query(account)?.payload
@@ -41,7 +37,7 @@ class ElecApiDataSource(
         checkCurrent()
         when (tokenStore.tokenStatus()) {
             ElecTokenStore.TokenStatus.MISSING ->
-                throw DataSourceUnavailableException("尚未获取电费令牌（需要 LSPosed 模块）")
+                throw DataSourceUnavailableException("请在「登录信息 → 微信小程序账号」登录")
 
             ElecTokenStore.TokenStatus.EXPIRED ->
                 throw DataSourceUnavailableException("电费令牌已过期")
@@ -50,11 +46,14 @@ class ElecApiDataSource(
         }
         val credentialGeneration = tokenStore.generation()
         val token = tokenStore.token
-        fun checkRead() {
-            checkCurrent()
+        fun checkRoom() {
             if (roomNoProvider().trim() != roomNo || tokenStore.generation() != credentialGeneration) {
                 throw CancellationException("房间或用电凭据已更换")
             }
+        }
+        fun checkRead() {
+            checkCurrent()
+            checkRoom()
         }
         checkRead()
         val owner = client.accountStudentNo(token)
@@ -67,16 +66,18 @@ class ElecApiDataSource(
         checkRead()
         val meter = SdjuMeter(roomNo)
         val result = meter.read(ElectricityHistory.today(), room.restElecDegree) { month ->
-            checkRead()
-            client.elecFlow(room.ssdm, month, token).also { checkRead() }
+            client.elecFlow(room.ssdm, month, token, ::checkRead)
         }
         checkRead()
-        return Query(result.payload) { month ->
-            if (tokenStore.generation() != credentialGeneration || tokenStore.token != token) {
-                throw CancellationException("用电凭据已更换")
+        return Query(result.payload) { month, checkActive ->
+            // 补录独立于首屏请求，使用后台任务自己的取消检查。
+            fun checkHistory() {
+                checkActive()
+                checkRoom()
+                if (tokenStore.token != token) throw CancellationException("用电凭据已更换")
             }
-            val rows = client.elecFlow(room.ssdm, month, token)
-            if (tokenStore.generation() != credentialGeneration) throw CancellationException("用电凭据已更换")
+            val rows = client.elecFlow(room.ssdm, month, token, ::checkHistory)
+            checkHistory()
             meter.history(month, rows, result.trusted)
         }
     }

@@ -1,22 +1,17 @@
 package com.sh1roko.sdjupocket.data.remote.elec
 
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 /**
- * 电机一卡通（xncard）电费接口客户端（M9b）。
- *
- * 鉴权：所有 openservice miniprogram 接口都需要头 sw-authorization: Bearer <JWT>；
- * JWT 只能由微信小程序 wx.login 的 code 换取（/openservice/wechatauth/token），
- * 所以本客户端只负责「给定 token / code 后」的请求与解析，token 由 LSPosed 模块桥接。
- *
+ * 电机一卡通客户端。由宿主管理小程序凭据与请求，房间和抄表数据交给学校适配器。
  * 契约见 docs/API-NOTES-elec.md。
  */
 class ElecWxClient(private val http: OkHttpClient) {
@@ -29,7 +24,7 @@ class ElecWxClient(private val http: OkHttpClient) {
         val root = post(PATH_TOKEN, body, token = null)
         ensureOk(root, "换取令牌失败")
         val data = root.optJSONObject("data") ?: throw ElecException("换取令牌失败：data 为空")
-        val token = data.optString("token")
+        val token = (data.opt("token") as? String)?.trim().orEmpty()
         if (token.isEmpty()) throw ElecException("换取令牌失败：token 为空")
         val expire = data.optLong("expiretime", 0L).let { normalizeExpireMillis(it) }
         return ElecAuthToken(token = token, expiresAtMillis = expire)
@@ -66,55 +61,34 @@ class ElecWxClient(private val http: OkHttpClient) {
         }.toString()
         val root = post(PATH_QUERY_ROOM, body, token)
         ensureOk(root, "查询房间电量失败")
-        val data = root.optJSONObject("data") ?: throw ElecException("查询房间电量失败：data 为空")
-        ensureOk(data, "查询房间电量失败")
-        val rest = data.optDouble("restElecDegree", Double.NaN)
-        if (!rest.isFinite()) throw ElecException("接口未返回剩余电量（房间可能未绑定电控系统）")
-        return ElecRoomInfo(
-            roomNo = data.optString("roomname").ifEmpty { data.optString("roomName") }.ifEmpty { roomNo },
-            roomName = data.optString("roomName"),
-            restElecDegree = rest,
-            roomId = data.optString("roomId"),
-            buiId = data.optString("buiId"),
-            ssdm = deriveSsdm(roomNo, data.optString("roomName")),
-        )
+        return ElecPayloadParser.room(roomNo, root)
     }
 
-    /** 查询某月的每日用电流水（按抄表时间升序） */
+    /** 只返回校验完整的月份，翻页前后均复核当前任务与账号。 */
     @Throws(ElecException::class)
-    fun elecFlow(ssdm: String, month: YearMonth, token: String): List<ElecFlowPoint> {
+    fun elecFlow(
+        ssdm: String,
+        month: YearMonth,
+        token: String,
+        checkCurrent: () -> Unit = {},
+    ): List<ElecFlowPoint> {
         if (ssdm.isBlank()) throw ElecException("楼栋房间号（ssdm）为空")
         val start = month.atDay(1).format(DATE_FORMAT)
         val end = month.atEndOfMonth().format(DATE_FORMAT)
-        val body = JSONObject().apply {
-            put("startdate", start)
-            put("enddate", end)
-            put("pageno", 1)
-            put("pagesize", 31)
-            put("ssdm", ssdm)
-        }.toString()
-        val root = post(PATH_ELEC_FLOW, body, token)
-        ensureOk(root, "查询用电流水失败")
-        val list = root.optJSONObject("data")?.optJSONArray("list")
-            ?: throw ElecException("用电流水缺少记录列表")
-        val result = ArrayList<ElecFlowPoint>(list.length())
-        for (index in 0 until list.length()) {
-            val item = list.optJSONObject(index) ?: throw ElecException("用电流水记录无效")
-            val jlsj = item.optString("jlsj")
-            val date = jlsj.take(10)
-            val day = runCatching { LocalDate.parse(date) }.getOrNull()
-            if (day == null || YearMonth.from(day) != month) throw ElecException("用电流水日期无效")
-            result.add(
-                ElecFlowPoint(
-                    date = date,
-                    jlsj = jlsj,
-                    yesterdayUsage = item.optDouble("yestdayusage").takeIf { it.isFinite() && it >= 0 } ?: -1.0,
-                    totalReading = item.optDouble("zdl"),
-                    usedReading = item.optDouble("yydl"),
-                ),
-            )
+        return ElecPayloadParser.month(month, ssdm) { page, size ->
+            checkCurrent()
+            val body = JSONObject().apply {
+                put("startdate", start)
+                put("enddate", end)
+                put("pageno", page)
+                put("pagesize", size)
+                put("ssdm", ssdm)
+            }.toString()
+            val root = post(PATH_ELEC_FLOW, body, token)
+            checkCurrent()
+            ensureOk(root, "查询用电流水失败")
+            root
         }
-        return result.sortedBy { it.date }
     }
 
     // ---------------- HTTP ----------------
@@ -130,7 +104,6 @@ class ElecWxClient(private val http: OkHttpClient) {
             builder.header("sw-authorization", authorization)
         }
         val text = http.newCall(builder.build()).execute().use { response ->
-            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 if (response.code == 401 || response.code == 403) {
                     com.sh1roko.sdjupocket.data.session.DebugTrace.log(
@@ -140,11 +113,15 @@ class ElecWxClient(private val http: OkHttpClient) {
                 }
                 throw ElecException("电费接口失败（HTTP " + response.code + "）")
             }
-            body
+            val body = response.body ?: throw ElecException("电费接口返回空响应")
+            if (body.source().request(MAX_RESPONSE_BYTES + 1)) throw ElecException("电费接口响应过大")
+            body.string()
         }
         if (text.isBlank()) throw ElecException("电费接口返回空响应")
-        return runCatching { JSONObject(text) }.getOrElse {
-            throw ElecException("电费接口返回非 JSON")
+        return try {
+            boundedJsonObject(text, maxDepth = 24)
+        } catch (_: IllegalArgumentException) {
+            throw ElecException("电费接口响应格式异常")
         }
     }
 
@@ -152,9 +129,10 @@ class ElecWxClient(private val http: OkHttpClient) {
     private fun ensureOk(json: JSONObject, action: String) {
         val value = json.opt("retcode")
         val ok = when (value) {
-            is Number -> value.toInt() == 0
+            is Number -> value.toDouble() == 0.0
             is String -> value.trim() == "0" || value.trim().equals("success", ignoreCase = true)
-            else -> true
+            null -> true
+            else -> false
         }
         if (!ok) {
             throw ElecException(action + "（服务端拒绝请求）")
@@ -168,6 +146,7 @@ class ElecWxClient(private val http: OkHttpClient) {
     }
 
     private companion object {
+        const val MAX_RESPONSE_BYTES = 1024L * 1024L
         const val BASE = "https://xncard.sdju.edu.cn"
         const val PATH_TOKEN = "/openservice/wechatauth/token"
         const val PATH_QUERY_ROOM = "/openservice/miniprogram/queryroominfo"

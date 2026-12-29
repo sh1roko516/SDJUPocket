@@ -45,7 +45,7 @@ class SdjuMeter(private val room: String) {
         for (point in points) {
             require(YearMonth.from(LocalDate.parse(point.date)) == month) { "抄表记录月份不符" }
             val existing = byDay[point.date]
-            if (existing == null || existing.jlsj <= point.jlsj) byDay[point.date] = point
+            if (existing == null || existing.sortTime <= point.sortTime) byDay[point.date] = point
         }
         return byDay.values
     }

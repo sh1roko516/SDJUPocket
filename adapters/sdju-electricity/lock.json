@@ -1,0 +1,20 @@
+{
+  "revision": "30654a12862ef05ca622c131414e96d4fce2be64",
+  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
+  "adapterApi": "0.1.0",
+  "version": "0.1.0",
+  "contracts": {
+    "ElectricityService.kt": "6e80fcc0d39ec1379351081146f6c5e44fa61716c6cb9977d47efcc5f2db7980",
+    "ElecReading.kt": "56c1e13ef385a71a22d04f3df9e859b5dd06f359a2de470025957351c52a9ae5",
+    "ElectricityHistory.kt": "5b21b89cc67d59a2f8901418561547fbf19124fd927f69a7aee638f68000be27"
+  },
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/electricity/SdjuMeter.kt": "82a7080a2428dcde1a25f29e3109a3b0c38a09cd15a337ad19c573c53a0736ff",
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecFlowPoint.kt": "d7878c4690d6929c449f1aad0e4c9b3a0e7ea06460d9425186cacf96c2091a0f",
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecModels.kt": "a9130f96a73246151e15a03e40a4d30c5637a162554dfa9ffe58e79faa1f2324",
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecPayloadParser.kt": "eb4a96fcb56d948dca04229d7bb8cf1f1b927b518dfe9f46c21748aa1049a06c",
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecReadings.kt": "2c979bc66bf65c75530ad905d16f3f9209706c4b8e8b70436fd6d0d4f1d9884b",
+    "test/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecPayloadParserTest.kt": "6622058f6e21c3427f52f2d1688d19b42f31f42f775579778850b0fa76ebc26a",
+    "test/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecReadingsTest.kt": "bf589512143f966aa4fe3f0b8a846ceb472c99338c66fad19b4ac37cb0f90a82"
+  }
+}

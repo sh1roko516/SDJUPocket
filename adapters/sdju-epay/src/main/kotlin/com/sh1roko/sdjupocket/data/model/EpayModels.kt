@@ -1,5 +1,9 @@
 package com.sh1roko.sdjupocket.data.model
 
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.LocalTime
+
 /** epay（校园卡/电费）请求或解析失败 */
 class EpayException(message: String) : Exception(message)
 
@@ -20,7 +24,22 @@ data class EpayTransaction(
     val amount: Double,
     val payWay: String,
     val status: String,
-)
+) {
+    companion object {
+        /** epay supplies HHmmss, sometimes without the leading zeros of a numeric value. */
+        fun normalizedTime(date: String, time: String): String {
+            if (time.length !in 4..6 || time.any { it !in '0'..'9' }) throw EpayException("交易时间无效")
+            val digits = time.padStart(6, '0')
+            try {
+                LocalDate.parse(date.replace('.', '-'))
+                LocalTime.of(digits.take(2).toInt(), digits.substring(2, 4).toInt(), digits.takeLast(2).toInt())
+            } catch (_: DateTimeException) {
+                throw EpayException("交易时间无效")
+            }
+            return digits
+        }
+    }
+}
 
 /** 宿舍剩余电量 */
 data class ElectricBill(

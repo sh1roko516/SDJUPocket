@@ -32,18 +32,17 @@ class ElecReadingsTest {
     }
 
     @Test
-    fun sampleFromApiNotesGivesTheSameRemainingAsTheApi() {
-        // docs/API-NOTES-elec.md 里的真实样例：zdl - yydl 正好等于 restElecDegree
-        val sample = point("2026-10-21", 12.83007812500, 5995.18017578125, 5858.89990234375)
+    fun fractionalMeterReadingsKeepTheOriginalPrecision() {
+        val sample = point("2026-10-21", 7.123, 200.375, 156.042)
 
-        assertEquals(136.2802734375, meterBalance(sample)!!, 1e-9)
-        assertTrue(meterBalancesTrusted(listOf(sample), 136.2802734375))
+        assertEquals(44.333, meterBalance(sample)!!, 1e-9)
+        assertTrue(meterBalancesTrusted(listOf(sample), 44.333))
     }
 
     @Test
     fun trustedMeterReadingsGiveEachDayItsOwnBalance() {
         val readings = buildElecReadings(
-            roomNo = "122214",
+            roomNo = "room",
             today = java.time.LocalDate.of(2026, 10, 22),
             remaining = 130.0,
             points = listOf(
@@ -64,7 +63,7 @@ class ElecReadingsTest {
     @Test
     fun todayStoresLiveBalanceAlongsideYesterdayUsage() {
         val readings = buildElecReadings(
-            roomNo = "122214",
+            roomNo = "room",
             today = java.time.LocalDate.of(2026, 10, 21),
             remaining = 130.0,
             points = listOf(point("2026-10-21", 12.83, 5995.18, 5858.9)),
@@ -77,7 +76,7 @@ class ElecReadingsTest {
     @Test
     fun rechargeBetweenDaysShowsUpInTheBalance() {
         val readings = buildElecReadings(
-            roomNo = "122214",
+            roomNo = "room",
             today = java.time.LocalDate.of(2026, 10, 22),
             remaining = 310.0,
             points = listOf(
@@ -95,7 +94,7 @@ class ElecReadingsTest {
     fun untrustedMeterReadingsFallBackToChainingFromToday() {
         // 读数和接口剩余电量差得太远（比如这套系统的 zdl/yydl 含义不同），不能当余额用
         val readings = buildElecReadings(
-            roomNo = "122214",
+            roomNo = "room",
             today = java.time.LocalDate.of(2026, 10, 21),
             remaining = 136.28,
             points = listOf(
@@ -115,7 +114,7 @@ class ElecReadingsTest {
     @Test
     fun chainStopsAtAGap() {
         val readings = buildElecReadings(
-            roomNo = "122214",
+            roomNo = "room",
             today = java.time.LocalDate.of(2026, 10, 22),
             remaining = 100.0,
             points = listOf(
@@ -141,7 +140,7 @@ class ElecReadingsTest {
     @Test
     fun readingsNeverGoBeyondToday() {
         val readings = buildElecReadings(
-            roomNo = "122214",
+            roomNo = "room",
             today = java.time.LocalDate.of(2026, 10, 21),
             remaining = 100.0,
             points = listOf(point("2026-10-22", 3.0, 100.0, 0.0)),

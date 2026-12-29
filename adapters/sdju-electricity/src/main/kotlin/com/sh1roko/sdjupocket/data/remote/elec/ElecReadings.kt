@@ -9,8 +9,8 @@ import kotlin.math.max
 private const val BALANCE_TOLERANCE_KWH = 10.0
 
 /**
- * 抄表记录当时的剩余电量。接口返回的 restElecDegree 等于「总电量 zdl − 已用电量 yydl」
- * （见 docs/API-NOTES-elec.md 的样例），所以每条记录都能直接给出当天的剩余电量，中间充过值的日子也对得上。
+ * 抄表记录当时的剩余电量。接口返回的 restElecDegree 等于「总电量 zdl − 已用电量 yydl」。
+ * 每条记录都能给出当天的剩余电量，包含充值后的变化。
  * 读数缺失或不合理时返回 null。
  */
 fun meterBalance(point: ElecFlowPoint): Double? {

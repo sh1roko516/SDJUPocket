@@ -74,7 +74,10 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:adapters:sdju-academic`](../adapters/sdju-academic/build.gradle.kts) | [独立教务适配器](#上海电机学院数据适配器)的固定版本源码与测试，负责考试、成绩、培养方案和教务菜单解析 |
 | [`:adapters:sdju-schedule`](../adapters/sdju-schedule/build.gradle.kts) | [独立课表适配器](#上海电机学院数据适配器)的固定版本源码与测试，负责查询月份、课程与校历解析、旧记录压缩 |
 | [`:adapters:sdju-notice`](../adapters/sdju-notice/build.gradle.kts) | [独立资讯适配器](#上海电机学院数据适配器)的固定版本源码与测试。只依赖资讯契约及解析库 |
-| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院抄表记录、epay 网页解析、一卡通流水字段映射、空间预约查询和校区地图解析。需要认证时由宿主提供会话 |
+| [`:adapters:sdju-card`](../adapters/sdju-card/build.gradle.kts) | 校园卡成功交易、金额方向、分页与部分成功处理 |
+| [`:adapters:sdju-epay`](../adapters/sdju-epay/build.gradle.kts) | 解析 epay 的余额、交易记录与电费查询响应，不依赖 SDK |
+| [`:adapters:sdju-electricity`](../adapters/sdju-electricity/build.gradle.kts) | 房间识别、抄表流水分页与用电读数归并 |
+| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院空间预约查询和校区地图解析。需要认证时由宿主提供会话 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示、排序与临期摘要、续期与本地提醒，独立登记学习页面 |
 | [`:features:station`](../features/station/build.gradle.kts) | 待取摘要读取和跨窗口复用，独立登记驿站入口与件数卡片 |
@@ -371,7 +374,7 @@ v6 新增独立的课表规则表，不改写原始课表。v5 仅新增教务�
 
 根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
 
-课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test :adapters:sdju-academic:test :adapters:sdju-notice:test :adapters:sdju-schedule:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
+课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test :adapters:sdju-card:test :adapters:sdju-epay:test :adapters:sdju-electricity:test :adapters:sdju-academic:test :adapters:sdju-notice:test :adapters:sdju-schedule:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 
@@ -529,10 +532,13 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ## 上海电机学院数据适配器
 
-[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/8e53c28e98be5c453857f3593f94c2aec1f74389) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
+[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/30654a12862ef05ca622c131414e96d4fce2be64) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
 
 | 独立仓库 | 主应用快照 | 用途 |
 | --- | --- | --- |
+| `:card` | [校园卡 0.1.0](../adapters/sdju-card/lock.json) | 校园卡余额与流水组合、交易类型及金额映射 |
+| `:epay` | [epay 0.1.0](../adapters/sdju-epay/lock.json) | 交易表格、会话提示、校园卡余额与房间电费响应 |
+| `:electricity` | [用电 0.1.0](../adapters/sdju-electricity/lock.json) | 房间核对、抄表分页、同日读数和余额可信度 |
 | `:academic` | [教务 0.1.0](../adapters/sdju-academic/lock.json) | 教务菜单、考试安排、已公布成绩、重修标识和培养方案完成情况 |
 | `:schedule` | [课表 0.1.0](../adapters/sdju-schedule/lock.json) | 教务查询、学期过滤、课程解析、教学周和旧缓存校验 |
 | `:notice` | [资讯 0.1.1](../adapters/sdju-notice/lock.json) | 校务公告、一周安排、校内通知和正文解析 |
@@ -540,8 +546,8 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ### 更新学校实现
 
-1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/8e53c28e98be5c453857f3593f94c2aec1f74389/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。
-2. 在主仓运行以下命令。以下以单独更新教务为例。课表使用 `--module schedule`，资讯使用 `--module notice`，省略模块参数时处理全部模块。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
+1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/30654a12862ef05ca622c131414e96d4fce2be64/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。
+2. 在主仓运行以下命令。以下以单独更新教务为例。课表使用 `--module schedule`，资讯使用 `--module notice`，用电使用 `--module electricity`。`--module card` 和 `--module epay` 都会同步校园卡与 epay 两个模块。省略模块参数时处理全部模块。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
 
 ```shell
 python -B tools/sdk/sdju.py --module academic --from ../SDJUPocket-Adapter-SDJU
@@ -552,7 +558,15 @@ python -B -m unittest discover -s tools/sdk
 ```
 
 3. 审阅锁文件中的实现版本、提交、SDK 版本、契约和文件摘要。应用依赖由宿主维护。新增源码时先审阅[导入清单](../tools/sdk/sdju.py)。适配器压缩合并后，把快照和文档链接更新到正式提交。
-4. [编译前检查](../gradle/sdju-adapter.gradle.kts)核对课表的四份接口文件、资讯与教务各三份接口文件，以及共用的 JSON 读取函数。只升级无关 SDK 工具无需同步这些模块。
+4. [编译前检查](../gradle/sdju-adapter.gradle.kts)核对课表的四份接口文件、资讯、教务、校园卡与用电各三份接口文件。使用公共 JSON 解析器的模块还须核对共用函数。只升级无关 SDK 工具无需同步这些模块。
+
+### 校园卡与宿舍用电
+
+[校园卡](../adapters/sdju-card/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSource.kt)通过宿主回调读取成功交易页（`tabNo=3`）。[epay](../adapters/sdju-epay/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/epay/EpayHtmlParser.kt) 提供交易类型，因此两份快照必须来自同一提交。宿主按原始页长判断是否到达末页，写库时按账号和单号去重。无法识别的页面和非成功状态会中断整页，不推进进度。`transactionsUpdated=false` 表示继续显示原有流水，已取得的新余额仍可用。
+
+[用电](../adapters/sdju-electricity/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/elec/ElecPayloadParser.kt)只接收房间信息、月份和按页返回数据的回调。宿主核对账号、房间和凭据，后台补录使用独立的任务取消检查。旧接口没有分页字段时按单页读取。新接口按实际页长核对页号、总数和时间戳，最多 64 页、744 条。一个月读全后才更新补录进度。记录保留抄表日期，显示和统计时只将昨日用量前移一天。
+
+升级后，宿主保留账号和房间的存储键。旧的页码和月份进度不再用于跳过历史，重新核对后保存带格式标记的进度。旧库未记录原始交易状态，无法从现有字段可靠区分历史的未付款记录。
 
 ### 教务菜单和成绩单
 
