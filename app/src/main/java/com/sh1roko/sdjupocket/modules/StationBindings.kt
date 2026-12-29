@@ -52,7 +52,7 @@ internal fun stationSummary() = SummaryContent(
     },
 ) {
     val render: SummaryRenderer = { input ->
-        val unavailable = "驿站页面已停用，可在模块管理中启用"
+        val unavailable = "驿站页面已停用，可在内置组件中启用"
         Box(Modifier.fillMaxWidth()) {
             if (input.options[OverviewOption.ParcelCount]) {
                 StationCount(input.inView) { count, hint ->

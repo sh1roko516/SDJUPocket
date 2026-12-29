@@ -148,7 +148,7 @@ internal fun rememberPluginCardControls(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: IllegalArgumentException) {
-                            error("工作区配置已达上限，请在工作区清理卡片或插件页面设置。")
+                            error("工作区配置已达上限，请在工作区清理卡片或扩展页面设置。")
                         } catch (_: Exception) {
                             error("未能保存，请检查可用空间后重试。")
                         } finally {

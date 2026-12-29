@@ -23,15 +23,15 @@ internal fun SavedPageSettings(workspace: Workspace, change: (Workspace) -> Unit
     if (records.isEmpty()) return
     val plugins = LocalPlugins.current
     var show by rememberSaveable { mutableStateOf(false) }
-    SettingsSection("插件页面") {
-        SettingNavRow("管理页面设置", "本方案已保存 ${records.size} 份，卸载插件后仍会保留。") { show = true }
+    SettingsSection("扩展页面") {
+        SettingNavRow("管理页面设置", "本方案已保存 ${records.size} 份，移除扩展后仍会保留。") { show = true }
     }
     if (!show) return
     val list = remember(records) { records.keys.toList() }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     val last = list.lastIndex / PER_PAGE
     val index = offset.coerceIn(0, last)
-    WorkspaceDialog("插件页面设置", { show = false }) {
+    WorkspaceDialog("扩展页面设置", { show = false }) {
         WorkspaceHint("清除后会恢复该页面卡片的默认值。保存工作区后生效，不影响概览或其他方案。")
         if (last > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TopBarAction("上一页", index > 0) { offset = index - 1 }

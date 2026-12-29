@@ -1,6 +1,12 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -10,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.automation.ReminderKind
@@ -20,6 +27,9 @@ import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.ui.component.ActionDialog
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.FeatureIcon
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
+import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
@@ -28,12 +38,49 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.pageWidth
+import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val managedModules = Builtin.entries.filterNot { it == Builtin.Host }
+
+private enum class ComponentFilter(val title: String) {
+    All("全部"), Active("已启用"), Disabled("手动停用"), Blocked("等待依赖"),
+}
+
+private fun ModuleSnapshot.statusOf(module: Builtin) = when {
+    enabled(module) -> ComponentFilter.Active
+    module.id in disabled -> ComponentFilter.Disabled
+    else -> ComponentFilter.Blocked
+}
+
+private fun Builtin.business() = when (this) {
+    Builtin.Host -> "基础功能"
+    Builtin.Clock -> "概览"
+    Builtin.Notice, Builtin.Academic -> "学校事务"
+    Builtin.ScheduleData, Builtin.ScheduleView -> "课表"
+    Builtin.Study, Builtin.StudyView -> "学习通"
+    Builtin.Electricity, Builtin.ElectricityView -> "宿舍用电"
+    Builtin.Card, Builtin.CardView, Builtin.Payment -> "校园卡与达达码"
+    Builtin.Station, Builtin.StationView -> "菜鸟驿站"
+    Builtin.Map, Builtin.MapView, Builtin.MapLocation -> "校园地图"
+    Builtin.Seats, Builtin.SeatsView, Builtin.SeatBooking -> "座位预约"
+}
+
+private fun Builtin.roleTitle() = when (this) {
+    Builtin.Host -> "应用基础"
+    Builtin.Clock -> "概览卡片"
+    Builtin.Notice, Builtin.Academic -> "服务与页面"
+    Builtin.ScheduleData, Builtin.Study, Builtin.Electricity, Builtin.Card,
+    Builtin.Station, Builtin.Map, Builtin.Seats -> "数据服务"
+    Builtin.ScheduleView, Builtin.StudyView, Builtin.ElectricityView, Builtin.CardView,
+    Builtin.StationView, Builtin.MapView, Builtin.SeatsView -> "页面入口"
+    Builtin.Payment, Builtin.MapLocation, Builtin.SeatBooking -> "可选操作"
+}
 
 @Composable
 internal fun ModuleScreen(onBack: () -> Unit, active: Boolean) {
@@ -52,31 +99,87 @@ internal fun ModuleScreen(onBack: () -> Unit, active: Boolean) {
         onBack = backToList,
     ) { module ->
         if (module == null) {
-            SubPageScaffold("模块管理", onBack) {
-                SettingsSection("内置模块 · 已启用 ${managedModules.count { snapshot.enabled(it) }} / ${managedModules.size} 项") {
-                    managedModules.forEachIndexed { index, item ->
-                        if (index > 0) SettingsRowDivider(startInset = 64.dp)
-                        SettingNavRow(
-                            item.title,
-                            subtitle = item.displaySummary(),
-                            value = when {
-                                snapshot.enabled(item) -> "已启用"
-                                item.id in snapshot.disabled -> "已停用"
-                                else -> "缺少依赖"
-                            },
-                            leading = { FeatureIcon(item.icon()) },
-                        ) { selection = item.id }
-                    }
-                }
-                Text(
-                    "设置对本机所有账号生效。停用模块会保留本地数据和布局，重新启用后即可恢复。",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
-                )
-            }
+            ComponentList(snapshot, active && selected == null, onBack) { selection = it.id }
         } else {
             ModuleDetail(module, snapshot, store, active && module == selected, backToList)
+        }
+    }
+}
+
+@Composable
+private fun ComponentList(
+    snapshot: ModuleSnapshot,
+    active: Boolean,
+    onBack: () -> Unit,
+    onOpen: (Builtin) -> Unit,
+) {
+    var filter by rememberSaveable { mutableStateOf(ComponentFilter.All) }
+    val byStatus = remember(snapshot) { managedModules.groupBy(snapshot::statusOf) }
+    InkScaffold("内置组件", onBack) { insets ->
+        InkScrollPane(insets, Modifier.pageWidth(), header = {
+            SegmentedTextSwitch(
+                options = ComponentFilter.entries.map { it.title },
+                selectedIndex = filter.ordinal,
+                onSelect = { filter = ComponentFilter.entries[it] },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                equalWidth = true,
+                enabled = active,
+            )
+        }) { padding ->
+            AnimatedContent(
+                targetState = filter,
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+                label = "component filter",
+            ) { page ->
+                val groups = remember(snapshot, page) {
+                    val visible = if (page == ComponentFilter.All) managedModules else byStatus[page].orEmpty()
+                    visible.groupBy { it.business() }.toList()
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().pageInteraction(active && page == filter),
+                    contentPadding = PaddingValues(
+                        top = padding.calculateTopPadding(),
+                        bottom = padding.calculateBottomPadding() + 24.dp,
+                    ),
+                ) {
+                    item(key = "summary") {
+                        val guidance = when (page) {
+                            ComponentFilter.All -> "组件随应用更新，设置对本机所有账号生效。停用会保留数据和布局。"
+                            ComponentFilter.Active -> "只想隐藏页面时，可单独停用页面入口，保留数据服务。"
+                            ComponentFilter.Disabled -> if (groups.isEmpty()) "没有手动停用的组件。"
+                                else "点开组件即可重新启用。只恢复依赖项不会打开手动停用的组件。"
+                            ComponentFilter.Blocked -> if (groups.isEmpty()) "没有因依赖而暂停的组件。"
+                                else "恢复依赖后这些组件会自动启用。也可直接点开组件，一并启用所需的依赖。"
+                        }
+                        Text(
+                            ComponentFilter.entries.drop(1).joinToString(" · ") {
+                                "${it.title} ${byStatus[it].orEmpty().size}"
+                            } + "\n" + guidance,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
+                        )
+                    }
+                    items(groups, key = { it.first }) { (business, components) ->
+                        SettingsSection(business, Modifier.animateItem()) {
+                            components.forEachIndexed { index, item ->
+                                if (index > 0) SettingsRowDivider(startInset = 64.dp)
+                                val status = snapshot.statusOf(item)
+                                val summary = if (status == ComponentFilter.Blocked) {
+                                    "需要启用" + snapshot.blockers(item).joinToString("、") { "“${it.title}”" }
+                                } else item.displaySummary()
+                                SettingNavRow(
+                                    item.title,
+                                    subtitle = "${item.roleTitle()} · $summary",
+                                    value = status.title,
+                                    leading = { FeatureIcon(item.icon()) },
+                                ) { onOpen(item) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -92,6 +195,9 @@ private fun ModuleDetail(
     val scope = rememberCoroutineScope()
     val enabled = snapshot.enabled(module)
     val blockers = snapshot.blockers(module)
+    val dependents = remember(module) { managedModules.filter { module in it.requires } }
+    // The direct graph and the actual change differ for chains and manually disabled children.
+    val affected = remember(module, snapshot) { snapshot.affected(module, !enabled) }
     // Keep an immutable preview. A second window may change a dependency while it is open.
     var preview by remember { mutableStateOf<ModuleSnapshot?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -103,13 +209,13 @@ private fun ModuleDetail(
         scope.launch {
             try {
                 if (!store.setEnabled(module, target, expected)) {
-                    error = if (store.current !== expected) "模块状态已有变化，请核对后重试。"
+                    error = if (store.current !== expected) "组件状态已有变化，请核对后重试。"
                     else "设置未保存，请检查可用空间后重试。"
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                error = "暂时无法更新模块，请核对当前状态后重试。"
+                error = "暂时无法更新组件，请核对当前状态后重试。"
             } finally {
                 saving = false
             }
@@ -130,15 +236,14 @@ private fun ModuleDetail(
         }
     }
     SubPageScaffold(module.title, onBack) {
-        SettingsSection("内置模块") {
+        SettingsSection("${module.business()} · ${module.roleTitle()} · ${snapshot.statusOf(module).title}") {
             SettingSwitchRow(
-                title = if (saving) "正在更新…" else "启用模块",
+                title = if (saving) "正在更新…" else "启用组件",
                 checked = enabled,
-                subtitle = if (blockers.isEmpty()) module.displaySummary()
-                else "需要先启用" + blockers.joinToString("、") { "“${it.title}”" } + "。打开开关可一并启用。",
+                subtitle = module.displaySummary(),
                 enabled = active && !saving,
                 onCheckedChange = { target ->
-                    if (!target || snapshot.affected(module, target).isNotEmpty()) preview = snapshot
+                    if (!target || affected.isNotEmpty()) preview = snapshot
                     else applyChange(snapshot, target = true)
                 },
             )
@@ -149,9 +254,39 @@ private fun ModuleDetail(
                 )
             }
             SettingsRowDivider()
-            SettingValueRow("来源", "口袋电机内置")
-            SettingsRowDivider()
-            SettingValueRow("依赖模块", module.requires.joinToString("、") { it.title }.ifEmpty { "无" })
+            SettingValueRow("生效范围", "本机所有账号")
+        }
+        SettingsSection(if (enabled) "停用影响" else "启用影响") {
+            val effect = when {
+                affected.isEmpty() -> "其他组件状态不变"
+                enabled -> "以下组件将一同暂停"
+                else -> "以下组件将一同启用"
+            }
+            val guidance = when {
+                enabled && affected.isNotEmpty() -> "重新启用时会自动恢复这些组件，手动停用的组件保持关闭。"
+                enabled -> "保留本地数据和布局，可随时重新启用。"
+                blockers.isNotEmpty() -> "打开开关后可一并启用所需的依赖，沿用原有设置。"
+                else -> "恢复后将沿用原有设置。"
+            }
+            SettingsRow(
+                title = effect,
+                subtitle = if (affected.isEmpty()) guidance
+                else affected.joinToString("、") { it.title } + "\n" + guidance,
+            )
+        }
+        if (module.requires.isNotEmpty() || dependents.isNotEmpty()) {
+            SettingsSection("依赖关系") {
+                fun describe(items: List<Builtin>) = items.joinToString("\n") {
+                    "${it.title} · ${snapshot.statusOf(it).title}"
+                }
+                if (module.requires.isNotEmpty()) {
+                    SettingsRow(title = "需要的组件", subtitle = describe(module.requires))
+                }
+                if (dependents.isNotEmpty()) {
+                    if (module.requires.isNotEmpty()) SettingsRowDivider()
+                    SettingsRow(title = "依赖此组件", subtitle = describe(dependents))
+                }
+            }
         }
         val entries = remember(module) {
             listOf(
@@ -201,9 +336,9 @@ internal fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): St
             val effect = if (enable) "按原有规则恢复本地提醒" else "暂停相关本地提醒"
             add(effect + "\n" + reminders.joinToString("、") { it.title })
         } else if (!enable && module == Builtin.ScheduleView) {
-            add("上课提醒仍按原有规则运行。点按通知可前往模块管理。")
+            add("上课提醒仍按原有规则运行。点按通知可前往内置组件。")
         } else if (!enable && module == Builtin.StudyView) {
-            add("作业卡片和截止提醒仍按原有设置运行。点按通知可前往模块管理。")
+            add("作业卡片和截止提醒仍按原有设置运行。点按通知可前往内置组件。")
         } else if (!enable && module == Builtin.ElectricityView) {
             add("概览电量、桌面小组件、低电量提醒和后台续期仍按原有设置运行。要暂停这些功能，请停用宿舍用电数据。")
         } else if (!enable && module == Builtin.CardView) {

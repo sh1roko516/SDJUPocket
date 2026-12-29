@@ -286,7 +286,7 @@ private fun SignedInScreen(
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
     val route = destination?.takeIf(modules::allows)
     fun explainDisabled() {
-        Toast.makeText(context, "对应模块已停用，可在模块管理中启用", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "对应组件已停用，可在内置组件中启用", Toast.LENGTH_SHORT).show()
         destination = Destination.Modules
     }
     fun selectTab(tab: MainTab) {
@@ -526,7 +526,7 @@ private fun SignedInScreen(
                             Toast.makeText(context, "无法读取扩展目录，请检查存储空间", Toast.LENGTH_SHORT).show()
                             back()
                         }
-                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在检查插件") }
+                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在检查扩展") }
                     }
                     Destination.Reminders -> key(schoolKey) {
                         ReminderScreen(

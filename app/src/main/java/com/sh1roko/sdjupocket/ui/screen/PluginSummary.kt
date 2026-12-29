@@ -55,7 +55,7 @@ internal fun PluginSummary(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 if (onManage != null) Text(
-                    "本地插件 · ${plugin.pkg.name}",
+                    "${plugin.originLabel} · ${plugin.pkg.name}",
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
@@ -63,13 +63,13 @@ internal fun PluginSummary(
             }
             if (onSettings != null) TopBarAction("设置", onClick = onSettings)
             if (onManage != null) TopBarAction(
-                if (locked) "管理权限" else if (onSettings != null) "管理" else "管理插件", onClick = onManage,
+                if (locked) "管理权限" else if (onSettings != null) "管理" else "管理扩展", onClick = onManage,
             )
         }
         // Drop the entire protected subtree synchronously on revocation. No remembered
         // data, exit animation, or plugin-defined callback survives this branch.
         Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-            if (locked) OverviewDetail("当前账号尚未授予插件所需权限")
+            if (locked) OverviewDetail("当前账号尚未授予扩展所需权限")
             else PluginDisplayContent(plugin.pkg, binding.display, values, onExams, onPage)
         }
     }
@@ -100,7 +100,7 @@ private fun PluginDisplayContent(
     onPage: ((PluginPageSpec) -> Unit)? = null,
 ) {
     when {
-        display.review -> OverviewDetail("插件设置已变化，请核对这张卡片的显示设置。")
+        display.review -> OverviewDetail("扩展设置已变化，请核对这张卡片的显示设置。")
         display.root == null -> OverviewDetail("内容已隐藏，可在显示设置中开启。")
         else -> PluginContent(pkg, display.root, values, onExams, onPage)
     }
@@ -166,7 +166,7 @@ private fun PluginContent(
             else -> Text(values.exam, style = styles.body1, color = colors.primary)
         }
         is PluginNode.OpenPage -> {
-            val label = "打开插件页面 · ${pkg.pageTitle(node.page)}"
+            val label = "打开扩展页面 · ${pkg.pageTitle(node.page)}"
             if (onPage == null) OverviewDetail(label)
             else Button(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

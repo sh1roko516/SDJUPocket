@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginCodec
@@ -41,12 +42,12 @@ private fun permissionNotice(permission: String) = when (permission) {
 }
 
 private fun PluginPackage.accessNotice() = permissions.joinToString("\n", transform = ::permissionNotice)
-    .ifEmpty { "不读取账号数据。" } + "插件不能联网。"
+    .ifEmpty { "不读取账号数据。" } + "扩展本身不能联网。"
 
-private const val RESET_NOTICE = "插件将停用，当前账号对它的授权会清除。"
+private const val RESET_NOTICE = "更换版本后会停用并清除当前账号对它的授权。"
 
-internal fun removePluginPrompt(id: String) = PluginPrompt(
-    "移除插件？",
+internal fun removePluginPrompt(id: String, itemName: String = "扩展") = PluginPrompt(
+    "移除$itemName？",
     "将从当前账号移除 $id 并清除历史版本和授权。工作区保留卡片与快捷动作的位置。原始安装文件和教务数据会保留。",
     "移除", PluginChange.Remove(id),
 )
@@ -58,25 +59,30 @@ internal fun PluginDetails(
     interactive: Boolean,
     overview: PluginOverview?,
     request: (PluginConfirmation) -> Unit,
+    fresh: Boolean = false,
+    onBrowse: ((CatalogKind) -> Unit)? = null,
 ) {
     val pkg = plugin.pkg
     val id = pkg.id
     val paused = state.paused
-    val entry = state.catalog?.entries?.find { it.id == id && it.channel == plugin.channel }
+    val kind = plugin.installKind
+    val itemName = kind?.itemName ?: "插件"
+    val directory = kind?.let { state.directory(it) }
+    val entry = directory?.catalog?.entries?.find { it.id == id && it.channel == plugin.channel }
     val missing = pkg.permissions - plugin.grants
-    SettingsSection("当前账号") {
+    SettingsSection("${kind?.title ?: "本地安装"} · 当前账号") {
         SettingsRow(pkg.name, subtitle = "$id · ${pkg.version}")
         when {
             plugin.blocked -> {
                 val reason = when {
-                    state.catalogDamaged -> "目录记录损坏，来源和历史撤回无法确认。"
-                    state.catalog?.blocks(id, pkg.version) == true -> "当前版本已撤回或低于最低安全版本。"
+                    directory?.catalogDamaged == true -> "目录记录损坏，来源和历史撤回无法确认。"
+                    directory?.catalog?.blocks(id, pkg.version) == true -> "当前版本已撤回或低于最低安全版本。"
                     else -> "无法确认此版本的签名来源。"
                 }
                 val recovery = when {
-                    state.catalogDamaged -> "可在下方移除插件。"
+                    directory?.catalogDamaged == true -> "可在下方移除此$itemName。"
                     plugin.canRollback -> "请回滚到安全版本，或从目录选择更高的安全版本。"
-                    else -> "没有可回滚的安全版本。请从目录升级到安全版本，或移除插件。"
+                    else -> "没有可回滚的安全版本。请从目录升级到安全版本，或移除此$itemName。"
                 }
                 SettingsRow("已隔离 · 无法运行或读取数据", subtitle = "$reason$recovery")
             }
@@ -94,8 +100,8 @@ internal fun PluginDetails(
                 onCheckedChange = { grant ->
                     val action = if (grant) "授权" else "撤销"
                     val message = when {
-                        grant -> notice + "插件不能联网。"
-                        plugin.enabled -> "撤销后会同时停用插件，隐藏它的卡片、页面和快捷动作。"
+                        grant -> notice + "扩展本身不能联网。"
+                        plugin.enabled -> "撤销后会同时停用此$itemName，隐藏它的卡片、页面和快捷动作。"
                         else -> "再次启用前需要重新授权。"
                     }
                     request(PluginPrompt(
@@ -107,15 +113,15 @@ internal fun PluginDetails(
             SettingsRowDivider()
         }
         SettingSwitchRow(
-            title = "启用插件",
+            title = "启用$itemName",
             subtitle = when {
-                plugin.blocked -> "隔离期间无法启用插件或授予权限。"
+                plugin.blocked -> "隔离期间无法启用或授予权限。"
                 !plugin.ready -> "请先允许${missing.joinToString("、", transform = ::permissionName)}。"
-                paused -> "全部插件已暂停，恢复后将按此设置显示。"
-                overview == null -> "安全启动期间不会显示插件卡片或页面。"
+                paused -> "全部扩展已暂停，恢复后将按此设置显示。"
+                overview == null -> "安全启动期间不会显示扩展卡片或页面。"
                 plugin.enabled && pkg.pages.isNotEmpty() -> "页面已显示在「更多」底部。"
-                plugin.enabled && pkg.permissions.isNotEmpty() -> "停用时会同时撤销此插件的所有权限。"
-                pkg.pages.isNotEmpty() -> "启用后在「更多」显示插件页面，可在工作区添加快捷动作。"
+                plugin.enabled && pkg.permissions.isNotEmpty() -> "停用时会同时撤销此${itemName}的所有权限。"
+                pkg.pages.isNotEmpty() -> "启用后在「更多」显示页面，可在工作区添加快捷动作。"
                 plugin.enabled -> "已启用，可在下方管理概览卡片。"
                 else -> "启用后可添加概览卡片。"
             },
@@ -124,13 +130,13 @@ internal fun PluginDetails(
             onCheckedChange = { enable ->
                 val action = if (enable) "启用" else "停用"
                 val message = when {
-                    !enable && pkg.permissions.isNotEmpty() -> "插件的全部入口将隐藏，当前账号对此插件的所有授权会同时撤销。"
-                    !enable -> "插件的全部入口将隐藏，安装包仍会保留。"
-                    paused -> "全部插件仍处于暂停状态，恢复后此插件才会生效。"
-                    pkg.pages.isNotEmpty() -> "插件将在「更多」显示 ${pkg.pages.size} 个页面，并提供 ${pkg.cards.size} 张可选概览卡片。"
-                    else -> "此插件将为当前账号提供 ${pkg.cards.size} 张概览卡片。"
+                    !enable && pkg.permissions.isNotEmpty() -> "全部入口将隐藏，当前账号对此${itemName}的所有授权会同时撤销。"
+                    !enable -> "全部入口将隐藏，安装包仍会保留。"
+                    paused -> "全部扩展仍处于暂停状态，恢复后此${itemName}才会生效。"
+                    pkg.pages.isNotEmpty() -> "将在「更多」显示 ${pkg.pages.size} 个页面，并提供 ${pkg.cards.size} 张可选概览卡片。"
+                    else -> "将为当前账号提供 ${pkg.cards.size} 张概览卡片。"
                 }
-                request(PluginPrompt("${action}插件？", "$id\n\n$message", action, PluginChange.Enable(id, enable)))
+                request(PluginPrompt("$action$itemName？", "$id\n\n$message", action, PluginChange.Enable(id, enable)))
             },
         )
     }
@@ -141,17 +147,19 @@ internal fun PluginDetails(
         if (overview != null) {
             PluginPlacements(overview, plugin, interactive, request)
         } else SettingsSection("安全启动") {
-            SettingsRow("插件展示已暂停", subtitle = "正常启动口袋电机后可在这里添加概览卡片。")
+            SettingsRow("扩展展示已暂停", subtitle = "正常启动口袋电机后可在这里添加概览卡片。")
         }
     }
     SettingsSection("版本管理") {
+        InstalledCatalogRelease(plugin, state, fresh, interactive, request, onBrowse)
         if (plugin.canRollback) {
+            val target = plugin.rollbackVersion ?: "上一版本"
             SettingsRow(
-                "回滚到上一版本", subtitle = RESET_NOTICE,
+                "回滚至 $target", subtitle = RESET_NOTICE,
                 trailing = {
                     TopBarAction("回滚", enabled = interactive) {
                         request(PluginPrompt(
-                            "回滚插件？", "将用上一个可用版本替换 $id 的 ${pkg.version} 版。$RESET_NOTICE",
+                            "回滚$itemName？", "$id · ${pkg.version} → $target\n\n$RESET_NOTICE",
                             "回滚", PluginChange.Rollback(id),
                         ))
                     }
@@ -159,12 +167,12 @@ internal fun PluginDetails(
             )
             SettingsRowDivider()
         }
-        SettingsRow("移除插件", subtitle = "清除当前账号的安装包、历史版本和授权。", trailing = {
-            TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id)) }
+        SettingsRow("移除$itemName", subtitle = "清除当前账号的安装包、历史版本和授权。", trailing = {
+            TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id, itemName)) }
         })
     }
-    PluginManifest(pkg, previous = null, installed = true, channel = plugin.channel)
-    PluginCards(pkg, expandFirst = false)
+    PluginManifest(pkg, previous = null, installed = true, channel = plugin.channel, kind = kind)
+    PluginCards(pkg, expandFirst = false, itemName = itemName)
 }
 
 @Composable
@@ -179,6 +187,8 @@ internal fun PluginInstallPreview(
 ) {
     val pkg = page.pkg
     val entry = page.entry
+    val kind = page.kind
+    val itemName = kind?.itemName ?: "插件"
     val bundled = page.example != null
     val previous = current?.pkg
     val blocked = page.blockedReason(current, quarantined, fresh)
@@ -198,9 +208,11 @@ internal fun PluginInstallPreview(
                 removed.isNotEmpty() -> "减少数据访问"
                 else -> "权限没有新增"
             }
-            SettingsRow(change, subtitle = "${notice}插件不能联网或在后台运行。")
+            SettingsRow(change, subtitle = "${notice}扩展本身不能联网或在后台运行。")
             SettingsRowDivider()
-            SettingsRow("配置与回滚", subtitle = "保留工作区的卡片和快捷动作位置。只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。")
+            val rollback = if (current.blocked) "当前版本已隔离，升级后无法回滚到此版本。"
+                else "只能回滚到通过检查的上一版，回滚后需重新启用并按需授权。"
+            SettingsRow("配置与回滚", subtitle = "保留工作区的卡片和快捷动作位置。$rollback")
         }
     }
     if (bundled) {
@@ -208,15 +220,15 @@ internal fun PluginInstallPreview(
             SettingsRow(pkg.name, subtitle = "版本 ${pkg.version}")
             pkg.cards.forEach { PluginCardPreview(pkg, it) }
         }
-    } else PluginManifest(pkg, previous, installed = false, channel = entry?.channel)
-    if (entry != null) {
-        SettingsSection("第三方目录 · ${entry.author}") {
+    } else PluginManifest(pkg, previous, installed = false, channel = entry?.channel, kind = kind)
+    if (entry != null && kind != null) {
+        SettingsSection("${kind.title} · ${entry.author}") {
             SettingsRow("变更说明", subtitle = entry.changes)
             SettingsRowDivider()
             SettingsRow("作者说明的数据用途", subtitle = entry.dataUse)
         }
     }
-    if (!bundled && blocked == null) PluginCards(pkg, expandFirst = true)
+    if (!bundled && blocked == null) PluginCards(pkg, expandFirst = true, itemName = itemName)
     SettingsSection(if (bundled) "当前账号" else "安装检查") {
         if (blocked != null) {
             SettingsRow(if (current == null) "无法安装" else "已保留当前版本", subtitle = blocked)
@@ -234,7 +246,7 @@ internal fun PluginInstallPreview(
                     else "可添加概览卡片，还可在「更多」打开「${pkg.pages.joinToString("、") { pkg.pageTitle(it) }}」。"
                 SettingsRow("启用后", subtitle = usage)
             } else SettingsRow(
-                if (upgrade) "更新当前账号的插件" else "安装到当前账号",
+                if (upgrade) "更新当前账号的$itemName" else "安装到当前账号",
                 subtitle = if (upgrade) "${notice}取消可保留现有版本。" else notice,
             )
             Button(
@@ -245,11 +257,11 @@ internal fun PluginInstallPreview(
                     val permission = pkg.accessNotice()
                     val origin = when {
                         bundled -> "内置示例 · 随口袋电机提供"
-                        entry != null -> "第三方目录 ${pkg.source} · ${channelName(entry.channel)}，包签名已验证。"
+                        entry != null && kind != null -> "${kind.title} · ${pkg.source} · ${channelName(entry.channel)}，包签名已验证。"
                         else -> "手动安装 · 声明来源 ${pkg.source}，发布者身份未经验证。"
                     }
                     confirm(
-                        "${action}插件？",
+                        "$action$itemName？",
                         "${pkg.id} · $update\n$origin\n\n$permission\n\n$notice",
                         action,
                     )
@@ -268,21 +280,25 @@ private fun PluginManifest(
     previous: PluginPackage?,
     installed: Boolean,
     channel: String?,
+    kind: CatalogKind?,
 ) {
-    SettingsSection("插件信息") {
+    SettingsSection("${kind?.itemName ?: "插件"}信息") {
         if (!installed) {
             val versions = if (previous == null) pkg.version else "${previous.version} → ${pkg.version}"
             SettingsRow(pkg.name, subtitle = "${pkg.id} · $versions")
             SettingsRowDivider()
         }
-        if (channel == null) {
+        if (channel == null || kind == null) {
             val source = if (installed) "本地安装包括内置示例和手动导入的文件。手动导入时请自行核验来源。"
                 else "来源由插件作者填写，发布者身份未经验证。请仅安装可信文件。"
             SettingsRow("本地安装 · 声明来源 ${pkg.source}", subtitle = source)
         } else {
             SettingsRow(
-                "第三方目录 · ${pkg.source} · ${channelName(channel)}",
-                subtitle = "导入时已验证插件包签名和摘要。作者信息由第三方目录提供。",
+                "${kind.title} · ${channelName(channel)} · ${pkg.source}",
+                subtitle = when (kind) {
+                    CatalogKind.Official -> "导入时已通过官方目录验证签名和摘要。组件可单独升级，无需重新安装口袋电机。"
+                    CatalogKind.Community -> "导入时已通过社区目录验证签名和摘要。作者信息由第三方提供。"
+                },
             )
         }
         if (!installed || pkg.permissions.isEmpty()) {
@@ -301,14 +317,14 @@ private fun PluginManifest(
 private fun TechnicalInfo(pkg: PluginPackage, includeId: Boolean = false) {
     var showDetails by remember(pkg.sha256) { mutableStateOf(false) }
     SettingsRow(
-        "技术信息", subtitle = "插件 API 与文件校验值",
+        "技术信息", subtitle = "扩展 API 与文件校验值",
         onClick = { showDetails = !showDetails },
         trailing = { ExpandLabel(showDetails) },
     )
     SettingsReveal(showDetails) {
         SettingsRowDivider()
         if (includeId) {
-            SettingsRow("插件标识", subtitle = pkg.id)
+            SettingsRow("扩展标识", subtitle = pkg.id)
             SettingsRowDivider()
         }
         SettingValueRow("宿主 API", if (pkg.apiMin == pkg.apiMax) "${pkg.apiMin}" else "${pkg.apiMin}–${pkg.apiMax}")
@@ -329,10 +345,10 @@ internal fun ExpandLabel(open: Boolean) {
 }
 
 @Composable
-private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean) {
+private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean, itemName: String) {
     if (pkg.pages.isNotEmpty()) {
         val titles = remember(pkg) { pkg.cards.associate { it.id to pkg.cardTitle(it) } }
-        SettingsSection("插件页面 · 启用后显示在「更多」") {
+        SettingsSection("${itemName}页面 · 启用后显示在「更多」") {
             pkg.pages.forEachIndexed { index, page ->
                 if (index > 0) SettingsRowDivider()
                 SettingsRow(pkg.pageTitle(page), subtitle = page.cardIds.joinToString(" → ") { titles.getValue(it) })

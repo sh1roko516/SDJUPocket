@@ -189,7 +189,7 @@ class PluginStoreTest {
         assertEquals(1, archives.size)
         store.apply(Install(update, digest))
         val next = open()
-        assertEquals(InstalledPlugin(PluginCodec.parse(update), false, emptySet(), true), next.single())
+        assertEquals(InstalledPlugin(PluginCodec.parse(update), false, emptySet(), true, rollbackVersion = before.pkg.version), next.single())
         assertEquals(2, archives.size)
         next.apply(Grant(ID, READ, true))
         next.apply(Enable(ID, true))
@@ -262,6 +262,23 @@ class PluginStoreTest {
         assertTrue(open().state().quarantined.isEmpty())
         assertEquals(1, archives.size)
         assertTrue(open().single().enabled)
+    }
+
+    @Test fun legacyManualInstallCannotRetainAnOfficialIdOrGrantsAfterUpgrade() {
+        val bytes = pack(id = "pocket.components.legacy")
+        val pkg = PluginCodec.parse(bytes)
+        val directory = root.resolve(MessageDigest.getInstance("SHA-256").digest(A.toByteArray()).toHexString())
+        // Pre-upgrade builds let a manual package use this ID, without any catalog signature.
+        PluginFiles(directory, 1_000_000).save(
+            null, PluginRecord(pkg, enabled = true, grants = pkg.permissions), bytes,
+        ) { it() }
+
+        val store = open()
+        assertTrue(store.state().plugins.isEmpty())
+        assertEquals(setOf(pkg.id), store.state().quarantined)
+        assertFalse(store.state().allows(pkg, READ))
+        store.apply(Remove(pkg.id))
+        assertTrue(archives.isEmpty())
     }
 
     @Test fun unknownHostProvenanceCannotBeClaimedByLocalMetadata() {

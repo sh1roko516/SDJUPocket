@@ -81,24 +81,24 @@ internal fun PluginPageScreen(
         when (target) {
             null -> if (page == null) {
                 // Never retain an outgoing plugin or a previous account's rendered data.
-                SubPageScaffold("插件页面", onBack) {
+                SubPageScaffold("扩展页面", onBack) {
                     SettingsSection("页面暂不可用") {
                         when {
-                            state.paused -> SettingsRow("全部插件已暂停", subtitle = "在「更多 → 插件管理」解除暂停后重试。")
-                            owner in state.quarantined -> SettingsRow("插件已隔离", subtitle = "请在「插件管理」核对安装文件。")
-                            current == null -> SettingsRow("插件已移除", subtitle = "重新安装并启用插件后，原来的快捷动作会恢复。")
+                            state.paused -> SettingsRow("全部扩展已暂停", subtitle = "在「更多 → 扩展管理」解除暂停后重试。")
+                            owner in state.quarantined -> SettingsRow("扩展已隔离", subtitle = "请在「扩展管理」核对安装文件。")
+                            current == null -> SettingsRow("扩展已移除", subtitle = "重新安装并启用扩展后，原来的快捷动作会恢复。")
                             installed == null -> SettingsRow(
-                                "插件版本已变化",
-                                subtitle = "请在「更多 → 插件管理」核对版本、权限和启用状态。若此版本仍有该页面，可从「更多」重新打开。",
+                                "扩展版本已变化",
+                                subtitle = "请在「更多 → 扩展管理」核对版本、权限和启用状态。若此版本仍有该页面，可从「更多」重新打开。",
                             )
                             else -> {
                                 val reason = when {
-                                    installed.blocked -> "插件已隔离，请核对版本或来源。"
-                                    !installed.ready -> "缺少所需权限，请核对授权后重新启用插件。"
-                                    !installed.enabled -> "此插件已停用，重新启用后可以继续查看。"
+                                    installed.blocked -> "扩展已隔离，请核对版本或来源。"
+                                    !installed.ready -> "缺少所需权限，请核对授权后重新启用扩展。"
+                                    !installed.enabled -> "此扩展已停用，重新启用后可以继续查看。"
                                     else -> "当前版本未提供此页面，请核对安装信息。"
                                 }
-                                SettingNavRow("管理当前插件", subtitle = reason) {
+                                SettingNavRow("管理当前扩展", subtitle = reason) {
                                     if (active && child == null && surface.current()) child = PageChild.Manage
                                 }
                             }
@@ -143,7 +143,7 @@ private fun PageCards(
     val data = rememberPluginProjections(active, rows, modules, scroll)
     val clock = rememberCampusClock(data.examVisible)
     InkScaffold(
-        title = if (LocalDensity.current.fontScale > 1.25f) "插件" else "插件页面", onBack = onBack,
+        title = if (LocalDensity.current.fontScale > 1.25f) "扩展" else "扩展页面", onBack = onBack,
         actions = {
             data.assignment?.let { reader ->
                 if (reader.canRefresh || reader.refreshing) {
@@ -166,7 +166,7 @@ private fun PageCards(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(page.title, style = MiuixTheme.textStyles.title2, modifier = Modifier.semantics { heading() })
                     Text(
-                        "本地插件 · ${page.install.pkg.name} · ${page.install.pkg.version}",
+                        "${page.install.originLabel} · ${page.install.pkg.name} · ${page.install.pkg.version}",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )

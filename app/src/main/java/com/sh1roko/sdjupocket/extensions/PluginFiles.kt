@@ -24,7 +24,12 @@ internal data class CatalogRecord(
 )
 
 /** Host-owned provenance follows the archive through a channel change and rollback. */
-internal data class CatalogOrigin(val channel: String, val sequence: Int, val fingerprint: String) {
+internal data class CatalogOrigin(
+    val kind: CatalogKind,
+    val channel: String,
+    val sequence: Int,
+    val fingerprint: String,
+) {
     fun blocks(index: CatalogSnapshot?, pkg: PluginPackage): Boolean {
         if (index == null || index.source != pkg.source || sequence > index.sequence ||
             fingerprint != index.fingerprint && fingerprint !in index.retiredKeys) return true
@@ -54,6 +59,8 @@ internal data class PluginRecord(
         }
         return InstalledPlugin(
             pkg, enabled && !blocked, if (blocked) emptySet() else grants, canRollback, origin?.channel, blocked, issuer,
+            catalogKind = origin?.kind,
+            rollbackVersion = if (canRollback) previousPackage.version else null,
         )
     }
 }
@@ -62,7 +69,11 @@ internal data class PluginRecord(
 internal class PluginFiles(private val dir: File, private val quotaBytes: Long) {
     private val staging = File(dir, "staging")
     private val pauseMarker = File(dir, "paused")
-    private val catalog = File(dir, "catalog-v1.bin")
+    // Keep the exact v1 file name and checksum domain for previously trusted community catalogs.
+    private fun catalog(kind: CatalogKind) = when (kind) {
+        CatalogKind.Community -> File(dir, "catalog-v1.bin")
+        CatalogKind.Official -> File(dir, "catalog-official-v1.bin")
+    }
 
     val paused: Boolean get() = pauseMarker.exists()
 
@@ -70,13 +81,27 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         if (value) write(pauseMarker, byteArrayOf(), publish) else publish { Files.deleteIfExists(pauseMarker.toPath()) }
     }
 
-    val hasCatalog get() = catalog.exists()
+    private val officialMirror = File(dir, "catalog-official-recovery-v1.bin")
+
+    fun hasCatalog(kind: CatalogKind) = catalog(kind).exists() ||
+        (kind == CatalogKind.Official && officialMirror.exists())
 
     /** A single atomic record binds the signed bytes, account, pin, sequence and preferences. */
-    fun loadCatalog(): CatalogRecord? = readOrNull {
-        val raw = catalogBytes()
+    fun loadCatalog(kind: CatalogKind): CatalogRecord? {
+        readCatalog(kind, catalog(kind))?.let { return it }
+        if (kind != CatalogKind.Official) return null
+        // Only a verified, account-bound copy of the same published revision may repair this slot.
+        val recovered = readCatalog(kind, officialMirror) ?: return null
+        return readOrNull {
+            write(catalog(kind), encodeCatalog(kind, recovered))
+            recovered
+        }
+    }
+
+    private fun readCatalog(kind: CatalogKind, source: File): CatalogRecord? = readOrNull {
+        val raw = catalogBytes(source)
         val payload = raw.copyOf(raw.size - CHECKSUM_SIZE)
-        require(catalogChecksum(payload).contentEquals(raw.copyOfRange(payload.size, raw.size)))
+        require(catalogChecksum(kind, payload).contentEquals(raw.copyOfRange(payload.size, raw.size)))
         DataInputStream(payload.inputStream()).use { input ->
             val fingerprint = input.readUTF()
             val sequence = input.readInt()
@@ -87,6 +112,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             require(length in 1..CatalogVerifier.MAX_INDEX_BYTES)
             val bytes = ByteArray(length).also { input.readFully(it) }
             val index = CatalogVerifier.restore(bytes, fingerprint, sequence)
+            checkCatalogKind(kind, index)
             require(index.isFresh(importedAt))
             val skipped = index.entries.filter { input.readBoolean() }.map { it.skipKey }.toSet()
             require(input.read() == -1)
@@ -94,23 +120,39 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         }
     }
 
-    fun forgetCatalog(publish: PluginCommit) {
-        publish { Files.deleteIfExists(catalog.toPath()) }
+    fun forgetCommunityCatalog(publish: PluginCommit) {
+        publish { Files.deleteIfExists(catalog(CatalogKind.Community).toPath()) }
     }
 
-    fun checkCatalog(expected: CatalogRecord?) {
-        val matches = if (expected == null) !hasCatalog else {
-            readOrNull { catalogBytes().contentEquals(encodeCatalog(expected)) } == true
+    fun checkCatalog(kind: CatalogKind, expected: CatalogRecord?) {
+        val matches = if (expected == null) !hasCatalog(kind) else {
+            readOrNull { catalogBytes(catalog(kind)).contentEquals(encodeCatalog(kind, expected)) } == true
         }
-        require(matches) { "目录记录已变化或损坏，请重新打开插件管理" }
+        require(matches) { "目录记录已变化或损坏，请重新打开扩展管理" }
     }
 
-    fun saveCatalog(old: CatalogRecord?, next: CatalogRecord, publish: PluginCommit) {
-        checkCatalog(old)
-        write(catalog, encodeCatalog(next), publish)
+    fun saveCatalog(kind: CatalogKind, old: CatalogRecord?, next: CatalogRecord, publish: PluginCommit) {
+        checkCatalog(kind, old)
+        val bytes = encodeCatalog(kind, next)
+        if (kind == CatalogKind.Community) return write(catalog(kind), bytes, publish)
+        write(catalog(kind), bytes) { commit ->
+            publish {
+                // A crash can leave at most one good copy, never a fallback to an older revocation list.
+                Files.deleteIfExists(officialMirror.toPath())
+                commit()
+            }
+        }
+        // The primary is already committed. A full disk must not turn success into an apparent failure.
+        try {
+            write(officialMirror, bytes)
+        } catch (_: IOException) {
+            // The next successful import or preference change will recreate the mirror.
+        } catch (_: SecurityException) {
+            // Keep the primary authoritative even if secondary storage becomes unavailable.
+        }
     }
 
-    private fun catalogBytes() = catalog.inputStream().use { input ->
+    private fun catalogBytes(source: File) = source.inputStream().use { input ->
         val size = input.channel.size()
         require(size in (CHECKSUM_SIZE + 1L)..(CatalogVerifier.MAX_INDEX_BYTES + 512L))
         ByteArray(size.toInt()).also {
@@ -119,12 +161,13 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         }
     }
 
-    private fun catalogChecksum(payload: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").run {
-        update("${dir.name} catalog-v1 ".toByteArray())
-        digest(payload)
-    }
+    private fun catalogChecksum(kind: CatalogKind, payload: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").run {
+            update("${dir.name} ${catalog(kind).nameWithoutExtension} ".toByteArray())
+            digest(payload)
+        }
 
-    private fun encodeCatalog(record: CatalogRecord): ByteArray {
+    private fun encodeCatalog(kind: CatalogKind, record: CatalogRecord): ByteArray {
         val output = ByteArrayOutputStream()
         DataOutputStream(output).use {
             it.writeUTF(record.index.fingerprint)
@@ -136,7 +179,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             for (row in record.index.entries) it.writeBoolean(row.skipKey in record.skipped)
         }
         val payload = output.toByteArray()
-        return payload + catalogChecksum(payload)
+        return payload + catalogChecksum(kind, payload)
     }
 
     fun load(): MutableMap<String, PluginRecord?> {
@@ -162,12 +205,12 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         val id = next.pkg.id
         val target = pointer(id)
         if (old == null) {
-            require(!target.exists()) { "此插件已安装，请重新打开插件管理" }
+            require(!target.exists()) { "此扩展已安装，请重新打开扩展管理" }
         } else {
-            require(readOrNull { metadata(id) } == encode(old)) { "插件记录已变化，请重新打开插件管理" }
+            require(readOrNull { metadata(id) } == encode(old)) { "扩展记录已变化，请重新打开扩展管理" }
             if (bytes != null || next.enabled || !old.grants.containsAll(next.grants)) {
                 require(readOrNull { archive(id, old.pkg.sha256) } == old.pkg) {
-                    "当前插件文件已损坏，请移除后重新安装"
+                    "当前扩展文件已损坏，请移除后重新安装"
                 }
             }
         }
@@ -175,7 +218,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         if (added != null) {
             val existing = if (!dir.exists()) emptyArray() else dir.listFiles() ?: throw IOException()
             val total = existing.sumOf { if (ARCHIVE.matches(it.name)) it.length() else 0L }
-            require(total + bytes.size <= quotaBytes) { "插件存储空间不足，请移除不需要的插件后重试" }
+            require(total + bytes.size <= quotaBytes) { "扩展存储空间不足，请移除不需要的扩展后重试" }
             write(added, bytes)
         }
         try {
@@ -203,8 +246,9 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         val pkg = readOrNull { archive(record.pkg.id, digest) }
         require(pkg != null && pkg.source == record.pkg.source &&
             PluginCodec.version(pkg.version) < PluginCodec.version(record.pkg.version)) {
-            "历史版本不可用，已保留当前插件"
+            "历史版本不可用，已保留当前扩展"
         }
+        checkPackageKind(record.previousOrigin?.kind, pkg)
         return pkg
     }
 
@@ -231,11 +275,17 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         val fields = raw.split(' ')
         // Provenance is set by the host, never by manifest.source. A signed catalog must
         // use its own provenance and verified publisher identity. Unknown origins stay isolated.
-        val signed = fields[0] == SIGNED
+        val kind = when (fields[0]) {
+            SIGNED -> CatalogKind.Community
+            OFFICIAL -> CatalogKind.Official
+            else -> null
+        }
         val anchored = fields[0] == LOCAL_SETTINGS
-        require((fields.size == 5 && fields[0] == LOCAL) || (fields.size == 7 && signed) ||
+        require((fields.size == 5 && fields[0] == LOCAL) || (fields.size == 7 && kind != null) ||
             (fields.size == 6 && anchored && DIGEST.matches(fields[4])))
         val pkg = archive(id, fields[1])
+        // Local files installed before the official namespace was reserved must not keep using it.
+        checkPackageKind(kind, pkg)
         val previous = fields[2].takeUnless { it == "-" }
         require(previous == null || DIGEST.matches(previous))
         val record = PluginRecord(
@@ -247,8 +297,8 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
                 if (fields[3].getOrNull(2) == '1') add(PluginCodec.COURSE_READ)
                 if (fields[3].getOrNull(3) == '1') add(PluginCodec.ASSIGNMENTS_READ)
             },
-            origin = if (signed) origin(fields[4]) else null,
-            previousOrigin = if (signed && previous != null) origin(fields[5]) else null,
+            origin = kind?.let { origin(it, fields[4]) },
+            previousOrigin = if (kind != null && previous != null) origin(kind, fields[5]) else null,
             settingsAnchor = if (anchored) fields[4] else null,
         )
         require(raw == encode(record))
@@ -259,12 +309,12 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         } else record
     }
 
-    private fun origin(value: String): CatalogOrigin {
+    private fun origin(kind: CatalogKind, value: String): CatalogOrigin {
         val fields = value.split(':')
         require(fields.size == 3 && (fields[0] == "stable" || fields[0] == "preview"))
         val sequence = fields[1].toInt()
         require(sequence > 0 && DIGEST.matches(fields[2]))
-        return CatalogOrigin(fields[0], sequence, fields[2])
+        return CatalogOrigin(kind, fields[0], sequence, fields[2])
     }
 
     private fun CatalogOrigin.encode() = "$channel:$sequence:$fingerprint"
@@ -283,7 +333,10 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         }
         val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
         val payload = when {
-            record.origin != null -> "$SIGNED $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"
+            record.origin != null -> {
+                val type = if (record.origin.kind == CatalogKind.Official) OFFICIAL else SIGNED
+                "$type $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"
+            }
             record.settingsAnchor != null -> "$LOCAL_SETTINGS $common ${record.settingsAnchor}"
             else -> "$LOCAL $common"
         }
@@ -318,6 +371,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         const val LOCAL = "local-v1"
         const val LOCAL_SETTINGS = "local-v2"
         const val SIGNED = "catalog-v1"
+        const val OFFICIAL = "component-v1"
         const val CHECKSUM_SIZE = 32
         const val ID = """([a-z][a-z0-9.]{1,95})"""
         val DIGEST = Regex("[0-9a-f]{64}")

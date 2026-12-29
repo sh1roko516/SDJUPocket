@@ -68,6 +68,7 @@ internal fun PluginScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var section by rememberSaveable { mutableStateOf(state.initialSection()) }
     var browsing by rememberSaveable { mutableStateOf(false) }
     var choice by remember(active, state) { mutableStateOf<PluginDocument?>(null) }
     var reading by remember(active, state) { mutableStateOf<PluginRead?>(null) }
@@ -82,13 +83,21 @@ internal fun PluginScreen(
     val available = active && reading == null && choice == null && !saving
     val selected = state.plugins.find { it.pkg.id == selectedId }
     val target = candidate?.page ?: selected?.let { PluginPage.Installed(it.pkg.id) }
-    val snapshot = (target as? PluginPage.Import)?.snapshot ?: state.catalog
+    val direct = onlyDigest?.let { digest -> state.plugins.singleOrNull { it.pkg.sha256 == digest } }
+    val kind = when {
+        onlyDigest != null -> direct?.installKind
+        target is PluginPage.Preview -> target.kind
+        target is PluginPage.Import -> target.kind
+        selected != null -> selected.installKind
+        else -> section.kind
+    }
+    val snapshot = (target as? PluginPage.Import)?.snapshot ?: kind?.let { state.directory(it).catalog }
     val clock = rememberCampusClock(active && snapshot != null, tickMillis = 1_000L)
     val fresh by remember(snapshot, clock) {
         derivedStateOf { snapshot?.isFresh(clock.value.toEpochMilli()) == true }
     }
     // Never carry a confirmation across a concurrent package change or catalogue expiry.
-    var pending by remember(active, state, fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
+    var pending by remember(active, state, section, fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
 
     val picker = rememberLauncherForActivityResult(OpenPluginDocument) { uri ->
         // If a recreation discarded the requested mode, never reinterpret a signed pick as local.
@@ -121,7 +130,7 @@ internal fun PluginScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: IllegalArgumentException) {
-            if (reading === job) problem = PluginProblem(failure.message ?: "无法识别插件，请检查文件。", document)
+            if (reading === job) problem = PluginProblem(failure.message ?: "无法识别扩展，请检查文件。", document)
         } catch (_: Exception) {
             if (reading === job) problem = if (document == null) PluginProblem("暂时无法打开此示例，请尝试其他示例。")
             else PluginProblem("无法打开文件，请检查文件权限后重新选择。", document)
@@ -131,7 +140,7 @@ internal fun PluginScreen(
     }
     val back = {
         when {
-            saving -> Toast.makeText(context, "正在保存插件设置，请稍候", Toast.LENGTH_SHORT).show()
+            saving -> Toast.makeText(context, "正在保存扩展设置，请稍候", Toast.LENGTH_SHORT).show()
             reading != null -> reading = null
             target != null -> {
                 candidate = null
@@ -143,11 +152,11 @@ internal fun PluginScreen(
     }
     val request: (PluginConfirmation) -> Unit = { if (available && pending == null) pending = it }
     if (onlyDigest != null) {
-        val item = state.plugins.singleOrNull { it.pkg.sha256 == onlyDigest }
+        val item = direct
         if (item == null) {
             if (active && !saving) LaunchedEffect(onlyDigest) { onBack() }
-        } else SubPageScaffold("插件详情", back) {
-            PluginDetails(item, state, available, overview, request)
+        } else SubPageScaffold("${item.installKind?.itemName ?: "插件"}详情", back) {
+            PluginDetails(item, state, available, overview, request, fresh = fresh)
         }
     } else AnimatedDetailPage(
         target = target,
@@ -172,30 +181,35 @@ internal fun PluginScreen(
                 target = browsing, isDetail = { it }, previousPage = { false }, retainBase = true,
                 active = interactive, label = "plugin catalogue", onBack = back,
             ) { catalog ->
-                if (catalog) {
-                    SubPageScaffold("第三方离线目录", back, Modifier.imePadding()) {
-                        CatalogBrowser(state, fresh, reading != null, interactive && browsing, pick, request)
+                val source = section.kind
+                if (catalog && source != null) {
+                    SubPageScaffold("${source.title}目录", back, Modifier.imePadding()) {
+                        CatalogBrowser(state, fresh, reading != null, interactive && browsing, pick, request, kind = source)
                     }
                 } else {
-                    SubPageScaffold("插件管理", back) {
+                    ExtensionScaffold(
+                        section, interactive && !browsing && pending == null,
+                        onSection = { section = it }, onBack = back,
+                    ) { tab, enabled ->
                         PluginList(
-                            state, reading, interactive && !browsing, fresh, pick,
+                            state, reading, enabled, fresh && section == tab, pick,
+                            section = tab,
                             onExample = {
-                                if (interactive && !browsing && choice == null && reading == null) {
+                                if (enabled && choice == null && reading == null) {
                                     reading = PluginRead.Bundled(it)
                                 }
                             },
-                            onBrowse = { if (interactive) browsing = true },
-                            onSelect = { if (interactive) selectedId = it },
+                            onBrowse = { if (enabled && source != null) browsing = true },
+                            onSelect = { if (enabled) selectedId = it },
                             request = request,
                         )
                     }
                 }
             }
             is PluginPage.Import -> SubPageScaffold("导入目录", back) {
-                CatalogImportPreview(page.snapshot, state, fresh, interactive) { title, message, action ->
+                CatalogImportPreview(page.snapshot, state, fresh, interactive, kind = page.kind) { title, message, action ->
                     candidate?.takeIf { it.page === page }?.let {
-                        val change = PluginChange.ImportCatalog(it.bytes, page.snapshot.fingerprint, page.snapshot.sequence)
+                        val change = PluginChange.ImportCatalog(it.bytes, page.snapshot.fingerprint, page.snapshot.sequence, page.kind)
                         request(PluginPrompt(title, message, action, change))
                     }
                 }
@@ -220,15 +234,24 @@ internal fun PluginScreen(
                         candidate?.takeIf { it.page === page }?.let {
                             val digest = current?.pkg?.sha256
                             val change = if (page.entry == null) PluginChange.Install(it.bytes, digest)
-                            else PluginChange.InstallFromCatalog(it.bytes, page.entry, digest)
+                            else PluginChange.InstallFromCatalog(it.bytes, page.entry, digest, requireNotNull(page.kind))
                             request(PluginPrompt(title, message, action, change))
                         }
                     }
                 }
             }
-            is PluginPage.Installed -> SubPageScaffold("插件详情", back) {
-                state.plugins.find { it.pkg.id == page.id }?.let {
-                    PluginDetails(it, state, interactive, overview, request)
+            is PluginPage.Installed -> state.plugins.find { it.pkg.id == page.id }?.let { item ->
+                SubPageScaffold("${item.installKind?.itemName ?: "插件"}详情", back) {
+                    PluginDetails(
+                        item, state, interactive, overview, request, fresh = fresh,
+                        onBrowse = { source ->
+                            if (interactive) {
+                                section = ExtensionSection.forKind(source)
+                                browsing = true
+                                selectedId = null
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -279,14 +302,15 @@ internal fun PluginScreen(
                             candidate = null
                         }
                         is PluginChange.Remove -> selectedId = null
+                        is PluginChange.ForgetDirectory, PluginChange.ForgetCatalog -> browsing = false
                         else -> Unit
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: IllegalArgumentException) {
-                    problem = PluginProblem(failure.message ?: "插件设置未保存，请核对当前状态后重试。")
+                    problem = PluginProblem(failure.message ?: "扩展设置未保存，请核对当前状态后重试。")
                 } catch (_: Exception) {
-                    problem = PluginProblem("插件设置未保存，请检查剩余空间后重试。")
+                    problem = PluginProblem("扩展设置未保存，请检查剩余空间后重试。")
                 } finally {
                     saving = false
                 }

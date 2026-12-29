@@ -30,7 +30,7 @@ internal fun workspaceLabel(id: String): String =
     ?: catalog.cards.find { it.id == id }?.title ?: id
 
 internal fun PluginSurface.actionLabel(id: String): String =
-    pages[id]?.let { "插件 · ${pageLabel(it)}" } ?: workspaceLabel(id)
+    pages[id]?.let { "扩展 · ${pageLabel(it)}" } ?: workspaceLabel(id)
 
 internal val WorkspaceCard.label: String
     get() = if (offset == 1) "明日课表" else item?.title ?: type
@@ -80,8 +80,8 @@ internal fun WorkspaceLinks(
         choices.forEach { option ->
             SettingActionRow(option.title, { update(ids + option.id) }, trailingText = "添加")
         }
-    } else if (ids.isEmpty() && pluginOptions.isEmpty()) WorkspaceHint("暂无可用动作，可在模块管理中启用相关模块。")
-    if (ids.size < limit && pluginOptions.isNotEmpty()) SettingsSection("添加插件页面") {
+    } else if (ids.isEmpty() && pluginOptions.isEmpty()) WorkspaceHint("暂无可用动作，可在内置组件中启用相关组件。")
+    if (ids.size < limit && pluginOptions.isNotEmpty()) SettingsSection("添加扩展页面") {
         pluginOptions.forEach { page ->
             SettingActionRow(plugins.pageLabel(page), {
                 if (plugins.canOpen(page)) update(ids + page.spec.id)
@@ -137,7 +137,7 @@ internal fun WorkspaceCards(
             }
         } else WorkspaceDialog(label(current), { selected = null }) {
             if (extension != null) {
-                SettingsRow(extension.install.pkg.name, subtitle = "本地插件 · 效果预览")
+                SettingsRow(extension.install.pkg.name, subtitle = "${extension.install.originLabel} · 效果预览")
                 if (configurable) SettingNavRow("显示设置", "仅修改这张卡片") { editing = target }
                 PluginCardPreview(extension.install.pkg, extension.configured(current.preferences).display)
             } else if (kind == null) {
@@ -197,7 +197,7 @@ internal fun WorkspaceCards(
             )
         }
     }
-    if (canAdd && external.isNotEmpty()) SettingsSection("插件卡片") {
+    if (canAdd && external.isNotEmpty()) SettingsSection("扩展卡片") {
         external.forEach { (type, binding) ->
             SettingActionRow(binding.title + " · " + binding.install.pkg.name, {
                 if (plugins.current()) {
@@ -208,7 +208,7 @@ internal fun WorkspaceCards(
         }
     }
     if (!canAdd) WorkspaceHint("最多可以添加 ${Workspace.MAX_CARDS} 张卡片。")
-    else if (modules.cards.isEmpty()) WorkspaceHint("暂无可用卡片，可在模块管理中启用相关模块。")
+    else if (modules.cards.isEmpty()) WorkspaceHint("暂无可用卡片，可在内置组件中启用相关组件。")
     else SettingsSection("添加卡片 · 可以重复添加") {
         modules.cards.mapNotNull { modules.resolveCard(it.id) }.forEach { item ->
             SettingActionRow(item.title, {
