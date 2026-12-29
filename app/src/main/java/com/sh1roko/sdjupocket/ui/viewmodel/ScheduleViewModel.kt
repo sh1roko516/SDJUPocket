@@ -373,12 +373,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         opened = true
         val state = _uiState.value
         if (state.locating || state.refreshing) return
-        val mode = when {
-            forceRefresh -> Load.Refresh
-            !state.loaded && restoredTerms.firstView(schedule.sourceChanges.value, state.term) -> Load.Restore
-            else -> Load.Open
-        }
-        load(mode)
+        load(if (forceRefresh) Load.Refresh else Load.Open)
     }
 
     private fun load(mode: Load) {
@@ -387,10 +382,11 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         if (start.refreshing) return
         val term = start.term
         val issued = schedule.sourceChanges.value
+        val restored = mode == Load.Restore ||
+            (mode == Load.Open && !start.loaded && restoredTerms.pending(issued, term))
         request = viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
-            val sourceChanged = mode == Load.Restore || mode == Load.Switch
-            val restored = mode == Load.Restore
+            val sourceChanged = restored || mode == Load.Switch
             if (sourceChanged || (mode == Load.Open && !start.loaded)) {
                 val cached = try {
                     schedule.loadCached(term)
@@ -399,9 +395,12 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
                 } catch (_: Exception) {
                     null
                 }
+                ensureActive()
+                if (_uiState.value.term != term || schedule.sourceChanges.value.changedSince(issued, term)) return@launch
                 if (cached != null) {
                     val refresh = cached.origin == ScheduleOrigin.SCHOOL && !restored
                     apply(term, cached, refreshing = refresh)
+                    if (restored) restoredTerms.markShown(issued, term)
                     if (!refresh) return@launch
                 } else if (sourceChanged) {
                     _uiState.update {

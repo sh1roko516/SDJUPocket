@@ -36,11 +36,16 @@ internal data class CourseDays(
     private val dates: ScheduleDays? = null,
     private val sources: ScheduleRevisions = ScheduleRevisions.Empty,
     private val rules: Long? = null,
+    private val documents: ScheduleRevisions = ScheduleRevisions.Empty,
 ) {
     // A paused window need not have collected the change that retired this projection.
-    fun current(today: LocalDate, selection: ScheduleRevisions, ruleVersion: Long): Boolean =
-        dates != null && today == dates.today && (rules == null || rules == ruleVersion) &&
-            dates.terms.none { selection.changedSince(sources, it) }
+    fun current(
+        today: LocalDate,
+        selection: ScheduleRevisions,
+        ruleVersion: Long,
+        publications: ScheduleRevisions,
+    ): Boolean = dates != null && today == dates.today && (rules == null || rules == ruleVersion) &&
+        dates.terms.none { selection.changedSince(sources, it) || publications.changedSince(documents, it) }
 }
 
 /** The data module owns one overview feed per signed-in window. No week pager or editor is created. */
@@ -51,7 +56,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
     val state = content.asStateFlow()
 
     fun visible(value: CourseDays, today: LocalDate): CourseDays? = value.takeIf {
-        host.current() && it.current(today, host.sourceChanges.value, host.ruleChanges.value)
+        host.current() && it.current(today, host.sourceChanges.value, host.ruleChanges.value, host.schoolWrites.value)
     }
 
     private val loading = MutableStateFlow(false)
@@ -148,7 +153,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             val selection = host.sourceChanges.value
             val documents = host.schoolWrites.value
             val rules = host.ruleChanges.value
-            if (!content.value.current(dates.today, selection, rules)) content.value = CourseDays()
+            if (!content.value.current(dates.today, selection, rules, documents)) content.value = CourseDays()
             for (term in dates.terms) {
                 if (selection.changedSince(sources, term)) {
                     // A switch or restored archive owns its first display. Never turn it into a refresh.
@@ -176,7 +181,8 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             if (window == null) {
                 loading.value = false
                 content.value = CourseDays(
-                    dates.cards.associateWith { rulesError() }, dates = dates, sources = selection, rules = rules,
+                    dates.cards.associateWith { rulesError() }, dates = dates, sources = selection,
+                    rules = rules, documents = documents,
                 )
                 if (explicit != null) host.retryRules()
                 first = false
@@ -188,7 +194,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 for (term in schoolTerms) {
                     if (selection.changedSince(issued, term)) continue
                     if (explicit == null) {
-                        if (restoredTerms.firstView(selection, term)) {
+                        if (restoredTerms.pending(selection, term)) {
                             attempts[term] = Attempt(selection[term], documents[term])
                             continue
                         }
@@ -208,8 +214,14 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 }
             }
             content.value = CourseDays(
-                cards, if (dates.clockWeek) window[dates.today]?.calendar else null, dates, selection, schoolRules,
+                cards, if (dates.clockWeek) window[dates.today]?.calendar else null,
+                dates, selection, schoolRules, documents,
             )
+            for (date in dates.cards) {
+                if (window[date] != null && !window.rulesUnavailable(date)) {
+                    restoredTerms.markShown(selection, window.termFor(date))
+                }
+            }
         }
 
         private fun rulesError() = CourseDay(error = "课程规则读取失败，请刷新重试")

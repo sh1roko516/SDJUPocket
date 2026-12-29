@@ -29,9 +29,16 @@ internal class ScheduleRevisions private constructor(
     class RestoredTerms {
         private val shown = mutableMapOf<AcademicTerm, Change>()
 
-        @Synchronized fun firstView(changes: ScheduleRevisions, term: AcademicTerm): Boolean {
+        // Looking up a semester can suspend or be cancelled. Only a published local
+        // snapshot consumes this window's protection against an automatic refresh.
+        @Synchronized fun pending(changes: ScheduleRevisions, term: AcademicTerm): Boolean {
             val restored = changes[term]?.takeIf { it.restored } ?: return false
-            return shown.put(term, restored) !== restored
+            return shown[term] !== restored
+        }
+
+        @Synchronized fun markShown(changes: ScheduleRevisions, term: AcademicTerm) {
+            val restore = changes[term]?.takeIf { it.restored } ?: return
+            shown[term] = restore
         }
     }
 
