@@ -37,6 +37,7 @@ internal data class CourseDays(
     private val sources: ScheduleRevisions = ScheduleRevisions.Empty,
     private val rules: Long? = null,
     private val documents: ScheduleRevisions = ScheduleRevisions.Empty,
+    private val watched: Set<AcademicTerm> = dates?.terms.orEmpty(),
 ) {
     // A paused window need not have collected the change that retired this projection.
     fun current(
@@ -45,7 +46,7 @@ internal data class CourseDays(
         ruleVersion: Long,
         publications: ScheduleRevisions,
     ): Boolean = dates != null && today == dates.today && (rules == null || rules == ruleVersion) &&
-        dates.terms.none { selection.changedSince(sources, it) || publications.changedSince(documents, it) }
+        watched.none { selection.changedSince(sources, it) || publications.changedSince(documents, it) }
 }
 
 /** The data module owns one overview feed per signed-in window. No week pager or editor is created. */
@@ -215,7 +216,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             }
             content.value = CourseDays(
                 cards, if (dates.clockWeek) window[dates.today]?.calendar else null,
-                dates, selection, schoolRules, documents,
+                dates, selection, schoolRules, documents, watched = dates.relevantTerms(window),
             )
             for (date in dates.cards) {
                 if (window[date] != null && !window.rulesUnavailable(date)) {

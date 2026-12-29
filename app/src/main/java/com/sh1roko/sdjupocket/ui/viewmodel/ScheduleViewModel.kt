@@ -99,6 +99,7 @@ class ScheduleViewModel internal constructor(
 
     private val editor = schedule.Editor()
     private val restoredTerms = ScheduleRevisions.RestoredTerms()
+    private var pendingRestore: ScheduleRevisions? = null
     private val _uiState = MutableStateFlow(
         ScheduleUiState(term = window.selected ?: schedule.selectedTerm().also { window.selected = it }),
     )
@@ -197,6 +198,7 @@ class ScheduleViewModel internal constructor(
                 }
                 val next = state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true, rulesError = null)
                 _uiState.value = if (state.rulesReady && pendingDate == null) next else resolveWeek(next)
+                confirmRestore()
             }
         }
         var seen = schedule.sourceChanges.value
@@ -369,11 +371,24 @@ class ScheduleViewModel internal constructor(
         request?.cancel()
         visibleWeek = 1
         window.selected = term
+        pendingRestore = null
         _uiState.value = ScheduleUiState(
             term = term, rulesReady = allRules != null, rulesError = schoolRuleError,
             cachedTermKeys = _uiState.value.cachedTermKeys,
         )
         load()
+    }
+
+    // A cached school calendar cannot be displayed until its hide rules are available.
+    // Either half may arrive first. A changed origin or semester retires the pending read.
+    private fun confirmRestore() {
+        val issued = pendingRestore ?: return
+        val state = _uiState.value
+        if (!state.loaded || !state.rulesReady) return
+        pendingRestore = null
+        if (!schedule.sourceChanges.value.changedSince(issued, state.term)) {
+            restoredTerms.markShown(issued, state.term)
+        }
     }
 
     private enum class Load { Open, Refresh, Switch, Restore }
@@ -392,7 +407,7 @@ class ScheduleViewModel internal constructor(
         val term = start.term
         val issued = schedule.sourceChanges.value
         val restored = mode == Load.Restore ||
-            (mode == Load.Open && !start.loaded && restoredTerms.pending(issued, term))
+            (mode == Load.Open && restoredTerms.pending(issued, term))
         request = viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
             val sourceChanged = restored || mode == Load.Switch
@@ -408,8 +423,9 @@ class ScheduleViewModel internal constructor(
                 if (_uiState.value.term != term || schedule.sourceChanges.value.changedSince(issued, term)) return@launch
                 if (cached != null) {
                     val refresh = cached.origin == ScheduleOrigin.SCHOOL && !restored
+                    pendingRestore = issued.takeIf { restored }
                     apply(term, cached, refreshing = refresh)
-                    if (restored) restoredTerms.markShown(issued, term)
+                    confirmRestore()
                     if (!refresh) return@launch
                 } else if (sourceChanged) {
                     _uiState.update {

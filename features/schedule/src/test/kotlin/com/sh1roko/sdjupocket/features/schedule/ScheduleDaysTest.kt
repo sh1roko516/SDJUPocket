@@ -53,6 +53,22 @@ class ScheduleDaysTest {
         assertEquals(1, projected.schedule.semester.teachingWeeks)
     }
 
+    @Test fun aCoveredDayIgnoresTheAlternativeTermButAFallbackTracksBoth() {
+        val date = monday.plusWeeks(6)
+        val days = ScheduleDays(date, setOf(0), clockWeek = true)
+        val current = table(monday, ScheduleOrigin.MANUAL, weeks = 7)
+        val other = table(date, ScheduleOrigin.ICS)
+        val both = setOf(spring, autumn)
+        assertEquals(both, days.terms)
+        assertEquals(both, days.relevantTerms(empty))
+        assertEquals(both, days.relevantTerms(ScheduleWindow(mapOf(spring to other))))
+        val window = ScheduleWindow(mapOf(autumn to current, spring to other))
+        assertEquals(setOf(autumn), days.relevantTerms(window))
+        val lastDay = date.plusDays(6)
+        val two = ScheduleDays(lastDay, setOf(0, 1), clockWeek = false)
+        assertEquals(both, two.relevantTerms(window))
+    }
+
     @Test fun earlyStartRefreshesTheTermOwningTheDate() {
         val early = table(sunday.minusDays(6), ScheduleOrigin.SCHOOL, weeks = 14)
         val window = ScheduleWindow(mapOf(autumn to early))
