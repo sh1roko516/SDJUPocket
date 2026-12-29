@@ -17,6 +17,8 @@
 
 ## 开始开发
 
+制作声明式组件、维护插件工具或开发学校适配器接口，请先看 [SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK)。只开发 Android 应用时，克隆本仓库即可。跨仓变更按[开发手册](docs/DEVELOPMENT.md#声明式-sdk)更新并验证固定版本的输入文件。
+
 1. 克隆仓库，从最新的 `origin/release/v1.0.x` 创建描述目的的分支，例如 `fix/study-deadline`。
 2. 参考[开发手册](docs/DEVELOPMENT.md)安装 JDK 21 与 Android SDK，先用 Wrapper 构建 `:app:assembleDebug`。
 3. 拿现有测试或可复现步骤确认问题，按[开发规范](docs/DEVELOPMENT-STANDARDS.md)选择代码入口和验证范围。
