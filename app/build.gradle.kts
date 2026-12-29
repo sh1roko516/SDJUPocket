@@ -80,6 +80,7 @@ dependencies {
     implementation(project(":features:study"))
     implementation(project(":features:academic"))
     implementation(project(":adapters:sdju"))
+    implementation(project(":adapters:chaoxing"))
     implementation(project(":platform:runtime"))
 
     implementation(libs.jsoup)
