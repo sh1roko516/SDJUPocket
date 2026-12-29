@@ -7,6 +7,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +80,9 @@ internal fun ScheduleRulesScreen(
     val scope = rememberCoroutineScope()
     val stillActive by rememberUpdatedState(active)
     if (active && cellKey != null && state.loaded && editingScope == null) SideEffect { editingScope = binding }
+    // A restore can publish the timetable before its rules. Keep the loaded subtree's
+    // saveable state across that gap, including a retry, but never render stale actions.
+    val readyState = rememberSaveableStateHolder()
     if (!state.loaded || !state.rulesReady) {
         SubPageScaffold("课表规则", onBack) {
             if (state.rulesError != null) {
@@ -103,10 +107,6 @@ internal fun ScheduleRulesScreen(
         return
     }
     var confirm by remember(binding, active) { mutableStateOf<Confirmation?>(null) }
-    val initial = rememberSaveable {
-        ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
-            weeks = setOf(week), name = "新课程").let(ScheduleRuleCodec::encode)
-    }
 
     fun original(rule: ScheduleRule) = state.rules.items.find { it.id == rule.id }
 
@@ -168,34 +168,41 @@ internal fun ScheduleRulesScreen(
         }
     }
 
-    AnimatedDetailPage(
-        target = editing, isDetail = { it }, label = "schedule rule editor",
-        previousPage = { false }, active = active, onBack = ::closeEditor,
-    ) { nested ->
-        val bytes = if (quickAdd) initial else editorTarget
-        if ((nested || quickAdd) && bytes != null) {
-            val rule = remember(bytes) { ScheduleRuleCodec.decode(bytes) }
-            val expected = rule.takeIf { editingExisting && !quickAdd }
-            key(rule.id) {
-                ScheduleRuleEditor(
-                    rule, state, week, busy, expected,
-                    onBack = { if (quickAdd) onBack() else closeEditor() },
-                    onSave = { commit(it, expected) },
-                    onRemove = { remove(rule) },
-                )
-            }
-        } else if (date == null) {
-            RuleList(state, busy, onBack, onAdd = {
-                open(ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), name = "新课程", weekday = 1, slot = 1, weeks = setOf(week)))
-            }, onEdit = ::open, onToggle = { commit(it, original(it), close = false) })
-        } else {
-            CourseDetails(state, date, slot, onBack, ::open, ::hide) { rule ->
-                val single = rule.weeks.size == 1
-                confirm = Confirmation(
-                    if (single) "停用这门课？" else "取消本周课程？",
-                    if (single) "只有本周安排了这门课，可在规则中重新启用。" else "仅从第${week}周移除《${rule.name}》，其他周保持不变。",
-                ) {
-                    commit(if (single) rule.copy(enabled = false) else rule.copy(weeks = rule.weeks - week), rule)
+    readyState.SaveableStateProvider("rules") {
+        val initial = rememberSaveable {
+            ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
+                weeks = setOf(week), name = "新课程").let(ScheduleRuleCodec::encode)
+        }
+
+        AnimatedDetailPage(
+            target = editing, isDetail = { it }, label = "schedule rule editor",
+            previousPage = { false }, active = active, onBack = ::closeEditor,
+        ) { nested ->
+            val bytes = if (quickAdd) initial else editorTarget
+            if ((nested || quickAdd) && bytes != null) {
+                val rule = remember(bytes) { ScheduleRuleCodec.decode(bytes) }
+                val expected = rule.takeIf { editingExisting && !quickAdd }
+                key(rule.id) {
+                    ScheduleRuleEditor(
+                        rule, state, week, busy, expected,
+                        onBack = { if (quickAdd) onBack() else closeEditor() },
+                        onSave = { commit(it, expected) },
+                        onRemove = { remove(rule) },
+                    )
+                }
+            } else if (date == null) {
+                RuleList(state, busy, onBack, onAdd = {
+                    open(ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), name = "新课程", weekday = 1, slot = 1, weeks = setOf(week)))
+                }, onEdit = ::open, onToggle = { commit(it, original(it), close = false) })
+            } else {
+                CourseDetails(state, date, slot, onBack, ::open, ::hide) { rule ->
+                    val single = rule.weeks.size == 1
+                    confirm = Confirmation(
+                        if (single) "停用这门课？" else "取消本周课程？",
+                        if (single) "只有本周安排了这门课，可在规则中重新启用。" else "仅从第${week}周移除《${rule.name}》，其他周保持不变。",
+                    ) {
+                        commit(if (single) rule.copy(enabled = false) else rule.copy(weeks = rule.weeks - week), rule)
+                    }
                 }
             }
         }
