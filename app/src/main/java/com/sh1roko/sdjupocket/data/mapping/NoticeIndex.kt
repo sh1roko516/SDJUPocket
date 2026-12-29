@@ -7,13 +7,14 @@ import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.local.NoticeCache
+import com.sh1roko.sdjupocket.school.SchoolId
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun NoticeCache.read(category: NoticeCategory, directory: NoticeDirectory): NoticeList? {
     return try {
-        decodeIndex(category, readPayload(category.name) ?: return null, directory)
+        decodeIndex(school, category, readPayload(category) ?: return null, directory)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -29,17 +30,25 @@ internal fun NoticeCache.prepareWrite(
     require(list.items.size <= NoticeIndexStore.MAX_ITEMS)
     require(list.items.all { it.title.isNotBlank() && directory.acceptsHeadline(it.url) })
     require(list.next?.let { directory.acceptsCursor(category, it) } != false)
-    return prepareWrite(category.name, encodeIndex(list))
+    return prepareWrite(category, encodeIndex(school, list))
 }
 
-internal fun encodeIndex(list: NoticeList): String {
+internal fun encodeIndex(school: SchoolId, list: NoticeList): String {
     val rows = JSONArray()
     list.items.forEach { rows.put(JSONArray().put(it.title).put(it.date).put(it.url).put(it.source)) }
-    return JSONObject().put("items", rows).put("next", list.next.orEmpty()).put("updated", list.updated).toString()
+    return JSONObject().put("school", school.value).put("items", rows)
+        .put("next", list.next.orEmpty()).put("updated", list.updated).toString()
 }
 
-internal fun decodeIndex(category: NoticeCategory, payload: String, directory: NoticeDirectory): NoticeList {
+internal fun decodeIndex(
+    school: SchoolId,
+    category: NoticeCategory,
+    payload: String,
+    directory: NoticeDirectory,
+): NoticeList {
     val obj = boundedJsonObject(payload, maxDepth = 3)
+    // An explicit null or malformed marker must not be treated as a pre-upgrade record.
+    require(if (obj.has("school")) obj.opt("school") == school.value else school == SchoolId.Sdju)
     val rows = obj.getJSONArray("items")
     require(rows.length() <= NoticeIndexStore.MAX_ITEMS)
     val items = List(rows.length()) {

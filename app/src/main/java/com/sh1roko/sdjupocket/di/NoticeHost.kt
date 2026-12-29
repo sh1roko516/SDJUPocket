@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuPublicNotices
 import com.sh1roko.sdjupocket.contracts.notice.*
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.NoticeCache
+import com.sh1roko.sdjupocket.data.local.NoticeIndexOwner
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.mapping.NoticeIndexAdapter
 import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
@@ -15,6 +16,7 @@ import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
+import com.sh1roko.sdjupocket.school.SchoolId
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -51,7 +53,7 @@ internal fun noticeRuntime(
     return noticeRuntime(
         publicSource = { SdjuPublicNotices(web) },
         campusSource = if (campusEnabled) ({ SdjuCampusNotices(web) }) else null,
-        index = { NoticeIndexAdapter(NoticeCache(context, owner), directory, ::checkAccess, operation::commit) },
+        index = { NoticeIndexAdapter(NoticeCache(context, NoticeIndexOwner(SchoolId.Sdju, owner)), directory, ::checkAccess, operation::commit) },
     )
 }
 
