@@ -57,6 +57,9 @@ MODULES = {
     "notice": Module("notice", ("NoticeParser", "SdjuNoticeDirectory", "SdjuNoticeSources"),
                      ("NoticeParserTest", "SdjuNoticeSourcesTest")),
     "schedule": Module("schedule", ("SdjuScheduleSource",), ("SdjuScheduleSourceTest",)),
+    "academic": Module("academic", ("AcademicRecords", "AcademicScript", "SdjuAcademicSession",
+                                    "SdjuAcademicSource", "TrainingPlan"),
+                       ("AcademicRecordsTest", "SdjuAcademicSourceTest")),
 }
 
 
@@ -121,7 +124,7 @@ def update(root, incoming):
         module = MODULES[name]
         module.validate(root, lock, sdk)
         pending.update(sync.plan_snapshot(root, module.lock, lock, data, prefix=module.src))
-    # A local edit in the second module must also block writes to the first.
+    # A local edit in any requested module must block writes to the others.
     sync.write_snapshot(pending)
 
 

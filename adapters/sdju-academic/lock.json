@@ -1,0 +1,22 @@
+{
+  "revision": "8e53c28e98be5c453857f3593f94c2aec1f74389",
+  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
+  "adapterApi": "0.1.0",
+  "jsonVersion": "0.1.0",
+  "jsonSha256": "a6d81afd4f3d1f8bf52e47d64b63448524a622f6f96bb8e3e9fde22fbc124b93",
+  "version": "0.1.0",
+  "contracts": {
+    "AcademicModels.kt": "8195ab1c69d85fcddb6c2bedb25002ace27f5fe6478eb70f53f6c01eaf11f5e3",
+    "AcademicService.kt": "df2cec0b96b8840b10f1d16bbced61c01fa6bd97d6bc5711e00101be550724ac",
+    "TermGpa.kt": "b941bab7c598b2714dde4b920ae9ae549a1dd7f38808d142262cb0b8424884ef"
+  },
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/AcademicRecords.kt": "ea4690d0ee78cc1d8000064684a503e0446c74a3ed3777bd4acf1226a644f207",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/AcademicScript.kt": "17292ae615fc9452e2d9fb44833354ab188126e1ddfd9bdf9a837c18a9c6f1f1",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSession.kt": "7b5d7f039fdf7bb7637575bcdebf0789a1f3ec8b104f464af1a66a52d384b4e6",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSource.kt": "683f543b3058e6b1405bc85352e2ae1d5a86a74bdbd8063800cd1dc43b1cea3e",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/TrainingPlan.kt": "012fc143eb10740dbde71abad194d3f0d9565b800e14f26293120c977e1c61d1",
+    "test/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/AcademicRecordsTest.kt": "95da0aee5cfdedd9884c0476b0349bb96869fd5277c9e47921f12682c900762d",
+    "test/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSourceTest.kt": "06d35002f732f388d2ace33827eededfdbe9c7cc1f255f9d99bc58d23184831f"
+  }
+}

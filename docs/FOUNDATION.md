@@ -10,6 +10,7 @@
 :app               ── implementation ──▶ :adapters:sdju
                    ├─ implementation ──▶ :adapters:sdju-notice
                    ├─ implementation ──▶ :adapters:sdju-schedule
+                   ├─ implementation ──▶ :adapters:sdju-academic
                    ├─ implementation ──▶ :adapters:chaoxing
                    ├─ implementation ──▶ :adapters:taobao
                    ├─ implementation ──▶ :contracts:schedule
@@ -39,8 +40,9 @@
                    └─ implementation ──▶ :core:common
 :adapters:sdju-schedule ─ api ─────────▶ :contracts:schedule
                    └─ implementation ──▶ :core:common
-:adapters:sdju     ── api ─────────────▶ :contracts:academic
-                   ├─ api ─────────────▶ :contracts:electricity
+:adapters:sdju-academic ─ api ─────────▶ :contracts:academic
+                   └─ implementation ──▶ :core:common
+:adapters:sdju     ── api ─────────────▶ :contracts:electricity
                    ├─ api ─────────────▶ :contracts:card
                    ├─ api ─────────────▶ :contracts:seats
                    ├─ api ─────────────▶ :contracts:map
@@ -71,7 +73,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju` 实现教务查询、抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju-academic` 负责考试、成绩和培养方案的教务查询与解析。`:adapters:sdju` 实现抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -208,7 +210,7 @@
 - [AcademicSessions](../app/src/main/java/com/sh1roko/sdjupocket/di/AcademicHost.kt) 通过 `AccountServices` 共享当前学校、账号和启用周期下的教务服务。`AcademicBinding` 把读者与同一学校的恢复计数配对。模型工厂也要保留创建窗口时的三项标识，延迟执行时先核对，防止旧窗口在切校后取得新学校的读者。
 - `AcademicAdapter` 的工厂只在授权的在线查询开始时执行。没有工厂时可读该校的本地记录，不回退到其他学校。新增学校时，和课表、资讯一起登记本校的适配器。成绩目录最多包含 128 个学期，编号不能重复，每个编号为 1 至 20 位 ASCII 数字。适配器在交付结果前检查编号，避免无效数据进入屏幕和内存快照。
 - [AcademicAccount](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AcademicAccount.kt) 在提交时依次校验账号、模块和学校访问，再进入数据库。即便切回同一学校，前一次访问的请求也不能提交。切换时为卡片、详情和已授权的插件摘要重新绑定读者，页面的展开状态和滚动位置也按访问区分。
-- [SdjuAcademicSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSource.kt) 第一次在线查询才打开学校会话。菜单和考试、成绩、培养方案的解析在 JVM 适配器内完成。只有重用的会话失效时允许重新登录一次。宿主的 `JwglWeb` 负责统一认证和逐跳检查，不将账号密码、Cookie、票据或任意网络客户端交给适配器。
+- [SdjuAcademicSource](../adapters/sdju-academic/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSource.kt) 第一次在线查询才打开学校会话。菜单和考试、成绩、培养方案的解析在 JVM 适配器内完成。只有重用的会话失效时允许重新登录一次。宿主的 `JwglWeb` 负责统一认证和逐跳检查，不将账号密码、Cookie、票据或任意网络客户端交给适配器。
 - [AcademicLocalStore](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicLocalStore.kt) 在事务内核对学校访问、账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
 - `AcademicReadGuard` 只随本次在线调用传递。适配器拿到会话锁、续登和分学期请求前要确认仍可读取。权限撤回、切换账号或学校、停用或备份恢复都可能让旧请求失效。禁止把检查回调保存在会话对象里。它和栏目对象都不属于外部插件 API。
 - [AcademicQueriesTest](../features/academic/src/test/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicQueriesTest.kt) 使用可控的暂停点验证并发、写入与恢复。[AcademicColumnTest](../app/src/test/java/com/sh1roko/sdjupocket/ui/viewmodel/AcademicColumnTest.kt) 覆盖最后一个观察者离开、手动重试和授权变化。

@@ -167,6 +167,59 @@ class AcademicHostTest {
         }
     }
 
+    @Test fun missingTermKeepsItsRowAcrossReopenWhileExplicitEmptyAndPublishedTermsUpdate() = runBlocking {
+        val section = AcademicSection.Grades
+        val old = listOf("1", "2", "3").map { id ->
+            GradeTerm(id, listOf(Grade("课程", "82", true, "2", "3.0", emptyMap())), id)
+        }
+        val rows = section.encode(old, 1L).associateBy { it.key }.toMutableMap()
+        val cache = object : AcademicCache<List<GradeTerm>> {
+            override suspend fun read() = section.restore(rows.values.toList())
+            override suspend fun save(data: List<GradeTerm>, fetchedAt: Long, expectedRevision: Long, committed: () -> Unit) {
+                section.encode(data, fetchedAt).forEach { rows[it.key] = it }
+                committed()
+            }
+        }
+        val source = SdjuAcademicSource {
+            object : SdjuAcademicSession {
+                override suspend fun login() = "[]"
+                override suspend fun read(path: String, referer: String?): SdjuAcademicPage {
+                    val body = when {
+                        path.endsWith("/sheet") -> """<script>var studentId = 42;</script>
+                            <select id="semester"><option value="1">秋</option>
+                            <option value="2">春</option><option value="3">夏</option></select>"""
+                        path.contains("get-not-retake-grade") -> """{"notRetakeGradeIds":[]}"""
+                        path.endsWith("semester=1") -> """{"semesterId2studentGrades":{}}"""
+                        path.endsWith("semester=2") -> """{"semesterId2studentGrades":{"2":[]}}"""
+                        path.endsWith("semester=3") -> """{"semesterId2studentGrades":{"3":[
+                            {"courseName":"课程","published":true,"gaGrade":"90","credits":2,"gp":4.2},
+                            {"published":false,"gaGrade":"75"}]}}"""
+                        else -> error("Unexpected academic request")
+                    }
+                    return SdjuAcademicPage(path, body)
+                }
+            }
+        }
+        val runtime = academicRuntime(AcademicStorage(Local(), cache, Local()), source)
+        try {
+            val grades = runtime.app.child().service(Builtin.Academic.id, AcademicCapabilities.reader).grades
+            val current = grades.refresh()!!
+            assertEquals(AcademicOrigin.SYNCED, current.origin)
+            assertEquals(1L, rows.getValue("grade:1").fetchedAt)
+            for (terms in listOf(current.data, cache.read()!!.data)) {
+                val (missing, empty, updated) = terms
+                assertEquals("82", missing.entries.single().score)
+                assertNotNull(missing.problem)
+                assertTrue(empty.entries.isEmpty())
+                assertNull(empty.problem)
+                assertEquals("90", updated.entries.single().score)
+                assertEquals("4.20", updated.gpa.average?.toPlainString())
+            }
+        } finally {
+            runtime.app.close()
+        }
+    }
+
     @Test fun unsavedGradesSurviveRepeatedPartialWritesWithTheRealRowFormat() = runBlocking {
         fun term(id: String, score: String) =
             GradeTerm(id, listOf(Grade("课程", score, true, "1", "", emptyMap())), id)

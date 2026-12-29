@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    api(project(":contracts:academic"))
     api(project(":contracts:electricity"))
     api(project(":contracts:card"))
     api(project(":contracts:seats"))

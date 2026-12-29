@@ -73,6 +73,25 @@ class AcademicRecordsTest {
         }
     }
 
+    @Test fun errorPanelIsNotAnEmptyExamSchedule() {
+        fun table(message: String) =
+            Jsoup.parse("<table class=exam-table><tr><td colspan=4>$message</td></tr></table>")
+        assertThrows(AcademicError::class.java) { AcademicRecords.exams(table("教务服务繁忙，请稍后重试")) }
+        assertTrue(AcademicRecords.exams(table("暂无考试安排")).single().entries.isEmpty())
+    }
+
+    @Test fun ignoreExampleAssignmentsInCommentsAndStrings() {
+        val page = SdjuAcademicPage("/for-std/grade/sheet/42", """<script>
+            // var studentId = 99;
+            /* var semesters = []; */
+            const text = "var studentId = 77; let semesters = [];";
+            const sample = `const semesters = [];`;
+            const studentId = '42';
+            var semesters = [{"id":1,"nameZh":"春季"}];
+        </script>""")
+        assertEquals(mapOf("1" to "春季"), AcademicRecords.sheet(page).semesters)
+    }
+
     @Test fun sheetUsesInternalIdAndSkipsPlaceholderOptions() {
         val page = SdjuAcademicPage(
             "/for-std/grade/sheet/semester-index/42",
@@ -215,6 +234,23 @@ class AcademicRecordsTest {
         val raw = """{"semesterId2studentGrades":{"2":[]}}"""
         assertThrows(AcademicError::class.java) { AcademicRecords.grades(raw, "3", "秋", emptySet()) }
         assertTrue(AcademicRecords.grades(raw, "2", "秋", emptySet()).entries.isEmpty())
+    }
+
+    @Test fun boundedPlanLiteralsKeepQuotedDelimitersAndRejectInvalidCollections() {
+        fun parse(value: String) = PlanParser.parse(Jsoup.parse("<script>var model = $value;</script>"))
+        val model = """{'moduleList':[{'nameZh':'Bob\'s [ ] }; 计划','children':null}]}"""
+        assertEquals("Bob's [ ] }; 计划", parse(model).modules.single().title)
+        val wrapped = """JSON.parse('{"moduleList":[{"nameZh":"嵌套 []"}]}')"""
+        assertEquals("嵌套 []", parse(wrapped).modules.single().title)
+        val nested = "[".repeat(1_000) + "]".repeat(1_000)
+        for (invalid in listOf(
+            """{'moduleList':[{'children':{}}]}""", """{'moduleList':[{'courseList':false}]}""",
+            """{'moduleList':[], 'outerCourseList':'unknown'}""", """{'moduleList':[], 'moduleList':[]}""",
+            """{"moduleList":$nested}""",
+            """JSON.parse($nested)""",
+        )) {
+            assertThrows(AcademicError::class.java) { parse(invalid) }
+        }
     }
 
     @Test fun planUsesOriginalHierarchyWithoutDuplicatingAggregatedLists() {

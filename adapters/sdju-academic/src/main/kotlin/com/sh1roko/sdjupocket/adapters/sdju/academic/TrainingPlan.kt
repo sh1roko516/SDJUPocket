@@ -24,7 +24,7 @@ internal object PlanParser {
     fun parse(doc: Document): TrainingPlan {
         val script = doc.scripts()
         val model = script.jsValue("model") as? JSONObject ?: throw AcademicError("未找到培养方案完成情况")
-        val terms = Regex("""['"]?([A-Z][A-Z_0-9]*)['"]?\s*:\s*['"]([^'"]{1,15}学期|春季?|夏季?|秋季?|冬季?)['"]""")
+        val terms = Regex("""['"]?([A-Z][A-Z_0-9]{0,63})['"]?\s*:\s*['"]([^'"]{1,15}学期|春季?|夏季?|秋季?|冬季?)['"]""")
             .findAll(script).associate { it.groupValues[1] to it.groupValues[2] }
         val modules = model.getJSONArray("moduleList").objects().map { module(it, terms) }.toMutableList()
         val other = model.items("outerCourseList")
@@ -38,7 +38,12 @@ internal object PlanParser {
         return TrainingPlan(title, credits(model), modules)
     }
 
-    private fun JSONObject.items(key: String) = optJSONArray(key)?.objects().orEmpty()
+    private fun JSONObject.items(key: String): List<JSONObject> {
+        if (isNull(key)) return emptyList()
+        val array = optJSONArray(key) ?: throw AcademicError("培养方案列表格式异常，请稍后刷新")
+        return array.objects()
+    }
+
     private fun JSONObject.enumName(key: String): String =
         optJSONObject(key)?.value("\$name") ?: value(key)
 

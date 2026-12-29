@@ -142,6 +142,61 @@ class SdjuAcademicSourceTest {
     private val sheet = """<script>var studentId = 42;</script>
         <select id="semester"><option value="5">春</option><option value="4">秋</option></select>"""
 
+    @Test fun ambiguousTranscriptIdentityStopsBeforeRequestsForGrades() = runBlocking {
+        val fixture = Session("""[{"title":"我的成绩","href":"/for-std/grade/sheet/43"}]""") { sheet }
+        assertTrue(runCatching { SdjuAcademicSource { fixture }.grades() }.exceptionOrNull() is AcademicError)
+        assertEquals(listOf("/for-std/grade/sheet/43"), fixture.paths)
+    }
+
+    @Test fun emptyTranscriptDoesNotFetchRetakeMetadata() = runBlocking {
+        val fixture = Session { """<script>var studentId = 42; var semesters = [];</script>""" }
+        assertTrue(SdjuAcademicSource { fixture }.grades().isEmpty())
+        assertEquals(listOf("/for-std/grade/sheet"), fixture.paths)
+    }
+
+    @Test fun ambiguousMissingGradesAreNotAnExplicitEmptySemester() = runBlocking {
+        val fixture = Session { path ->
+            when {
+                path.endsWith("sheet") -> sheet
+                path.contains("get-not-retake-grade") -> """{"notRetakeGradeIds":[]}"""
+                path.endsWith("semester=5") -> """{"semesterId2studentGrades":{}}"""
+                else -> """{"semesterId2studentGrades":{"4":[]}}"""
+            }
+        }
+        val terms = SdjuAcademicSource { fixture }.grades()
+        assertNotNull(terms.first().problem)
+        assertNull(terms.last().problem)
+        assertTrue(terms.last().entries.isEmpty())
+    }
+
+    @Test fun revokedDuringTheLastReadDoesNotPublishTheResult() = runBlocking {
+        val allowed = java.util.concurrent.atomic.AtomicBoolean(true)
+        val guard = AcademicReadGuard { if (!allowed.get()) throw kotlinx.coroutines.CancellationException() }
+        val fixture = Session {
+            allowed.set(false)
+            "暂无考试安排"
+        }
+        val failure = runCatching {
+            kotlinx.coroutines.withContext(guard) { SdjuAcademicSource { fixture }.exams() }
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertEquals(1, fixture.logins)
+    }
+
+    @Test fun malformedPlanDoesNotExposeTheResponseInExceptions() = runBlocking {
+        val fixture = Session { """<script>var model = {"moduleList":["private"]};</script>""" }
+        val failure = runCatching { SdjuAcademicSource { fixture }.plan() }.exceptionOrNull()
+        assertTrue(failure is AcademicError)
+        assertNull(failure?.cause)
+        assertFalse((failure as AcademicError).notice.contains("private"))
+    }
+
+    @Test fun deeplyNestedMenuIsRejectedBeforeThePageRead() = runBlocking {
+        val fixture = Session("[".repeat(1_000) + "]".repeat(1_000)) { "暂无考试安排" }
+        assertTrue(runCatching { SdjuAcademicSource { fixture }.exams() }.exceptionOrNull() is AcademicError)
+        assertTrue(fixture.paths.isEmpty())
+    }
+
     @Test fun oneUnavailableSemesterDoesNotDiscardOtherPublishedGrades() = runBlocking {
         val fixture = Session { path ->
             when {

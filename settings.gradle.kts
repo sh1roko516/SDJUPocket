@@ -22,7 +22,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "SDJUPocket"
 include(":app")
-include(":adapters:sdju", ":adapters:sdju-notice", ":adapters:sdju-schedule", ":adapters:chaoxing", ":adapters:taobao")
+include(":adapters:sdju", ":adapters:sdju-notice", ":adapters:sdju-schedule", ":adapters:sdju-academic")
+include(":adapters:chaoxing", ":adapters:taobao")
 include(":platform:api", ":platform:runtime")
 include(":contracts:notice", ":contracts:schedule", ":contracts:academic", ":contracts:study", ":contracts:station")
 include(":contracts:electricity", ":contracts:card")
