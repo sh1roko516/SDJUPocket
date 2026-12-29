@@ -14,6 +14,6 @@
 
 ## 源码和构建
 
-[官方组件仓](https://github.com/sh1roko516/SDJUPocket-Components/tree/f5d998f1b9995a24c8c4f1a8af43c9aa847a0441)维护[课业速览源码](https://github.com/sh1roko516/SDJUPocket-Components/tree/f5d998f1b9995a24c8c4f1a8af43c9aa847a0441/components/study-day)、[内置版复现样本](https://github.com/sh1roko516/SDJUPocket-Components/tree/f5d998f1b9995a24c8c4f1a8af43c9aa847a0441/compat/study-day-0.1.1)、SDK 版本锁和发行工具。请在组件仓按其说明构建。主应用只携带[已签名目录和匹配的安装包](../../app/src/main/assets/official-components)，构建时不需要检出组件仓。
+[官方组件仓](https://github.com/sh1roko516/SDJUPocket-Components/tree/9b6d75a1c5d213c4bc62704811bc925cf4ba71cb)维护[课业速览源码](https://github.com/sh1roko516/SDJUPocket-Components/tree/9b6d75a1c5d213c4bc62704811bc925cf4ba71cb/components/study-day)、[内置版复现样本](https://github.com/sh1roko516/SDJUPocket-Components/tree/9b6d75a1c5d213c4bc62704811bc925cf4ba71cb/compat/study-day-0.1.1)、SDK 版本锁和发行工具。请在组件仓按其说明构建。主应用只携带[已签名目录和匹配的安装包](../../app/src/main/assets/official-components)，构建时不需要检出组件仓。
 
 组件与社区插件使用相同的 [SDK](https://github.com/sh1roko516/SDJUPocket-SDK)、包格式和权限。官方身份来自目录签名，包名和来源名不会授予额外能力。已有接口支持的页面、卡片和设置可独立更新。增加宿主能力仍需升级应用。
