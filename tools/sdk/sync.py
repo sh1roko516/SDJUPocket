@@ -22,7 +22,8 @@ CONTRACTS = {
     "electricity": ["contracts/electricity/ElectricityService", "data/model/ElecReading", "data/model/ElectricityHistory"],
     "map": ["contracts/map/CampusMapService", "data/map/CampusGeometry"],
     "notice": ["contracts/notice/NoticeDirectory", "contracts/notice/NoticeModels", "contracts/notice/NoticeServices"],
-    "schedule": ["data/model/ScheduleIndex", "data/model/ScheduleModels", "data/model/SchedulePayload", "data/model/SchoolSchedule"],
+    "schedule": ["data/model/ScheduleIndex", "data/model/ScheduleModels", "data/model/SchedulePayload",
+                 "data/model/SchoolCalendar", "data/model/SchoolSchedule"],
     "seats": ["contracts/seats/SeatService", "data/remote/seat/SeatModels"],
 }
 EXAMPLES = {"quick-note": "note", "next-course": "next", "assignment-focus": "focus"}
@@ -92,7 +93,7 @@ def read_sdk(repo):
 def validate(lock):
     if (not re.fullmatch("[a-f0-9]{40}", lock["revision"]) or
             not re.fullmatch(VERSION, lock["componentSdk"]) or lock["pluginApi"] != 5 or
-            lock["adapterApi"] != "0.1.0"):
+            lock["adapterApi"] != "0.2.0"):
         raise ValueError("SDK 版本无效，或接口超出宿主支持范围")
     if set(lock["sha256"]) != {path for _, path in inputs()}:
         raise ValueError("SDK 锁定文件清单不完整或含有未批准的文件")

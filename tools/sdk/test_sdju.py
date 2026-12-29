@@ -32,7 +32,7 @@ class AdapterSyncTest(unittest.TestCase):
         for name, (lock, _) in self.incoming.items():
             module = sdju.MODULES[name]
             self.assertEqual(module.check(self.root, sync.check(self.root)), lock)
-            for field, value in (("adapterApi", "0.2.0"), ("contracts", {}), ("jsonSha256", "")):
+            for field, value in (("adapterApi", "0.1.0"), ("contracts", {}), ("jsonSha256", "")):
                 with self.subTest(module=name, field=field), self.assertRaises(ValueError):
                     module.validate(self.root, dict(lock, **{field: value}), self.sdk)
 
