@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.contracts.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
+import com.sh1roko.sdjupocket.features.study.AssignmentRows
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
 import com.sh1roko.sdjupocket.ui.component.MetricText
@@ -62,9 +63,7 @@ import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.util.LocalInkBars
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
-import java.text.Collator
 import java.time.Instant
-import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -77,7 +76,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal enum class StudyTab(val label: String, val icon: ImageVector) {
     Homework("作业", MiuixIcons.Tasks), Exams("考试", TabScheduleIcon),
 }
-internal enum class AssignmentOrder(val label: String) { Urgency("按紧急度"), Course("按课程") }
+
+internal typealias AssignmentOrder = com.sh1roko.sdjupocket.features.study.AssignmentOrder
+internal typealias AssignmentRow = com.sh1roko.sdjupocket.features.study.AssignmentRow
+
+private val AssignmentOrder.label get() = when (this) {
+    AssignmentOrder.Urgency -> "按紧急度"
+    AssignmentOrder.Course -> "按课程"
+}
+
 private const val STUDY_APP_PACKAGE = "com.chaoxing.mobile"
 
 @Composable
@@ -265,60 +272,12 @@ private fun StudyMetric(label: String, count: Int?, icon: ImageVector, modifier:
     }
 }
 
-internal class AssignmentRow(val key: Long, val value: StudyAssignment)
-
-/** Membership is constant between consecutive deadlines, including for course-sorted rows.
- * Keep both ends so a clock correction can also bring expired assignments back. */
-private class PendingRows(private val sorted: List<AssignmentRow>) {
-    private var from: Instant? = null
-    private var until: Instant? = null
-    private var rows: List<AssignmentRow>? = null
-
-    @Synchronized
-    fun at(now: Instant): List<AssignmentRow> {
-        rows?.let {
-            if (from?.isAfter(now) != true && until?.isAfter(now) != false) return it
-        }
-        var previous: Instant? = null
-        var next: Instant? = null
-        val pending = buildList {
-            for (row in sorted) {
-                val deadline = row.value.deadline
-                if (row.value.isDue(now)) {
-                    add(row)
-                    if (next?.isAfter(deadline) != false) next = deadline
-                } else if (previous?.isBefore(deadline) != false) previous = deadline
-            }
-        }
-        from = previous
-        until = next
-        rows = pending
-        return pending
-    }
-}
-
 internal fun assignmentRows(
     assignments: List<StudyAssignment>,
     order: AssignmentOrder,
     clock: State<Instant>,
 ): State<List<AssignmentRow>> {
-    // Number duplicates before sorting or removing expired rows. Do not save raw course or
-    // assignment identifiers in list keys. Collisions within the source also get distinct keys.
-    val occurrences = mutableMapOf<Int, Int>()
-    val rows = assignments.map { item ->
-        val hash = item.hashCode()
-        val occurrence = occurrences[hash] ?: 0
-        occurrences[hash] = occurrence + 1
-        AssignmentRow((hash.toLong() shl 32) or occurrence.toLong(), item)
-    }
-    val byUrgency = compareBy<StudyAssignment> { it.deadline }
-    val collator by lazy(LazyThreadSafetyMode.NONE) { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
-    val byCourse = Comparator<StudyAssignment> { first, second ->
-        if (first.course == second.course) 0 else collator.compare(first.course, second.course)
-    }
-    val comparator = if (order == AssignmentOrder.Course) byCourse.then(byUrgency).thenBy { it.title }
-        else byUrgency.then(byCourse).thenBy { it.title }
-    val pending = PendingRows(rows.sortedWith { a, b -> comparator.compare(a.value, b.value) })
+    val pending = AssignmentRows(assignments, order)
     // A tick updates the visible countdowns. Only a deadline crossing changes list membership.
     return derivedStateOf(structuralEqualityPolicy()) {
         pending.at(clock.value)

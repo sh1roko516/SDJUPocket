@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -34,20 +35,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.SummaryInput
-import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.workspace.WorkspaceCard
-import com.sh1roko.sdjupocket.ui.component.TopBarAction
-import androidx.compose.foundation.lazy.LazyRow
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.features.study.assignmentSummary
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.SummaryInput
+import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
 import com.sh1roko.sdjupocket.ui.screen.station.StationCount
 import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
@@ -58,6 +58,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
+import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
@@ -253,26 +254,24 @@ internal fun StationSummary(options: OverviewOptions, count: String?, hint: Stri
 @Composable
 internal fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
     val now by clock
-    val pending = state.pendingAssignments(now)
+    val summary = state.assignments?.let { assignmentSummary(it, now, if (options[OverviewOption.MoreHomework]) 3 else 1) }
     OverviewCard("作业", MiuixIcons.Tasks, onOpen) {
         when {
             !state.connected -> OverviewDetail(state.accountMessage ?: "登录学习通后查看待交作业")
-            !pending.isNullOrEmpty() -> {
-                val shown = if (options[OverviewOption.MoreHomework]) pending.sortedBy { it.deadline }.take(3)
-                    else listOf(pending.minBy { it.deadline })
-                shown.forEachIndexed { i, next ->
+            summary != null && summary.pendingCount > 0 -> {
+                summary.nearest.forEachIndexed { i, next ->
                     if (i > 0) Spacer(Modifier.height(4.dp))
                     MetricText(next.title, style = MiuixTheme.textStyles.title3)
                     if (options[OverviewOption.Course] && next.course.isNotBlank()) OverviewDetail(next.course)
                     AssignmentCountdown(next, now)
                     if (options[OverviewOption.Deadline]) OverviewDetail(next.deadlineLabel())
                 }
-                val urgent = if (options[OverviewOption.UrgentCount]) " · 24 小时内到期 ${pending.count { it.isUrgent(now) }} 项" else ""
-                OverviewDetail("${pending.size} 项待交$urgent")
+                val urgent = if (options[OverviewOption.UrgentCount]) " · 24 小时内到期 ${summary.urgentCount} 项" else ""
+                OverviewDetail("${summary.pendingCount} 项待交$urgent")
                 state.assignmentError?.let { OverviewDetail(it) }
             }
             state.assignmentError != null -> OverviewDetail(state.assignmentError)
-            pending != null -> OverviewDetail("暂无待交作业")
+            summary != null -> OverviewDetail("暂无待交作业")
             else -> LoadingHint("正在读取作业")
         }
     }
