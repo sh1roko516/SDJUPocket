@@ -16,13 +16,22 @@ internal class SchoolSource<T : Any>(val id: SchoolId, val adapter: T)
 internal class SchoolSources<T : Any>(
     initial: SchoolSource<T>,
     vararg alternatives: SchoolSource<T>,
+    private val onChange: () -> Unit = {},
 ) {
-    class Visit<T : Any> internal constructor(val source: SchoolSource<T>)
+    class Visit<T : Any> internal constructor(
+        private val schools: SchoolSources<T>,
+        val source: SchoolSource<T>,
+    ) {
+        val changes: StateFlow<*> get() = schools.state
+        fun current() = schools.current(this)
+        fun check() = schools.check(this)
+        fun <R> commit(write: () -> R) = schools.commit(this, write)
+    }
 
     private val registered = (listOf(initial) + alternatives).associateBy { it.id }.also {
         require(it.size == alternatives.size + 1) { "学校来源重复" }
     }
-    @Volatile private var active = Visit(initial)
+    @Volatile private var active = Visit(this, initial)
     private val selected = MutableStateFlow(active)
     val state = selected.asStateFlow()
 
@@ -32,18 +41,19 @@ internal class SchoolSources<T : Any>(
             if (active !== expected) return false
             val target = registered[id] ?: return false
             if (target === expected.source) return true
-            active = Visit(target)
+            active = Visit(this, target)
         }
         // An observer can resume inline. Never call it under the disk publication lock or
         // notify it of an older choice if another selection meanwhile completed.
         selected.update { active }
+        onChange()
         return true
     }
 
     /** Projections share a single publication and one identity, including on A → B → A. */
     fun <R : Any> project(adapter: (T) -> R) = SchoolVisits(state) {
         val visit = state.value
-        SchoolVisit(this, visit, adapter(visit.source.adapter))
+        SchoolVisit(visit, adapter(visit.source.adapter))
     }
 
     fun current(expected: Visit<*>) = active === expected
@@ -67,13 +77,12 @@ internal class SchoolVisits<T : Any>(
 )
 
 internal class SchoolVisit<T : Any> internal constructor(
-    private val schools: SchoolSources<*>,
     val key: SchoolSources.Visit<*>,
     val adapter: T,
 ) {
     val id get() = key.source.id
-    val changes get() = schools.state
-    fun current() = schools.current(key)
-    fun check() = schools.check(key)
-    fun <R> commit(write: () -> R) = schools.commit(key, write)
+    val changes get() = key.changes
+    fun current() = key.current()
+    fun check() = key.check()
+    fun <R> commit(write: () -> R) = key.commit(write)
 }

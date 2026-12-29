@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
 import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
@@ -112,7 +113,7 @@ object ServiceLocator {
                 }
             },
         )
-        SchoolSources(SchoolSource(SchoolId.Sdju, sdju))
+        SchoolSources(SchoolSource(SchoolId.Sdju, sdju), onChange = CampusDataChanges::notifyChanged)
     }
     internal val schoolChanges: StateFlow<SchoolSources.Visit<*>> get() = schools.state
 

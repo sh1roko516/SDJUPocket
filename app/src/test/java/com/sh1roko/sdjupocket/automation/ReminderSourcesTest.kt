@@ -47,6 +47,23 @@ class ReminderSourcesTest {
         assertEquals(1, read(ScheduleOrigin.ICS, now - day * 90)!!.size)
     }
 
+    @Test fun aMatchingLessonAtAnotherSchoolDoesNotReuseTheSentToken() {
+        val term = AcademicTerm(2026, 1)
+        val index = ScheduleIndex.Builder().apply {
+            add("2026-09-20", 1, "实验", "", "23:58", "23:59")
+        }.build()
+        val window = ScheduleWindow(mapOf(
+            term to ScheduleProjection(ScheduleLoadResult(index, now, true), emptyList()),
+        ))
+        fun item(id: SchoolId) = courseReminders(now, window, id)!!.single()
+        val original = item(SchoolId.Sdju)
+        val other = item(SchoolId("second"))
+        assertEquals(ReminderItem(reminderDigest("lesson", "实验"), original.at), original)
+        assertEquals(original.at, other.at)
+        assertFalse(original == other)
+        assertEquals(other, item(SchoolId("second")))
+    }
+
     @Test fun readsOnlyEnabledRulesWithAvailableSources() {
         val all = ModuleSnapshot()
         val settings = ReminderSettings(rules = ReminderKind.entries.associateWith { ReminderRule(enabled = true) })

@@ -14,10 +14,12 @@ import kotlinx.coroutines.withContext
 internal class ReminderCoordinator(context: Context, private val owner: String, private val generation: Long) {
     private val app = context.applicationContext
     private val session = ServiceLocator.sessionStore
-    private val store = ReminderStore.create(app) { publish -> current(publish) }
+    private val school = ServiceLocator.schoolChanges.value
+    private val store = ReminderStore.create(app) { publish -> current { school.commit(publish) } }
     private val notifications = ReminderNotifications(app)
 
     private fun <T> current(block: () -> T): T = session.accounts.commit(generation) {
+        school.check()
         require(owner.isNotBlank() && session.isLoggedIn && session.loginName == owner) { "当前账号已变更" }
         block()
     }
@@ -66,7 +68,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
         val modules = ServiceLocator.modules.current
         val settings = state.settings
         val revision = CampusDataChanges.revision
-        val input = reminderInputs(owner, generation, modules, System.currentTimeMillis(), settings)
+        val input = reminderInputs(owner, generation, school, modules, System.currentTimeMillis(), settings)
         val now = System.currentTimeMillis()
         val allowed = notificationsAllowed(app)
         val active = ReminderKind.entries.filter { settings.shouldRead(it, modules) }.toSet()
@@ -74,7 +76,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
         fun <T> guarded(block: () -> T): T = current {
             ServiceLocator.modules.withSnapshot { actual ->
                 require(actual === modules && CampusDataChanges.revision == revision) { "数据已变更，请重试" }
-                block()
+                school.commit(block)
             }
         }
         if (!preview && !inbox.isNullOrEmpty()) {

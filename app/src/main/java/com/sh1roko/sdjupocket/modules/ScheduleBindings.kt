@@ -22,6 +22,7 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
+import com.sh1roko.sdjupocket.school.SchoolSources
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.TodayScheduleCard
 import com.sh1roko.sdjupocket.ui.screen.moduleOwner
@@ -31,6 +32,21 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
+
+/** Keep a rotation's editor, but discard its draft after a school switch or a foreign restore.
+ * Compose does not validate rememberSaveable inputs when restoring a saved value. */
+@Composable
+internal fun rememberSchoolKey(visit: SchoolSources.Visit<*>): String {
+    val id = visit.source.id.value
+    val saver = remember(id) {
+        Saver<String, String>(
+            save = { "$id/$it" },
+            restore = { value -> value.substringAfter('/').takeIf { value.startsWith("$id/") && it.isNotEmpty() } },
+        )
+    }
+    return rememberSaveable(visit, saver = saver) { UUID.randomUUID().toString() }
+}
 
 private val windowTermSaver = Saver<ScheduleViewModel.WindowTerm, String>(
     save = { it.selected?.key },

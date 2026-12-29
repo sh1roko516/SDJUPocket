@@ -54,6 +54,7 @@ import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.rememberScheduleFactory
+import com.sh1roko.sdjupocket.modules.rememberSchoolKey
 import com.sh1roko.sdjupocket.modules.summarySource
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.LocalBarGravity
@@ -207,7 +208,9 @@ private fun SignedInScreen(
     val application = context.applicationContext as Application
     val factory = (LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory)
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
-    val backup = remember { BackupState() }
+    val school = ServiceLocator.schoolChanges.collectAsState().value
+    val schoolKey = rememberSchoolKey(school)
+    val backup = remember(school) { BackupState() }
     var dataRevision by rememberSaveable { mutableIntStateOf(0) }
     val account = window.account
     val moduleStore = window.modules
@@ -216,9 +219,10 @@ private fun SignedInScreen(
     val workspaces = ServiceLocator.workspaces
     val workspaceState = window.workspaces.collectAsState().value
     val workspace = if (recovery) remember { WorkspaceState.migrate().active } else workspaceState.active
-    val currentWorkspace = remember(window, generation, recovery, workspace, modules) {
+    val currentWorkspace = remember(window, generation, recovery, workspace, modules, school) {
         {
-            session.generation == generation && session.loginName == account && moduleStore.current === modules &&
+            school.current() && session.generation == generation && session.loginName == account &&
+                moduleStore.current === modules &&
                 (recovery || window.workspaces.value.active == workspace)
         }
     }
@@ -235,8 +239,7 @@ private fun SignedInScreen(
         if (extra == null || extra in configured || !modules.allowsTab(extra.name)) configured
         else configured + extra
     }
-    // Only the notice store is retired on a school change. Its retained WebView, pending
-    // loads and article selection must not be rebound to a different directory.
+    // Retire the reader and both timetable owners together. Unrelated modules keep their state.
     val noticeBinding = if (modules.enabled(Builtin.Notice)) {
         rememberNoticeBinding(ServiceLocator.notices, modules.activation(Builtin.Notice))
     } else null
@@ -245,11 +248,17 @@ private fun SignedInScreen(
     val owners = Builtin.entries.map { owner ->
         val revision = if (owner == Builtin.Academic) 0 else dataRevision
         val activation = modules.activation(owner)
-        val creator = if (owner == Builtin.ScheduleView) rememberScheduleFactory(activation, revision) else factory
-        val identity = if (owner == Builtin.Notice) noticeBinding ?: activation else activation
+        val creator = if (owner == Builtin.ScheduleView) key(schoolKey) {
+            rememberScheduleFactory(activation, revision)
+        } else factory
+        val identity = when (owner) {
+            Builtin.Notice -> noticeBinding ?: activation
+            Builtin.ScheduleView, Builtin.ScheduleData -> remember(activation, school) { Any() }
+            else -> activation
+        }
         rememberStore(creator, revision, identity)
     }
-    val stores = remember(factory, dataRevision, modules, noticeBinding) {
+    val stores = remember(factory, dataRevision, modules, noticeBinding, school) {
         Builtin.entries.associateWith { owners[it.ordinal] }
     }
     val overviewActivation = remember(
@@ -269,10 +278,10 @@ private fun SignedInScreen(
     var managedDigest by rememberSaveable { mutableStateOf<String?>(null) }
     var managedInstance by rememberSaveable(workspace.id) { mutableStateOf<String?>(null) }
     var guardWorkspace by remember { mutableStateOf(false) }
-    var guardReminder by remember { mutableStateOf(false) }
-    var savingSource by remember { mutableStateOf(false) }
+    var guardReminder by remember(school) { mutableStateOf(false) }
+    var savingSource by remember(school) { mutableStateOf(false) }
     var savingPlugin by remember { mutableStateOf(false) }
-    var cellKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var cellKey by key(schoolKey) { rememberSaveable { mutableStateOf<String?>(null) } }
     val back = { destination = null }
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
     val route = destination?.takeIf(modules::allows)
@@ -329,13 +338,13 @@ private fun SignedInScreen(
     }
     val installed = if (recovery && !managePlugins) null else observed
     val catalog = installed?.collectAsState()?.value
-    val extensions = remember(catalog, recovery, generation, dataRevision) {
+    val extensions = remember(catalog, recovery, generation, dataRevision, school) {
         if (recovery || catalog == null) PluginSurface() else PluginSurface(
             state = catalog,
             currentModules = { moduleStore.current },
-            nextCourse = { now -> nextLocalCourse(account, generation, now) },
+            nextCourse = { now -> nextLocalCourse(account, generation, school, now) },
         ) {
-            installed.value === catalog && session.generation == generation && session.loginName == account
+            school.current() && installed.value === catalog && session.generation == generation && session.loginName == account
         }
     }
     fun openPluginPage(page: PluginPageBinding) {
@@ -389,9 +398,9 @@ private fun SignedInScreen(
     )
     val editing = route == Destination.OverviewSettings || route == Destination.Reminders ||
         savingSource || savingPlugin || controls.editing
-    LaunchedEffect(entryRequest, entryDate, backup.busy, sessionOwner, modules, editing) {
+    LaunchedEffect(entryRequest, entryDate, backup.busy, sessionOwner, scheduleOwner, modules, editing) {
         val request = entryRequest ?: return@LaunchedEffect
-        if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
+        if (editing || backup.busy || !school.current() || moduleStore.current !== modules) return@LaunchedEffect
         if (request == EntryTarget.Power) {
             open(Destination.Electricity)
         } else if (request == EntryTarget.Homework) {
@@ -437,6 +446,7 @@ private fun SignedInScreen(
                 when (page) {
                     null -> key(dataRevision) {
                         HomeScreen(
+                            schoolKey = schoolKey,
                             selectedTab = effectiveTab,
                             workspace = workspace,
                             currentWorkspace = currentWorkspace,
@@ -450,10 +460,12 @@ private fun SignedInScreen(
                             onOpenPlugin = { openPluginPage(it) },
                             onManagePlugin = { binding, instance -> managePlugin(binding, instance) },
                             onOpenCell = {
-                                open(Destination.ScheduleRules)
-                                if (destination == Destination.ScheduleRules) cellKey = it
+                                if (currentWorkspace()) {
+                                    open(Destination.ScheduleRules)
+                                    if (destination == Destination.ScheduleRules) cellKey = it
+                                }
                             },
-                            onOpenCalendar = { open(Destination.ScheduleCalendar) },
+                            onOpenCalendar = { if (currentWorkspace()) open(Destination.ScheduleCalendar) },
                             active = active,
                             studyViewModel = studyViewModel,
                             studyTab = studyTab,
@@ -466,10 +478,10 @@ private fun SignedInScreen(
                     }
                     // A paused window may miss the disabled frame entirely. Never rebind an
                     // existing editor or confirmation to a new activation's write permission.
-                    Destination.ScheduleRules -> key(cellKey, schedulePageKey(modules), dataRevision) {
+                    Destination.ScheduleRules -> key(schoolKey, cellKey, schedulePageKey(modules), dataRevision) {
                         ScheduleRulesScreen(cellKey, active, back)
                     }
-                    Destination.ScheduleCalendar -> key(schedulePageKey(modules), dataRevision) {
+                    Destination.ScheduleCalendar -> key(schoolKey, schedulePageKey(modules), dataRevision) {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
                         LaunchedEffect(schedule, active) { if (active) schedule.openSelected() }
                         var sources by rememberSaveable { mutableStateOf(false) }
@@ -526,10 +538,12 @@ private fun SignedInScreen(
                         }
                         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在检查插件") }
                     }
-                    Destination.Reminders -> ReminderScreen(
-                        active, remember(account, generation) { ReminderCoordinator(context, account, generation) }, back,
-                        requestedExit = entryRequest != null, cancelExit = onEntryHandled, guardExit = { guardReminder = it },
-                    )
+                    Destination.Reminders -> key(schoolKey) {
+                        ReminderScreen(
+                            active, remember(account, generation) { ReminderCoordinator(context, account, generation) }, back,
+                            requestedExit = entryRequest != null, cancelExit = onEntryHandled, guardExit = { guardReminder = it },
+                        )
+                    }
                     Destination.Widgets -> WidgetGalleryScreen(onBack = back, active = active)
                     Destination.OverviewSettings -> WorkspaceScreen(
                         owner = window.restorationKey,
@@ -539,8 +553,8 @@ private fun SignedInScreen(
                         onSave = { saveWorkspace(it) },
                     )
                     Destination.Appearance -> AppearanceScreen(onBack = back)
-                    Destination.Backup -> BackupScreen(back, backup) {
-                        dataRevision++
+                    Destination.Backup -> key(schoolKey) {
+                        BackupScreen(back, backup) { if (school.current()) dataRevision++ }
                     }
                     Destination.Modules -> ModuleScreen(onBack = back, active = active)
                     Destination.Security -> SecurityScreen(onBack = back, active = active)
@@ -616,6 +630,7 @@ private class ModuleOwner(
 
 @Composable
 private fun HomeScreen(
+    schoolKey: String,
     workspace: Workspace,
     focus: OverviewFocus?,
     currentWorkspace: () -> Boolean,
@@ -815,7 +830,9 @@ private fun HomeScreen(
                                                 onOpenPlugin = onOpenPlugin,
                                                 workspaceName = workspace.name,
                                             )
-                                            else -> modules.tabContent(page.name)?.invoke(pageActive, padding, onOpenCalendar, onOpenCell)
+                                            MainTab.Schedule -> key(schoolKey) {
+                                                modules.tabContent(page.name)?.invoke(pageActive, padding, onOpenCalendar, onOpenCell)
+                                            }
                                         }
                                     }
                                 }

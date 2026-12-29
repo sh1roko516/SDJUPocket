@@ -114,6 +114,7 @@ internal object WidgetUpdates {
         val appearance = settings.current.widgets
         val modules = ServiceLocator.modules
         val snapshot = modules.current
+        val school = ServiceLocator.schoolChanges.value
         val active = widgets.keys.filter { it.disabledMessage(snapshot) == null }
         val session = ServiceLocator.sessionStore
         val owner = session.loginName
@@ -124,7 +125,7 @@ internal object WidgetUpdates {
         fun privacyMessage() = widgetPrivacy(
             settings.isPinEnabled, session.isLoggedIn && owner.isNotBlank(),
             generation == session.generation && owner == session.loginName && room == rooms?.roomNo.orEmpty() &&
-                modules.current === snapshot,
+                modules.current === snapshot && school.current(),
         )
         val data = privacyMessage()?.let { WidgetData(hidden = it) } ?: runCatching {
             if (active.isEmpty()) return@runCatching WidgetData()
@@ -135,6 +136,7 @@ internal object WidgetUpdates {
                 val wholeWeek = WidgetKind.Week in active
                 val includeTomorrow = WidgetKind.Next in active && appearance[WidgetOption.Tomorrow]
                 val host = ServiceLocator.schedule
+                school.check()
                 val window = if (wholeWeek) host.localWeek(date, includeTomorrow)
                     else host.localWindow(date, includeTomorrow)
                 WidgetAgenda.from(window, now, wholeWeek, includeTomorrow)
@@ -167,14 +169,18 @@ internal object WidgetUpdates {
                     val safe = if (reason == null || reason == hidden) views else
                         build(WidgetData(hidden = reason))
                     // A switch always queues a fresh render. Never publish from the previous activation.
-                    modules.withSnapshot { if (it === snapshot) manager.updateAppWidget(id, safe) }
+                    modules.withSnapshot {
+                        if (it === snapshot && school.current()) school.commit { manager.updateAppWidget(id, safe) }
+                    }
                 }
             }
                 .onFailure { Log.w("CampusWidgets", "Render failed: " + it.javaClass.simpleName) }
         }
         val boundary = data.agenda?.nextChange() ?: data.power?.let { now.toLocalDate().plusDays(1).atStartOfDay() }
         val next = boundary.takeIf { privacyMessage() == null }
-        modules.withSnapshot { if (it === snapshot) schedule(context, next) }
+        modules.withSnapshot {
+            if (it === snapshot && school.current()) school.commit { schedule(context, next) }
+        }
     }
 
     /** Non-wakeup alarm. A delayed alarm recalculates from the current clock on delivery. */
