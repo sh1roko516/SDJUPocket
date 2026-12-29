@@ -111,11 +111,11 @@
 | 要做什么 | 入口 | 使用方式 |
 | --- | --- | --- |
 | 关闭某项内置功能 | 内置组件 | 按业务或状态查找，确认启停会影响哪些页面、卡片和任务。设置对本机所有账号生效 |
-| 安装[课业速览](sdk/components/README.md)等官方组件 | 扩展管理 → 官方组件 | 点击「在线获取目录」，确认后下载预览。也能从文件导入，应用会验证官方签名 |
+| 安装[课业速览](sdk/components/README.md)等官方组件 | 扩展管理 → 官方组件 | 在「随应用提供」中离线安装，或在线获取目录、从文件导入。确认后按需授权并启用 |
 | 安装第三方维护者的插件 | 扩展管理 → 社区插件 | 输入 HTTPS 索引地址或从文件导入。签名可选，未签名时请自行核实来源 |
 | 尝试内置示例或自己编写的插件 | 扩展管理 → 本地安装 | 选择示例或导入 `.sdplugin`。本地文件不具有目录认证 |
 
-官方组件和社区插件共用同一套 [SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 与数据权限。官方身份仅由口袋电机项目的签名确认。开发者可以使用[同一个工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/catalog/README.md)发布免签社区目录。当前开发版连接[官方组件预览仓](https://github.com/sh1roko516/SDJUPocket-Components/tree/preview-v1)。
+官方组件和社区插件共用同一套 [SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 与数据权限。官方身份仅由口袋电机项目的签名确认。开发者可以使用[同一个工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/catalog/README.md)发布免签社区目录。官方组件从[独立仓库的发行页](https://github.com/sh1roko516/SDJUPocket-Components/releases)获取更新，首批发布前仍可获取预览目录。
 
 安装后按需授权，再手动启用。打开已添加的在线目录，点击「检查更新」，确认新索引后可下载对应版本。应用不会在后台自动安装更新。过期索引不能安装新版本。更换社区来源前需先移除该目录下的插件和来源不明的隔离项。官方组件与本地安装可以保留。
 

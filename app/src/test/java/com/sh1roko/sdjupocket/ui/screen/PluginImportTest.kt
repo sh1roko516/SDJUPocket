@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.extensions.BundledOfficial
+import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginExample
@@ -33,6 +35,27 @@ class PluginImportTest {
             assertNotNull(preview.blockedReason(other, quarantined = false, fresh = true))
         }
         assertThrows(IllegalArgumentException::class.java) { PluginPage.Preview(pkg, entry, note) }
+    }
+
+    @Test fun onlyOfficialInstalledBytesCanReuseTheBundledManagementEntry() {
+        val matching = signed.copy(
+            pkg = pkg.copy(id = BundledOfficial.ID, sha256 = BundledOfficial.SHA256),
+            catalogKind = CatalogKind.Official,
+        )
+        assertTrue(matching.isBundledOfficial())
+        assertFalse(matching.copy(catalogKind = CatalogKind.Community).isBundledOfficial())
+        assertFalse(matching.copy(channel = null, catalogKind = null).isBundledOfficial())
+        assertFalse(matching.copy(pkg = matching.pkg.copy(sha256 = "a".repeat(64))).isBundledOfficial())
+        assertFalse(matching.copy(pkg = matching.pkg.copy(id = "local.different")).isBundledOfficial())
+    }
+
+    @Test fun officialDownloadsStillNeedFreshCatalogAndIncreasingVersion() {
+        val official = PluginPage.Preview(pkg, entry, kind = CatalogKind.Official, signed = true)
+        val old = earlier.copy(catalogKind = CatalogKind.Official, channel = "stable")
+        assertNotNull(official.blockedReason(old, false, false))
+        assertNull(official.blockedReason(old, false, true))
+        val newer = old.copy(pkg = old.pkg.copy(version = "99.0.0"))
+        assertNotNull(official.blockedReason(newer, false, true))
     }
 
     @Test fun pickedFilesAndCatalogPackagesKeepTheirOriginalVerificationRules() {

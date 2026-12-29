@@ -18,8 +18,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.extensions.BundledOfficial
 import com.sh1roko.sdjupocket.extensions.CatalogKind
+import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginChange
+import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginExample
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -103,6 +106,7 @@ internal fun PluginList(
     section: ExtensionSection,
     onOnline: (PluginDocument, String) -> Unit,
     onExample: (PluginExample) -> Unit,
+    onBundle: () -> Unit,
     onBrowse: () -> Unit,
     onSelect: (String) -> Unit,
     request: (PluginPrompt) -> Unit,
@@ -132,6 +136,7 @@ internal fun PluginList(
             val update = if (fresh) state.updateFor(plugin) else null
             val version = buildString {
                 append(plugin.pkg.version)
+                if (plugin.isBundledOfficial()) append(" · 随应用提供")
                 plugin.channel?.let { append(" · ").append(channelName(it)) }
                 if (update != null) append(" · 可更新至 ").append(update.version)
             }
@@ -152,6 +157,9 @@ internal fun PluginList(
         }
         PluginExamples(installed.isEmpty(), (reading as? PluginRead.Bundled)?.example, interactive, onExample)
     } else {
+        if (kind == CatalogKind.Official) {
+            BundledOffer(state, reading == PluginRead.OfficialBundle, interactive, onBundle)
+        }
         CatalogSummary(state, fresh, document is PluginDocument.Index, interactive, pick, onBrowse, request, kind, onOnline)
     }
     if (state.quarantined.isNotEmpty()) {
@@ -161,6 +169,40 @@ internal fun PluginList(
                 SettingsRow(id, subtitle = "扩展已隔离，不会运行。移除后可从可信来源重新安装。", trailing = {
                     TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id)) }
                 })
+            }
+        }
+    }
+}
+
+internal fun InstalledPlugin.isBundledOfficial() =
+    installKind == CatalogKind.Official && pkg.id == BundledOfficial.ID && pkg.sha256 == BundledOfficial.SHA256
+
+@Composable
+private fun BundledOffer(state: PluginState, reading: Boolean, interactive: Boolean, open: () -> Unit) {
+    val item = state.plugins.find { it.pkg.id == BundledOfficial.ID }
+    // The matching row in the installed section already leads directly to management.
+    if (item?.isBundledOfficial() == true) return
+    val directory = state.directory(CatalogKind.Official)
+    val unavailable = when {
+        directory.catalogDamaged -> "目录损坏，暂时无法确认内置版的安全状态。"
+        BundledOfficial.ID in state.quarantined -> "请先处理此组件的隔离记录。"
+        item != null && item.installKind != CatalogKind.Official -> "已通过其他来源安装，不可直接覆盖。"
+        directory.catalog?.blocks(BundledOfficial.ID, BundledOfficial.VERSION) == true -> "此版本已撤回，请检查更新。"
+        else -> null
+    }
+    val version = BundledOfficial.VERSION
+    SettingsSection("随应用提供") {
+        if (unavailable != null) {
+            SettingsRow(BundledOfficial.NAME, subtitle = unavailable)
+        } else {
+            val action = when {
+                reading -> "检查中"
+                item == null -> "预览"
+                PluginCodec.version(item.pkg.version) > PluginCodec.version(version) -> "恢复内置版"
+                else -> "预览"
+            }
+            SettingNavRow(BundledOfficial.NAME, "$version · 下一节课与待交作业", action) {
+                if (interactive) open()
             }
         }
     }
@@ -200,7 +242,8 @@ private fun PluginExamples(
 internal fun PausePlugins(paused: Boolean, interactive: Boolean, request: (PluginPrompt) -> Unit) {
     SettingSwitchRow(
         "暂停全部扩展", checked = paused, enabled = interactive,
-        subtitle = if (paused) "已暂停，可逐个检查或移除扩展。内置组件仍可用。" else "同时暂停官方、社区和本地扩展。保留授权和设置，内置组件不受影响。",
+        subtitle = if (paused) "已暂停，可逐个检查或移除扩展。应用原有功能仍可用。"
+            else "包括随应用提供的官方扩展。保留授权和设置，不影响课表等原有功能。",
         onCheckedChange = { pause ->
             val action = if (pause) "暂停" else "恢复"
             request(PluginPrompt(

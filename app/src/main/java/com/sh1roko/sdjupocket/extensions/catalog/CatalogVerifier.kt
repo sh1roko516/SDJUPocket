@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.extensions.catalog
 
+import com.sh1roko.sdjupocket.extensions.BundledOfficial
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginJson
 import com.sh1roko.sdjupocket.extensions.PluginPackage
@@ -59,6 +60,16 @@ internal object CatalogVerifier {
         nowMillis: Long = System.currentTimeMillis(),
     ): PluginPackage {
         require(snapshot.isFresh(nowMillis)) { "请先导入有效期内的新目录" }
+        return verifyContents(snapshot, entry, bytes)
+    }
+
+    /** Only the immutable, APK-pinned pair can be used for offline recovery beyond feed expiry. */
+    fun verifyEmbeddedPackage(snapshot: CatalogSnapshot, entry: CatalogEntry, bytes: ByteArray): PluginPackage {
+        require(BundledOfficial.isEmbeddedIndex(snapshot) && entry.sha256 == BundledOfficial.SHA256)
+        return verifyContents(snapshot, entry, bytes)
+    }
+
+    private fun verifyContents(snapshot: CatalogSnapshot, entry: CatalogEntry, bytes: ByteArray): PluginPackage {
         require(entry in snapshot.entries && entry.installable && !snapshot.blocks(entry.id, entry.version)) {
             "条目已变化、已下架、被撤回或不兼容"
         }

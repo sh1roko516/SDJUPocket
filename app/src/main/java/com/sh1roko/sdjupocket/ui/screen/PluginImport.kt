@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.extensions.BundledOfficial
 import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCodec
@@ -45,10 +46,14 @@ internal sealed interface PluginPage {
         val example: PluginExample? = null,
         val kind: CatalogKind? = if (entry == null) null else CatalogKind.Community,
         val signed: Boolean = false,
+        val bundle: BundledOfficial? = null,
     ) : PluginPage {
         init {
             require(entry == null || example == null)
             require((entry == null) == (kind == null))
+            if (bundle != null) {
+                require(kind == CatalogKind.Official && signed && pkg == bundle.pkg && entry == bundle.entry)
+            }
         }
 
         fun matchesExample(current: InstalledPlugin?): Boolean =
@@ -56,13 +61,13 @@ internal sealed interface PluginPage {
 
         fun blockedReason(current: InstalledPlugin?, quarantined: Boolean, fresh: Boolean): String? = when {
             quarantined -> "相同标识的安装记录已隔离。请先检查并移除隔离项。"
-            entry != null && !fresh -> "目录已失效，请重新导入有效索引后再选择安装包。"
+            entry != null && bundle == null && !fresh -> "目录已失效，请重新导入有效索引后再选择安装包。"
             current == null -> null
             example != null -> "已有同标识的安装记录。为保留原有授权和配置，示例不会覆盖它。"
             current.installKind != kind -> "已通过「${current.installKind?.title ?: "本地安装"}」安装。不同来源不能互相覆盖。"
             current.pkg.source != pkg.source -> "来源与已安装版本（${current.pkg.source}）不一致，无法升级。"
             current.pkg.sha256 == pkg.sha256 -> "此版本已安装，无需重复安装。"
-            PluginCodec.version(pkg.version) <= PluginCodec.version(current.pkg.version) ->
+            bundle == null && PluginCodec.version(pkg.version) <= PluginCodec.version(current.pkg.version) ->
                 "请选择高于已安装版本 ${current.pkg.version} 的安装包。"
             else -> null
         }
@@ -81,6 +86,7 @@ internal class PluginCandidate(val page: PluginPage, val bytes: ByteArray)
 internal sealed interface PluginRead {
     class Picked(val document: PluginDocument, val uri: Uri) : PluginRead
     class Bundled(val example: PluginExample) : PluginRead
+    data object OfficialBundle : PluginRead
     class Online(val document: PluginDocument, val indexUrl: String) : PluginRead
 }
 
@@ -92,6 +98,15 @@ internal suspend fun PluginRead.read(context: Context, state: PluginState): Plug
                 val bytes = context.assets.open(job.example.path).use(PluginCodec::read)
                 val pkg = job.example.preview(bytes)
                 PluginCandidate(PluginPage.Preview(pkg, null, job.example), bytes)
+            }
+            PluginRead.OfficialBundle -> {
+                val bundle = BundledOfficial.load(context)
+                // Check this account's retained revocations even when the online index has expired.
+                bundle.restriction(state)?.let { throw IllegalArgumentException(it) }
+                val preview = PluginPage.Preview(
+                    bundle.pkg, bundle.entry, kind = CatalogKind.Official, signed = true, bundle = bundle,
+                )
+                PluginCandidate(preview, bundle.bytes)
             }
             is PluginRead.Picked -> previewDocument(
                 job.document, state, readPluginDocument(context.contentResolver, job.uri, job.document),
@@ -113,12 +128,14 @@ private suspend fun PluginRead.Online.fetch(state: PluginState): PluginCandidate
         "来源已变化，请重新打开目录。"
     }
     val bytes = when (val doc = document) {
-        is PluginDocument.Index -> CatalogRemote.index(url)
+        is PluginDocument.Index -> if (kind == CatalogKind.Official) CatalogRemote.officialIndex()
+            else CatalogRemote.index(url)
         is PluginDocument.Archive -> {
             val index = requireNotNull(directory.catalog) { "请先获取目录。" }
             require(index.isFresh() && doc.entry in index.entries && doc.entry.channel == directory.channel &&
                 doc.entry.installable && !index.blocks(doc.entry.id, doc.entry.version)) { "版本不可用，请先更新目录。" }
-            CatalogRemote.download(url, doc.entry)
+            if (kind == CatalogKind.Official) CatalogRemote.officialDownload(index, doc.entry)
+            else CatalogRemote.download(url, doc.entry)
         }
         PluginDocument.Local -> error("Unexpected local file")
     }

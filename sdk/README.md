@@ -1,6 +1,6 @@
 # 口袋电机离线插件 SDK 0.5.0（历史基线）
 
-> 本目录保留 0.5.0 的工具和用例，以便复现旧版行为。新组件和适配器请使用 [SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK)。应用构建只读取锁定的示例与契约，更新方式见主仓 `docs/DEVELOPMENT.md`。`components/` 仍是官方组件源码，后续单独迁移。
+> 本目录保留 0.5.0 的工具和用例，以便复现旧版行为。新组件和适配器请使用 [SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK)。应用构建只读取锁定的示例与契约，更新方式见主仓 `docs/DEVELOPMENT.md`。[官方组件](components/README.md)源码已迁至独立仓库。
 
 SDK 0.5.0 支持声明式插件 API 1 至 5。使用 Python 3.10 或更新版本的标准库。无需安装依赖、登录学校、连接手机、提供签名材料或启动服务。工具只处理本地目录、合成样例和未签名的 `.sdplugin` 文件。SDK 版本、宿主应用版本、插件版本和 API 级别分别演进。
 

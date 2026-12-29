@@ -3,7 +3,7 @@ plugins {
     id("sdjupocket.android.compose")
 }
 
-// Only the reviewed SDK inputs in vendor/sdk/lock.json ship. SDK tools and test fixtures stay out.
+// Only the reviewed SDK examples ship. The signed recovery pair lives in assets/official-components.
 val pluginExamples = mapOf(
     "quick-note" to "note",
     "next-course" to "next",
@@ -31,7 +31,9 @@ android {
     namespace = "com.sh1roko.sdjupocket"
 
     sourceSets.getByName("main").assets.srcDir(exampleAssets)
-    sourceSets.getByName("test").resources.srcDirs(rootProject.file("vendor/sdk/compat"), exampleAssets)
+    sourceSets.getByName("test").resources.srcDirs(
+        rootProject.file("vendor/sdk/compat"), exampleAssets, "src/main/assets/official-components",
+    )
 
     defaultConfig {
         applicationId = "com.sh1roko.sdjupocket"

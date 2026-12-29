@@ -1,29 +1,19 @@
 # 课业速览
 
-[课业速览](study-day/manifest.json) 将下一节课和待交作业放在一张卡片上，也提供独立页面。可以调整顺序、隐藏分区标题和开启备忘。它使用 API 5，仅读取用户授权的两项本机摘要，没有联网能力。
+「课业速览」把下一节课和待交作业放在同一卡片，也提供独立页面。可调整顺序、隐藏标题和开启备忘。组件使用 API 5，只读取已授权的两项本机摘要，不能联网。
 
-## 三种安装入口
+## 安装和更新
 
-打开「更多 → 个性化 → 扩展管理」，各入口使用相同的安装包。切换来源前请移除相同 ID 的旧安装。
+打开「更多 → 个性化 → 扩展管理 → 官方组件」。
 
-| 来源 | 操作 |
-| --- | --- |
-| 官方组件 | 点击「在线获取目录」，验证官方签名并确认索引，在稳定版中下载课业速览并预览。已有索引时进入目录，点击「检查更新」。也支持离线选择文件 |
-| 社区插件 | 用自己的来源与包名开发，按[目录指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/catalog/README.md)发布免签或自签索引。用户可输入 HTTPS 索引地址或从文件导入 |
-| 本地安装 | 在下方命令生成的文件中选择 `study-day.sdplugin`，无需任何目录。应用将它标为本地安装 |
+- **离线安装**　在「随应用提供」中点「课业速览」，核对预览并确认安装 0.1.1。应用不会自动安装或启用组件。
+- **在线更新**　首次点「在线获取目录」，已有目录时点「检查更新」。核对官方签名和版本后再下载、确认。也可从[发行页](https://github.com/sh1roko516/SDJUPocket-Components/releases)下载同一次发布的 `index.json` 和组件包，按顺序导入。首个发行版上线前，应用仍可获取预览目录。
+- **恢复内置版**　新版出现问题时可在「随应用提供」中恢复 0.1.1。恢复会停用组件并清除授权，保留新版目录和已知撤回记录。若内置版已被撤回或下架，请检查更新。
 
-安装后，分别允许读取下一节课和待交作业摘要，再启用组件。可以从详情页添加到概览，也可在「更多」打开扩展页面。升级和回滚都需重新授权。
+在详情页按需授权并启用，再将卡片添加到概览。升级、回滚和恢复内置版后需要重新授权。自己构建的文件可以通过「本地安装」试用。不同来源不能互相覆盖，请为独立开发的插件选用其他 ID。
 
-## 复现安装包
+## 源码和构建
 
-将 [SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 与应用仓库放在同一父目录，使用支持组件 API 5 的 SDK。在应用仓库根目录执行以下命令。目录中的版本化文件名只用于分发，重命名不改变包内容。
+[官方组件仓](https://github.com/sh1roko516/SDJUPocket-Components/tree/9b6d75a1c5d213c4bc62704811bc925cf4ba71cb)维护[课业速览源码](https://github.com/sh1roko516/SDJUPocket-Components/tree/9b6d75a1c5d213c4bc62704811bc925cf4ba71cb/components/study-day)、[内置版复现样本](https://github.com/sh1roko516/SDJUPocket-Components/tree/9b6d75a1c5d213c4bc62704811bc925cf4ba71cb/compat/study-day-0.1.1)、SDK 版本锁和发行工具。请在组件仓按其说明构建。主应用只携带[已签名目录和匹配的安装包](../../app/src/main/assets/official-components)，构建时不需要检出组件仓。
 
-```shell
-python ../SDJUPocket-SDK/sdk/sdplugin check sdk/components/study-day
-python ../SDJUPocket-SDK/sdk/sdplugin build sdk/components/study-day --out-dir build/official-components
-python ../SDJUPocket-SDK/sdk/sdplugin inspect build/official-components/study-day.sdplugin
-```
-
-- `pocket.components.studyday` 与 `pocket.components` 是沿用首版的包标识和来源名称，不会授予官方身份或额外能力。自行开发时请选用不与其他插件冲突的 ID。
-- [分发仓预览分支](https://github.com/sh1roko516/SDJUPocket-Components/tree/preview-v1) 保存签名索引和版本化制品。官方身份由独立目录发布密钥签发，应用校验公钥 SubjectPublicKeyInfo 编码的 SHA-256 指纹。应用签名和 CI 签名各自独立。
-- 可在现有契约内单独更新页面、卡片与设置。新增宿主 API、权限或原生能力仍需更新应用。
+组件与社区插件使用相同的 [SDK](https://github.com/sh1roko516/SDJUPocket-SDK)、包格式和权限。官方身份来自目录签名，包名和来源名不会授予额外能力。已有接口支持的页面、卡片和设置可独立更新。增加宿主能力仍需升级应用。

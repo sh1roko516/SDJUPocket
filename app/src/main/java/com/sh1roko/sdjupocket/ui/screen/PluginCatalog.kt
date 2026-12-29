@@ -180,7 +180,7 @@ internal fun CatalogSummary(
                 val document = PluginDocument.Index(kind)
                 when (kind) {
                     CatalogKind.Official -> SettingNavRow(
-                        "在线获取目录", "从 GitHub 获取索引，验证官方签名后可预览组件。",
+                        "在线获取目录", "从 GitHub Releases 检查更新。首次发布前可使用旧预览目录。",
                     ) {
                         if (interactive) onOnline(document, CatalogRemote.OFFICIAL_INDEX)
                     }
@@ -322,8 +322,11 @@ internal fun CatalogBrowser(
         if (reading) CheckingDocument() else {
             val document = PluginDocument.Index(kind)
             if (indexUrl != null) {
-                val hint = if (snapshot.signed) "仅获取目录，确认后才会更新本机索引。"
-                    else "未签名的在线目录只能从原地址更新。请先核对来源，再确认更新。"
+                val hint = when {
+                    kind == CatalogKind.Official -> "检查 GitHub Releases，确认后更新目录。组件需单独安装。"
+                    snapshot.signed -> "仅获取目录，确认后才会更新本机索引。"
+                    else -> "未签名的在线目录只能从原地址更新。请先核对来源，再确认更新。"
+                }
                 SettingNavRow("检查更新", hint) {
                     if (interactive) onOnline(document, indexUrl)
                 }
