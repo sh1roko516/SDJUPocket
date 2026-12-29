@@ -72,9 +72,10 @@ jobs:
       - name: Test CI signing and notifications offline
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 
-      - name: Check pinned SDK contracts and offline examples
+      - name: Check pinned SDK, school adapter and offline examples
         run: |
           python3 -B tools/sdk/sync.py --check
+          python3 -B tools/sdk/sdju.py --check
           python3 -B -m unittest discover -s tools/sdk
 
       - name: Test parcel page parsing on offline fixtures

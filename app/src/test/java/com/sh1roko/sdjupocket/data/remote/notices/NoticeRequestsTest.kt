@@ -1,8 +1,14 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticePage
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeSession
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuPublicNotices
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeError
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResource
+import com.sh1roko.sdjupocket.contracts.notice.NoticeResourceKind
 import com.sh1roko.sdjupocket.core.network.NetworkAccessDenied
 import com.sh1roko.sdjupocket.core.network.Reply
-import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.Transport
 import kotlinx.coroutines.CancellationException
@@ -18,6 +24,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +44,64 @@ class NoticeRequestsTest {
         renew: suspend () -> Unit = { error("unexpected gateway login") },
         ticket: suspend (HttpUrl) -> String = { error("unexpected ticket") },
     ) = NoticeRequests(guest, campus, checkOwner, renew, ticket)
+
+    @Test fun hostSeparatesPublicProtectedAndLoginOrigins() {
+        fun check(url: String, notice: Boolean, authenticated: Boolean) {
+            assertEquals(url, notice, url.toHttpUrl().isNoticeUrl())
+            assertEquals(url, authenticated, url.toHttpUrl().isAuthenticatedNoticeOrigin())
+        }
+        check("https://www.sdju.edu.cn/", notice = true, authenticated = false)
+        for (host in listOf("ehall.sdju.edu.cn", "mnews.sdju.edu.cn")) {
+            check("https://$host/", notice = true, authenticated = true)
+        }
+        for (host in listOf("atrust.sdju.edu.cn", "authserver.sdju.edu.cn")) {
+            check("https://$host/", notice = false, authenticated = true)
+        }
+        for (url in listOf(
+            "https://other.sdju.edu.cn/", "https://mnews.sdju.edu.cn.example.org/",
+            "https://user@ehall.sdju.edu.cn/", "http://mnews.sdju.edu.cn/", "https://atrust.sdju.edu.cn:444/",
+        )) check(url, notice = false, authenticated = false)
+    }
+
+    @Test fun sdjuAdapterPagesPublicHeadlinesWithoutEnteringCampusLogin() = runBlocking {
+        val first = "https://www.sdju.edu.cn/xwgg/list.htm"
+        val second = "https://www.sdju.edu.cn/xwgg/list2.htm"
+        val week = "https://www.sdju.edu.cn/yzap/list.htm"
+        val calls = mutableListOf<String>()
+        val chain = requests(guest = Transport { request, _ ->
+            val url = request.url.toString()
+            calls += url
+            if (url == week) return@Transport redirect(sso(privateLink))
+            val number = if (url == first) 1 else 2
+            val html = """
+                <div class="col_news_list">
+                  <ul class="news_list"><li class="news">
+                    <div class="news_title"><a href="/article/$number.htm">示例公告$number</a></div>
+                  </li></ul>
+                  <div class="wp_paging"><a class="next" href="list2.htm">下一页</a></div>
+                </div>
+            """.trimIndent()
+            Reply(200, headersOf("Content-Type", "text/html"), html.toByteArray(), false)
+        })
+        val source = SdjuPublicNotices(object : SdjuNoticeSession {
+            override suspend fun page(address: String, publicOnly: Boolean): SdjuNoticePage {
+                assertTrue(publicOnly)
+                val page = chain.get(address, 4096, publicOnly)
+                return SdjuNoticePage(page.url.toString(), page.html())
+            }
+
+            override fun resource(address: String, kind: NoticeResourceKind): NoticeResource =
+                error("unexpected resource")
+        })
+        val start = source.list(NoticeCategory.School, null)
+        assertEquals(second, start.next)
+        val next = source.list(NoticeCategory.School, start.next)
+        assertEquals("示例公告2", next.items.single().title)
+        assertEquals("https://www.sdju.edu.cn/article/2.htm", next.items.single().url)
+        assertNull(next.next)
+        assertTrue(runCatching { source.list(NoticeCategory.Week, null) }.exceptionOrNull() is NoticeError)
+        assertEquals(listOf(first, second, week), calls)
+    }
 
     @Test fun networkDenialIsRecoverableWithoutRetryingOrRenewingCredentials() = runBlocking {
         var attempts = 0

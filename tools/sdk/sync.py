@@ -135,23 +135,22 @@ def replace_file(dst, raw):
         Path(temporary.name).unlink(missing_ok=True)
 
 
-def update(root, lock, data):
-    validate(lock)
-    check_extras(root, lock)
-    target = root / LOCK
+def write_snapshot(root, lock_name, lock, data, prefix=""):
+    """Install only validated destinations, retaining local edits and allowing interrupted retries."""
+    target = root / lock_name
     if target.is_symlink() or target.resolve() != target:
-        raise ValueError("不能通过链接更新 SDK 锁文件")
+        raise ValueError("不能通过链接更新锁文件")
     # Previous revisions may have a different ABI or fewer inputs. Use only the old
     # digests at destinations explicitly allowed by this revision of the host.
-    old = json.loads(content(root, LOCK))["sha256"] if target.exists() else {}
+    old = json.loads(content(root, lock_name))["sha256"] if target.exists() else {}
     pending = {}
     for name, expected in lock["sha256"].items():
-        dst = root / name
+        dst = root / (prefix + name)
         raw = data[name]
         if dst.is_symlink() or dst.resolve() != dst or digest(raw) != expected:
             raise ValueError("无法导入文件 " + name)
         if dst.exists():
-            current = content(root, name)
+            current = content(root, prefix + name)
             if current == raw:
                 continue  # Includes an interrupted sync of this same SDK revision.
             if digest(current) != old.get(name):
@@ -161,6 +160,12 @@ def update(root, lock, data):
     for dst, raw in pending.items():
         replace_file(dst, raw)
     replace_file(target, (json.dumps(lock, indent=2) + "\n").encode())
+
+
+def update(root, lock, data):
+    validate(lock)
+    check_extras(root, lock)
+    write_snapshot(root, LOCK, lock, data)
     return check(root)
 
 

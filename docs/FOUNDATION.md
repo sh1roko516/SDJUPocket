@@ -8,6 +8,7 @@
 
 ```text
 :app               ── implementation ──▶ :adapters:sdju
+                   ├─ implementation ──▶ :adapters:sdju-notice
                    ├─ implementation ──▶ :adapters:chaoxing
                    ├─ implementation ──▶ :adapters:taobao
                    ├─ implementation ──▶ :contracts:schedule
@@ -33,8 +34,8 @@
                    ├─ implementation ──▶ :features:seats
                    ├─ implementation ──▶ :features:map
                    └─ implementation ──▶ :features:schedule
+:adapters:sdju-notice ─ api ───────────▶ :contracts:notice
 :adapters:sdju     ── api ─────────────▶ :contracts:academic
-                   ├─ api ─────────────▶ :contracts:notice
                    ├─ api ─────────────▶ :contracts:schedule
                    ├─ api ─────────────▶ :contracts:electricity
                    ├─ api ─────────────▶ :contracts:card
@@ -67,7 +68,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。`:adapters:sdju` 实现教务查询、课表月份选择、学校资讯解析、抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院资讯适配器) 实现学校资讯解析。`:adapters:sdju` 实现教务查询、课表月份选择、抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -224,8 +225,8 @@
 
 1. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 的 `schools` 只登记了上海电机学院。每个 [SchoolSource](../app/src/main/java/com/sh1roko/sdjupocket/school/SchoolSources.kt) 把一个稳定的 `SchoolId` 与一组服务关联，资讯侧取得其中的 [NoticeAdapter](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeBindings.kt)。目录提供可用栏目及其顺序、名称和地址规则，工厂负责创建对应的公开来源和可选的校内来源。只有上海电机学院的工厂接收本校会话和凭据入口。
 2. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 和 [noticeWindow](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 共享同一个 `NoticeBinding`。它决定模型存储、页面目录、阅读服务和外链策略。`NoticeRegistration.inbox.content` 获取或创建 `NoticeViewModel`。每个模型拥有单独的 [NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt)。首次读取时才解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 的 `campus.notice.read`。同一登录、模块启用周期和学校访问期间的窗口共享各栏目的快照和互斥锁。释放某一窗口不会影响其他窗口。
-3. [能力声明](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeCapabilities.kt) 要求公开来源 `sdju.notice.public` 和本地索引 `campus.notice.index`，校内来源 `sdju.notice.campus` 可选。读取 [加密标题索引](../app/src/main/java/com/sh1roko/sdjupocket/data/mapping/NoticeIndexAdapter.kt) 不会创建网络客户端。旧数据经 [栏目地址规则](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt) 校验后使用。
-4. [学校来源](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt) 按栏目生成请求，解析列表并清理正文。[NoticeWeb](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeWeb.kt) 实现 `SdjuNoticeSession`，管理跳转、认证和资源大小。公开栏目列表全程走匿名客户端。用户点开标题后才允许处理学校跳转至受保护的正文。适配器拿到页面正文、移除查询参数的最终地址和延迟读取的附件，不接触密码、Cookie 或认证票据。
+3. [能力声明](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeCapabilities.kt) 要求公开来源 `sdju.notice.public` 和本地索引 `campus.notice.index`，校内来源 `sdju.notice.campus` 可选。读取 [加密标题索引](../app/src/main/java/com/sh1roko/sdjupocket/data/mapping/NoticeIndexAdapter.kt) 不会创建网络客户端。旧数据经 [栏目地址规则](../adapters/sdju-notice/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt) 校验后使用。
+4. [学校来源](../adapters/sdju-notice/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt) 按栏目生成请求，解析列表并清理正文。[NoticeWeb](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeWeb.kt) 实现 `SdjuNoticeSession`，管理跳转、认证和资源大小。公开栏目列表全程走匿名客户端。用户点开标题后才允许处理学校跳转至受保护的正文。适配器拿到页面正文、移除查询参数的最终地址和延迟读取的附件，不接触密码、Cookie 或认证票据。
 5. [AccountLifetime](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AccountLifetime.kt) 切换身份时先使旧代次失效，再取消旧任务。停用后重新启用也会换一组服务。每次切换学校会产生新的 `Visit`，即使切回同一学校也不能继续操作先前的窗口。耗时的编码和加密在锁外完成。最终提交顺序为账号、模块、学校，同时核对请求是否仍然有效。
 
 ### 替换公开来源
