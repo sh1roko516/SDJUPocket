@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +45,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.contracts.study.StudyExam
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
@@ -72,6 +72,7 @@ import top.yukonga.miuix.kmp.icon.extended.Link
 import top.yukonga.miuix.kmp.icon.extended.Recent
 import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.sh1roko.sdjupocket.modules.currentStudyState
 
 internal enum class StudyTab(val label: String, val icon: ImageVector) {
     Homework("作业", MiuixIcons.Tasks), Exams("考试", TabScheduleIcon),
@@ -97,7 +98,7 @@ internal fun StudyScreen(
     onOpenAccount: () -> Unit,
 ) {
     val context = LocalContext.current
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state = viewModel.currentStudyState()
     var order by rememberSaveable { mutableStateOf(AssignmentOrder.Urgency) }
     val clock = rememberCampusClock(active && tab == StudyTab.Homework && !state.assignments.isNullOrEmpty())
     val density = LocalDensity.current
@@ -134,8 +135,8 @@ internal fun StudyScreen(
         } else if ((tabsHeight > 0 && buttonHeight > 0) || LocalTabSettled.current) {
             // During entry, measure the fixed controls first. Otherwise LazyColumn
             // composes against a taller viewport and immediately measures again.
-            val homeworkScroll = rememberLazyListState()
-            val examScroll = rememberLazyListState()
+            val homeworkScroll = key(state.bindingRevision) { rememberLazyListState() }
+            val examScroll = key(state.bindingRevision) { rememberLazyListState() }
             AnimatedContent(
                 targetState = tab,
                 modifier = viewport,

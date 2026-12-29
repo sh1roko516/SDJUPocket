@@ -20,8 +20,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,12 +54,14 @@ import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.confirmAction
 import com.sh1roko.sdjupocket.ui.viewmodel.STUDY_WEBVIEW_UNAVAILABLE
+import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.sh1roko.sdjupocket.modules.currentStudyState
 
 @Composable
 internal fun StudyAccountScreen(
@@ -74,7 +76,7 @@ internal fun StudyAccountScreen(
             onDispose { viewModel.cancelSignIn() }
         }
     }
-    val state by viewModel.state.collectAsState()
+    val state = viewModel.currentStudyState()
     AnimatedDetailPage(
         target = state.signingIn,
         isDetail = { it },
@@ -97,88 +99,99 @@ internal fun StudyAccountScreen(
             )
             return@AnimatedDetailPage
         }
-        val focus = LocalFocusManager.current
-        var account by remember { mutableStateOf(TextFieldValue()) }
-        var password by remember { mutableStateOf(TextFieldValue()) }
-        SubPageScaffold(title = "学习通账号", onBack = onBack, modifier = Modifier.imePadding()) {
-            SettingsSection("账号密码登录") {
-                Column(Modifier.animateContentSize().padding(16.dp)) {
-                    Text(
-                        state.accountMessage ?: when {
-                            state.accountBusy -> "正在处理账号…"
-                            state.connected && state.savedPassword -> "已开启自动登录。可在下方切换账号或更新密码。"
-                            state.connected -> "已通过网页登录。使用账号密码登录后可自动续期。"
-                            else -> "登录后可同步作业和考试。"
-                        },
-                        modifier = Modifier.padding(bottom = 12.dp).busyShine(state.accountBusy),
-                    )
-                    TextField(
-                        value = account,
-                        onValueChange = { account = it },
-                        label = "手机号或超星号",
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        singleLine = true,
-                        useLabelAsPlaceholder = true,
-                        enabled = !state.accountBusy,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    )
-                    TextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = "学习通密码",
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        singleLine = true,
-                        useLabelAsPlaceholder = true,
-                        enabled = !state.accountBusy,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    )
-                    Text(
-                        "账号密码经学习通官网验证后会在本机加密保存，登录过期时自动重登。",
-                        style = MiuixTheme.textStyles.footnote1,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    StudyTerms()
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !state.accountBusy && account.text.isNotBlank() && password.text.isNotBlank(),
-                        onClick = {
-                            focus.clearFocus()
-                            viewModel.signIn(account.text, password.text)
-                            password = TextFieldValue()
-                        },
-                    ) { BusyButtonText(state.accountBusy, "登录并保存", "处理中…") }
-                }
+        // Revoke pending confirmations and unsaved input on relink. The WebView above keeps
+        // its lease when opening a legacy session advances the revision during preparation.
+        key(viewModel, state.bindingRevision) {
+            StudyAccountForm(viewModel, state, onBack)
+        }
+    }
+}
+
+@Composable
+private fun StudyAccountForm(viewModel: StudyViewModel, state: StudyUiState, onBack: () -> Unit) {
+    val expected = state.bindingRevision
+    val openWeb = { viewModel.startSignIn(expected) }
+    val focus = LocalFocusManager.current
+    var account by remember { mutableStateOf(TextFieldValue()) }
+    var password by remember { mutableStateOf(TextFieldValue()) }
+    SubPageScaffold(title = "学习通账号", onBack = onBack, modifier = Modifier.imePadding()) {
+        SettingsSection("账号密码登录") {
+            Column(Modifier.animateContentSize().padding(16.dp)) {
+                Text(
+                    state.accountMessage ?: when {
+                        state.accountBusy -> "正在处理账号…"
+                        state.connected && state.savedPassword -> "已开启自动登录。可在下方切换账号或更新密码。"
+                        state.connected -> "已通过网页登录。使用账号密码登录后可自动续期。"
+                        else -> "登录后可同步作业和考试。"
+                    },
+                    modifier = Modifier.padding(bottom = 12.dp).busyShine(state.accountBusy),
+                )
+                TextField(
+                    value = account,
+                    onValueChange = { account = it },
+                    label = "手机号或超星号",
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    singleLine = true,
+                    useLabelAsPlaceholder = true,
+                    enabled = !state.accountBusy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                )
+                TextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = "学习通密码",
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    singleLine = true,
+                    useLabelAsPlaceholder = true,
+                    enabled = !state.accountBusy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+                Text(
+                    "账号密码经学习通官网验证后会在本机加密保存，登录过期时自动重登。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                StudyTerms()
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.accountBusy && account.text.isNotBlank() && password.text.isNotBlank(),
+                    onClick = {
+                        focus.clearFocus()
+                        viewModel.signIn(expected, account.text, password.text)
+                        password = TextFieldValue()
+                    },
+                ) { BusyButtonText(state.accountBusy, "登录并保存", "处理中…") }
             }
-            SettingsReveal(!state.accountBusy) {
-                SettingsSection("其他操作") {
+        }
+        SettingsReveal(!state.accountBusy) {
+            SettingsSection("其他操作") {
+                SettingActionRow(
+                    title = "使用网页登录",
+                    trailingText = "扫码或验证码",
+                    onClick = if (state.connected || state.savedPassword) confirmAction(
+                        "切换为网页登录？",
+                        if (state.savedPassword) "网页登录成功后将移除已保存的学习通密码，并停止自动登录。"
+                        else if (viewModel.usesLegacyWebSession) "将先退出旧版网页登录，取消后也需要重新登录。"
+                        else "请在网页中登录要使用的学习通账号。验证通过后将切换账号。",
+                        "继续", openWeb,
+                    ) else openWeb,
+                )
+                SettingsReveal(state.connected || state.savedPassword) {
+                    SettingsRowDivider()
                     SettingActionRow(
-                        title = "使用网页登录",
-                        trailingText = "扫码或验证码",
-                        onClick = if (state.connected || state.savedPassword) confirmAction(
-                            "切换为网页登录？",
-                            if (state.savedPassword) "网页登录成功后将移除已保存的学习通密码，并停止自动登录。"
-                            else if (viewModel.usesLegacyWebSession) "将先退出旧版网页登录，取消后也需要重新登录。"
-                            else "请在网页中登录要使用的学习通账号。验证通过后将切换账号。",
-                            "继续", viewModel::startSignIn,
-                        ) else viewModel::startSignIn,
+                        title = "退出学习通账号", danger = true, trailingText = "退出",
+                        onClick = confirmAction(
+                            "退出学习通账号？",
+                            if (state.savedPassword) "将清除本机保存的学习通密码和登录状态，并停止自动登录。"
+                            else "将清除本机的学习通登录状态，查看作业和考试需要重新登录。",
+                            "退出",
+                        ) {
+                            account = TextFieldValue()
+                            password = TextFieldValue()
+                            viewModel.signOut(expected)
+                        },
                     )
-                    SettingsReveal(state.connected || state.savedPassword) {
-                        SettingsRowDivider()
-                        SettingActionRow(
-                            title = "退出学习通账号", danger = true, trailingText = "退出",
-                            onClick = confirmAction(
-                                "退出学习通账号？",
-                                if (state.savedPassword) "将清除本机保存的学习通密码和登录状态，并停止自动登录。"
-                                else "将清除本机的学习通登录状态，查看作业和考试需要重新登录。",
-                                "退出",
-                            ) {
-                                account = TextFieldValue()
-                                password = TextFieldValue()
-                                viewModel.signOut()
-                            },
-                        )
-                    }
                 }
             }
         }

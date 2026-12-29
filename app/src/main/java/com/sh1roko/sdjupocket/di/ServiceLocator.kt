@@ -138,7 +138,7 @@ object ServiceLocator {
 
     private val studyReaders by lazy {
         AccountServices(sessionStore.accounts, modules, Builtin.Study, StudyRegistration.reader.offer, sessionStore.studyRevisions) {
-            studyRuntime(sessionStore, modules)
+            studyRuntime(sessionStore, modules, checkCurrent = it)
         }
     }
     internal val study get() = studyReaders.current()

@@ -33,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
@@ -131,10 +130,9 @@ private fun rememberVisibleAssignments(
         // on each new surface to replay any final state rejected by the old guard.
         if (active) LaunchedEffect(surface, lifecycle, automatic, modules.activation(Builtin.Study)) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                // Account changes in another window can leave equal UI values. Recheck
-                // when the model acknowledges the new binding as well as on UI updates.
-                study.state.combine(study.linkChanges) { ui, _ -> ui }.collectLatest { ui ->
-                    if (!current() || study.state.value !== ui) return@collectLatest
+                // Each frame identifies the revision it belongs to, even across two empty accounts.
+                study.state.collectLatest { ui ->
+                    if (ui.bindingRevision != epoch || !current() || study.state.value !== ui) return@collectLatest
                     if (automatic && ui.needsAssignments()) study.loadIfNeeded()
                     while (current() && study.state.value === ui) {
                         val next = ui.assignmentFrame(Instant.now())

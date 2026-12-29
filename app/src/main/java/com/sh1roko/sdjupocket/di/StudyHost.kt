@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
 import com.sh1roko.sdjupocket.automation.encodeStudyReminders
 import com.sh1roko.sdjupocket.automation.studyReminders
 import com.sh1roko.sdjupocket.contracts.study.*
@@ -11,7 +10,7 @@ import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
-import kotlinx.coroutines.CancellationException
+import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -23,16 +22,22 @@ internal fun studyRuntime(source: StudySource, reminders: StudyReminderStore? = 
     })
 
 /** No WebView, password or HTTP client is needed for reminder previews or delivery. */
-internal fun studyRuntime(session: SessionStore, modules: ModuleStore): ModuleRuntime {
+internal fun studyRuntime(
+    session: SessionStore,
+    modules: ModuleStore,
+    checkCurrent: () -> Unit,
+): ModuleRuntime {
     val operation = AccountOperation(session.accounts, modules, Builtin.Study)
     val owner = session.loginName
     val generation = operation.generation
     val revision = session.studyRevisions.value
+    // The lazy graph can be assembled after another window has already switched accounts.
+    checkCurrent()
     val source = StudySource {
         withContext(Dispatchers.IO) {
             operation.check(coroutineContext)
-            if (revision != session.studyRevisions.value) throw CancellationException()
-            StudyWebClient(session, revision = revision)
+            checkCurrent()
+            StudyWebClient(session, revision = revision).also { checkCurrent() }
         }
     }
     return studyRuntime(source, object : StudyReminderStore {
@@ -51,9 +56,11 @@ internal fun studyRuntime(session: SessionStore, modules: ModuleStore): ModuleRu
 
         override suspend fun read(now: Long): List<StudyDeadline>? = withContext(Dispatchers.IO) {
             operation.check(coroutineContext)
+            checkCurrent()
             val raw = session.studyReminders ?: return@withContext null
-            if (revision != session.studyRevisions.value) return@withContext null
-            studyReminders(owner, raw, now)?.map { StudyDeadline(it.id, it.at) }
+            val results = studyReminders(owner, raw, now)?.map { StudyDeadline(it.id, it.at) }
+            checkCurrent()
+            results
         }
     })
 }

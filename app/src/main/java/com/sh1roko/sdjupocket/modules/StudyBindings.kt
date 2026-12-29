@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.modules
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.ui.component.RefreshAction
@@ -12,16 +13,26 @@ import com.sh1roko.sdjupocket.ui.screen.HomeworkSummary
 import com.sh1roko.sdjupocket.ui.screen.moduleOwner
 import com.sh1roko.sdjupocket.ui.screen.study.StudyScreen
 import com.sh1roko.sdjupocket.ui.screen.study.StudyTab
+import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 
 /** Only actual consumers create the model. Removing the tab leaves the account reader alive. */
 @Composable
 internal fun studyModel(): StudyViewModel = viewModel(moduleOwner(Builtin.Study))
 
+/** Never pair a newly bound account with a frame retained by a previous collector. */
+@Composable
+internal fun StudyViewModel.currentStudyState(): StudyUiState {
+    val epoch = bindingRevisions.collectAsState().value
+    val frame = state.collectAsStateWithLifecycle().value
+    return if (frame.bindingRevision == epoch && ownsBinding(epoch)) frame
+    else StudyUiState(bindingRevision = epoch, accountBusy = true, accountMessage = "正在切换学习通账号…")
+}
+
 internal fun studyTab() = TabContent(
     actions = { open ->
         val model = studyModel()
-        val state = model.state.collectAsState().value
+        val state = model.currentStudyState()
         RefreshAction(
             refreshing = state.refreshing,
             enabled = state.connected && !state.accountBusy,
@@ -47,7 +58,7 @@ internal fun homeworkSummary() = SummaryContent(
     usesClock = true,
     manual = {
         val model = studyModel()
-        SummaryRefresh(model.state.collectAsState().value.refreshing) { allowed ->
+        SummaryRefresh(model.currentStudyState().refreshing) { allowed ->
             if (allowed()) model.refresh()
         }
     },
@@ -57,7 +68,7 @@ internal fun homeworkSummary() = SummaryContent(
         model.linkChanges.collect { model.loadIfNeeded() }
     }
     val render: SummaryRenderer = { input ->
-        HomeworkSummary(model.state.collectAsState().value, input.clock, input.options, input.open)
+        HomeworkSummary(model.currentStudyState(), input.clock, input.options, input.open)
     }
     render
 }

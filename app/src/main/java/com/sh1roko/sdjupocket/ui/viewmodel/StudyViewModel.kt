@@ -25,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -56,6 +58,8 @@ data class StudyUiState(
     val assignmentError: String? = null,
     val examError: String? = null,
     val courseError: String? = null,
+    // Part of equality even when two accounts have identical lists. Never persisted.
+    internal val bindingRevision: Long = 0L,
 ) {
     fun pendingAssignments(now: Instant): List<StudyAssignment>? = assignments?.filter { it.isDue(now) }
 }
@@ -76,8 +80,7 @@ class StudyViewModel : ViewModel() {
     private var accountJob: Job? = null
     private var passwordJob: Job? = null
     private var loaded = false
-    private val link = MutableStateFlow(revision)
-    internal val linkChanges = link.asStateFlow()
+    internal val linkChanges = state.map { it.bindingRevision }.distinctUntilChanged()
 
     // A relink in another window invalidates the previous snapshot before this model
     // processes its next dispatch. Projections recheck the binding before each use.
@@ -98,7 +101,6 @@ class StudyViewModel : ViewModel() {
                 revision = now
                 loaded = false
                 mutableState.value = accountState()
-                link.value = now
             }
         }
     }
@@ -107,13 +109,17 @@ class StudyViewModel : ViewModel() {
         if (mutableState.value.connected && !loaded) refresh()
     }
 
-    private fun accountState(message: String? = null) = if (!isCampusOwner()) StudyUiState() else StudyUiState(
-        connected = session.studyLinked || session.canRenewStudy,
-        savedPassword = session.hasStudyPassword,
-        accountMessage = message ?: if (session.hasStudyPassword && !session.canRenewStudy) {
-            "自动登录已暂停，请重新输入账号密码或使用网页登录"
-        } else null,
-    )
+    private fun accountState(message: String? = null): StudyUiState {
+        if (!isCampusOwner()) return StudyUiState(bindingRevision = revision)
+        return StudyUiState(
+            bindingRevision = revision,
+            connected = session.studyLinked || session.canRenewStudy,
+            savedPassword = session.hasStudyPassword,
+            accountMessage = message ?: if (session.hasStudyPassword && !session.canRenewStudy) {
+                "自动登录已暂停，请重新输入账号密码或使用网页登录"
+            } else null,
+        )
+    }
 
     fun refresh() = sync(allowRenewal = true)
 
@@ -165,6 +171,7 @@ class StudyViewModel : ViewModel() {
             }
             if (pause) {
                 revision++
+                loaded = false
                 mutableState.value = accountState(renewalMessage ?: "学习通登录已过期，请在账号页重新登录")
                 return
             }
@@ -232,8 +239,8 @@ class StudyViewModel : ViewModel() {
         }
     }
 
-    fun signIn(account: String, password: String) {
-        if (!isCurrentOwner() || mutableState.value.accountBusy || mutableState.value.signingIn) return
+    fun signIn(expected: Long, account: String, password: String) {
+        if (!ownsBinding(expected) || mutableState.value.accountBusy || mutableState.value.signingIn) return
         val credentials = try {
             StudyCredentials(account.trim(), password)
         } catch (_: IllegalArgumentException) {
@@ -280,9 +287,9 @@ class StudyViewModel : ViewModel() {
         else -> "学习通登录未完成，请检查网络后重试，或使用网页登录"
     }
 
-    fun startSignIn() = resetConnection(openLogin = true)
+    fun startSignIn(expected: Long) = resetConnection(expected, openLogin = true)
 
-    fun signOut() = resetConnection(openLogin = false)
+    fun signOut(expected: Long) = resetConnection(expected, openLogin = false)
 
     internal fun browserOpened() {
         browserAttached = true
@@ -355,7 +362,8 @@ class StudyViewModel : ViewModel() {
                 revision++
                 // The outgoing WebView can still mutate the cookie jar during its transition.
                 // Keep the exclusive lease through AndroidView.onRelease and asynchronous cleanup.
-                mutableState.value = StudyUiState(connected = true, courseCount = verified.first)
+                loaded = false
+                mutableState.value = StudyUiState(bindingRevision = revision, connected = true, courseCount = verified.first)
                 if (!browserAttached) clearBrowser()
                 refresh()
                 onConnected()
@@ -370,8 +378,8 @@ class StudyViewModel : ViewModel() {
         }
     }
 
-    private fun resetConnection(openLogin: Boolean) {
-        if (!isCurrentOwner() || mutableState.value.accountBusy) return
+    private fun resetConnection(expected: Long, openLogin: Boolean) {
+        if (!ownsBinding(expected) || mutableState.value.accountBusy) return
         if (!session.studyBrowser.acquire(browserToken)) {
             mutableState.value = mutableState.value.copy(accountMessage = "请先在另一窗口结束学习通网页登录")
             return
@@ -387,7 +395,7 @@ class StudyViewModel : ViewModel() {
         if (openLogin) {
             // Opening the page only reserves the profile. Wait for the actual WebView before
             // touching a live binding. The browser stays blank until the cookie purge finishes.
-            mutableState.value = StudyUiState(signingIn = true)
+            mutableState.value = StudyUiState(bindingRevision = revision, signingIn = true)
         } else {
             prepareBrowser(openLogin = false)
         }
@@ -396,7 +404,7 @@ class StudyViewModel : ViewModel() {
     /** Leave the blank page even if setup lost its account. A mounted browser retains its
      * exclusive lease until onRelease, including while the outgoing screen is animating. */
     private fun finishBrowserSetup(message: String? = null) {
-        mutableState.value = if (isCurrentOwner()) accountState(message) else StudyUiState()
+        mutableState.value = if (isCurrentOwner()) accountState(message) else StudyUiState(bindingRevision = revision)
         if (!browserAttached) session.studyBrowser.release(browserToken)
     }
 
@@ -419,7 +427,7 @@ class StudyViewModel : ViewModel() {
             finishBrowserSetup("已退出学习通。系统 WebView 不可用，暂时无法清理网页数据")
             return
         }
-        mutableState.value = StudyUiState(signingIn = openLogin, accountBusy = true)
+        mutableState.value = StudyUiState(bindingRevision = revision, signingIn = openLogin, accountBusy = true)
         accountJob = viewModelScope.launch {
             val result = attempt {
                 suspendCancellableCoroutine { continuation ->
@@ -431,7 +439,7 @@ class StudyViewModel : ViewModel() {
             }
             if (!session.studyBrowser.owns(browserToken)) return@launch
             if (openLogin && result.isSuccess && isCurrentOwner()) {
-                mutableState.value = StudyUiState(signingIn = true, browserReady = true)
+                mutableState.value = StudyUiState(bindingRevision = revision, signingIn = true, browserReady = true)
             } else {
                 finishBrowserSetup(if (result.isFailure) "无法清理网页登录状态，请检查系统 WebView" else null)
             }
