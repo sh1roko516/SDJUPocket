@@ -9,6 +9,7 @@
 ```text
 :app               ── implementation ──▶ :adapters:sdju
                    ├─ implementation ──▶ :adapters:sdju-notice
+                   ├─ implementation ──▶ :adapters:sdju-schedule
                    ├─ implementation ──▶ :adapters:chaoxing
                    ├─ implementation ──▶ :adapters:taobao
                    ├─ implementation ──▶ :contracts:schedule
@@ -35,8 +36,10 @@
                    ├─ implementation ──▶ :features:map
                    └─ implementation ──▶ :features:schedule
 :adapters:sdju-notice ─ api ───────────▶ :contracts:notice
+                   └─ implementation ──▶ :core:common
+:adapters:sdju-schedule ─ api ─────────▶ :contracts:schedule
+                   └─ implementation ──▶ :core:common
 :adapters:sdju     ── api ─────────────▶ :contracts:academic
-                   ├─ api ─────────────▶ :contracts:schedule
                    ├─ api ─────────────▶ :contracts:electricity
                    ├─ api ─────────────▶ :contracts:card
                    ├─ api ─────────────▶ :contracts:seats
@@ -68,7 +71,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院资讯适配器) 实现学校资讯解析。`:adapters:sdju` 实现教务查询、课表月份选择、抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju` 实现教务查询、抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -106,7 +109,7 @@
 
 [学校课表契约](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/SchoolSchedule.kt)把需要认证的在线查询和纯离线解析分开。`SchoolScheduleSource` 只接收目标学期，返回含该学期索引和原始快照的 `SchoolScheduleDocument`。`SchoolScheduleFormat` 负责读缓存和预检备份。两者只提供给随应用编译的实现。
 
-[上海电机学院适配器](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt)按第一学期的 11 月或第二学期的次年 5 月调用宿主提供的按月查询。它从日期和教学周反推实际开学日，过滤相邻学期。`JwglClient` 持有固定服务地址、认证请求头和传输策略。刷新、旧快照与备份采用同一学期判定，备份预检在数据库写锁之外进行。更换内置提供方时，须在 `ServiceLocator` 同时接入新来源与匹配的离线格式。当前版本仅装配一所学校，不允许不同学校共用相同的存储键。
+[上海电机学院适配器](../adapters/sdju-schedule/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt)按第一学期的 11 月或第二学期的次年 5 月调用宿主提供的按月查询。它从日期和教学周反推实际开学日，过滤相邻学期。`JwglClient` 持有固定服务地址、认证请求头和传输策略。刷新、旧快照与备份采用同一学期判定，备份预检在数据库写锁之外进行。更换内置提供方时，须在 `ServiceLocator` 同时接入新来源与匹配的离线格式。当前版本仅装配一所学校，不允许不同学校共用相同的存储键。
 
 [ScheduleRefreshes](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleRefreshes.kt)在同一学校访问期、账号和模块启用周期内共享同一学期的请求。不同学期可并行请求。同一学期切换来源或恢复备份时，旧请求的等待者立即改读当前来源，失效响应不能提交。仅在最后一个等待者离开时取消该请求。会话续期另有独立作用域。教务写入和来源变化分开发出通知，按学期保留最近的变化，避免互相触发网络刷新。概览和课表的测试需覆盖已打开的页面、跨学期的相邻两天以及后台恢复备份。
 

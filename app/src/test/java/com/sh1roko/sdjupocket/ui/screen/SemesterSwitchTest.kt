@@ -1,14 +1,21 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
+import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
-import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
+import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
+import com.sh1roko.sdjupocket.data.repository.asSchedule
+import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
@@ -62,6 +69,33 @@ class SemesterSwitchTest {
         assertEquals(listOf(custom), springRules.items)
         assertEquals(listOf("示例课程", "自习"), springRules.entriesOn(second, second.semester.firstMonday).map { it.name })
         assertTrue(ScheduleRules(exported, first.semester).entriesOn(first, first.semester.mondayOf(2)).isEmpty())
+    }
+
+    @Test fun olderTermsReopenOfflineFromIdenticalPayloadsWithoutSharingRules() = runBlocking {
+        val owner = SchoolAccountId(SchoolId.Sdju, 7L)
+        val source = SdjuScheduleSource { raw }
+        val rows = listOf(autumn, spring).map { term ->
+            val document = source.fetch(term)
+            CourseCacheRow(owner, document.term.key, 1L, document.payload)
+        }
+
+        // Next school year, only the stored keys and payloads survive. Read in menu order.
+        val today = LocalDate.of(2027, 9, 14)
+        val choices = AcademicTerm.choices(today, rows.map { it.term })
+        assertEquals(listOf(AcademicTerm(2027, 2), AcademicTerm(2027, 1), spring, autumn), choices)
+        val cache = ScheduleResponses { payload, term -> SdjuScheduleFormat.decode(term, payload) }
+        val (second, first) = choices.takeLast(2).map { term ->
+            val row = rows.single { it.term == term.key }
+            requireNotNull(row.asSchedule(owner, term, cache)).schedule
+        }
+        val hide = ScheduleRule.forCourse(first.entriesOn("2026-09-21").single(), RuleKind.Hide, true)
+        val firstRules = ScheduleRules(listOf(hide), first.semester)
+        val secondRules = ScheduleRules(listOf(hide), second.semester)
+        assertEquals(0, TeachingMonth(YearMonth.of(2026, 9), first, firstRules).lessonCount)
+        assertEquals(1, TeachingMonth(YearMonth.of(2027, 2), second, secondRules).lessonCount)
+        val last = TeachingMonth(YearMonth.of(2027, 7), second, secondRules).weeks.last()
+        assertEquals(21, last.number)
+        assertTrue(last.days.all { it.lessons == 0 })
     }
 
     @Test fun aDifferentTermOrEmptyResponseCannotReplaceTheCache() {

@@ -1,0 +1,18 @@
+{
+  "revision": "b6e76189371f94434ed157abed9871f9cd7ea94f",
+  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
+  "adapterApi": "0.1.0",
+  "jsonVersion": "0.1.0",
+  "jsonSha256": "a6d81afd4f3d1f8bf52e47d64b63448524a622f6f96bb8e3e9fde22fbc124b93",
+  "version": "0.1.0",
+  "contracts": {
+    "ScheduleIndex.kt": "491b6b8ca6e8c91e7c27ca3e67ed00892bcb1e0c651412b20e79d8375fa74cba",
+    "ScheduleModels.kt": "4d63f0d12dc5130caaf419cda43b0999f43f1080139dc83be85101590fc97997",
+    "SchedulePayload.kt": "615a6c13f4733db480f92112dcf03f153f78b6257489ea9e671cbbc568025b9d",
+    "SchoolSchedule.kt": "9fbd1e7f8f5a283458a193e464f9ab28ee11f189df2a6e31b65d55466813659e"
+  },
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt": "4db90d47f1aa56dd723dd209dcf0768c2481b933bfa9a69b0a3ea991d3c956ec",
+    "test/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSourceTest.kt": "06e9294fc7c7d365308ec44656a6e537ad89887d1979c0c7633eca609eca4a3e"
+  }
+}
