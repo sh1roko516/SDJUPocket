@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicPage
 import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSession
 import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuSessionExpired
 import com.sh1roko.sdjupocket.contracts.academic.AcademicError
+import com.sh1roko.sdjupocket.contracts.academic.AcademicReadGuard
 import com.sh1roko.sdjupocket.core.network.consumeCancellable
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
@@ -48,13 +49,19 @@ internal class JwglWeb(
             }).build()
     }
 
-    override suspend fun login(): String {
+    // Recheck the reader after each suspension, including redirects and the CAS hand-off.
+    private suspend fun checkAccess() {
+        AcademicReadGuard.check()
         account.check(currentCoroutineContext())
+    }
+
+    override suspend fun login(): String {
+        checkAccess()
         cookies.clear()
         val saved = credentials.load()?.takeIf { it.first == session.username }
             ?: throw AcademicError("请重新登录校园账号后再查询教务信息")
         fetch("$BASE/login".toHttpUrl(), signingIn = true)
-        account.check(currentCoroutineContext())
+        checkAccess()
         val ticket = try {
             CasClient(http).loginCancellable(saved.first, saved.second, "$BASE/sso/login").ticket
         } catch (_: CasException) {
@@ -73,9 +80,9 @@ internal class JwglWeb(
         var url = start
         val context = currentCoroutineContext()
         repeat(8) {
-            account.check(context)
+            checkAccess()
             if (!url.isSchoolOrigin()) throw SdjuSessionExpired()
-            if (!signingIn && !url.encodedPath.startsWith("/for-std/") && url.encodedPath != "/home/menu") {
+            if (!signingIn && !url.isStudentPage() && url.encodedPath != "/home/menu") {
                 throw SdjuSessionExpired()
             }
             val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
@@ -92,23 +99,29 @@ internal class JwglWeb(
                 if (body.source().request(12L * 1024 * 1024 + 1)) throw AcademicError("教务响应过大，请稍后重试")
                 SdjuAcademicPage(url.encodedPath, body.string())
             }
-            account.check(context)
-            if (page != null) return page
+            if (page != null) {
+                checkAccess()
+                return page
+            }
         }
         throw SdjuSessionExpired()
     }
 
     companion object {
-        private const val BASE = SdjuAcademicSession.ORIGIN
+        // Keep the destination of login tickets independent of the imported parser.
+        private const val BASE = "https://jwgl.sdju.edu.cn"
         private val ROOT = BASE.toHttpUrl()
 
         private fun HttpUrl.isSchoolOrigin() = isHttps && host == ROOT.host && port == ROOT.port &&
             username.isEmpty() && password.isEmpty()
 
+        private fun HttpUrl.isStudentPage() = encodedPath.startsWith("/for-std/") &&
+            pathSegments.none { part -> part.any { it == '/' || it == '\\' || it.isISOControl() } }
+
         internal fun schoolUrl(path: String): HttpUrl {
             val url = ROOT.resolve(path)
-            if (!path.startsWith("/for-std/") || url == null || !url.isSchoolOrigin() ||
-                !url.encodedPath.startsWith("/for-std/") || url.fragment != null
+            if (!path.startsWith("/for-std/") || path.any { it == '\\' || it.isISOControl() } ||
+                url == null || !url.isSchoolOrigin() || !url.isStudentPage() || url.fragment != null
             ) throw AcademicError("教务链接无效")
             return url
         }

@@ -32,10 +32,12 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
 
     override suspend fun grades() = query("我的成绩", "/for-std/grade/sheet") { path ->
         val sheet = AcademicRecords.sheet(web.read(path))
+        if (sheet.semesters.isEmpty()) return@query emptyList<GradeTerm>()
         val base = path.substringBefore('?').trimEnd('/')
         val student = sheet.student
+        currentCoroutineContext().ensureActive()
+        AcademicReadGuard.check()
         val normal = try {
-            AcademicReadGuard.check()
             AcademicRecords.normalGradeIds(web.read("$base/get-not-retake-grade/$student", path).body)
         } catch (expired: SdjuSessionExpired) {
             throw expired
@@ -58,7 +60,7 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
                 GradeTerm(label, emptyList(), id, "无法识别该学期成绩，请刷新重试")
             }
         }
-        if (terms.isNotEmpty() && terms.all { it.problem != null }) {
+        if (terms.all { it.problem != null }) {
             throw AcademicError("未能读取各学期成绩，请稍后刷新")
         }
         terms
@@ -68,16 +70,22 @@ class SdjuAcademicSource(openSession: () -> SdjuAcademicSession) : AcademicSourc
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val reuse = menu != null
-                suspend fun read(): T {
+                suspend fun read(): T = try {
                     currentCoroutineContext().ensureActive()
                     // Waiting for another column may outlive this window's authorization.
                     AcademicReadGuard.check()
-                    val paths = menu ?: menuPaths(JSONArray(web.login())).also {
+                    val paths = menu ?: menuPaths(academicArray(web.login())).also {
+                        currentCoroutineContext().ensureActive()
+                        AcademicReadGuard.check()
                         menu = it
+                    }
+                    load(paths[title] ?: fallback).also {
+                        currentCoroutineContext().ensureActive()
                         AcademicReadGuard.check()
                     }
-                    currentCoroutineContext().ensureActive()
-                    return load(paths[title] ?: fallback).also { currentCoroutineContext().ensureActive() }
+                } catch (_: JSONException) {
+                    // Platform parse errors may include response fields or student identifiers.
+                    throw AcademicError("无法识别教务页面中的数据，请稍后刷新")
                 }
                 try {
                     read()

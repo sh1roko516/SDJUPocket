@@ -94,6 +94,7 @@ dependencies {
     implementation(project(":adapters:sdju"))
     implementation(project(":adapters:sdju-notice"))
     implementation(project(":adapters:sdju-schedule"))
+    implementation(project(":adapters:sdju-academic"))
     implementation(project(":adapters:chaoxing"))
     implementation(project(":adapters:taobao"))
     implementation(project(":platform:runtime"))

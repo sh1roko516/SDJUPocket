@@ -6,10 +6,9 @@ import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.contracts.academic.Grade
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.contracts.academic.byExamStatus
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 
@@ -31,46 +30,17 @@ internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 internal fun String.plainText(): String =
     if ('<' in this || '&' in this) Jsoup.parseBodyFragment(this).text() else this
 
-internal fun Document.scripts() = select("script:not([src])").joinToString("\n;\n") { it.data() }
-
-internal fun String.jsValue(name: String): Any? {
-    val start = Regex("""\b(?:var|let|const)\s+$name\s*=\s*""").find(this)?.range?.last ?: return null
-    val rest = substring(start + 1)
-    fun invalid(): Nothing = throw AcademicError("无法识别教务页面中的数据，请稍后刷新")
-    // A parsed prefix such as [] in [].concat(...) is not the value of the assignment.
-    val wrapped = rest.startsWith("JSON.parse(")
-    val source = JSONTokener(if (wrapped) rest.substringAfter('(') else rest)
-    return try {
-        val value = if (wrapped) {
-            val literal = JSONTokener(source.nextValue() as? String ?: invalid())
-            val decoded = literal.nextValue()
-            if (literal.nextClean() != '\u0000' || source.nextClean() != ')') invalid()
-            decoded
-        } else source.nextValue()
-        if (!source.assignmentEnds()) invalid()
-        value
-    } catch (_: JSONException) {
-        invalid()
-    }
+// The host bounds HTTP bytes. Bound JSON nesting before the platform's recursive decoder runs.
+internal fun academicJson(raw: String): JSONObject = try {
+    boundedJsonObject(raw, maxDepth = 32)
+} catch (_: IllegalArgumentException) {
+    throw AcademicError("无法识别教务数据，请稍后刷新")
 }
 
-private fun JSONTokener.assignmentEnds(): Boolean {
-    var c = next()
-    var lineBreak = false
-    while (c.isWhitespace()) {
-        if (c == '\n' || c == '\r') lineBreak = true
-        c = next()
-    }
-    if (c == '\u0000' || c == ';' || c == ',' || c == '}') return true
-    // Without a semicolon, a declaration on a new line cannot continue the expression.
-    if (!lineBreak) return false
-    val keyword = when (c) {
-        'v' -> "var"
-        'l' -> "let"
-        'c' -> "const"
-        else -> return false
-    }
-    return c + next(keyword.length - 1) == keyword && next().isWhitespace()
+internal fun academicArray(raw: String): JSONArray {
+    val wrapper = academicJson("""{"items":$raw}""")
+    if (wrapper.length() != 1) throw AcademicError("无法识别教务列表")
+    return wrapper.optJSONArray("items") ?: throw AcademicError("无法识别教务列表")
 }
 
 internal object AcademicRecords {
@@ -82,7 +52,8 @@ internal object AcademicRecords {
             if (noExam.containsMatchIn(doc.body().text())) return emptyList()
             throw AcademicError("无法识别教务考试页面，请稍后刷新")
         }
-        return tables.map { table ->
+        var recognized = false
+        val groups = tables.map { table ->
             val finished = table.closest(".finished") != null
             val notes = mutableListOf<String>()
             val entries = mutableListOf<Exam>()
@@ -98,6 +69,7 @@ internal object AcademicRecords {
                     continue
                 }
                 if ("考试时间" in cells && "课程名称" in cells) {
+                    recognized = true
                     headers = cells
                     continue
                 }
@@ -114,7 +86,12 @@ internal object AcademicRecords {
                 )
             }
             ExamGroup(finished, entries, notes.distinct())
-        }.byExamStatus()
+        }
+        // A service error may use the same colspan layout as exam notes.
+        if (!recognized && !noExam.containsMatchIn(doc.body().text())) {
+            throw AcademicError("未找到考试表头，请稍后刷新")
+        }
+        return groups.byExamStatus()
     }
 
     class Sheet(val student: String, val semesters: Map<String, String>)
@@ -126,9 +103,13 @@ internal object AcademicRecords {
     fun sheet(page: SdjuAcademicPage): Sheet {
         val doc = page.doc
         val script by lazy { doc.scripts() }
-        val student = page.lastSegment.takeIf { it.isId() }
-            ?: studentId.find(script)?.groupValues?.get(2)
-            ?: throw AcademicError("教务成绩单缺少学生标识")
+        var candidate = page.lastSegment.takeIf { it.isId() }
+        for (match in script.codeMatches(studentId)) {
+            val id = match.groupValues[2]
+            if (candidate != null && candidate != id) throw AcademicError("教务成绩单学生标识不一致，请重新登录")
+            candidate = id
+        }
+        val student = candidate ?: throw AcademicError("教务成绩单缺少学生标识")
         val semesters = linkedMapOf<String, String>()
         // Publishing a shortened index would hide semesters already stored on this device.
         fun add(id: String, label: String) {
@@ -160,7 +141,7 @@ internal object AcademicRecords {
     /** Android and the JVM JSON library do not coerce numeric array elements in the same way.
      * If any identifier is unusable, skip the optional retake label for the whole response. */
     fun normalGradeIds(raw: String): Set<String> {
-        val ids = JSONObject(raw).getJSONArray("notRetakeGradeIds")
+        val ids = academicJson(raw).getJSONArray("notRetakeGradeIds")
         return buildSet {
             for (i in 0 until ids.length()) {
                 val id = when (val item = ids.get(i)) {
@@ -175,10 +156,11 @@ internal object AcademicRecords {
     }
 
     fun grades(raw: String, semester: String, label: String, normalIds: Set<String>): GradeTerm {
-        val json = JSONObject(raw)
+        val json = academicJson(raw)
         val groups = json.getJSONObject("semesterId2studentGrades")
-        if (groups.length() > 0 && !groups.has(semester)) throw AcademicError("成绩单学期不匹配")
-        val rows = if (groups.has(semester)) groups.getJSONArray(semester).objects() else emptyList()
+        // An empty map says nothing about the requested term. An explicit [] is authoritative.
+        if (!groups.has(semester)) throw AcademicError("成绩单学期不匹配")
+        val rows = groups.getJSONArray(semester).objects()
         val visible = rows.filter { it.flag("published") == true }
         val name = visible.firstOrNull()?.value("semesterName").orEmpty()
             .ifBlank { json.optJSONObject("id2semesters")?.optJSONObject(semester)?.value("nameZh").orEmpty() }
