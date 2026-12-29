@@ -222,6 +222,8 @@ internal class AcademicSection<T : Any>(
                 val problem = when {
                     term == null -> "该学期暂无本地记录，请刷新重试"
                     term.fetchedAt < index.fetchedAt -> "本学期上次刷新失败，显示此前保存的成绩"
+                    // A clock correction or a merge can leave a term ahead of the current index.
+                    term.fetchedAt > index.fetchedAt -> "成绩和学期列表的更新时间不同，显示已保存的成绩"
                     else -> null
                 }
                 // A corrupt payload only invalidates that term. Backup validation remains strict.

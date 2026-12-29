@@ -145,10 +145,7 @@ internal class BackupMerge(
     init {
         data.checkOwner(owner, schedule.school)
         data.checkContents()
-        // The index and per-term rows form a single snapshot. Reject bad times before any writes.
-        if (data.academic.any { it.fetchedAt > latest }) {
-            throw BackupFailure("教务记录的采集时间异常，请核对两台设备的时间后重试")
-        }
+        data.checkAcademicTimes(latest)
     }
 
     val courses = schedule.preflight(data.courses)

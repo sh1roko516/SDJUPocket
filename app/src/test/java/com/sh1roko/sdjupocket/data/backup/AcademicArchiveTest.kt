@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -109,6 +110,21 @@ class AcademicArchiveTest {
         val terms = grades.restore(merge(newer, incoming))!!.data
         assertEquals("85", terms.single().entries.single().score)
         assertNotNull(terms.single().problem)
+    }
+
+    @Test fun aClockCorrectionCannotMakeRetainedGradesLookFresh() {
+        val index = grades.encode(listOf(term(1, "失败"), term(2)), 100L)
+        for (time in listOf(90L, 110L, Long.MAX_VALUE)) {
+            val saved = rows(1..1, time).last()
+            val restored = grades.restore(index + saved)!!.data
+            assertNotNull(restored.first().problem)
+            assertEquals("85", restored.first().entries.single().score)
+            assertEquals("2", restored.last().semester)
+            assertNull(restored.last().problem)
+        }
+        val current = grades.restore(index + rows(1..1, 100L).last())!!.data
+        assertEquals(listOf("1", "2"), current.map { it.semester })
+        assertTrue(current.all { it.problem == null })
     }
 
     @Test fun currentResultsReadOnlyTheIndexAndTheListedTerms() {

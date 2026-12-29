@@ -1,18 +1,19 @@
 package com.sh1roko.sdjupocket.data.backup
 
-import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.automation.ReminderCodec
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.data.local.DadaStyle
+import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.local.WidgetOption
-import com.sh1roko.sdjupocket.data.local.DadaStyle
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.validate
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 import com.sh1roko.sdjupocket.school.SchoolId
@@ -83,6 +84,13 @@ internal class AccountBackup(
         }
         if (omittedGradeTerms < 0 || (omittedGradeTerms > 0 && academic.none { it.key == "grades" })) {
             throw BackupFailure("备份中的成绩目录信息无效")
+        }
+    }
+
+    /** Check before opening a destination or applying any part of an older archive. */
+    fun checkAcademicTimes(latest: Long = SchoolTimestamps.latest()) {
+        if (academic.any { it.fetchedAt > latest }) {
+            throw BackupFailure("教务记录的采集时间异常，请核对设备时间并刷新教务数据后重试")
         }
     }
 
@@ -214,6 +222,7 @@ internal object BackupCodec {
         open: () -> OutputStream,
     ) {
         if (data.school != SchoolId.Sdju && files != null) throw BackupFailure("当前学校不支持备份壁纸")
+        data.checkAcademicTimes()
         files?.let(WallpaperAttachment::create).use { images ->
             val version = data.version(images != null)
             val records = encodeData(data, password, images, version)

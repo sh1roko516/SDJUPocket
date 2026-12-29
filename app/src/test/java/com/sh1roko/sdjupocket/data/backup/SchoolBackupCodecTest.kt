@@ -174,12 +174,27 @@ class SchoolBackupCodecTest {
         for (id in listOf(school, SchoolId.Sdju)) {
             val archive = LocalScheduleArchive(id, SdjuScheduleFormat)
             val original = sample(id, courses = emptyList(), academic = listOf(rows.first(), future))
-            val bytes = BackupCodec.encode(original, password)
-            val decoded = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, id)
-            assertThrows(BackupFailure::class.java) { BackupMerge(owner, decoded, archive) }
+            // An older installation could write this archive. It must not merge any part of it.
+            assertThrows(BackupFailure::class.java) { BackupMerge(owner, original, archive) }
+            val failure = assertThrows(BackupFailure::class.java) {
+                BackupCodec.write(original, password, null, {}) { error("destination opened") }
+            }
+            assertTrue(failure.message.orEmpty().contains("采集时间异常"))
             val valid = sample(id, courses = emptyList(), academic = rows)
             assertEquals(2, BackupMerge(owner, valid, archive).data.academic.size)
         }
+    }
+
+    @Test fun reasonableClockDriftStillAllowsExportAndRestore() {
+        val time = System.currentTimeMillis() + 60_000L
+        val exams = AcademicSection.Exams.encode(emptyList(), time)
+        val data = sample(courses = emptyList(), academic = exams)
+        data.checkAcademicTimes(time)
+        assertThrows(BackupFailure::class.java) { data.checkAcademicTimes(time - 1) }
+        val bytes = BackupCodec.encode(data, password)
+        val decoded = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, school)
+        val merged = BackupMerge(owner, decoded, LocalScheduleArchive(school, SdjuScheduleFormat))
+        assertEquals(time, merged.data.academic.single().fetchedAt)
     }
 
     @Test fun academicOnlyRestoreRequiresBothIdentitiesAndExactLength() {
