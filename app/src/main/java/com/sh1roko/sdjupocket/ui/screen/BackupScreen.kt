@@ -74,12 +74,15 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
     val session = ServiceLocator.sessionStore
     val repository = remember { ServiceLocator.backupRepository(settings) }
     var importing by remember { mutableStateOf(false) }
-    var includeAppearance by remember { mutableStateOf(!repository.scheduleOnly) }
+    var includeAppearance by remember { mutableStateOf(!repository.schoolDataOnly) }
     val wallpaper by settings.wallpaper.image.collectAsState()
     val hasSource by settings.wallpaper.hasSource.collectAsState()
-    var includeWallpaper by remember { mutableStateOf(!repository.scheduleOnly) }
+    var includeWallpaper by remember { mutableStateOf(!repository.schoolDataOnly) }
     var includeOriginal by remember { mutableStateOf(false) }
     var includeStudy by remember { mutableStateOf(false) }
+    // A single retry can omit clock-damaged history. Never remember consent across exports.
+    var offerHistoryRetry by remember { mutableStateOf(false) }
+    var skipFutureHistory by remember { mutableStateOf(false) }
     // Never persist either field in a Bundle or ViewModel.
     var password by remember { mutableStateOf(TextFieldValue()) }
     var confirmation by remember { mutableStateOf(TextFieldValue()) }
@@ -98,6 +101,9 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
         val appearance = includeAppearance
         val images = includeWallpaper && (restore || wallpaper != null)
         val original = images && includeOriginal && hasSource
+        val skipHistory = !restore && offerHistoryRetry && skipFutureHistory
+        offerHistoryRetry = false
+        skipFutureHistory = false
         password = TextFieldValue()
         confirmation = TextFieldValue()
         state.busy = true
@@ -112,14 +118,17 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                     state.failed = report.partial
                     report.message
                 } else {
-                    repository.export(uri, secret, study, appearance, images, original)
+                    repository.export(uri, secret, study, appearance, images, original, skipFutureHistory = skipHistory)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 state.failed = true
                 state.report = when (error) {
-                    is BackupFailure -> error.message
+                    is BackupFailure -> {
+                        offerHistoryRetry = !restore && error.maySkipFutureHistory
+                        error.message
+                    }
                     is BadPaddingException -> "密码不正确或文件已损坏，请核对后重试"
                     is IOException, is SecurityException -> "无法读写文件，请检查文件权限和剩余空间后重试"
                     else -> if (restore) "无法识别备份内容，请检查文件或密码" else "导出失败，请检查本地数据和存储空间"
@@ -144,6 +153,8 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             onSelect = { index ->
                 if (!state.busy && (index == 1) != importing) {
                     importing = index == 1
+                    offerHistoryRetry = false
+                    skipFutureHistory = false
                     includeStudy = false
                     includeOriginal = false
                     password = TextFieldValue()
@@ -155,11 +166,11 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         )
         SettingsSection(if (importing) "合并到当前校园账号" else "当前校园账号") {
-            if (repository.scheduleOnly) {
+            if (repository.schoolDataOnly) {
                 SettingsRow(
-                    title = "课表与课程规则",
-                    subtitle = if (importing) "仅限同校同账号。按学期和规则合并，保留较新的记录。"
-                    else "包含本校的教务、手动和 ICS 课表，以及来源选择和课程规则。",
+                    title = "课表、课程规则与教务记录",
+                    subtitle = if (importing) "仅限同校同账号。按学期、规则和教务栏目合并，保留较新的记录。"
+                    else "包含本校的课表、来源选择和课程规则，以及考试安排、各学期成绩和培养方案。",
                 )
                 return@SettingsSection
             }
@@ -211,6 +222,17 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
                     else -> "持有文件和备份密码的人可以读取学习通密码。请使用独立的备份密码，切勿分享。"
                 },
             )
+        }
+        SettingsReveal(!importing && offerHistoryRetry) {
+            SettingsSection("仅本次导出") {
+                SettingSwitchRow(
+                    title = "跳过时间异常的历史成绩",
+                    checked = skipFutureHistory,
+                    onCheckedChange = { skipFutureHistory = it },
+                    enabled = !state.busy,
+                    subtitle = "仅跳过当前成绩目录以外、采集时间异常的学期。本机记录仍会保留。",
+                )
+            }
         }
         SettingsSection("备份密码") {
             Column(Modifier.padding(16.dp)) {

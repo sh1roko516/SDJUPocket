@@ -1,9 +1,9 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
-import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
+import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -29,12 +29,12 @@ class ScheduleArchiveTest {
 
     @Test fun onlyOwnSchoolRowsCanBePreparedForExport() {
         val other = SchoolId("other")
-        val lesson = CourseCacheRow(ScheduleOwner(other, 2), "2026-2027-1", 7, "custom")
+        val lesson = CourseCacheRow(SchoolAccountId(other, 2), "2026-2027-1", 7, "custom")
         val scoped = LocalScheduleArchive(other, SdjuScheduleFormat)
         assertThrows(IllegalArgumentException::class.java) { archive.readCourse(lesson) }
         assertEquals(CourseBackup(lesson.term, 7, "custom"), scoped.readCourse(lesson))
         assertThrows(IllegalArgumentException::class.java) {
-            scoped.readCourse(lesson.copy(owner = ScheduleOwner(SchoolId.Sdju, 2)))
+            scoped.readCourse(lesson.copy(owner = SchoolAccountId(SchoolId.Sdju, 2)))
         }
     }
 
@@ -123,10 +123,10 @@ class ScheduleArchiveTest {
 
     @Test fun legacyBadRevisionsCanBeReplacedWithoutBreakingNormalOrdering() {
         val now = 2_000_000L
-        assertEquals(now, ScheduleTimestamps.next(Long.MAX_VALUE, now))
-        assertEquals(now, ScheduleTimestamps.next(now - 1, now))
-        assertEquals(now + 1, ScheduleTimestamps.next(now, now))
-        assertEquals(now + 61_001, ScheduleTimestamps.next(now + 61_000, now))
+        assertEquals(now, SchoolTimestamps.next(Long.MAX_VALUE, now))
+        assertEquals(now, SchoolTimestamps.next(now - 1, now))
+        assertEquals(now + 1, SchoolTimestamps.next(now, now))
+        assertEquals(now + 61_001, SchoolTimestamps.next(now + 61_000, now))
     }
 
     @Test fun anOversizedLegacyRowExportsWithoutChangingAnyLessonsOrShorteningTheSemester() {

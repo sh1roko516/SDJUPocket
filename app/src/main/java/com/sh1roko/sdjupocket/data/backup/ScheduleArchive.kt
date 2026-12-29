@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import android.content.ContentValues
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -51,7 +51,7 @@ internal class LocalScheduleArchive(
     }
 
     override fun preflight(courses: List<CourseBackup>): List<CourseBackup> {
-        val latest = ScheduleTimestamps.latest()
+        val latest = SchoolTimestamps.latest()
         return courses.mapNotNull { course ->
             if (course.fetchedAt !in 1L..latest) return@mapNotNull null
             if (course.term.startsWith(LocalSchedulesCodec.PREFIX)) {
@@ -64,7 +64,7 @@ internal class LocalScheduleArchive(
     }
 
     override fun preflightRules(rules: List<ScheduleRule>): List<ScheduleRule> {
-        val latest = ScheduleTimestamps.latest()
+        val latest = SchoolTimestamps.latest()
         return rules.filter { it.updatedAt in 1L..latest }
     }
 

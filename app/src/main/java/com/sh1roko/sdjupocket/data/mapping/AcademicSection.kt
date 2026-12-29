@@ -16,6 +16,17 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 
+// The persisted grade index and the per-semester key must use the same stable, bounded ID.
+private val semesterId = Regex("[0-9]{1,20}")
+
+internal fun List<GradeTerm>.hasValidSemesterKeys() =
+    size <= 128 && all { semesterId.matches(it.semester) } && mapTo(hashSetOf()) { it.semester }.size == size
+
+internal fun AcademicRow.gradeKeys(): List<String> {
+    require(key == "grades")
+    return read { semesters() }.map { (id, _) -> "grade:$id" }
+}
+
 internal fun AcademicRow.validate() {
     require(fetchedAt > 0 && payload.size in 1..AcademicRow.MAX_BYTES)
     when (key) {
@@ -23,7 +34,7 @@ internal fun AcademicRow.validate() {
         "plan" -> read { plan() }
         "grades" -> read { semesters() }
         else -> {
-            require(key.matches(Regex("grade:[0-9]{1,20}")))
+            require(key.startsWith("grade:") && semesterId.matches(key.removePrefix("grade:")))
             read { grades() }
         }
     }
@@ -75,7 +86,7 @@ private fun DataInputStream.exams() = list {
 
 private fun DataInputStream.semesters() = list(128) {
     val id = readUTF()
-    require(id.matches(Regex("[0-9]{1,20}")))
+    require(semesterId.matches(id))
     id to readUTF()
 }.also { require(it.distinctBy { term -> term.first }.size == it.size) }
 
@@ -138,6 +149,14 @@ internal class AcademicSection<T : Any>(
     val encode: (T, Long) -> List<AcademicRow>,
     val decode: (AcademicRow, Map<String, AcademicRow>) -> T,
 ) {
+    /** The caller holds a consistent database view across both lookups. Fetch only listed terms. */
+    fun records(load: (List<String>) -> List<AcademicRow>): List<AcademicRow> {
+        val index = load(listOf(key))
+        if (this !== Grades || index.isEmpty()) return index
+        val keys = index.single().gradeKeys()
+        return if (keys.isEmpty()) index else index + load(keys)
+    }
+
     fun restore(rows: List<AcademicRow>): AcademicSnapshot<T>? {
         val byKey = rows.associateBy { it.key }
         val index = byKey[key] ?: return null
@@ -171,7 +190,7 @@ internal class AcademicSection<T : Any>(
 
         // Keep the official order, even for an empty sheet. A failed term never advances its timestamp.
         val Grades = AcademicSection<List<GradeTerm>>("grades", { terms, now ->
-            require(terms.size <= 128)
+            require(terms.hasValidSemesterKeys())
             buildList {
                 add(row("grades", now) {
                     list(terms) {
@@ -203,6 +222,8 @@ internal class AcademicSection<T : Any>(
                 val problem = when {
                     term == null -> "该学期暂无本地记录，请刷新重试"
                     term.fetchedAt < index.fetchedAt -> "本学期上次刷新失败，显示此前保存的成绩"
+                    // A clock correction or a merge can leave a term ahead of the current index.
+                    term.fetchedAt > index.fetchedAt -> "成绩和学期列表的更新时间不同，显示已保存的成绩"
                     else -> null
                 }
                 // A corrupt payload only invalidates that term. Backup validation remains strict.

@@ -32,6 +32,7 @@ import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
 import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
+import com.sh1roko.sdjupocket.data.repository.AcademicLocalStore
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
@@ -42,7 +43,6 @@ import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.session.CachedJwglSession
 import com.sh1roko.sdjupocket.data.session.SessionManager
-import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
@@ -96,7 +96,11 @@ object ServiceLocator {
 
     private val jwglSession by lazy { CachedJwglSession(sessionStore, jwglCacheStore, jwglClient) }
 
-    private class SchoolAdapters(val notices: NoticeAdapter, val schedule: ScheduleAdapter)
+    private class SchoolAdapters(
+        val notices: NoticeAdapter,
+        val schedule: ScheduleAdapter,
+        val academic: AcademicAdapter,
+    )
 
     // Register a single family. Neither inspecting the directory nor reading a local timetable
     // resolves a credential, opens a network client or requests an authenticated session.
@@ -112,6 +116,7 @@ object ServiceLocator {
                     }.also { checkAccess() }
                 }
             },
+            sdjuAcademics(sessionStore) { credentialStore },
         )
         SchoolSources(SchoolSource(SchoolId.Sdju, sdju), onChange = CampusDataChanges::notifyChanged)
     }
@@ -144,12 +149,15 @@ object ServiceLocator {
     internal val study get() = studyReaders.current()
 
     private val academics by lazy {
-        AccountServices(sessionStore.accounts, modules, Builtin.Academic, AcademicRegistration.reader.offer) {
-            academicRuntime(sessionStore, appDatabase, modules) { credentialStore }
-        }
+        AcademicSessions(
+            sessionStore.accounts, modules, schools.project { it.academic },
+            login = { sessionStore.loginName },
+            displayName = { sessionStore.userName },
+            restores = { appDatabase.academicRestores },
+            storage = { AcademicLocalStore(it, appDatabase).storage },
+        )
     }
     internal val academic get() = academics.current()
-    internal val academicUpdates get() = AcademicUpdates(sessionStore.loginName) { appDatabase.academicRestores }
 
     private val schedules by lazy {
         val adapters = schools.project { it.schedule }

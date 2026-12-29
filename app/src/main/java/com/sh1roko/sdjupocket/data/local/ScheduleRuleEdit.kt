@@ -27,6 +27,6 @@ internal class ScheduleRuleEdit(
     fun resolve(current: ScheduleRule?): ScheduleRule? {
         if (original != current) throw RuleConflict()
         if (remove) return null
-        return draft.copy(updatedAt = ScheduleTimestamps.next(current?.updatedAt ?: draft.updatedAt))
+        return draft.copy(updatedAt = SchoolTimestamps.next(current?.updatedAt ?: draft.updatedAt))
     }
 }

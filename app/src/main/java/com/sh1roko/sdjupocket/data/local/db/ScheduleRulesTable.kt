@@ -5,10 +5,10 @@ import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 
-internal fun AppDatabase.scheduleRules(owner: ScheduleOwner): List<ScheduleRule> = synchronized(this) {
+internal fun AppDatabase.scheduleRules(owner: SchoolAccountId): List<ScheduleRule> = synchronized(this) {
     if (owner.accountId < 0L) return@synchronized emptyList()
     readableDatabase.rawQuery(
-        "SELECT payload FROM schedule_rule WHERE ${ScheduleOwner.WHERE} ORDER BY updatedAt DESC, ruleId",
+        "SELECT payload FROM schedule_rule WHERE ${SchoolAccountId.WHERE} ORDER BY updatedAt DESC, ruleId",
         owner.args(),
     ).use { cursor ->
         buildList { while (cursor.moveToNext()) add(ScheduleRuleCodec.decode(cursor.getBlob(0))) }
@@ -21,9 +21,9 @@ internal fun ScheduleRule.values() = ContentValues().apply {
     put("payload", ScheduleRuleCodec.encode(this@values))
 }
 
-internal fun AppDatabase.saveRule(owner: ScheduleOwner, edit: ScheduleRuleEdit) = synchronized(this) {
+internal fun AppDatabase.saveRule(owner: SchoolAccountId, edit: ScheduleRuleEdit) = synchronized(this) {
     require(owner.accountId >= 0L)
-    val where = "${ScheduleOwner.WHERE} AND ruleId = ?"
+    val where = "${SchoolAccountId.WHERE} AND ruleId = ?"
     val args = owner.args(edit.id)
     val current = readableDatabase.query("schedule_rule", arrayOf("payload"), where, args, null, null, null).use {
         if (it.moveToFirst()) ScheduleRuleCodec.decode(it.getBlob(0)) else null

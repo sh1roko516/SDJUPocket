@@ -38,14 +38,14 @@ internal class BackupRepository(
     private val reminders = ReminderCoordinator(appContext, owner, generation)
 
     private val schedule = LocalScheduleArchive(visit.id, visit.adapter.format)
-    val scheduleOnly = visit.id != SchoolId.Sdju
+    val schoolDataOnly = visit.id != SchoolId.Sdju
 
     fun isCurrent() = visit.current() && generation == session.generation && session.isLoggedIn && session.loginName == owner
 
     private fun checkOptions(study: Boolean, appearance: Boolean, images: Boolean) {
         checkSession()
-        if (scheduleOnly && (study || appearance || images)) {
-            throw BackupFailure("当前学校仅支持备份和恢复课表及课程规则")
+        if (schoolDataOnly && (study || appearance || images)) {
+            throw BackupFailure("当前学校仅支持备份和恢复课表、课程规则与教务记录")
         }
     }
 
@@ -69,6 +69,7 @@ internal class BackupRepository(
         includeAppearance: Boolean,
         includeWallpaper: Boolean,
         includeOriginal: Boolean,
+        skipFutureHistory: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         checkOptions(includeStudy, includeAppearance, includeWallpaper || includeOriginal)
         val studyRevision = session.studyRevisions.value
@@ -84,24 +85,25 @@ internal class BackupRepository(
         val appearance = if (includeAppearance) settings.current else null
         val state = if (includeAppearance) publish { workspace.snapshot(owner) } else null
         val reminderSettings = if (includeAppearance) reminders.exportSettings() else null
-        val data = db.snapshot(
-            owner, if (scheduleOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
-            workspace = state, reminders = reminderSettings,
-        )
         val context = currentCoroutineContext()
+        fun checkExport() {
+            context.ensureActive()
+            checkSession()
+            if (includeStudy && studyRevision != session.studyRevisions.value) {
+                throw BackupFailure("学习通账号已变更，请重新导出")
+            }
+        }
+        val data = db.snapshot(
+            owner, if (schoolDataOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
+            workspace = state, reminders = reminderSettings,
+            skipFutureHistory = skipFutureHistory, checkActive = ::checkExport,
+        )
         fun write(files: WallpaperFiles?): String {
             if (data.size == 0 && study == null && appearance == null && files == null) {
                 throw BackupFailure("当前账号还没有可备份的数据")
             }
             var opened = false
             try {
-                fun checkExport() {
-                    context.ensureActive()
-                    checkSession()
-                    if (includeStudy && studyRevision != session.studyRevisions.value) {
-                        throw BackupFailure("学习通账号已变更，请重新导出")
-                    }
-                }
                 BackupCodec.write(data, password, files, ::checkExport) {
                     checkExport()
                     val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
@@ -165,7 +167,7 @@ internal class BackupRepository(
         val files = images
         val prepared = files?.let(wallpaper::prepare)
         // Resolve the old room against local evidence before importing any new readings.
-        if (!scheduleOnly) electricity.readRoomNo()
+        if (!schoolDataOnly) electricity.readRoomNo()
         val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
             data.study.seal(owner)
         } else {
@@ -242,6 +244,11 @@ internal fun AccountBackup.exportNotes() = buildString {
         append("\n超大旧课表已按学期精简，保留全部课次和教学周。本机原始数据未改动。")
     }
     if (omittedGradeTerms > 0) {
-        append("\n已保留当前成绩目录及对应记录。受备份条数限制，目录外另有 ${omittedGradeTerms} 个学期的成绩仅保留在本机。")
+        append("\n已保留当前成绩目录及对应记录。目录外有 $omittedGradeTerms 个学期的成绩仅保留在本机。")
+        when (omittedFutureTerms) {
+            0 -> append("这些记录超出了备份条数限制。")
+            omittedGradeTerms -> append("这些记录的采集时间异常。")
+            else -> append("其中 $omittedFutureTerms 个学期的采集时间异常，其余超出了备份条数限制。")
+        }
     }
 }

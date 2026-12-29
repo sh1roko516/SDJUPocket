@@ -1,9 +1,17 @@
 package com.sh1roko.sdjupocket.data.backup
 
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.contracts.academic.Credits
+import com.sh1roko.sdjupocket.contracts.academic.Exam
+import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
+import com.sh1roko.sdjupocket.contracts.academic.Grade
+import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
+import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
+import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.RuleKind
@@ -18,6 +26,7 @@ import com.sh1roko.sdjupocket.school.SchoolId
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import java.io.ByteArrayOutputStream
 import java.time.LocalTime
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -40,7 +49,12 @@ class SchoolBackupCodecTest {
         school: SchoolId = this.school,
         rules: List<ScheduleRule> = emptyList(),
         courses: List<CourseBackup> = listOf(course),
-    ) = AccountBackup(owner, "", emptyList(), emptyList(), emptyList(), courses, rules = rules, school = school)
+        academic: List<AcademicRow> = emptyList(),
+        omitted: Int = 0,
+    ) = AccountBackup(
+        owner, "", emptyList(), emptyList(), emptyList(), courses, rules = rules, school = school,
+        academic = academic, omittedGradeTerms = omitted,
+    )
 
     @Test fun scopedBackupPreservesSourceChoiceLocalTablesAndIndependentRules() {
         val semester = Semester.Legacy
@@ -105,18 +119,18 @@ class SchoolBackupCodecTest {
         assertTrue(directory.listFiles()!!.isEmpty())
     }
 
-    @Test fun scheduleOnlyWriterAndDirectMergeRejectUnrelatedDomainsBeforeAccessingFiles() {
+    @Test fun scopedWriterAndDirectMergeRejectUnrelatedDomainsBeforeAccessingFiles() {
         val courses = listOf(course)
+        val rows = AcademicSection.Exams.encode(emptyList(), 1)
         for (invalid in listOf(
             AccountBackup(owner, "", emptyList(), emptyList(), listOf(BalanceSnapshot("2026-09-14", 2.0)), courses,
-                school = school),
+                school = school, academic = rows),
             AccountBackup(owner, "", emptyList(), emptyList(), emptyList(), courses, school = school,
-                study = StudyCredentials("sample", "demo")),
+                study = StudyCredentials("sample", "demo"), academic = rows),
             AccountBackup(owner, "", emptyList(), emptyList(), emptyList(), courses, school = school, legacyStudy = true),
+            AccountBackup(owner, "999901", emptyList(), emptyList(), emptyList(), courses, school = school, academic = rows),
             AccountBackup(owner, "", emptyList(), emptyList(), emptyList(), courses, school = school,
-                academic = listOf(AcademicRow("exams", 1, byteArrayOf(0)))),
-            AccountBackup(owner, "", emptyList(), emptyList(), emptyList(), courses, school = school,
-                appearance = UserSettings(), workspace = WorkspaceState.migrate(), reminders = ReminderSettings()),
+                appearance = UserSettings(), workspace = WorkspaceState.migrate(), reminders = ReminderSettings(), academic = rows),
         )) {
             assertThrows(BackupFailure::class.java) { invalid.checkContents() }
             assertThrows(BackupFailure::class.java) {
@@ -124,8 +138,115 @@ class SchoolBackupCodecTest {
             }
         }
         val files = WallpaperFiles(temp.root.resolve("missing"), null, null)
+        for (data in listOf(sample(), sample(academic = rows))) {
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.write(data, password, files, {}) { error("unexpected document write") }
+            }
+        }
+    }
+
+    @Test fun mixedAcademicRecordsUseV14WhileSdjuKeepsV6() {
+        val exam = Exam("示例考试", "期末", "上午", "教学楼", mapOf("座位" to "01"))
+        val grade = Grade("实验课", "优", true, "3", "4", emptyMap())
+        val plan = TrainingPlan("示例培养方案", Credits("4", "3", "0", "1", emptyMap()), emptyList())
+        val rows = AcademicSection.Exams.encode(listOf(ExamGroup(false, listOf(exam), emptyList())), 10) +
+            AcademicSection.Grades.encode(listOf(GradeTerm("秋季", listOf(grade), "17")), 20) +
+            AcademicSection.Plan.encode(plan, 30)
+        for ((id, version) in listOf(school to 14, SchoolId.Sdju to 6)) {
+            val data = sample(id, rules = listOf(rule), academic = rows)
+            val bytes = BackupCodec.encode(data, password)
+            assertEquals(version, bytes[7].toInt())
+            val restored = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, id)
+            assertEquals(data.courses, restored.courses)
+            assertEquals(data.rules, restored.rules)
+            assertEquals(rows.size, restored.academic.size)
+            for ((before, after) in rows.zip(restored.academic)) {
+                assertEquals(before.key, after.key)
+                assertEquals(before.fetchedAt, after.fetchedAt)
+                assertArrayEquals(before.payload, after.payload)
+            }
+        }
+    }
+
+    @Test fun futureGradeRowsCannotBlockLaterRestoresOrPartiallyMergeTheIndex() {
+        val rows = AcademicSection.Grades.encode(listOf(GradeTerm("秋", emptyList(), "17")), 20)
+        val future = AcademicRow(rows.last().key, Long.MAX_VALUE, rows.last().payload)
+        for (id in listOf(school, SchoolId.Sdju)) {
+            val archive = LocalScheduleArchive(id, SdjuScheduleFormat)
+            val original = sample(id, courses = emptyList(), academic = listOf(rows.first(), future))
+            // An older installation could write this archive. It must not merge any part of it.
+            assertThrows(BackupFailure::class.java) { BackupMerge(owner, original, archive) }
+            val failure = assertThrows(BackupFailure::class.java) {
+                BackupCodec.write(original, password, null, {}) { error("destination opened") }
+            }
+            assertTrue(failure.message.orEmpty().contains("采集时间异常"))
+            val valid = sample(id, courses = emptyList(), academic = rows)
+            assertEquals(2, BackupMerge(owner, valid, archive).data.academic.size)
+        }
+    }
+
+    @Test fun reasonableClockDriftStillAllowsExportAndRestore() {
+        val time = System.currentTimeMillis() + 60_000L
+        val exams = AcademicSection.Exams.encode(emptyList(), time)
+        val data = sample(courses = emptyList(), academic = exams)
+        data.checkAcademicTimes(time)
+        assertThrows(BackupFailure::class.java) { data.checkAcademicTimes(time - 1) }
+        val bytes = BackupCodec.encode(data, password)
+        val decoded = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, school)
+        val merged = BackupMerge(owner, decoded, LocalScheduleArchive(school, SdjuScheduleFormat))
+        assertEquals(time, merged.data.academic.single().fetchedAt)
+    }
+
+    @Test fun academicOnlyRestoreRequiresBothIdentitiesAndExactLength() {
+        val rows = AcademicSection.Exams.encode(emptyList(), 42)
+        val bytes = BackupCodec.encode(sample(courses = emptyList(), academic = rows), password)
+        assertEquals(14, bytes[7].toInt())
+        val restored = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, school)
+        assertEquals(1, restored.size)
+        assertEquals(42L, AcademicSection.Exams.restore(restored.academic)!!.fetchedAt)
+        assertThrows(BackupFailure::class.java) { BackupCodec.decode(bytes.inputStream(), password, owner) }
         assertThrows(BackupFailure::class.java) {
-            BackupCodec.write(sample(), password, files, {}) { error("unexpected document write") }
+            BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, SchoolId("another"))
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.decodeForSchool(bytes.inputStream(), password, "another-student", school)
+        }
+        for (invalid in listOf(bytes.copyOf(bytes.lastIndex), bytes + byteArrayOf(1))) {
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decodeForSchool(invalid.inputStream(), password, owner, school)
+            }
+        }
+    }
+
+    @Test fun omittedHistoricGradesAreReportedOnlyOnTheExportingDevice() {
+        val grades = AcademicSection.Grades
+        val terms = (1..128).map { GradeTerm("学期 $it", emptyList(), it.toString()) }
+        val history = grades.encode(listOf(GradeTerm("旧学期", emptyList(), "129")), 1).drop(1)
+        val rows = grades.encode(terms, 2) + AcademicSection.Exams.encode(emptyList(), 2) +
+            AcademicSection.Plan.encode(TrainingPlan("示例", Credits("0", "0", "", "", emptyMap()), emptyList()), 2)
+        val data = sample(academic = academicForExport(rows + history), omitted = 1)
+        assertTrue(data.exportNotes().contains("1 个学期"))
+        val bytes = BackupCodec.encode(data, password)
+        val restored = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, school)
+        assertEquals(0, restored.omittedGradeTerms)
+        assertEquals(terms.map { it.semester }, grades.restore(restored.academic)!!.data.map { it.semester })
+        assertFalse(restored.academic.any { it.key == "grade:129" })
+    }
+
+    @Test fun malformedAcademicRowsCannotReachTheWriterOrMergePlan() {
+        val exams = AcademicSection.Exams.encode(emptyList(), 1).single()
+        for (invalid in listOf(
+            sample(omitted = 1),
+            sample(academic = listOf(exams), omitted = -1),
+            sample(academic = listOf(exams, exams)),
+            sample(academic = List(AcademicRow.MAX_ROWS + 1) { AcademicRow("grade:$it", 1, exams.payload) }),
+            sample(academic = listOf(AcademicRow("unknown", 1, exams.payload))),
+            sample(academic = listOf(AcademicRow("exams", 0, exams.payload))),
+            sample(academic = listOf(AcademicRow("exams", 1, exams.payload + byteArrayOf(1)))),
+            sample(academic = listOf(AcademicRow("plan", 1, byteArrayOf(1)))),
+        )) {
+            assertThrows(BackupFailure::class.java) { invalid.checkContents() }
+            assertThrows(BackupFailure::class.java) { BackupCodec.encode(invalid, password) }
         }
     }
 

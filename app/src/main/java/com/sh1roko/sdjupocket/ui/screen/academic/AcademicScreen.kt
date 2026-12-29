@@ -58,7 +58,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.contracts.academic.Credits
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.contracts.academic.Fields
@@ -98,7 +97,7 @@ private fun <T> StateFlow<AcademicState<T>>.collectSection(shown: Boolean): Acad
     if (shown) collectAsStateWithLifecycle().value else remember { AcademicState<T>() }
 
 @Composable
-internal fun AcademicScreen(plan: Boolean, active: Boolean, onBack: () -> Unit, model: AcademicViewModel = viewModel()) {
+internal fun AcademicScreen(plan: Boolean, active: Boolean, onBack: () -> Unit, model: AcademicViewModel) {
     val exams = model.exams.state.collectSection(!plan)
     val grades = model.grades.state.collectSection(!plan)
     val training = model.plan.state.collectSection(plan)

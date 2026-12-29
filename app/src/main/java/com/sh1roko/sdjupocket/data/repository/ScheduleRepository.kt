@@ -6,7 +6,7 @@ import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
-import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
+import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.local.db.saveRule
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -63,7 +63,7 @@ internal class ScheduleRepository(
         return AcademicTerm.restore(today, cacheStore.selectedTerm(school, owner, AcademicTerm.current(today).key))
     }
 
-    private fun recordOwner() = db.findAccount(owner)?.let { ScheduleOwner(school, it.id) }
+    private fun recordOwner() = db.findAccount(owner)?.let { SchoolAccountId(school, it.id) }
 
     /** The host checks the captured generation and activation again after constructing this adapter. */
     inner class Source : ScheduleSource {
@@ -271,7 +271,7 @@ internal class ScheduleRepository(
         private fun stored(term: AcademicTerm): SchoolRecord? = schoolRows.get(key(term)) {
             val id = recordOwner()
             val row = id?.let { db.loadCourseCache(it, term.key) }
-            val source = if (row != null) checkNotNull(id) else ScheduleOwner(school, -1L)
+            val source = if (row != null) checkNotNull(id) else SchoolAccountId(school, -1L)
             val cached = row ?: run {
                 if (school != SchoolId.Sdju) return@get null
                 val saved = cacheStore.scheduleSavedAt
@@ -314,10 +314,10 @@ internal class ScheduleRepository(
     private fun AcademicTerm.containsStartOfCache(at: Long): Boolean =
         this == AcademicTerm.current(Instant.ofEpochMilli(at).atZone(campusTimeZone).toLocalDate())
 
-    private fun resolveOwner(): ScheduleOwner? {
+    private fun resolveOwner(): SchoolAccountId? {
         if (owner.isBlank()) return null
         val id = db.findAccount(owner)?.id ?: db.upsertAccount(owner, sessionStore.userName)
-        return if (id >= 0L) ScheduleOwner(school, id) else null
+        return if (id >= 0L) SchoolAccountId(school, id) else null
     }
 
     /** Runs under the account commit gate. Never wait for a network refresh inside that gate. */
@@ -335,7 +335,7 @@ internal class ScheduleRepository(
 }
 
 internal fun CourseCacheRow.asSchedule(
-    expected: ScheduleOwner, semester: AcademicTerm, responses: ScheduleResponses,
+    expected: SchoolAccountId, semester: AcademicTerm, responses: ScheduleResponses,
 ): ScheduleLoadResult? {
     if (owner != expected || term != semester.key) return null
     return try {
