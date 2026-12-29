@@ -34,6 +34,7 @@ internal class NoticeService(
     private val lifetime = Job()
     private class Feed {
         val lock = Mutex()
+        val origin = Headline.Origin()
         // Each window owns its unsaved tail. A different window can still reopen the last
         // complete page. Only publishing a replacement, not reading disk, retires the tails.
         @Volatile var retained: NoticeList? = null
@@ -92,9 +93,11 @@ internal class NoticeService(
         }
     }
 
-    // append already copies and deduplicates the merged rows. Freeze either path before saving.
-    private fun NoticeList.snapshotAfter(previous: NoticeList? = null): NoticeList {
-        val merged = previous?.append(this) ?: copy(items = items.distinctBy { it.url })
+    // Stamp only the incoming rows. Existing rows keep working during same-source background
+    // updates. Even identical DTOs reused by two providers must yield independent handles.
+    private fun Feed.publishable(batch: NoticeList, previous: NoticeList? = null): NoticeList {
+        val bound = batch.copy(items = batch.items.map(origin::publish))
+        val merged = previous?.append(bound) ?: bound.copy(items = bound.items.distinctBy { it.url })
         return merged.copy(items = Collections.unmodifiableList(merged.items))
     }
 
@@ -136,7 +139,7 @@ internal class NoticeService(
     /** Called only under the category lock. Never turn cancelled reads into cache misses. */
     private suspend fun restore(category: NoticeCategory, feed: Feed) {
         val page = try {
-            index.read(category)?.takeIf { it.items.size <= NoticeIndexStore.MAX_ITEMS }?.snapshotAfter()
+            index.read(category)?.takeIf { it.items.size <= NoticeIndexStore.MAX_ITEMS }?.let { feed.publishable(it) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -157,7 +160,7 @@ internal class NoticeService(
             }
             val page = provider.list(category, previous?.next)
             currentCoroutineContext().ensureActive()
-            val fresh = page.snapshotAfter(previous)
+            val fresh = feed.publishable(page, previous)
             val saved = save(category, feed, fresh, previous)
             feed.publish(previous, fresh, saved)
             NoticeRefresh(fresh, saved = saved)
@@ -192,6 +195,7 @@ internal class NoticeService(
     }
 
     override suspend fun article(category: NoticeCategory, item: Headline): Article = request {
+        if (!feeds.getValue(category).origin.owns(item)) throw NoticeError("通知来源已变化，请返回列表重新打开")
         val article = source(category).article(item)
         article.copy(
             pdf = article.pdf?.bound(),

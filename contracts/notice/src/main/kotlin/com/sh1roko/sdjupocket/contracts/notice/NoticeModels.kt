@@ -8,7 +8,16 @@ enum class NoticeCategory(val label: String) {
 }
 
 /** A stable, credential-free article address and the display date supplied by the source. */
-data class Headline(val title: String, val date: String, val url: String, val source: String = "")
+data class Headline(val title: String, val date: String, val url: String, val source: String = "") {
+    // Deliberately outside the value fields. Copying or decoding a row does not grant read access.
+    private var origin: Origin? = null
+
+    /** One opaque stamp per live reader and category. A stamp never references a service or account. */
+    class Origin {
+        fun publish(row: Headline): Headline = row.copy().also { it.origin = this }
+        fun owns(row: Headline): Boolean = row.origin === this
+    }
+}
 
 /** An immutable index snapshot. The source owns the opaque next cursor. Updated is epoch milliseconds. */
 data class NoticeList(

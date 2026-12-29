@@ -53,12 +53,14 @@ class NoticeServiceTest {
         val requests = mutableListOf<Pair<NoticeCategory, String?>>()
         var load: suspend () -> NoticeList = { first }
         var fileReads = 0
+        var articleReads = 0
         override suspend fun list(category: NoticeCategory, cursor: String?): NoticeList {
             requests += category to cursor
             return load()
         }
 
         override suspend fun article(item: Headline): Article {
+            articleReads++
             val file = NoticeResource {
                 fileReads++
                 NoticeBytes(byteArrayOf(1), "image/png")
@@ -147,9 +149,9 @@ class NoticeServiceTest {
         val offline = NoticeService(public, null, store)
         assertEquals(first, offline.snapshot(Campus))
         assertTrue(runCatching { offline.refresh(Campus) }.exceptionOrNull() is NoticeError)
-        assertTrue(runCatching { offline.article(Campus, headline(1)) }.exceptionOrNull() is NoticeError)
+        assertTrue(runCatching { offline.article(Campus, offline.snapshot(Campus)!!.items.single()) }.exceptionOrNull() is NoticeError)
         assertEquals(first, offline.refresh(School).list)
-        assertEquals("public", offline.article(Week, headline(1)).heading)
+        assertEquals("public", offline.article(School, offline.snapshot(School)!!.items.single()).heading)
         assertEquals(listOf(School to null), public.requests)
     }
 
@@ -160,7 +162,7 @@ class NoticeServiceTest {
         assertEquals(NoticeList(listOf(headline(1), headline(2)), null, 100), next)
         assertEquals(next, service.refresh(Campus, next).list)
         assertEquals(next, cache[Campus])
-        assertEquals("campus", service.article(Campus, headline(2)).heading)
+        assertEquals("campus", service.article(Campus, next.items.last()).heading)
         assertEquals(listOf(Campus to null, Campus to "second"), campus.requests)
         assertTrue(public.requests.isEmpty())
     }
@@ -312,7 +314,7 @@ class NoticeServiceTest {
     }
 
     @Test fun closingAccountCancelsPendingCallsAndRevokesExistingResources() = runBlocking {
-        val article = service.article(Campus, headline(1))
+        val article = service.article(Campus, service.refresh(Campus).list.items.single())
         val image = article.images.values.single()
         image.read()
         campus.load = {
@@ -331,6 +333,24 @@ class NoticeServiceTest {
         assertTrue(runCatching { article.pdf!!.read() }.exceptionOrNull() is CancellationException)
         assertTrue(runCatching { service.snapshot(Week) }.exceptionOrNull() is CancellationException)
         assertEquals(1, campus.fileReads)
+    }
+
+    @Test fun articleOwnershipSurvivesRefreshButCannotCrossFeedsOrLogins() = runBlocking {
+        val original = service.refresh(School).list.items.single()
+        val other = NoticeService(public, campus, store)
+        val restored = other.snapshot(School)!!.items.single()
+        val foreign = other.refresh(School).list.items.single()
+        val wrongCategory = service.refresh(Week).list.items.single()
+        service.refresh(School)
+        for (row in listOf(restored, foreign, wrongCategory, original.copy(), first.items.single())) {
+            assertEquals(original, row)
+            assertTrue(runCatching { service.article(School, row) }.exceptionOrNull() is NoticeError)
+        }
+        assertEquals(0, public.articleReads)
+        assertEquals("public", service.article(School, original).heading)
+        assertEquals("public", other.article(School, restored).heading)
+        assertEquals(2, public.articleReads)
+        other.close()
     }
 
     @Test fun onlyTheLatestPageFromThisAccountAndCategoryCanBeAppended() = runBlocking {

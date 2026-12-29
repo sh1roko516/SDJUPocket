@@ -50,6 +50,9 @@ interface NoticeReaderService {
     // keep paging its unpersisted tail until a new first page or complete successor replaces it.
     suspend fun refresh(category: NoticeCategory, previous: NoticeList? = null): NoticeRefresh
 
-    /** Resolve an article through the source that owns this category. */
+    /**
+     * Use the actual item published by this reader for this category, including restored items.
+     * A raw, copied or foreign headline is not a valid article request, even on a shared portal.
+     */
     suspend fun article(category: NoticeCategory, item: Headline): Article
 }
