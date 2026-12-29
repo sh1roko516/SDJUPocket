@@ -95,6 +95,41 @@ class WidgetDataTest {
         assertTrue(weekCellText(many.take(1), true).label.length < 80)
     }
 
+    @Test fun weekRowsKeepSpaceForTheDateHeadingAndUseTheDeclaredMinimumWhenSizeIsMissing() {
+        assertEquals(2, weekCellLines(0, 1f))
+        assertEquals(2, weekCellLines(140, 1f))
+        assertEquals(2, weekCellLines(250, 1f))
+        assertEquals(2, weekCellLines(250, 1.65f))
+        assertEquals(1, weekCellLines(250, 2f))
+        assertEquals(3, weekCellLines(332, 1.3f))
+        assertEquals(3, weekCellLines(800, 1f))
+    }
+
+    @Test fun shortWeekRowsKeepOverlapCountAndDoNotShortenWideTilesOrSpokenNames() {
+        val english = agenda("08:09").next!!.copy(name = "大学英语", place = "信息楼 B205")
+        val courses = listOf(english, english.copy(name = "机械设计"))
+        val full = weekCellText(courses, true)
+        assertEquals("大学英语 +1", full.label)
+        val compact = weekCellText(courses, true, lines = 2, widthDp = 250)
+        val wide = weekCellText(courses, true, lines = 2, widthDp = 340)
+        val single = weekCellText(courses, true, lines = 1, widthDp = 250)
+        assertEquals("大学\n+1", compact.label)
+        assertEquals("+1 大学英语", wide.label)
+        assertEquals("2节", single.label)
+        assertTrue(listOf(compact, wide, single).all { it.description == full.description })
+        assertEquals("大学英语 信息楼 B205，机械设计 信息楼 B205", full.description)
+    }
+
+    @Test fun compactWeekCellsKeepUnicodeIntactAndRespectHiddenClassrooms() {
+        val course = agenda("08:09").next!!.copy(name = "新🔔课程", place = "实训楼")
+        val single = weekCellText(listOf(course), false, lines = 2)
+        assertEquals(WeekCellText("新🔔课程", "新🔔课程"), single)
+        val compact = weekCellText(List(120) { course }, false, lines = 2)
+        assertEquals("新🔔\n+119", compact.label)
+        assertTrue(compact.description.endsWith("另有117门课"))
+        assertFalse("实训楼" in compact.description)
+    }
+
     @Test fun classStartsAndEndsAtTheActualMinute() {
         val before = agenda("08:09")
         assertEquals(monday.atTime(8, 10), before.nextChange())

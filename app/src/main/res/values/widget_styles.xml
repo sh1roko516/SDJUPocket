@@ -66,6 +66,16 @@
         <item name="android:background">@drawable/widget_tint</item>
         <item name="android:textColor">@color/widget_blue</item>
     </style>
+    <!-- Fixed steps keep narrow grid cells readable when the scaled sizes no longer fit. -->
+    <array name="widget_grid_sizes">
+        <item>9dp</item>
+        <item>9.5dp</item>
+        <item>10dp</item>
+        <item>10.5dp</item>
+        <item>9sp</item>
+        <item>10sp</item>
+        <item>11sp</item>
+    </array>
     <style name="WidgetCell" parent="WidgetText">
         <item name="android:layout_height">match_parent</item>
         <item name="android:layout_width">0dp</item>
@@ -74,6 +84,9 @@
         <item name="android:textColor">@color/widget_blue</item>
         <item name="android:gravity">center</item>
         <item name="android:textSize">11sp</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizePresetSizes">@array/widget_grid_sizes</item>
+        <item name="android:lineSpacingMultiplier">0.92</item>
         <item name="android:maxLines">3</item>
         <item name="android:breakStrategy">balanced</item>
         <item name="android:background">@drawable/widget_line</item>

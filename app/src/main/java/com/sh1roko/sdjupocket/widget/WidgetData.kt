@@ -119,15 +119,40 @@ internal data class WidgetData(
     val hidden: String? = null,
 )
 
+// Matches the minimum and resize dimensions in widget_week.xml.
+internal const val WEEK_MIN_DP = 250
+
+/** Reserve the panel insets, heading, weekday strip and 1dp margins above and below each slot. */
+internal fun weekCellLines(heightDp: Int, fontScale: Float): Int {
+    val slots = ScheduleEntry.TIME_SLOTS.size
+    val heading = 24 * fontScale.coerceAtLeast(1f)
+    // Some launchers omit the size or initially send the short widget's height.
+    val available = heightDp.coerceAtLeast(WEEK_MIN_DP) - 36 - heading - 28 - 2 * slots
+    // A line of CJK glyphs at the 9dp lower preset uses about 13.5dp including leading.
+    return (available / (slots * 13.5f)).toInt().coerceIn(1, 3)
+}
+
 internal data class WeekCellText(val label: String, val description: String)
 
 /**
  * RemoteViews repeats each spanning lesson in every occupied slot. Keep the entire
  * grid bounded even when an imported calendar contains hundreds of overlapping events.
  */
-internal fun weekCellText(matches: List<ScheduleEntry>, showPlace: Boolean): WeekCellText {
+internal fun weekCellText(
+    matches: List<ScheduleEntry>,
+    showPlace: Boolean,
+    lines: Int = 3,
+    widthDp: Int = WEEK_MIN_DP,
+): WeekCellText {
     val first = matches.firstOrNull() ?: return WeekCellText("", "")
+    // The 36dp time column and two 22dp insets are outside the grid. Each day has 1dp side margins.
+    val cellWidth = (widthDp - 44 - 36) / 7 - 2
     val label = when {
+        matches.size > 1 && lines == 1 -> "${matches.size}节"
+        // Below three glyphs per line keep a separate line for the overlap count.
+        matches.size > 1 && lines == 2 && cellWidth < 29 ->
+            first.name.prefix(2, "") + "\n+" + (matches.size - 1)
+        matches.size > 1 && lines == 2 -> "+${matches.size - 1} " + first.name.prefix(4, "")
         matches.size > 1 -> first.name.prefix(4, "") + " +" + (matches.size - 1)
         showPlace && first.place.isNotBlank() ->
             first.name.prefix(40) + "\n" + first.place.trim().substringAfterLast(' ').prefix(30)

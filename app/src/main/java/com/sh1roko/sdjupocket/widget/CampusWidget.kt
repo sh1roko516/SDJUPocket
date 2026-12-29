@@ -156,13 +156,16 @@ internal object WidgetUpdates {
             val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
                 else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
+            val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
+                else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, WEEK_MIN_DP)
             val hidden = privacyMessage() ?: kind.disabledMessage(snapshot)
-            val views = kind.build(context, hidden?.let { WidgetData(hidden = it) } ?: data, height, appearance)
+            fun build(content: WidgetData) = kind.build(context, content, height, appearance, width = width)
+            val views = build(hidden?.let { WidgetData(hidden = it) } ?: data)
             runCatching {
                 synchronized(session) {
                     val reason = privacyMessage()
                     val safe = if (reason == null || reason == hidden) views else
-                        kind.build(context, WidgetData(hidden = reason), height, appearance)
+                        build(WidgetData(hidden = reason))
                     // A switch always queues a fresh render. Never publish from the previous activation.
                     modules.withSnapshot { if (it === snapshot) manager.updateAppWidget(id, safe) }
                 }

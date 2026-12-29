@@ -56,6 +56,7 @@ internal enum class WidgetKind(
         height: Int,
         style: WidgetAppearance,
         preview: Boolean = false,
+        width: Int = WEEK_MIN_DP,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, layout)
         val palette = WidgetPalette(context, style)
@@ -104,7 +105,7 @@ internal enum class WidgetKind(
                 views.visible(R.id.widget_message, empty != null)
                 if (this == Day) views.daily(context, palette, if (problem == null) agenda else null, height, style)
                 else views.weekly(context, palette, if (empty == null) agenda else null,
-                    if (problem == null) agenda?.week else null, style)
+                    if (problem == null) agenda?.week else null, style, width, height)
             }
         }
         return views
@@ -196,7 +197,10 @@ internal enum class WidgetKind(
             else -> "这周没有安排课程"
         }
 
-        private fun RemoteViews.weekly(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?, style: WidgetAppearance) {
+        private fun RemoteViews.weekly(
+            context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?,
+            style: WidgetAppearance, width: Int, height: Int,
+        ) {
             setTextViewText(R.id.widget_badge, week?.let { "第 $it 周" }.orEmpty())
             palette.badge(this, false)
             visible(R.id.widget_badge, week != null && style[WidgetOption.WeekBadge])
@@ -216,6 +220,7 @@ internal enum class WidgetKind(
                 palette.tint(this, id, R.color.widget_monet_active)
                 palette.text(this, id, if (i == agenda.dayIndex) palette.onActive else palette.muted)
             }
+            val lines = weekCellLines(height, context.resources.configuration.fontScale)
             ScheduleEntry.TIME_SLOTS.forEachIndexed { index, (time, _) ->
                 val row = RemoteViews(context.packageName, R.layout.widget_week_row)
                 row.setTextViewText(R.id.widget_slot, if (style[WidgetOption.WeekSlots]) "时段${index + 1}" else time)
@@ -224,7 +229,8 @@ internal enum class WidgetKind(
                     val matches = agenda.cell(day, index + 1)
                     val first = matches.firstOrNull()
                     val live = matches.any(agenda::ongoing)
-                    val text = weekCellText(matches, style[WidgetOption.WeekPlace])
+                    val text = weekCellText(matches, style[WidgetOption.WeekPlace], lines, width)
+                    if (first != null && lines < 3) row.setInt(id, "setMaxLines", lines)
                     row.setTextViewText(id, text.label)
                     row.setContentDescription(id, text.description)
                     row.setInt(id, "setBackgroundResource", when {
