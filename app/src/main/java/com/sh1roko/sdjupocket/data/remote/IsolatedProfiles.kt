@@ -19,13 +19,13 @@ internal class IsolatedProfiles(private val prefix: String) {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
     } == true
 
-    fun attach(web: WebView, name: String) {
+    fun attach(web: WebView, name: String, inUse: Set<String> = emptySet()) {
         require(name.startsWith(prefix))
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             WebViewCompat.setProfile(web, name)
             // Old profiles are removed with retries; a loaded profile may outlive this call.
             ProfileStore.getInstance().allProfileNames
-                .filter { it.startsWith(prefix) && it != name }
+                .filter { it.startsWith(prefix) && it != name && it !in inUse }
                 .forEach(::clear)
         } else {
             error("WebView profiles unavailable")

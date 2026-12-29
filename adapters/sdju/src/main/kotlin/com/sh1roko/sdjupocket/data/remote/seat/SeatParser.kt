@@ -7,67 +7,7 @@ import java.time.format.DateTimeFormatter
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class SeatTab(val label: String) {
-    Book("预约"), Current("我的预约"), History("预约记录"), Breaches("违约记录")
-}
-
-internal data class SeatQuery(
-    val tab: SeatTab = SeatTab.Book,
-    val room: Boolean = false,
-    val day: LocalDate? = null,
-    val building: String = "",
-    val page: Int = 1,
-    val recordKind: Int = 0,
-) {
-    val recordKinds get() = if (room) listOf("1" to "普通空间", "2" to "大型空间")
-        else listOf("1" to "普通座位", "3" to "研习座位", "4" to "考研座位")
-
-    val recordPath get() = when {
-        room && tab == SeatTab.Breaches -> "seminar/reneges"
-        room -> "seminar/books"
-        tab == SeatTab.Breaches -> "member/seatRenege"
-        else -> "member/seat"
-    }
-
-    val schoolRoute get() = when (tab) {
-        SeatTab.Book -> if (room) "space" else "seat"
-        SeatTab.Current -> "current"
-        else -> if (room) "profile/area-record" else "profile/seat-record"
-    }
-}
-
-internal data class Place(val id: String, val name: String, val detail: String, val building: String)
-internal data class Entry(val title: String, val time: String, val status: String)
-internal data class SeatPage(
-    val days: List<LocalDate> = emptyList(),
-    val day: LocalDate? = null,
-    val places: List<Place> = emptyList(),
-    val records: List<Entry> = emptyList(),
-    val pages: Int = 1,
-    val buildings: List<Pair<String, String>> = emptyList(),
-    val building: String = "",
-)
-
-internal data class Selection(val place: Place, val day: LocalDate, val room: Boolean) {
-    fun route(seat: Spot? = null): String {
-        val page = if (room) "space/apply" else "seat/appointment"
-        val choice = if (seat != null && seat.available && !room) "&seat_id=" + seat.id else ""
-        return page + "?id=" + place.id + "&date=" + day + choice
-    }
-}
-
-internal data class Spot(val id: String, val name: String, val available: Boolean)
-internal data class Period(val start: String, val end: String) {
-    val label get() = "$start – $end"
-}
-
-internal data class Availability(
-    val periods: List<Period> = emptyList(),
-    val spots: List<Spot> = emptyList(),
-    val notes: List<String> = emptyList(),
-)
-
-internal object SeatParser {
+object SeatParser {
     private val idPattern = Regex("[0-9a-zA-Z_-]{1,64}")
     private val clock = Regex("""\b(?:[01]\d|2[0-3]):[0-5]\d""")
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
@@ -140,6 +80,7 @@ internal object SeatParser {
 
     // Room axis values are minutes from midnight. Some deployments also return HH:mm strings.
     private fun axisTime(raw: String): String? {
+        if (raw == "24:00" || raw == "24:00:00") return "24:00"
         val minutes = raw.toIntOrNull() ?: return clock.find(raw)?.value
         if (minutes !in 0..1440) return null
         return (minutes / 60).toString().padStart(2, '0') + ":" + (minutes % 60).toString().padStart(2, '0')

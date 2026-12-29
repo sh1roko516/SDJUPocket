@@ -4,7 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
+import com.sh1roko.sdjupocket.features.map.MapRegistration
+import com.sh1roko.sdjupocket.features.map.MapRegistration.View as MapPage
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
+import com.sh1roko.sdjupocket.features.seats.SeatRegistration
+import com.sh1roko.sdjupocket.features.seats.SeatRegistration.View as SeatPageRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration.View as WeekView
 import com.sh1roko.sdjupocket.features.station.StationRegistration
@@ -80,8 +84,15 @@ internal enum class Builtin(
         { TabDadaCodeIcon }, requires = listOf(Card)),
     Station(StationRegistration.id, StationRegistration.title, StationRegistration.description, { MiuixIcons.Store }),
     StationView(StationPage.id, StationPage.title, StationPage.description, { MiuixIcons.Store }, requires = listOf(Station)),
-    Map("official.map", "校园地图", "校区切换、定位与离线底图", { MiuixIcons.Location }),
-    Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录", { MiuixIcons.GridView });
+    Map(MapRegistration.id, MapRegistration.title, MapRegistration.description, { MiuixIcons.Location }),
+    MapView(MapPage.id, MapPage.title, MapPage.description, { MiuixIcons.Location }, requires = listOf(Map)),
+    MapLocation("official.map.location", "地图定位", "在校园地图上显示当前位置和朝向",
+        { MiuixIcons.Location }, requires = listOf(MapView)),
+    Seats(SeatRegistration.id, SeatRegistration.title, SeatRegistration.description, { MiuixIcons.GridView }),
+    SeatsView(SeatPageRegistration.id, SeatPageRegistration.title, SeatPageRegistration.description,
+        { TabScheduleIcon }, requires = listOf(Seats)),
+    SeatBooking("official.seats.booking", "学校预约表单", "在学校页面确认、管理或取消预约",
+        { MiuixIcons.Tasks }, requires = listOf(SeatsView));
 
     constructor(page: ReaderPage<ImageVector, *>) : this(
         page.reader.module.descriptor.id, page.title, page.subtitle, page.icon,
@@ -332,12 +343,22 @@ private val catalog: Catalog = Catalog().apply {
         service(reader.module, reader.offer, reader.title)
         card(StationRegistration.summary, OverviewItem.Station, stationSummary())
     }
-    Builtin.Map.page("campus", Destination.CampusMap, "校园地图", Section.Life, 30, "校区切换、定位与离线底图", "open") {
-        active, back -> CampusMapScreen(onBack = back, active = active)
+    with(Builtin.Map) {
+        val reader = MapRegistration.reader
+        service(reader.module, reader.offer, reader.title)
     }
-    Builtin.Seats.page("book", Destination.Seats, "座位预约", Section.School, 40, "图书馆座位、研讨室与预约记录", "open", icon = { TabScheduleIcon }) {
-        active, back -> SeatScreen(active, back)
+    Builtin.MapView.page(
+        MapPage.page, Destination.CampusMap, MapPage.title, Section.Life,
+        MapPage.position, MapPage.description, MapPage.action, namespace = Builtin.Map,
+    ) { active, back -> CampusMapScreen(onBack = back, active = active) }
+    with(Builtin.Seats) {
+        val reader = SeatRegistration.reader
+        service(reader.module, reader.offer, reader.title)
     }
+    Builtin.SeatsView.page(
+        SeatPageRegistration.page, Destination.Seats, SeatPageRegistration.title, Section.School,
+        SeatPageRegistration.position, SeatPageRegistration.description, SeatPageRegistration.action, namespace = Builtin.Seats,
+    ) { active, back -> SeatScreen(active, back) }
     checkAndSort()
 }
 

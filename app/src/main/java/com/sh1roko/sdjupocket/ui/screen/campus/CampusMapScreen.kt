@@ -1,20 +1,9 @@
 package com.sh1roko.sdjupocket.ui.screen.campus
 
-import android.Manifest.permission.ACCESS_COARSE_LOCATION
-import android.Manifest.permission.ACCESS_FINE_LOCATION
-import android.annotation.SuppressLint
-import android.app.Application
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager.PERMISSION_GRANTED
-import android.location.Location
-import android.location.LocationManager
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,23 +32,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.core.location.LocationManagerCompat
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.map.Campus
 import com.sh1roko.sdjupocket.data.map.CampusMapResult
-import com.sh1roko.sdjupocket.data.map.CampusMapStore
 import com.sh1roko.sdjupocket.data.map.CampusPlaceLayer
+import com.sh1roko.sdjupocket.data.session.launchFor
+import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
@@ -68,124 +55,120 @@ import com.sh1roko.sdjupocket.ui.component.busyShine
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import java.io.IOException
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import org.json.JSONException
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+private val directions = listOf("北", "东北", "东", "东南", "南", "西南", "西", "西北")
+
 internal sealed interface CampusMapState {
     data object Loading : CampusMapState
     data object Failed : CampusMapState
-    data class Ready(val result: CampusMapResult, val places: CampusPlaceLayer? = null) : CampusMapState
+    data class Ready(
+        val result: CampusMapResult,
+        val places: CampusPlaceLayer? = null,
+        val syncing: Boolean = false,
+    ) : CampusMapState
 }
 
-internal class CampusMapViewModel(application: Application) : AndroidViewModel(application) {
-    private val store = CampusMapStore(application)
+internal class CampusMapViewModel : ViewModel() {
+    private val source = ServiceLocator.campusMap
+    private val modules = ServiceLocator.modules
+    private val activation = modules.current.activation(Builtin.MapView)
     private val mutableStates = MutableStateFlow<Map<Campus, CampusMapState>>(emptyMap())
     private val inFlight = HashSet<Campus>()
     val states = mutableStates.asStateFlow()
+    private var releaseWhenIdle = false
 
     init {
-        Campus.entries.forEach(::load)
-    }
-
-    fun load(campus: Campus) {
-        if (!inFlight.add(campus)) return
-        val previous = states.value[campus] as? CampusMapState.Ready
-        if (previous == null) mutableStates.update { it + (campus to CampusMapState.Loading) }
-        viewModelScope.launch {
-            try {
-                val result = previous?.result?.takeIf { it.savedOffline } ?: store.load(campus).also { loaded ->
-                    mutableStates.update { it + (campus to CampusMapState.Ready(loaded, previous?.places)) }
+        // The module owner outlives the route. Keep meshes for quick returns, but release
+        // them after the last observer leaves without interrupting the first offline sync.
+        viewModelScope.launchFor(modules, Builtin.MapView) {
+            mutableStates.subscriptionCount.collectLatest { count ->
+                releaseWhenIdle = false
+                if (count == 0) {
+                    delay(30_000L)
+                    releaseWhenIdle = true
+                    releaseUnusedMaps()
                 }
-                if (previous?.places?.savedOffline == true) return@launch
-                val places = store.loadPlaces(campus) ?: return@launch
-                mutableStates.update { it + (campus to CampusMapState.Ready(result, places)) }
-            } catch (_: IOException) {
-                showFailureIfNoMap(campus)
-            } catch (_: JSONException) {
-                showFailureIfNoMap(campus)
-            } finally {
-                inFlight.remove(campus)
             }
         }
     }
 
-    private fun showFailureIfNoMap(campus: Campus) {
-        mutableStates.update { if (it[campus] is CampusMapState.Ready) it else it + (campus to CampusMapState.Failed) }
+    private fun releaseUnusedMaps() {
+        if (releaseWhenIdle && inFlight.isEmpty() && mutableStates.subscriptionCount.value == 0) {
+            mutableStates.value = emptyMap()
+        }
+    }
+
+    private fun current() = source.current() && modules.current.let {
+        it.enabled(Builtin.MapView) && it.activation(Builtin.MapView) === activation
+    }
+
+    fun load(campus: Campus) {
+        val previous = states.value[campus] as? CampusMapState.Ready
+        if (previous?.result?.savedOffline == true && previous.places?.savedOffline == true) return
+        if (!current() || !inFlight.add(campus)) return
+        mutableStates.update { it + (campus to (previous?.copy(syncing = true) ?: CampusMapState.Loading)) }
+        viewModelScope.launchFor(modules, Builtin.MapView) {
+            if (!current()) return@launchFor
+            var ready = previous
+            try {
+                val result = previous?.result?.takeIf { it.savedOffline } ?: source.read { this.load(campus) }
+                // Publish the visible map before requesting another campus or its points of interest.
+                val base = CampusMapState.Ready(result, previous?.places)
+                ready = base
+                mutableStates.update { it + (campus to base.copy(syncing = true)) }
+                prefetchOthers()
+                val places = previous?.places?.takeIf { it.savedOffline } ?: source.read { loadPlaces(campus) }
+                ready = CampusMapState.Ready(result, places ?: previous?.places)
+            } catch (_: IOException) {
+                // An unavailable point layer must not hide an otherwise usable map.
+            } finally {
+                inFlight.remove(campus)
+                if (current()) {
+                    mutableStates.update { it + (campus to (ready ?: CampusMapState.Failed)) }
+                    if (ready == null) prefetchOthers()
+                    releaseUnusedMaps()
+                }
+            }
+        }
+    }
+
+    private fun prefetchOthers() {
+        Campus.entries.filterNot { it in states.value }.forEach(::load)
     }
 }
 
-private enum class LocationAccess { None, Approximate, Precise }
-
-@SuppressLint("MissingPermission")
 @Composable
 internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: CampusMapViewModel = viewModel()) {
     val context = LocalContext.current
-    val view = LocalView.current
-    val configuration = LocalConfiguration.current
-    val displayRotation = remember(view, configuration) { view.display?.rotation ?: 0 }
-    val manager = remember(context) { context.getSystemService(LocationManager::class.java) }
-    val states by viewModel.states.collectAsState()
+    val modules by ServiceLocator.modules.state.collectAsState()
+    if (!modules.enabled(Builtin.MapView)) return
+    val states by key(viewModel) { viewModel.states.collectAsState() }
     var campus by rememberSaveable { mutableStateOf(Campus.Lingang) }
-    var askedPermission by rememberSaveable { mutableStateOf(false) }
-    var access by remember { mutableStateOf(context.readLocationAccess()) }
-    var resumed by remember { mutableStateOf(false) }
-    var enabled by remember { mutableStateOf(false) }
-    var fix by remember { mutableStateOf<Location?>(null) }
-    val magneticHeading = remember { mutableStateOf<Float?>(null) }
-    val activity = LocalActivity.current
-    var openAppSettings by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(viewModel, active, campus) {
+        if (active) viewModel.load(campus)
+    }
+
+    val locationEnabled = modules.enabled(Builtin.MapLocation)
+    val activation = modules.activation(Builtin.MapLocation)
+    val location = if (locationEnabled) rememberCampusLocation(activation, viewModel, active) else null
+
     fun openSettings(intent: Intent) {
         runCatching { context.startActivity(intent) }.onFailure {
             Toast.makeText(context, "请在系统设置中检查定位服务和应用权限", Toast.LENGTH_SHORT).show()
         }
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        access = context.readLocationAccess()
-        openAppSettings = access == LocationAccess.None &&
-            activity?.shouldShowRequestPermissionRationale(ACCESS_COARSE_LOCATION) == false
-    }
-    fun requestLocationPermission() {
-        askedPermission = true
-        permission.launch(arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION))
-    }
-
-    if (active) {
-        LifecycleResumeEffect(context) {
-            resumed = true
-            access = context.readLocationAccess()
-            enabled = manager != null && LocationManagerCompat.isLocationEnabled(manager)
-            onPauseOrDispose { resumed = false }
-        }
-    }
-
-    LaunchedEffect(active, resumed, access) {
-        if (!active || !resumed) return@LaunchedEffect
-        if (access == LocationAccess.None) {
-            fix = null
-            if (!askedPermission) requestLocationPermission()
-        } else {
-            campusLocationUpdates(context, access == LocationAccess.Precise).collect { update ->
-                enabled = manager != null && LocationManagerCompat.isLocationEnabled(manager)
-                fix = update
-            }
-        }
-    }
-    LaunchedEffect(active, resumed, access, displayRotation) {
-        magneticHeading.value = null
-        if (active && resumed && access != LocationAccess.None) {
-            campusMagneticHeading(context, displayRotation).collect { magneticHeading.value = it }
-        }
-    }
 
     val ready = states[campus] as? CampusMapState.Ready
-    val currentFix = fix.takeIf { enabled && access != LocationAccess.None }
+    val currentFix = location?.fix
     val pos = currentFix?.let { campus.project(it.longitude, it.latitude) }
     val marker = pos?.takeIf { ready?.result?.map?.bounds?.distanceTo(it) == 0f }
     val locatedCampus = if (currentFix != null && marker == null) {
@@ -194,20 +177,23 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                 state.result.map.bounds.distanceTo(candidate.project(currentFix.longitude, currentFix.latitude)) == 0f
         }?.key
     } else null
-    val heading = remember(currentFix) {
-        derivedStateOf { currentFix?.let { trueCampusHeading(it, magneticHeading.value) } }
+    val magneticHeading = rememberCampusHeading(activation, marker != null)
+    val heading = remember(currentFix, magneticHeading) {
+        val declination = currentFix?.campusDeclination() ?: 0f
+        derivedStateOf { currentFix?.let { trueCampusHeading(it, magneticHeading.value, declination) } }
     }
     val cardinalDirection by remember(heading) {
         derivedStateOf(structuralEqualityPolicy()) {
             heading.value?.let {
-                val directions = listOf("北", "东北", "东", "东南", "南", "西南", "西", "西北")
                 directions[(it / 45f).roundToInt() % directions.size]
             }
         }
     }
     val stateDescription = when {
-        access == LocationAccess.None -> "允许位置权限即可显示当前位置"
-        !enabled -> "请在系统设置中开启定位"
+        location == null -> ""
+        location.access == LocationAccess.None -> "允许位置权限即可显示当前位置"
+        !location.enabled -> "请在系统设置中开启定位"
+        location.unavailable -> "暂时无法获取设备位置"
         currentFix == null -> "正在获取设备位置…"
         ready != null && marker == null -> "当前位置在${campus.title}地图范围外"
         marker != null -> {
@@ -238,6 +224,7 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                             campusTitle = campus.title,
                             map = ready.result.map,
                             places = ready.places?.places.orEmpty(),
+                            locationEnabled = locationEnabled,
                             position = marker,
                             accuracy = currentFix?.accuracy ?: 0f,
                             heading = heading,
@@ -262,24 +249,27 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
             if (stateDescription.isNotEmpty()) {
                 Text(
                     stateDescription,
-                    modifier = Modifier.busyShine(access != LocationAccess.None && enabled && currentFix == null),
+                    modifier = Modifier.busyShine(location?.searching == true),
                     style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurface,
                 )
             }
-            if (access == LocationAccess.None && askedPermission) {
-                if (openAppSettings) {
+            if (location?.access == LocationAccess.None && location.askedPermission) {
+                if (location.openAppSettings) {
                     TopBarAction("权限设置") {
                         openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
                     }
                 } else {
-                    TopBarAction("允许定位", onClick = ::requestLocationPermission)
+                    TopBarAction("允许定位", onClick = location.requestPermission)
                 }
-            } else if (access != LocationAccess.None && !enabled) {
+            } else if (location != null && location.access != LocationAccess.None && !location.enabled) {
                 TopBarAction("定位设置") { openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            } else if (location?.unavailable == true) {
+                TopBarAction("重新定位", onClick = location.retry)
             }
             if (ready != null) {
                 val note = when {
-                    !ready.result.savedOffline -> "未能保存离线底图"
+                    ready.syncing -> "正在同步离线地图"
+                    !ready.result.savedOffline -> "底图未保存 · 点此重试"
                     ready.places?.savedOffline == true -> "底图及地点已离线保存"
                     else -> "底图已离线保存 · 点此同步地点"
                 }
@@ -287,8 +277,13 @@ internal fun CampusMapScreen(onBack: () -> Unit, active: Boolean, viewModel: Cam
                     "$note · 底图 © 上海电机学院",
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = if (ready.result.savedOffline && ready.places?.savedOffline == true) Modifier
-                    else Modifier.clickable(onClickLabel = "重新同步离线地图") { viewModel.load(campus) }.heightIn(min = 48.dp),
+                    modifier = when {
+                        ready.syncing -> Modifier.busyShine(true)
+                        ready.result.savedOffline && ready.places?.savedOffline == true -> Modifier
+                        else -> Modifier.clickable(onClickLabel = "重新同步离线地图") {
+                            viewModel.load(campus)
+                        }.heightIn(min = 48.dp)
+                    },
                 )
             }
         }
@@ -321,10 +316,4 @@ private fun CampusMenu(selectedCampus: Campus, onSelect: (Campus) -> Unit) {
             }
         }
     }
-}
-
-private fun Context.readLocationAccess(): LocationAccess = when {
-    ContextCompat.checkSelfPermission(this, ACCESS_FINE_LOCATION) == PERMISSION_GRANTED -> LocationAccess.Precise
-    ContextCompat.checkSelfPermission(this, ACCESS_COARSE_LOCATION) == PERMISSION_GRANTED -> LocationAccess.Approximate
-    else -> LocationAccess.None
 }

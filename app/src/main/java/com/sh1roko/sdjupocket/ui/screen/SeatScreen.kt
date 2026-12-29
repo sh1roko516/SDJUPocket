@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import android.content.Intent
-import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -40,6 +39,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.data.remote.seat.*
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.ui.component.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -55,11 +56,34 @@ private val dayLabel = DateTimeFormatter.ofPattern("M/d E", Locale.CHINA)
 
 @Composable
 internal fun SeatScreen(active: Boolean, onBack: () -> Unit) {
-    val client = remember { ServiceLocator.seatClient() }
+    val modules = ServiceLocator.modules
+    val snapshot by modules.state.collectAsState()
+    if (!snapshot.enabled(Builtin.SeatsView)) return
+    key(moduleOwner(Builtin.SeatsView), snapshot.activation(Builtin.SeatsView)) {
+        val client = remember { ServiceLocator.seatClient() }
+        val approval = remember(snapshot.activation(Builtin.SeatBooking)) {
+            modules.admission(Builtin.SeatBooking)
+        }
+        SeatContent(client, approval, active, onBack)
+    }
+}
+
+private class FormRequest(val target: String, val approval: ModuleStore.Admission)
+
+private fun SeatClient.permits(approval: ModuleStore.Admission): Boolean = try {
+    current() && approval.commit { true }
+} catch (_: CancellationException) {
+    false
+}
+
+@Composable
+private fun SeatContent(client: SeatClient, approval: ModuleStore.Admission?, active: Boolean, onBack: () -> Unit) {
     var selection by remember { mutableStateOf<Selection?>(null) }
-    var form by remember { mutableStateOf<String?>(null) }
+    var form by remember { mutableStateOf<FormRequest?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    val open: (String) -> Unit = { form = it }
+    val open: ((String) -> Unit)? = approval?.let { ticket ->
+        { route -> if (active && form == null && client.permits(ticket)) form = FormRequest(route, ticket) }
+    }
     AnimatedDetailPage(
         target = selection, isDetail = { it != null }, label = "seat selection",
         previousPage = { null }, active = active && form == null, retainBase = true, onBack = { selection = null },
@@ -70,10 +94,16 @@ internal fun SeatScreen(active: Boolean, onBack: () -> Unit) {
             PlaceDetail(client, current, revision, open) { selection = null }
         }
     }
-    form?.let { route ->
-        BookingForm(client, route) {
+    form?.let { request ->
+        val close = {
             form = null
-            revision++
+            revision += 1
+        }
+        // Revocation must also retire the old form if the switch is re-enabled before recomposition.
+        if (request.approval === approval && client.permits(request.approval)) {
+            BookingForm(client, request, close)
+        } else {
+            LaunchedEffect(request) { close() }
         }
     }
 }
@@ -104,7 +134,7 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean?, action: () -> Unit) {
+private fun Choice(label: String, selected: Boolean?, action: (() -> Unit)?) {
     val colors = MiuixTheme.colorScheme
     val background = if (selected == null) colors.surface else animateColorAsState(
         if (selected) colors.primary else colors.surface, tween(170), label = "seat date",
@@ -116,8 +146,11 @@ private fun Choice(label: String, selected: Boolean?, action: () -> Unit) {
         Modifier.clip(RoundedCornerShape(14.dp))
             .background(background)
             .then(
-                if (selected == null) Modifier.clickable(role = Role.Button, onClick = action)
-                else Modifier.selectable(selected, role = Role.RadioButton, onClick = action),
+                when {
+                    action == null -> Modifier
+                    selected == null -> Modifier.clickable(role = Role.Button, onClick = action)
+                    else -> Modifier.selectable(selected, role = Role.RadioButton, onClick = action)
+                },
             )
             .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -163,7 +196,7 @@ private fun BookingHome(
     client: SeatClient,
     revision: Int,
     back: () -> Unit,
-    open: (String) -> Unit,
+    open: ((String) -> Unit)?,
     select: (Selection) -> Unit,
 ) {
     // Keep the selected date and building when a user checks their records mid-booking.
@@ -187,7 +220,7 @@ private fun BookingHome(
     }
     InkScaffold("座位预约", onBack = back, actions = {
         RefreshAction(result.loading) { refresh++ }
-        TopBarAction("学校页") { open(query.schoolRoute) }
+        if (open != null) TopBarAction("学校页") { open(query.schoolRoute) }
     }) { insets ->
         InkScrollPane(insets, Modifier.pageWidth().padding(horizontal = 16.dp), header = {
             SegmentedTextSwitch(
@@ -218,6 +251,9 @@ private fun BookingHome(
                         top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp,
                     ),
                 ) {
+                    if (open == null) item(key = "read-only") {
+                        Hint("当前仅供查询。如需预约或取消，请在模块管理中启用「学校预约表单」。")
+                    }
                     if (shownTab != SeatTab.Current) item(key = "filters") {
                         AppCard(Modifier.fillMaxWidth().animateContentSize(tween(220)), insideMargin = PaddingValues(0.dp)) {
                             WindowDropdownPreference(
@@ -304,19 +340,21 @@ private fun BookingHome(
                                 placementSpec = null, fadeOutSpec = tween(120)), rows = 3)
                         } else item(key = "retry") {
                             Box(Modifier.animateItem()) {
-                                Link(shownResult.error.orEmpty(), "点击重试，或从右上角进入学校页") { refresh++ }
+                                val retry = if (open == null) "点击重试" else "点击重试，或从右上角进入学校页"
+                                Link(shownResult.error.orEmpty(), retry) { refresh++ }
                             }
                         }
                         return@LazyColumn
                     }
-                    if (shownTab == SeatTab.Book && page.day != null) {
+                    val bookingDay = page.day
+                    if (shownTab == SeatTab.Book && bookingDay != null) {
                         if (page.places.isEmpty()) item(key = "empty") {
                             Box(Modifier.animateItem()) { Hint("所选日期暂无可选场地") }
                         }
                         itemsIndexed(page.places, key = { i, place -> "place:$i:" + place.id }) { index, place ->
                             ResultRow(index) {
                                 Link(place.name, place.building.ifBlank { null }, place.detail.ifBlank { null }) {
-                                    select(Selection(place, page.day, shownQuery.room))
+                                    select(Selection(place, bookingDay, shownQuery.room))
                                 }
                             }
                         }
@@ -332,12 +370,15 @@ private fun BookingHome(
                         }
                         itemsIndexed(page.records, key = { index, _ -> "record:$index" }) { index, record ->
                             ResultRow(index) {
-                                Link(record.title, listOf(record.time, record.status).filter(String::isNotEmpty).joinToString("\n")) {
-                                    open(shownQuery.schoolRoute)
-                                }
+                                val details = listOf(record.time, record.status).filter(String::isNotEmpty).joinToString("\n")
+                                if (open == null) {
+                                    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                                        SettingsRow(record.title, subtitle = details)
+                                    }
+                                } else Link(record.title, details) { open(shownQuery.schoolRoute) }
                             }
                         }
-                        if (shownTab == SeatTab.Current && page.records.isNotEmpty()) item {
+                        if (open != null && shownTab == SeatTab.Current && page.records.isNotEmpty()) item {
                             Link("管理我的预约", "在学校页面查看详情或取消预约") { open(shownQuery.schoolRoute) }
                         }
                     }
@@ -356,7 +397,7 @@ private fun BookingHome(
 
 @Composable
 private fun PlaceDetail(
-    client: SeatClient, selection: Selection, revision: Int, open: (String) -> Unit, back: () -> Unit,
+    client: SeatClient, selection: Selection, revision: Int, open: ((String) -> Unit)?, back: () -> Unit,
 ) {
     var period by remember(selection) { mutableStateOf<Period?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -400,7 +441,9 @@ private fun PlaceDetail(
                             )
                         }
                     }
-                    if (selection.room) {
+                    if (open == null) {
+                        Hint("当前仅供查询，学校预约表单已停用。")
+                    } else if (selection.room) {
                         Link("选择时段并预约", "在学校页面选择起止时间、添加同行人并确认") { open(selection.route()) }
                     } else {
                         Link("查看座位图", "在学校页面按位置选座") { open(selection.route()) }
@@ -413,8 +456,10 @@ private fun PlaceDetail(
                         } else if (!selection.room && slots != null) {
                             val count = remember(slots) { slots.spots.count(Spot::available) }
                             Hint(when {
+                                slots.periods.isEmpty() && open == null -> "暂无固定时段"
                                 slots.periods.isEmpty() -> "暂无固定时段，请在座位图查看当天开放情况"
                                 count == 0 -> "该时段暂无空闲座位"
+                                open == null -> "空闲座位 $count 个"
                                 slots.periods.size > 1 -> "空闲座位 $count 个 · 选座后请在学校页面重新选择预约时段"
                                 else -> "空闲座位 $count 个 · 点选后请在学校页面核对日期、时段和座位，再确认预约"
                             })
@@ -424,7 +469,7 @@ private fun PlaceDetail(
             }
             items(available, key = { it.id }) { seat ->
                 Box(Modifier.animateItem(fadeInSpec = tween(175), placementSpec = null, fadeOutSpec = tween(100))) {
-                    Choice(seat.name, null) { open(selection.route(seat)) }
+                    Choice(seat.name, null, open?.let { launch -> { launch(selection.route(seat)) } })
                 }
             }
         }
@@ -432,15 +477,20 @@ private fun PlaceDetail(
 }
 
 @Composable
-private fun BookingForm(client: SeatClient, target: String, close: () -> Unit) {
+private fun BookingForm(client: SeatClient, booking: FormRequest, close: () -> Unit) {
     BackHandler(onBack = close)
-    key(target) {
+    key(booking) {
+        val target = booking.target
+        val current = remember(booking, client) { { client.permits(booking.approval) } }
         var attempt by remember { mutableIntStateOf(0) }
         val context = LocalContext.current
-        val login = request(target, attempt) { client.formLogin() }
+        val login = request(target, attempt) {
+            if (!SeatForm.supported()) throw SeatError("请升级系统 WebView，或在浏览器中打开学校预约页")
+            client.formLogin(booking.approval)
+        }
         var error by remember(attempt) { mutableStateOf<String?>(null) }
         val failure = error ?: login.error
-        val form = remember(attempt) { SeatForm(target) { error = it } }
+        val form = remember(attempt) { SeatForm(target, current) { error = it } }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MiuixTheme.colorScheme.background,
@@ -457,6 +507,7 @@ private fun BookingForm(client: SeatClient, target: String, close: () -> Unit) {
                         Hint(failure)
                         TopBarAction("重试") { attempt++ }
                         TopBarAction("用浏览器打开学校入口") {
+                            if (!current()) return@TopBarAction
                             val url = SeatClient.HOME + "#/mo/" + target
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }.onFailure {
                                 Toast.makeText(context, "未找到浏览器", Toast.LENGTH_SHORT).show()
@@ -466,7 +517,7 @@ private fun BookingForm(client: SeatClient, target: String, close: () -> Unit) {
                     login.value == null -> QueryPlaceholder("正在连接学校预约系统…", Modifier.padding(16.dp))
                     else -> AndroidView(
                         modifier = Modifier.fillMaxSize(),
-                        factory = { WebView(it).also { view -> form.open(view, login.value) } },
+                        factory = { form.open(it, login.value) },
                         onRelease = { form.close(it) },
                     )
                 }
