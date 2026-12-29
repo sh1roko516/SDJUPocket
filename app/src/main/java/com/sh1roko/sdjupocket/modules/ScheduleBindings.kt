@@ -23,7 +23,11 @@ import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
 import com.sh1roko.sdjupocket.school.SchoolSources
+import com.sh1roko.sdjupocket.ui.component.RefreshAction
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
+import com.sh1roko.sdjupocket.ui.screen.Destination
+import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.TodayScheduleCard
 import com.sh1roko.sdjupocket.ui.screen.moduleOwner
 import com.sh1roko.sdjupocket.ui.viewmodel.CourseDays
@@ -157,3 +161,18 @@ internal fun clockSummary() = SummaryContent(
     }
     render
 }
+
+internal fun scheduleTab() = TabContent(
+    actions = { open ->
+        val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
+        val state by schedule.uiState.collectAsState()
+        RefreshAction(refreshing = state.loading || state.refreshing, enabled = !state.locating) { schedule.load(true) }
+        TopBarAction("规则", enabled = state.loaded && state.rulesReady && !state.locating) { open(Destination.ScheduleRules) }
+    },
+    body = { input ->
+        ScheduleScreen(
+            { input.open(Destination.ScheduleCalendar) }, input.openCell,
+            contentPadding = input.padding, active = input.active,
+        )
+    },
+)

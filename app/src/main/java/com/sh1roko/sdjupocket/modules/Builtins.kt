@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.modules
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
@@ -9,12 +8,12 @@ import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration.View as WeekView
 import com.sh1roko.sdjupocket.features.study.StudyRegistration
+import com.sh1roko.sdjupocket.features.study.StudyRegistration.View as StudyViewRegistration
 import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
 import com.sh1roko.sdjupocket.platform.api.Scope
 import com.sh1roko.sdjupocket.ui.screen.Destination
-import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
@@ -45,7 +44,6 @@ import top.yukonga.miuix.kmp.icon.extended.Theme
 // Typed native adapters are registered alongside metadata. They receive the current screen
 // inputs only when composed, never during startup, enumeration or dependency checks.
 internal typealias DetailContent = @Composable (active: Boolean, back: () -> Unit) -> Unit
-internal typealias TabContent = @Composable (Boolean, PaddingValues, () -> Unit, (String) -> Unit) -> Unit
 
 /** Metadata only. Inspecting the catalog must not start a service, create a screen or read an account. */
 internal enum class Builtin(
@@ -62,6 +60,8 @@ internal enum class Builtin(
     ScheduleData(ScheduleRegistration.id, ScheduleRegistration.title, ScheduleRegistration.description, { TabStudyIcon }),
     ScheduleView(WeekView.id, WeekView.title, WeekView.description, { TabScheduleIcon }, requires = listOf(ScheduleData)),
     Study(StudyRegistration.id, StudyRegistration.title, StudyRegistration.description, { MiuixIcons.Tasks }),
+    StudyView(StudyViewRegistration.id, StudyViewRegistration.title, StudyViewRegistration.description,
+        { TabStudyIcon }, requires = listOf(Study)),
     Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
     Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
@@ -201,6 +201,12 @@ private class Catalog {
         require(Builtin.entries.map { it.id }.distinct().size == Builtin.entries.size)
         require(destinations.keys == Destination.entries.toSet())
         require(overview.keys == OverviewItem.entries.toSet())
+        for ((item, content) in summaries) {
+            val target = content.tab ?: continue
+            val owner = overview.getValue(item).owner
+            val view = tabs.single { it.id == target }.owner
+            require(content.destination == null && (owner == view || owner in view.requires))
+        }
         val all = pages + cards + settings + actions + tasks + services
         require(all.distinctBy { it.id }.size == all.size)
         val order = compareBy<Contribution>({ positions.getValue(it.id) }, { it.id })
@@ -237,9 +243,7 @@ private val catalog: Catalog = Catalog().apply {
         service(reader.module, reader.offer, reader.title)
     }
     with(Builtin.ScheduleView) {
-        tab(WeekView.tab, WeekView.tabTitle, "Schedule", WeekView.position) { active, padding, calendar, cell ->
-            ScheduleScreen(calendar, cell, contentPadding = padding, active = active)
-        }
+        tab(WeekView.tab, WeekView.tabTitle, "Schedule", WeekView.position, scheduleTab())
         for (entry in WeekView.Page.entries) {
             val destination = when (entry) {
                 WeekView.Page.Calendar -> Destination.ScheduleCalendar
@@ -250,9 +254,11 @@ private val catalog: Catalog = Catalog().apply {
     }
     with(Builtin.Study) {
         val reader = StudyRegistration.reader
-        tab(StudyRegistration.View.tab, StudyRegistration.View.tabTitle, "Study", StudyRegistration.View.position)
-        card(StudyRegistration.homework, OverviewItem.Homework)
+        card(StudyRegistration.homework, OverviewItem.Homework, homeworkSummary())
         service(reader.module, reader.offer, reader.title)
+    }
+    with(StudyViewRegistration) {
+        Builtin.StudyView.tab(tab, tabTitle, "Study", position, studyTab())
     }
     with(Builtin.Academic) {
         val reader = AcademicRegistration.reader

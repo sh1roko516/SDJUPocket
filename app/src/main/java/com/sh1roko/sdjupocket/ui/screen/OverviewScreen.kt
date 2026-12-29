@@ -57,7 +57,6 @@ import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
-import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
@@ -88,12 +87,11 @@ internal fun OverviewScreen(
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: (LocalDate) -> Unit = {},
-    onOpenHomework: () -> Unit = {},
+    onOpenTab: (String) -> Unit,
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
     scrollUnderTopBar: Boolean = false,
     viewModel: OverviewViewModel = viewModel(LocalOverviewStore.current),
-    studyViewModel: StudyViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val visible = sources
@@ -108,14 +106,11 @@ internal fun OverviewScreen(
     val renderers = summaries.associateWith { summary -> key(summary) { summary.bind(active) } }
     val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
     val clock = rememberCampusClock(active && (data.examVisible || visible.any {
-        it == OverviewItem.Homework || modules.summary(it)?.usesClock == true
+        modules.summary(it)?.usesClock == true
     }))
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
         onPauseOrDispose { viewModel.onScreenHidden() }
-    }
-    if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
-        studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
     }
     val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
     // A single visible instance owns the WebView. All copies observe the same count.
@@ -199,7 +194,6 @@ internal fun OverviewScreen(
                             else CampusCardSummary(Modifier.weight(1f), state, it.options, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
                     card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
                     card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
@@ -214,7 +208,8 @@ internal fun OverviewScreen(
                         val summary = modules.summary(card)
                         val render = renderers[summary]
                         if (summary != null && render != null) {
-                            val open = summary.destination?.let { target -> { onOpen(target) } }
+                            val open: (() -> Unit)? = summary.destination?.let { target -> { onOpen(target) } }
+                                ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
                             render(SummaryInput(active && inView, courses, instance.offset, clock, options, open))
                         } else OverviewDetail("暂时无法展示该卡片")
                     }

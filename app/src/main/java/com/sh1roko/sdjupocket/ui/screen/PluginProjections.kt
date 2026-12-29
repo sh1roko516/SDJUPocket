@@ -14,18 +14,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.studyModel
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
-import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import java.time.Instant
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
@@ -116,7 +116,7 @@ private fun rememberVisibleAssignments(
         derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] } }
     }
     val owner = visible ?: return null
-    val study = viewModel<StudyViewModel>(moduleOwner(Builtin.Study))
+    val study = studyModel()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val epoch = study.bindingRevisions.collectAsState().value
     return key(study, epoch) {

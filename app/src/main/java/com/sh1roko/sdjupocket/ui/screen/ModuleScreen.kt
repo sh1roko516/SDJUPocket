@@ -202,6 +202,8 @@ internal fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): St
             add(effect + "\n" + reminders.joinToString("、") { it.title })
         } else if (!enable && module == Builtin.ScheduleView) {
             add("上课提醒仍按原有规则运行。点按通知可前往模块管理。")
+        } else if (!enable && module == Builtin.StudyView) {
+            add("作业卡片和截止提醒仍按原有设置运行。点按通知可前往模块管理。")
         }
         add(if (enable) "将沿用原有设置。" else "本机所有账号都会受影响。已有数据和布局将保留。")
     }.joinToString("\n\n")

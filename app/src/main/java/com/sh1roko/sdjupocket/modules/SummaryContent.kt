@@ -25,6 +25,7 @@ internal typealias SummaryRenderer = @Composable (SummaryInput) -> Unit
 /** Only functions and static metadata are retained by the catalog. */
 internal class SummaryContent(
     val destination: Destination? = null,
+    val tab: String? = null,
     val manual: (@Composable () -> SummaryRefresh)? = null,
     val usesClock: Boolean = false,
     val source: ((OverviewOptions, ModuleSnapshot) -> OverviewItem?)? = null,
