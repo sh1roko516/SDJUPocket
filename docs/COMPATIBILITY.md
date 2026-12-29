@@ -28,7 +28,7 @@
 | 本地声明式插件 API 3 | 保留 API 1、2。[课前手册](../sdk/examples/campus-agenda) 演示同包卡片组合、概览入口和动作，页面要求最低 API 3 | 无新权限。页面只复用本包卡片。工作区 v1 保存入口标识，未安装或未授权时隐藏。更新、移除或撤权后旧入口失效 | PluginSurfaceTest、SdkCompatibilityTest、[SDK 页面测试](../sdk/tests/test_api3_pages.py) |
 | 本地声明式插件 API 4 | 保留 API 1 至 3。[学习便签](../sdk/examples/study-focus) 声明开关、单选和备注。显示条件只影响本卡片，读取和动作仍需授权 | 从同一来源升级时按稳定标识和类型匹配。字段不兼容时暂停该卡片，核对设置或恢复默认值。公开模板排除私有配置 | PluginSettingsTest、PluginCardEditorTest、WorkspacePluginSettingsTest、[SDK 设置测试](../sdk/tests/test_api4_settings.py) |
 | 本地声明式插件 API 5 | 保留 API 1 至 4。[作业便签](../sdk/examples/assignment-focus) 通过 `nextAssignment` 展示待交作业摘要，单独申请 `study.assignments.read` | 仅宿主在授权后按需同步。旧授权不扩权，切换学习通绑定立即停用旧摘要。旧宿主可继续使用最低 API 和组件均在其支持范围内的原有包 | PluginAssignmentTest、PluginSurfaceTest、PluginStoreTest、CatalogVerifierTest、[SDK 作业测试](../sdk/tests/test_api5_assignments.py) |
-| 离线签名目录 | 开发预览。官方固定公钥，社区首次核对指纹，旧单目录按社区处理。两份索引均需手动导入 | 按来源独立处理渠道、序号和撤回。官方索引仅用同版副本修复。不能覆盖其他来源或回滚到撤回版本 | CatalogVerifierTest、PluginCatalogStoreTest、PluginStoreTest |
+| 扩展目录 | 开发预览。官方固定公钥，社区免签或自签。支持手动 HTTPS 更新与离线导入。旧单目录按社区处理 | 按来源独立处理渠道、序号和撤回。官方索引仅用同版副本修复。不能覆盖其他来源或回滚到撤回版本 | CatalogRemoteTest、CatalogVerifierTest、PluginCatalogStoreTest、PluginStoreTest |
 | 本地提醒 | 内置可选，默认关闭。仅对已保存的本地数据试算。送达时间随系统而异 | 提醒维护者核对来源、权限和通知去重。可全局暂停，恢复的规则默认关闭 | [提醒测试](../app/src/test/java/com/sh1roko/sdjupocket/automation) |
 | 平台内 Kotlin 接口、绑定和注入 | 内部实现。安装包不能加载第三方 Kotlin/DEX 扩展 | 平台维护者检查模块边界、作用域和启动路径，按[依赖清单](FOUNDATION.md)逐步替换宿主桥接 | foundationCheck、ResolutionTest、ModuleRuntimeTest |
 
