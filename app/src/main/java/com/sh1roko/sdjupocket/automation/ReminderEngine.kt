@@ -20,6 +20,7 @@ internal object ReminderEngine {
         zone: ZoneId = DEFAULT_ZONE,
         notificationsAllowed: Boolean = true,
         preview: Boolean = false,
+        receipts: ReminderReceipts? = null,
         deliver: (ReminderAction) -> Boolean = { false },
     ): ReminderResult {
         val scope = reminderDigest(owner)
@@ -122,6 +123,7 @@ internal object ReminderEngine {
                     else -> {
                         sent[action.token] = ReminderDelivery(kind, now)
                         if (kind == ReminderKind.ELECTRICITY) power = power?.copy(pendingAt = null)
+                        if (!preview) receipts?.accepted(sent, power.takeIf { kind == ReminderKind.ELECTRICITY })
                         remaining--
                         count++
                     }

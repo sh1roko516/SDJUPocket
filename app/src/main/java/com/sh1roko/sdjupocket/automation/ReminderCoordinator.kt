@@ -18,9 +18,13 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     private val store = ReminderStore.create(app) { publish -> current { school.commit(publish) } }
     private val notifications = ReminderNotifications(app)
 
-    private fun <T> current(block: () -> T): T = session.accounts.commit(generation) {
-        school.check()
+    private fun <T> account(block: () -> T): T = session.accounts.commit(generation) {
         require(owner.isNotBlank() && session.isLoggedIn && session.loginName == owner) { "当前账号已变更" }
+        block()
+    }
+
+    private fun <T> current(block: () -> T): T = account {
+        school.check()
         block()
     }
 
@@ -62,11 +66,12 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     }
 
     suspend fun refresh(): ReminderState = serialized {
-        val result = runCheck(projection(), false)
+        val result = runCheck(store.read(owner), false)
         result.state.copy(last = result.records)
     }
 
-    private suspend fun runCheck(state: ReminderState, preview: Boolean): ReminderResult {
+    private suspend fun runCheck(previous: ReminderState, preview: Boolean): ReminderResult {
+        val state = previous.forSchool(school.source.id)
         val modules = ServiceLocator.modules.current
         val settings = state.settings
         val revision = CampusDataChanges.revision
@@ -85,17 +90,28 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
             val obsolete = notifications.obsolete(inbox, reminderDigest(owner), active, input, settings, now)
             if (obsolete.isNotEmpty()) guarded { notifications.cancel(obsolete) }
         }
-        val evaluation = ReminderEngine.evaluate(owner, state, input, now, notificationsAllowed = allowed, preview = preview) { action ->
-            guarded { action.kind in active && notifications.send(action, now, input) }
-        }
-        val result = if (allowed) evaluation else {
-            val records = evaluation.records.mapValues { (_, record) ->
-                if (record.nextAt == null) record else record.copy(reason = ReminderReason.PERMISSION, nextAt = null)
+        // The normal write checks the whole input snapshot at atomic rename. Already
+        // delivered notifications belong to this account even when its school changes.
+        val result = ReminderReceipts.run(previous, now, recover = {
+            ReminderStore.create(app) { publish -> account(publish) }.save(owner, it)
+        }) { receipts ->
+            val evaluation = ReminderEngine.evaluate(
+                owner, state, input, now, notificationsAllowed = allowed, preview = preview, receipts = receipts,
+            ) { action ->
+                guarded { action.kind in active && notifications.send(action, now, input) }
             }
-            ReminderResult(evaluation.state.copy(last = records), records)
+            val checked = if (allowed) evaluation else {
+                val records = evaluation.records.mapValues { (_, record) ->
+                    if (record.nextAt == null) record else record.copy(reason = ReminderReason.PERMISSION, nextAt = null)
+                }
+                ReminderResult(evaluation.state.copy(last = records), records)
+            }
+            if (!preview && settings.active && checked.state != state) {
+                ReminderStore.create(app) { publish -> guarded(publish) }.save(owner, checked.state)
+            }
+            checked
         }
         if (preview) return guarded { result }
-        if (settings.active && result.state != state) store.save(owner, result.state)
         val at = reminderWakeAt(result.nextAt, ReminderKind.COURSE in active, now)
         guarded { notifications.schedule(if (allowed && active.isNotEmpty()) at else null) }
         return result
