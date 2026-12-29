@@ -528,7 +528,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ## 上海电机学院数据适配器
 
-[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/b6e76189371f94434ed157abed9871f9cd7ea94f) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
+[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/1a7c169e6862b3767964661270c310dff7346971) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
 
 | 独立仓库 | 主应用快照 | 用途 |
 | --- | --- | --- |
@@ -538,7 +538,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ### 更新学校实现
 
-1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/b6e76189371f94434ed157abed9871f9cd7ea94f/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :schedule:publish` 单独生成课表及其依赖。提交后再同步。
+1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/1a7c169e6862b3767964661270c310dff7346971/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :schedule:publish` 单独生成课表及其依赖。提交后再同步。
 2. 在主仓运行以下命令。省略 `--module schedule` 时处理全部模块，资讯单独更新用 `--module notice`。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
 
 ```shell
