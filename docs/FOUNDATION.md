@@ -62,11 +62,12 @@
 
 [ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt) 在首次后台读取时组装服务。同一学校访问期、登录代次和课程数据模块启用周期内共享读者。切换学校、切换账号或停用后再启用时，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
 
-[ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 在 `schools` 中按学校登记一组内置适配器。生产包只登记上海电机学院。资讯和课表各自通过 `project` 取得所需的接口，两个接口共享同一次学校选择。选择学校决定从哪个学校读数据。学生在某学期选择教务、手动或 ICS，只改变该校该学期的课表来源。
+[ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 在 `schools` 中按学校登记一组内置适配器。生产包只登记上海电机学院。资讯、课表和教务各自通过 `project` 取得所需的接口，三者共享同一次学校选择。选择学校决定从哪个学校读数据。学生在某学期选择教务、手动或 ICS，只改变该校该学期的课表来源。
 
 | 要保护的数据或操作 | 判断依据 | 切换后行为 |
 | --- | --- | --- |
 | 课程缓存、来源选择、规则、上次浏览的学期 | 稳定的 `SchoolId` 和账号，课表与规则另按学期键或规则 ID 区分 | 回到原校可继续使用。旧数据库、无校标识的备份和旧偏好只归上海电机学院 |
+| 考试、成绩目录、各学期成绩、培养方案 | 学校、账号和记录键。目录与分学期成绩共用恢复计数 | 换校后重建教务读者和窗口，后续恢复只通知对应学校、账号和栏目的观察者 |
 | 解析结果、在途刷新、编辑器和文件选择 | 当前登录代次、`Visit` 实例及相应的模块启用期 | 切回同校也产生新实例。延迟返回的结果不能覆盖新数据 |
 | 课程窗口和未保存的草稿 | 账号窗口、学校、进程与访问序号，另校验课程来源和修订 | 正常重建保留输入。同进程内在窗口销毁期间换校再切回，旧输入失效 |
 | 本地提醒、桌面组件与已授权的课程摘要 | 已捕获的学校访问和账号，发布前再次确认 | 提醒按学校区分同一课次，原校兼容已发送记录。每日额度仍由相同账号共享 |
@@ -122,16 +123,19 @@
 
 1. [AcademicRegistration](../features/academic/src/main/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicRegistration.kt) 声明账号阅读服务、两项页面及快捷动作、两个摘要键和各自打开的页面。它属于纯 JVM 模块，不引用 Android。目录枚举不解析账号服务。
 2. [AcademicBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/AcademicBindings.kt) 把声明映射到旧版路由、图标和 `OverviewItem`。[SummaryContent](../app/src/main/java/com/sh1roko/sdjupocket/modules/SummaryContent.kt) 在当前窗口绑定一次栏目，列表里的两个实例各自传入座位号、展示场次等设置。退出动画可以继续画上一次的状态，不再从已停用的模块取模型。
-3. [AcademicColumn](../app/src/main/java/com/sh1roko/sdjupocket/ui/viewmodel/AcademicColumn.kt) 管理该窗口的栏目状态。内置卡、详情和获准的考试投影可以共用它。另一个窗口有自己的状态，经同一个账号服务合并同时发生的读盘和联网。进入考试详情不预取成绩，切换到成绩栏才读取。
+3. [AcademicColumn](../app/src/main/java/com/sh1roko/sdjupocket/ui/viewmodel/AcademicColumn.kt) 管理该窗口的栏目状态。内置卡、详情和获准的考试投影可以共用它。另一个窗口有自己的状态，同一次学校访问、同一账号会话和模块启用期内可合并并发的读盘和联网请求。进入考试详情不预取成绩，切换到成绩栏才读取。
 4. [AcademicReader.load](../contracts/academic/src/main/kotlin/com/sh1roko/sdjupocket/contracts/academic/AcademicService.kt) 先在调用方协程交付本地快照，再更新在线数据。发起窗口离开时，仍有效的等待者可以接续尚未完成的请求。若写入已完成，等待者直接复用结果。`cached()` 可以共享读盘，不需要等在线操作完成。
 
 账号、来源和恢复分别在以下位置检查。
 
-- [AcademicHost](../app/src/main/java/com/sh1roko/sdjupocket/di/AcademicHost.kt) 接受独立的缓存和在线来源。移除在线来源后只读缓存。考试、成绩和培养方案各有独立的内存快照和在途刷新，同栏多个使用者共享成功或失败结果。生产适配器串行使用同一教务会话，读缓存不争用网络锁。
+- [AcademicSessions](../app/src/main/java/com/sh1roko/sdjupocket/di/AcademicHost.kt) 通过 `AccountServices` 共享当前学校、账号和启用周期下的教务服务。`AcademicBinding` 把读者与同一学校的恢复计数配对。模型工厂也要保留创建窗口时的三项标识，延迟执行时先核对，防止旧窗口在切校后取得新学校的读者。
+- `AcademicAdapter` 的工厂只在授权的在线查询开始时执行。没有工厂时可读该校的本地记录，不回退到其他学校。新增学校时，和课表、资讯一起登记本校的适配器。成绩目录最多包含 128 个学期，编号不能重复，每个编号为 1 至 20 位 ASCII 数字。适配器在交付结果前检查编号，避免无效数据进入屏幕和内存快照。
+- [AcademicAccount](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AcademicAccount.kt) 在提交时依次校验账号、模块和学校访问，再进入数据库。即便切回同一学校，前一次访问的请求也不能提交。切换时为卡片、详情和已授权的插件摘要重新绑定读者，页面的展开状态和滚动位置也按访问区分。
 - [SdjuAcademicSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/academic/SdjuAcademicSource.kt) 第一次在线查询才打开学校会话。菜单和考试、成绩、培养方案的解析在 JVM 适配器内完成。只有重用的会话失效时允许重新登录一次。宿主的 `JwglWeb` 负责统一认证和逐跳检查，不将账号密码、Cookie、票据或任意网络客户端交给适配器。
-- [AcademicLocalStore](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicLocalStore.kt) 在事务内核对账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
-- `AcademicReadGuard` 只随本次在线调用传递。适配器拿到会话锁、续登和分学期请求前要确认仍可读取。权限撤回、账号切换、停用或备份恢复都可能让旧请求失效。禁止把检查回调保存在会话对象里。它和栏目对象都不属于外部插件 API。
+- [AcademicLocalStore](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/AcademicLocalStore.kt) 在事务内核对学校访问、账号、启用周期和备份恢复版本。成绩目录与各学期共享一个恢复版本。恢复某栏后，先前的请求无法覆盖该栏，其他栏可继续刷新。部分学期读取失败时沿用已有成绩与原采集时间，成功返回空列表则保留空结果。
+- `AcademicReadGuard` 只随本次在线调用传递。适配器拿到会话锁、续登和分学期请求前要确认仍可读取。权限撤回、切换账号或学校、停用或备份恢复都可能让旧请求失效。禁止把检查回调保存在会话对象里。它和栏目对象都不属于外部插件 API。
 - [AcademicQueriesTest](../features/academic/src/test/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicQueriesTest.kt) 使用可控的暂停点验证并发、写入与恢复。[AcademicColumnTest](../app/src/test/java/com/sh1roko/sdjupocket/ui/viewmodel/AcademicColumnTest.kt) 覆盖最后一个观察者离开、手动重试和授权变化。
+- [AcademicSessionsTest](../app/src/test/java/com/sh1roko/sdjupocket/di/AcademicSessionsTest.kt) 对照多窗口共享、换校、切回原校及旧写入失效。校内登录只接上海电机学院，其他学校用虚构记录测试。
 - [AcademicHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/AcademicHostTest.kt) 展示如何用内存存储替换 SQLite。联网和加密备份仍需单独验证。两个服务均不会向外部插件提供校园凭据、原始页面或任意网络访问。
 
 ## 从资讯页面追到账号服务
