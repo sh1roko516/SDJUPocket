@@ -58,6 +58,11 @@ internal fun campusLocationModes(context: Context): Flow<Boolean> = callbackFlow
 
 private const val FIX_LIFETIME_MILLIS = 40_000L
 
+internal fun campusFixAgeMillis(started: Long, now: Long, measured: Long, accuracy: Float?): Long? {
+    if (measured !in started..now || accuracy == null || !accuracy.isFinite() || accuracy < 0f) return null
+    return ((now - measured) / 1_000_000L).takeIf { it < FIX_LIFETIME_MILLIS }
+}
+
 @RequiresPermission(anyOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
 internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Location?> = callbackFlow {
     val manager = context.getSystemService(LocationManager::class.java)
@@ -69,13 +74,16 @@ internal fun campusLocationUpdates(context: Context, precise: Boolean): Flow<Loc
     val providers = listOf("fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         .filter { (precise || it != LocationManager.GPS_PROVIDER) && it in available }
 
+    val started = SystemClock.elapsedRealtimeNanos()
     var best: Location? = null
     var expiry: Job? = null
     val listener = object : LocationListener {
         override fun onLocationChanged(fix: Location) {
-            val age = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000L
-            if (age !in 0L until FIX_LIFETIME_MILLIS || !fix.accuracy.isFinite() || fix.accuracy < 0 ||
-                fix.latitude !in -90.0..90.0 || fix.longitude !in -180.0..180.0) return
+            val age = campusFixAgeMillis(
+                started, SystemClock.elapsedRealtimeNanos(), fix.elapsedRealtimeNanos,
+                if (fix.hasAccuracy()) fix.accuracy else null,
+            ) ?: return
+            if (fix.latitude !in -90.0..90.0 || fix.longitude !in -180.0..180.0) return
             val previous = best
             if (previous != null) {
                 val elapsed = fix.elapsedRealtimeNanos - previous.elapsedRealtimeNanos

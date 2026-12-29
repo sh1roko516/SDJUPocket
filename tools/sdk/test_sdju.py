@@ -67,6 +67,17 @@ class AdapterSyncTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "card 和 epay"):
             sdju.update(self.root, dict(self.incoming, epay=(dict(lock, revision="0" * 40), data)))
 
+    def test_seats_and_map_do_not_pin_each_others_contracts(self):
+        for name in ("seats", "map"):
+            module, = sdju.selection(name)
+            lock, _ = self.incoming[name]
+            self.assertEqual(len(lock["contracts"]), 2)
+            self.assertEqual("jsonSha256" in lock, name == "map")
+            other = self.incoming["seats" if name == "map" else "map"][0]
+            with self.assertRaisesRegex(ValueError, "契约"):
+                module.validate(self.root, dict(lock, contracts=other["contracts"]), self.sdk)
+            sdju.update(self.root, {name: self.incoming[name]})
+
     def test_meter_can_sync_without_touching_card_or_epay(self):
         module, = sdju.selection("electricity")
         card = self.root / sdju.MODULES["card"].lock

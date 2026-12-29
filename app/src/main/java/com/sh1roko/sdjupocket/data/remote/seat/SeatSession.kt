@@ -19,7 +19,6 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -83,6 +82,7 @@ internal class SeatSession(
             url = get(url)?.let(url::resolve)?.takeIf { trusted(it) }
                 ?: throw SeatError("学校认证未完成，请稍后重试")
             if (url.encodedPath == "/h5/index.html" && url.fragment?.startsWith("/cas") == true) {
+                SeatAccess.authorization(url)
                 checkOwner()
                 return url
             }
@@ -104,20 +104,15 @@ internal class SeatSession(
         if (response.status == 401 || response.status == 403) return JSONObject().put("code", 401)
         if (response.status !in 200..299) throw IOException()
         val type = response.headers["Content-Type"]?.toMediaTypeOrNull()
-        return JSONObject(response.bytes.toResponseBody(type).string())
+        return SeatAccess.decode(response.bytes.toResponseBody(type).string())
     }
 
     private suspend fun signIn() {
-        val cas = callback().encodedFragment?.substringAfter('?', "")?.let {
-            "$ORIGIN/?$it".toHttpUrl().queryParameter("cas")
-        }?.takeIf(String::isNotBlank) ?: throw SeatError("学校未返回预约授权")
-        val member = post("login/user", JSONObject().put("cas", cas)).optJSONObject("data")?.optJSONObject("member")
-        if (member == null || member.optString("id") != owner || member.optString("token").isBlank()) {
-            throw SeatError("空间预约账号核对失败，请重新登录校园账号")
-        }
+        val cas = SeatAccess.authorization(callback())
+        val reply = post("login/user", JSONObject().put("cas", cas))
         currentCoroutineContext().ensureActive()
         checkOwner()
-        token = member.getString("token")
+        token = SeatAccess.verifiedToken(reply, owner)
     }
 
     fun source() = SdjuSeatSource(::read)
@@ -126,9 +121,10 @@ internal class SeatSession(
     private suspend fun read(path: String, params: JSONObject): Any = lock.withLock {
         checkOwner()
         currentCoroutineContext().ensureActive()
+        SeatAccess.checkRead(path)
         if (token.isBlank()) signIn()
         var reply = post(path, params, token)
-        if (reply.optInt("code") == 401 || reply.optString("message").contains("登录")) {
+        if (reply.optString("code") in setOf("401", "403") || reply.optString("message").contains("登录")) {
             token = ""
             signIn()
             reply = post(path, params, token)
@@ -136,6 +132,7 @@ internal class SeatSession(
         currentCoroutineContext().ensureActive()
         checkOwner()
         if (reply.optString("code") != "0") throw SeatError("学校暂未提供此项数据，请稍后重试")
-        reply.get("data")
+        reply.opt("data")?.takeUnless { it === JSONObject.NULL }
+            ?: throw SeatError("学校返回的预约数据不完整，请稍后重试")
     }
 }
