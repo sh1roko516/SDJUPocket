@@ -22,6 +22,11 @@ private val semesterId = Regex("[0-9]{1,20}")
 internal fun List<GradeTerm>.hasValidSemesterKeys() =
     size <= 128 && all { semesterId.matches(it.semester) } && mapTo(hashSetOf()) { it.semester }.size == size
 
+internal fun AcademicRow.gradeKeys(): List<String> {
+    require(key == "grades")
+    return read { semesters() }.map { (id, _) -> "grade:$id" }
+}
+
 internal fun AcademicRow.validate() {
     require(fetchedAt > 0 && payload.size in 1..AcademicRow.MAX_BYTES)
     when (key) {
@@ -144,6 +149,14 @@ internal class AcademicSection<T : Any>(
     val encode: (T, Long) -> List<AcademicRow>,
     val decode: (AcademicRow, Map<String, AcademicRow>) -> T,
 ) {
+    /** The caller holds a consistent database view across both lookups. Fetch only listed terms. */
+    fun records(load: (List<String>) -> List<AcademicRow>): List<AcademicRow> {
+        val index = load(listOf(key))
+        if (this !== Grades || index.isEmpty()) return index
+        val keys = index.single().gradeKeys()
+        return if (keys.isEmpty()) index else index + load(keys)
+    }
+
     fun restore(rows: List<AcademicRow>): AcademicSnapshot<T>? {
         val byKey = rows.associateBy { it.key }
         val index = byKey[key] ?: return null

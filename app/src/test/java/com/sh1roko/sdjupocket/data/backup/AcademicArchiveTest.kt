@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.contracts.academic.Credits
 import com.sh1roko.sdjupocket.contracts.academic.Grade
 import com.sh1roko.sdjupocket.contracts.academic.GradeTerm
 import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
+import com.sh1roko.sdjupocket.data.local.db.AcademicHeader
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import org.junit.Assert.assertEquals
@@ -12,6 +13,14 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+internal fun academicForExport(rows: List<AcademicRow>): List<AcademicRow> {
+    val byKey = rows.associateBy { it.key }
+    val headers = rows.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }
+    return academicForExport(headers) { keys ->
+        if (keys.size == rows.size) rows else keys.map(byKey::getValue)
+    }
+}
 
 class AcademicArchiveTest {
     private val grades = AcademicSection.Grades
@@ -100,6 +109,39 @@ class AcademicArchiveTest {
         val terms = grades.restore(merge(newer, incoming))!!.data
         assertEquals("85", terms.single().entries.single().score)
         assertNotNull(terms.single().problem)
+    }
+
+    @Test fun currentResultsReadOnlyTheIndexAndTheListedTerms() {
+        val index = rows(65..68, 40).first()
+        val stored = (rows(1..128, 10) + index).associateBy { it.key }
+        val requested = mutableListOf<List<String>>()
+        val result = grades.records { keys ->
+            requested.add(keys)
+            keys.mapNotNull { stored[it] }
+        }
+        assertEquals(listOf(listOf("grades"), (65..68).map { "grade:$it" }), requested)
+        assertEquals((65..68).map { it.toString() }, grades.restore(result)!!.data.map { it.semester })
+        assertEquals(1, grades.records { listOf(grades.encode(emptyList(), 1).single()) }.size)
+        assertTrue(grades.records { emptyList() }.isEmpty())
+    }
+
+    @Test fun aLongArchiveChecksDiscardedRowsInSmallBatchesWithoutLoadingAllBlobsAtOnce() {
+        val data = (1..10).flatMap { rows((it * 100)..(it * 100 + 99), it.toLong()).drop(1) } +
+            rows(100..101, 20).first()
+        val byKey = data.associateBy { it.key }
+        val requests = mutableListOf<Int>()
+        val selected = academicForExport(data.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }) { keys ->
+            requests.add(keys.size)
+            keys.map(byKey::getValue)
+        }
+        assertEquals(AcademicRow.MAX_ROWS, selected.size)
+        assertEquals(listOf("100", "101"), grades.restore(selected)!!.data.map { it.semester })
+        assertEquals(1, requests.first())
+        assertTrue(requests.dropLast(1).all { it <= 4 })
+        assertEquals(AcademicRow.MAX_ROWS, requests.last())
+        assertEquals(data.size + 1, requests.sum())
+        val huge = (1..17).map { AcademicHeader("grade:$it", 1L, AcademicRow.MAX_BYTES) }
+        assertThrows(BackupFailure::class.java) { academicForExport(huge) { error("must not load payloads") } }
     }
 
     @Test fun oversizedSnapshotsCannotGuessTheIndexOrDiscardInvalidRows() {

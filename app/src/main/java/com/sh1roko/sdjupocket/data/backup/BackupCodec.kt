@@ -152,7 +152,7 @@ internal object BackupCodec {
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
-    private const val MAX_BYTES = 16 * 1024 * 1024
+    const val MAX_BYTES = 16 * 1024 * 1024
     const val MAX_ROWS = 100_000
     private const val MAX_REMINDER_SETTINGS = 4 * 1024
     private const val MAX_SCHOOL_BYTES = 64

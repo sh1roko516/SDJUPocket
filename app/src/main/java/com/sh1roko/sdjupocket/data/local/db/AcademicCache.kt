@@ -34,17 +34,29 @@ internal class AcademicRow(val key: String, val fetchedAt: Long, val payload: By
     }
 }
 
-internal fun AppDatabase.academicRows(
-    source: SchoolAccountId, section: String? = null,
-): List<AcademicRow> = synchronized(this) {
-    val filter = when (section) {
-        null -> ""
-        "grades" -> " AND (kind = 'grades' OR kind GLOB 'grade:*')"
-        "exams", "plan" -> " AND kind = '$section'"
-        else -> error("Unknown academic section")
-    }
+/** Keep archive selection independent of the number of historical grade payloads in this database. */
+internal class AcademicHeader(val key: String, val fetchedAt: Long, val bytes: Int)
+
+internal fun AppDatabase.academicHeaders(source: SchoolAccountId, limit: Int) = synchronized(this) {
+    require(limit > 0)
     readableDatabase.rawQuery(
-        "SELECT kind, fetchedAt, payload FROM academic_cache WHERE ${SchoolAccountId.WHERE}$filter", source.args(),
+        "SELECT kind, fetchedAt, length(payload) FROM academic_cache WHERE ${SchoolAccountId.WHERE} LIMIT ?",
+        source.args(limit.toString()),
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(AcademicHeader(cursor.getString(0), cursor.getLong(1), cursor.getInt(2)))
+        }
+    }
+}
+
+/** One indexed query per batch, including the school and login even for known semester keys. */
+internal fun AppDatabase.academicRows(source: SchoolAccountId, keys: List<String>): List<AcademicRow> = synchronized(this) {
+    if (keys.isEmpty()) return@synchronized emptyList()
+    require(keys.size <= AcademicRow.MAX_ROWS)
+    val placeholders = keys.joinToString(",") { "?" }
+    readableDatabase.rawQuery(
+        "SELECT kind, fetchedAt, payload FROM academic_cache WHERE ${SchoolAccountId.WHERE} AND kind IN ($placeholders)",
+        source.args(*keys.toTypedArray()),
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) add(AcademicRow(cursor.getString(0), cursor.getLong(1), cursor.getBlob(2)))

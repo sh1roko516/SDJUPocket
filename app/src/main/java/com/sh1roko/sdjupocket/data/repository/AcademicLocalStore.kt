@@ -29,7 +29,11 @@ internal class AcademicLocalStore(
     private suspend fun <T : Any> cached(section: AcademicSection<T>) = withContext(Dispatchers.IO) {
         account.check(coroutineContext)
         val id = db.findAccount(account.owner)?.id
-        val snapshot = id?.let { section.restore(db.academicRows(SchoolAccountId(account.school, it), section.key)) }
+        val snapshot = id?.let {
+            val source = SchoolAccountId(account.school, it)
+            val rows = synchronized(db) { section.records { keys -> db.academicRows(source, keys) } }
+            section.restore(rows)
+        }
         account.check(coroutineContext)
         snapshot
     }
