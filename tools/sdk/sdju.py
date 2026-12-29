@@ -1,10 +1,11 @@
-"""Verify or import reviewed SDJU adapters. Only Git blobs are consumed, never build scripts."""
+"""Verify or import reviewed SDJU source snapshots from Git or a pinned release."""
 import argparse
 import json
 import re
 import subprocess
 import sys
 
+import school_release
 import sync
 
 
@@ -101,7 +102,6 @@ def check_pair(locks):
             raise ValueError("请从同一提交同步 card 和 epay")
 
 
-
 def read_adapters(repo, modules):
     def git(*args):
         return subprocess.check_output(["git", "--no-replace-objects", "-C", str(repo), *args])
@@ -122,6 +122,50 @@ def read_adapters(repo, modules):
         if paths != expected:
             raise ValueError("请先审阅适配器的输入变化 " + ", ".join(sorted(paths ^ expected)))
 
+    if any(module.uses_json for module in modules):
+        verify_files("json/src/main", {JSON_SOURCE.removeprefix("src/main/")})
+    for module in modules:
+        verify_files(module.name + "/src", module.files)
+    return snapshots(rev, blob, modules)
+
+
+def read_release(path, sha256, modules):
+    expected = {"gradle.properties", "LICENSE", "json/" + JSON_SOURCE}
+    for module in MODULES.values():
+        expected.update(module.name + "/src/" + p for p in module.files)
+        if module.uses_sdk:
+            expected.add(module.name + "/contract.sha256")
+    manifest, files = school_release.read_archive(path, sha256, expected)
+    rev = manifest.get("revision")
+    version = manifest.get("version")
+    if (manifest.get("school") != "sdju"
+            or not isinstance(rev, str) or not re.fullmatch(r"[a-f0-9]{40}", rev)
+            or not isinstance(version, str) or not re.fullmatch(sync.VERSION, version)):
+        raise ValueError("学校标识、发行版本或提交无效")
+
+    def blob(name):
+        return files[name].replace(b"\r\n", b"\n")
+
+    value = properties(blob)
+    if (version != value("adapterBundleVersion") or manifest.get("sdkRevision") != value("sdkRevision")
+            or manifest.get("adapterApi") != value("adapterApiVersion")):
+        raise ValueError("发行清单与源码中的 SDK 或发行版本不一致")
+    # The host defines which dependencies may enter the build, including paired card + epay.
+    dependencies = {"json": []}
+    for name, module in MODULES.items():
+        dependencies[name] = ["json"] if module.uses_json else []
+    dependencies["card"] = ["epay"]
+    declared = {name: {"version": value(name + "Version"), "requires": requires}
+                for name, requires in dependencies.items()}
+    if (not re.fullmatch(r"[a-f0-9]{40}", value("sdkRevision"))
+            or not re.fullmatch(sync.VERSION, value("adapterApiVersion"))
+            or any(not re.fullmatch(sync.VERSION, spec["version"]) for spec in declared.values())
+            or declared != manifest.get("modules")):
+        raise ValueError("请审阅适配器的模块版本与依赖变化")
+    return snapshots(rev, blob, modules)
+
+
+def properties(blob):
     props = blob("gradle.properties").decode()
 
     def value(key):
@@ -130,13 +174,16 @@ def read_adapters(repo, modules):
             raise ValueError("缺少或重复定义 " + key)
         return values[0]
 
+    return value
+
+
+def snapshots(rev, blob, modules):
+    value = properties(blob)
     if any(module.uses_json for module in modules):
-        verify_files("json/src/main", {JSON_SOURCE.removeprefix("src/main/")})
         reader = {"jsonVersion": value("jsonVersion"), "jsonSha256": sync.digest(blob("json/" + JSON_SOURCE))}
     incoming = {}
     for module in modules:
         name = module.name
-        verify_files(name + "/src", module.files)
         data = {p: blob(name + "/src/" + p) for p in sorted(module.files)}
         lock = {"revision": rev}
         if module.uses_sdk:
@@ -157,7 +204,7 @@ def read_adapters(repo, modules):
     return incoming
 
 
-def update(root, incoming):
+def plan(root, incoming):
     check_pair({name: lock for name, (lock, _) in incoming.items()})
     sdk = sync.check(root)
     pending = {}
@@ -165,20 +212,44 @@ def update(root, incoming):
         module = MODULES[name]
         module.validate(root, lock, sdk)
         pending.update(sync.plan_snapshot(root, module.lock, lock, data, prefix=module.src))
-    # A local edit in any requested module must block writes to the others.
-    sync.write_snapshot(pending)
+    # Skip unchanged lock files, even if Git checked them out with Windows line endings.
+    return {dst: raw for dst, raw in pending.items()
+            if not dst.exists() or dst.read_bytes().replace(b"\r\n", b"\n") != raw}
+
+
+def update(root, incoming):
+    sync.write_snapshot(plan(root, incoming))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from", dest="repo", help="从独立适配器仓的已提交源码更新")
-    parser.add_argument("--check", action="store_true", help="只读核对当前输入，可与 --from 同时使用")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--from", dest="repo", help="从独立适配器仓的已提交源码更新")
+    source.add_argument("--bundle", help="从指定版本的 sdju-sources.zip 更新")
+    parser.add_argument("--sha256", help="已核实的发行包摘要，与 --bundle 一同使用")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="只读核对当前输入，可与任一来源同时使用")
+    mode.add_argument("--preview", action="store_true", help="预检并列出将变更的文件，不写入")
     parser.add_argument("--module", choices=MODULES, help="仅处理指定模块，card 和 epay 一起处理。默认处理全部")
     args = parser.parse_args()
-    if not args.check and not args.repo:
-        parser.error("请选择 --check 或 --from")
+    if (args.bundle is None) != (args.sha256 is None):
+        parser.error("--bundle 与 --sha256 必须一同提供")
+    if not args.check and not (args.repo or args.bundle):
+        parser.error("请选择 --check、--from 或 --bundle")
     modules = selection(args.module)
-    incoming = read_adapters(args.repo, modules) if args.repo else {}
+    incoming = {}
+    if args.repo is not None:
+        incoming = read_adapters(args.repo, modules)
+    elif args.bundle is not None:
+        incoming = read_release(args.bundle, args.sha256, modules)
+    if args.preview:
+        changes = plan(sync.ROOT, incoming)
+        for name, (lock, _) in incoming.items():
+            print(f"SDJU {name} {lock['version']} ({lock['revision'][:12]})")
+        for dst in changes:
+            print(dst.relative_to(sync.ROOT).as_posix())
+        print(f"预检完成，预计更改 {len(changes)} 个文件")
+        return
     if not args.check:
         update(sync.ROOT, incoming)
     sdk = sync.check(sync.ROOT)

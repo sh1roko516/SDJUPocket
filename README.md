@@ -260,7 +260,7 @@
 | [上海电机学院适配器](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/9ad0d78787e894d25b44a8eaccd20ecd552931a4) | 考试、成绩、培养方案、课表、校历、资讯、校园卡、宿舍用电、空间预约和校园地图的独立源码、解析样本与[接入方式](docs/DEVELOPMENT.md#上海电机学院数据适配器) |
 | [开发规范](docs/DEVELOPMENT-STANDARDS.md) | 数据隔离、会话、UI 与交付约定 |
 | [离线插件 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md) | 从模板创建卡片和页面、检查权限、模拟数据并打包 |
-| [学校适配器接口](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/adapter-api) | 用 Kotlin 开发学校数据源，随应用编译 |
+| [学校适配器接口](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/adapter-api) | 用 Kotlin 开发学校数据源，随应用编译。参见[独立发行包](docs/DEVELOPMENT.md#使用独立发行包)和[第二所学校接入示例](tools/sdk/README-harbor.md) |
 | [插件兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/COMPATIBILITY.md) | 声明式 API 1 至 5、变更约束与旧包迁移 |
 | [兼容范围](docs/COMPATIBILITY.md) | 数据格式、插件权限、实验功能与升级验证 |
 | [贡献指南](CONTRIBUTION.md) | 复现问题、提交变更和 PR 模板 |

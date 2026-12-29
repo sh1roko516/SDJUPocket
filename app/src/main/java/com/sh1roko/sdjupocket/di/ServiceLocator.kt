@@ -102,12 +102,6 @@ object ServiceLocator {
 
     private val jwglSession by lazy { CachedJwglSession(sessionStore, jwglCacheStore, jwglClient) }
 
-    private class SchoolAdapters(
-        val notices: NoticeAdapter,
-        val schedule: ScheduleAdapter,
-        val academic: AcademicAdapter,
-    )
-
     // Register a single family. Neither inspecting the directory nor reading a local timetable
     // resolves a credential, opens a network client or requests an authenticated session.
     private val schools by lazy {

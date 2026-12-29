@@ -547,6 +547,29 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 | `:notice` | [资讯 0.1.1](../adapters/sdju-notice/lock.json) | 校务公告、一周安排、校内通知和正文解析 |
 | `:json` | [共用解析](../core/common/src/main/kotlin/com/sh1roko/sdjupocket/core/common/BoundedJson.kt) | 独立构建时提供限深和重复字段校验。应用核对相同源码，只编译一份 |
 
+### 使用独立发行包
+
+学校仓库可以将八个业务模块和共享 JSON 模块一起发行，各模块仍独立编号。主应用接受 `sdju-sources.zip` 中经过审阅的源码与测试。`sdju-maven.zip` 供独立 JVM 工程使用。手机的插件管理器不加载这两种包。主应用更新学校适配器后需要重新构建 APK。
+
+从[适配器发行页](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/releases)选择具体版本。首次发行前可以使用适配器仓库的 `tools/package_release.py` 在本地构建。核对发行提交和源码差异，再从可信的复核记录取得 `sdju-sources.zip` 的 SHA-256。可以在已审核的对应提交中运行 `python -B tools/package_release.py --verify-sources <下载文件>`，按字节重建源码包并取得摘要。同一下载位置的摘要只用于检查下载是否完整。
+
+下例在主仓根目录仅更新地图。将 `FILE` 和 `DIGEST` 替换为文件路径与已复核的 64 位十六进制摘要。
+
+```shell
+python -B tools/sdk/sdju.py --module map --bundle FILE --sha256 DIGEST --preview
+python -B tools/sdk/sdju.py --module map --bundle FILE --sha256 DIGEST
+python -B tools/sdk/sdju.py --module map --bundle FILE --sha256 DIGEST --check
+python -B tools/sdk/sdju.py --check
+```
+
+- `--preview` 使用与写入相同的检查，列出预计改动的相对路径。`--check` 验证当前内容已经与指定来源一致。省略 `--module` 将处理八个业务模块。选择 `card` 或 `epay` 会同时检查两者。
+- [发行包读取器](../tools/sdk/school_release.py)只在内存读取宿主清单中的普通文件。格式 1 使用未压缩 ZIP，整包与内容分别限制在 8 MiB。宿主不解压到工作区，也不执行包内脚本。同步前核对清单与版本记录、直接依赖、目标模块的 SDK 契约和共享 JSON 实现。新增文件和依赖需要先审阅并调整宿主清单。
+- 写入时保留 Git 同步的锁文件格式，同一提交经过两种途径应产生相同结果。复查 `git diff` 并运行对应测试，确认目标模块及其依赖符合预期。回退时同样先预览已知可用的旧包，确认兼容后再写入。
+
+### 验证其他学校实现
+
+按[海港学院示例](../tools/sdk/README-harbor.md)在独立工程生成课表和资讯实现，再将本地 JAR 仅接到宿主单元测试。[学校装配](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt)共享同一学校选择，未配置的教务访问只读取本地。学校切换后旧读取器无法再次发布结果。课表检验学期和周数范围，公告检验栏目、标题地址和分页位置。正式应用尚未提供学校选择，其他业务、时区和校历仍须按接入学校逐项验证。
+
 ### 更新学校实现
 
 1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/9ad0d78787e894d25b44a8eaccd20ecd552931a4/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。

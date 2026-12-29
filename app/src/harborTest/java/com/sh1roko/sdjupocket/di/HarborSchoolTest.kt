@@ -1,0 +1,133 @@
+package com.sh1roko.sdjupocket.di
+
+import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
+import com.sh1roko.sdjupocket.contracts.notice.*
+import com.sh1roko.sdjupocket.data.backup.CourseBackup
+import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
+import com.sh1roko.sdjupocket.data.mapping.decodeIndex
+import com.sh1roko.sdjupocket.data.mapping.encodeIndex
+import com.sh1roko.sdjupocket.data.model.*
+import com.sh1roko.sdjupocket.data.session.AccountLifetime
+import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.school.*
+import example.harbor.HarborNotices
+import example.harbor.HarborSchedule
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Compiled separately against the published SDK. Only the host supplies contract classes here. */
+class HarborSchoolTest {
+    private val accounts = AccountLifetime()
+    private var scheduleReads = 0
+    private var noticeReads = 0
+    private val schedule = HarborSchedule {
+        scheduleReads++
+        "2026-2027-1|2026-09-07|16\n2026-09-07|A|海洋地理|东楼"
+    }
+    private val news = HarborNotices {
+        noticeReads++
+        "1|2026-09-01|新学期|正文"
+    }
+    private val harbor = SchoolId("harbor")
+    private val schools = SchoolSources(
+        SchoolSource(SchoolId.Sdju, SchoolAdapters(
+            NoticeAdapter(SdjuNoticeDirectory) { _, _ -> error("Do not start SDJU login") },
+            ScheduleAdapter(SdjuScheduleFormat) { _, _ -> error("Do not start SDJU login") },
+        )),
+        SchoolSource(harbor, SchoolAdapters(
+            NoticeAdapter(news) { _, _ -> NoticeProviders({ news }) },
+            ScheduleAdapter(schedule) { _, _ -> schedule },
+        )),
+    )
+    private val visits = schools.project { it.schedule }
+    private val rows = mutableMapOf<String, String>()
+    private val notices = NoticeBindings(
+        accounts, ModuleStore(ModuleSnapshot(), {}), schools.project { it.notices }, { "fixture" },
+    ) { access ->
+        object : NoticeIndexStore {
+            override suspend fun read(category: NoticeCategory) = rows[access.owner.key(category)]?.let {
+                decodeIndex(access.owner.school, category, it, access.directory)
+            }
+
+            override suspend fun write(category: NoticeCategory, list: NoticeList) {
+                val encoded = encodeIndex(access.owner.school, list)
+                access.commit(currentCoroutineContext()) { rows[access.owner.key(category)] = encoded }
+            }
+        }
+    }
+
+    @After fun close() {
+        accounts.rotate(accounts.generation) {}
+    }
+
+    @Test fun bothProvidersMoveTogetherAndOldReadersStayRevokedAfterReturn() = runBlocking {
+        val old = notices.current()
+        assertTrue(schools.select(schools.state.value, harbor))
+        val current = notices.current()
+        val visit = visits.capture()
+        assertSame(current.visit.key, visit.key)
+        assertEquals(listOf("海港公告"), current.sections.labels)
+        assertFalse(old.visit.current())
+        val source = visit.adapter.open(accounts.generation, visit::check)
+        val host = NoticeHost(current)
+        val category = NoticeCategory.School
+        assertTrue(runCatching { host.refresh(NoticeCategory.Campus) }.exceptionOrNull() is NoticeError)
+        assertEquals(0, noticeReads)
+        val item = host.refresh(category).list.items.single()
+        assertEquals("新学期", item.title)
+        assertEquals("<p>正文</p>", host.article(category, item).body)
+        assertTrue(schools.select(schools.state.value, SchoolId.Sdju))
+        assertSame(SdjuNoticeDirectory, notices.current().directory)
+        assertTrue(schools.select(schools.state.value, harbor))
+        assertTrue(runCatching { source.fetch(AcademicTerm(2026, 1)) }.exceptionOrNull() is CancellationException)
+        assertTrue(runCatching { host.snapshot(category) }.exceptionOrNull() is CancellationException)
+        host.close()
+        val restored = NoticeHost(notices.current())
+        assertEquals(item, restored.snapshot(category)!!.items.single())
+        assertTrue(runCatching { restored.article(category, item) }.exceptionOrNull() is NoticeError)
+        assertEquals(2, noticeReads)
+        assertEquals(0, scheduleReads)
+        restored.close()
+    }
+
+    @Test fun sdkDocumentSurvivesHostBackupChecksAndOfflineWeekProjection() = runBlocking {
+        assertTrue(schools.select(schools.state.value, harbor))
+        val visit = visits.capture()
+        val term = AcademicTerm(2026, 1)
+        val doc = visit.adapter.open(accounts.generation, visit::check).fetch(term)
+        val archive = LocalScheduleArchive(harbor, visit.adapter.format)
+        val backup = archive.forExport(CourseBackup(term.key, 1L, doc.payload))
+        val row = archive.preflight(listOf(backup, backup.copy(term = "2026-2027-2"))).single()
+        val local = object : ScheduleSource {
+            override suspend fun cached(term: AcademicTerm, readOnly: Boolean) =
+                if (term.key == row.term) ScheduleLoadResult(
+                    visit.adapter.format.decode(term, row.payload), row.fetchedAt, fromCache = true,
+                ) else null
+            override suspend fun cachedTermKeys() = listOf(row.term)
+            override suspend fun rules() = emptyList<ScheduleRule>()
+        }
+        val runtime = scheduleRuntime(local)
+        try {
+            val reader = runtime.app.child().service(Builtin.ScheduleData.id, ScheduleCapabilities.reader)
+            val day = HarborSchedule.campusDate(Instant.parse("2026-09-06T15:30:00Z"))
+            assertEquals(LocalDate.of(2026, 9, 7), day)
+            val lesson = reader.localWeek(day).entriesOn(day)!!.single()
+            assertEquals("海洋地理", lesson.name)
+            assertEquals("08:30", lesson.startTime)
+            assertEquals("09:15", lesson.endTime)
+            assertEquals(1, scheduleReads)
+        } finally {
+            runtime.app.close()
+        }
+    }
+}
