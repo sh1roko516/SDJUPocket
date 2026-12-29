@@ -60,21 +60,32 @@
 | 仅开启数据 | 今日与明日课程、显示教学周的时钟、课表小组件、上课提醒和已获授权的下一节课按需读取。明确关闭的周视图不通过卡片或快捷方式重新启用 |
 | 关闭数据 | 周视图随依赖停用，课程读取和旧编辑器停止工作。普通时钟仍可显示时间。恢复开关后沿用原来的布局与模块偏好 |
 
-[ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt) 在首次后台读取时组装服务。每个登录代次和课程模块启用周期共享一个账号作用域。停用、重新启用或切换账号后，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
+[ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt) 在首次后台读取时组装服务。同一学校访问期、登录代次和课程数据模块启用周期内共享读者。切换学校、切换账号或停用后再启用时，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
+
+[ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 在 `schools` 中按学校登记一组内置适配器。生产包只登记上海电机学院。资讯和课表各自通过 `project` 取得所需的接口，两个接口共享同一次学校选择。选择学校决定从哪个学校读数据。学生在某学期选择教务、手动或 ICS，只改变该校该学期的课表来源。
+
+| 要保护的数据或操作 | 判断依据 | 切换后行为 |
+| --- | --- | --- |
+| 课程缓存、来源选择、规则、上次浏览的学期 | 稳定的 `SchoolId` 和账号，课表与规则另按学期键或规则 ID 区分 | 回到原校可继续使用。旧数据库、无校标识的备份和旧偏好只归上海电机学院 |
+| 解析结果、在途刷新、编辑器和文件选择 | 当前登录代次、`Visit` 实例及相应的模块启用期 | 切回同校也产生新实例。延迟返回的结果不能覆盖新数据 |
+| 课程窗口和未保存的草稿 | 账号窗口、学校、进程与访问序号，另校验课程来源和修订 | 正常重建保留输入。同进程内在窗口销毁期间换校再切回，旧输入失效 |
+| 本地提醒、桌面组件与已授权的课程摘要 | 已捕获的学校访问和账号，发布前再次确认 | 提醒按学校区分同一课次，原校兼容已发送记录。每日额度仍由相同账号共享 |
+
+[ScheduleAdapter](../app/src/main/java/com/sh1roko/sdjupocket/school/ScheduleAdapter.kt) 将离线格式与按需创建的在线来源配对。注册、检查备份和打开本地课表都可以在不申请教务票据的情况下完成。前台按原有规则刷新教务课表时才创建在线来源。新增学校需要独立的认证与格式实现，不能沿用原校凭据。当前只验证了合成的第二来源，应用中尚未提供学校选择器。
 
 [学校课表契约](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/SchoolSchedule.kt)把需要认证的在线查询和纯离线解析分开。`SchoolScheduleSource` 只接收目标学期，返回含该学期索引和原始快照的 `SchoolScheduleDocument`。`SchoolScheduleFormat` 负责读缓存和预检备份。两者只提供给随应用编译的实现。
 
 [上海电机学院适配器](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt)按第一学期的 11 月或第二学期的次年 5 月调用宿主提供的按月查询。它从日期和教学周反推实际开学日，过滤相邻学期。`JwglClient` 持有固定服务地址、认证请求头和传输策略。刷新、旧快照与备份采用同一学期判定，备份预检在数据库写锁之外进行。更换内置提供方时，须在 `ServiceLocator` 同时接入新来源与匹配的离线格式。当前版本仅装配一所学校，不允许不同学校共用相同的存储键。
 
-[ScheduleRefreshes](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleRefreshes.kt)在同一账号和模块启用周期内共享同一学期的请求。不同学期可并行请求。同一学期切换来源或恢复备份时，旧请求的等待者立即改读当前来源，失效响应不能提交。仅在最后一个等待者离开时取消该请求。会话续期另有独立作用域。教务写入和来源变化分开发出通知，按学期保留最近的变化，避免互相触发网络刷新。概览和课表的测试需覆盖已打开的页面、跨学期的相邻两天以及后台恢复备份。
+[ScheduleRefreshes](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleRefreshes.kt)在同一学校访问期、账号和模块启用周期内共享同一学期的请求。不同学期可并行请求。同一学期切换来源或恢复备份时，旧请求的等待者立即改读当前来源，失效响应不能提交。仅在最后一个等待者离开时取消该请求。会话续期另有独立作用域。教务写入和来源变化分开发出通知，按学期保留最近的变化，避免互相触发网络刷新。概览和课表的测试需覆盖已打开的页面、跨学期的相邻两天以及后台恢复备份。
 
 连续打开概览和周课表时，自动刷新可以复用当前数据模块在 30 秒内成功提交的结果。计时包含设备休眠，最多记录两个学期。主动刷新跳过这项复用，遇到在途请求仍共享同一次查询。取消、失败、切换来源、恢复备份或重新启用模块都不能使旧结果获得新的有效期。
 
 [ScheduleReads](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleReads.kt) 为各账号的读者分别复用最近两个学期的来源与教务行，以及一个规则版本。同键的并发请求共享首次读取。并发控制只锁定索引表的查找与替换，查询和解析在锁外执行，异常和缺失的教务行允许下次重读。只读调用可以复用已发布的索引，不能触发旧偏好的迁移。
 
-[ScheduleResponses](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleResponses.kt) 最多复用同一账号两个学期的只读索引，键包含完整响应内容。恢复的课表即使与原记录时间相同，也要核对内容。超过 524,288 个 UTF-16 代码单元的快照按需解析，原始响应不进入该索引缓存。规则在读取时单独应用。概览和课表首次展示恢复的数据后，用户可手动刷新。首次打开没有缓存且请求失败时，也应接收同学期其他页面后续写入的结果。
+[ScheduleResponses](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleResponses.kt) 在当前学校访问期内最多复用同一账号两个学期的只读索引，键包含完整响应内容。恢复的课表即使与原记录时间相同，也要核对内容。超过 524,288 个 UTF-16 代码单元的快照按需解析，原始响应不进入该索引缓存。规则在读取时单独应用。概览和课表首次展示恢复的数据后，用户可手动刷新。首次打开没有缓存且请求失败时，也应接收同学期其他页面后续写入的结果。
 
-新教务响应以解压后的 UTF-8 字节数为准，上限为 1 MiB，与备份单项一致。旧版偏好中的超限快照只读。SQLite 中超过 512 KiB 的课表行按账号和行号单独读取，单行最多 16 MiB，避免把整行塞进 `CursorWindow`。备份导出时，只对超过单项上限的教务副本尝试精简。适配器必须重新解析并比对学期、教学周和每天的课次。无法完整保留或精简后仍超限时提示用户，不能截断、静默跳过或回写原表。
+新教务响应以解压后的 UTF-8 字节数为准，上限为 1 MiB，与备份单项一致。旧版偏好中的超限快照只读。SQLite 中超过 512 KiB 的课表行按学校、账号和行号单独读取，单行最多 16 MiB，避免把整行塞进 `CursorWindow`。备份导出时，只对超过单项上限的教务副本尝试精简。适配器必须重新解析并比对学期、教学周和每天的课次。无法完整保留或精简后仍超限时提示用户，不能截断、静默跳过或回写原表。
 
 宿主按账号和学期读取教务、手动或 ICS 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
 
@@ -134,7 +145,7 @@
 | 恢复 | [工作区回归](../app/src/test/java/com/sh1roko/sdjupocket/modules/NoticeRegistrationTest.kt) | 页面 `official.notice/inbox`、设置行 `official.notice/entry.inbox` 和快捷动作 `official.notice/open` 各有用途。旧名称 `Notices` 仍可解析为页面或动作。停用时都不可进入，重新启用后恢复原排序和配置 |
 | 退出 | [外链回归](../app/src/test/java/com/sh1roko/sdjupocket/ui/screen/NoticeRouteTest.kt) | 宿主在验证地址之前、发出浏览器请求之前都检查窗口与服务绑定。离开页面立即撤销回调，释放阅读模型则由窗口的模型存储负责 |
 
-1. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 的 `notices` 只登记了上海电机学院。每个 [SchoolSource](../app/src/main/java/com/sh1roko/sdjupocket/school/SchoolSources.kt) 把一个稳定的 `SchoolId` 与一套 [NoticeAdapter](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeBindings.kt) 关联。目录提供可用栏目及其顺序、名称和地址规则，工厂负责创建对应的公开来源和可选的校内来源。只有上海电机学院的工厂接收本校会话和凭据入口。
+1. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 的 `schools` 只登记了上海电机学院。每个 [SchoolSource](../app/src/main/java/com/sh1roko/sdjupocket/school/SchoolSources.kt) 把一个稳定的 `SchoolId` 与一组服务关联，资讯侧取得其中的 [NoticeAdapter](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeBindings.kt)。目录提供可用栏目及其顺序、名称和地址规则，工厂负责创建对应的公开来源和可选的校内来源。只有上海电机学院的工厂接收本校会话和凭据入口。
 2. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 和 [noticeWindow](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 共享同一个 `NoticeBinding`。它决定模型存储、页面目录、阅读服务和外链策略。`NoticeRegistration.inbox.content` 获取或创建 `NoticeViewModel`。每个模型拥有单独的 [NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt)。首次读取时才解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 的 `campus.notice.read`。同一登录、模块启用周期和学校访问期间的窗口共享各栏目的快照和互斥锁。释放某一窗口不会影响其他窗口。
 3. [能力声明](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeCapabilities.kt) 要求公开来源 `sdju.notice.public` 和本地索引 `campus.notice.index`，校内来源 `sdju.notice.campus` 可选。读取 [加密标题索引](../app/src/main/java/com/sh1roko/sdjupocket/data/mapping/NoticeIndexAdapter.kt) 不会创建网络客户端。旧数据经 [栏目地址规则](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt) 校验后使用。
 4. [学校来源](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt) 按栏目生成请求，解析列表并清理正文。[NoticeWeb](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeWeb.kt) 实现 `SdjuNoticeSession`，管理跳转、认证和资源大小。公开栏目列表全程走匿名客户端。用户点开标题后才允许处理学校跳转至受保护的正文。适配器拿到页面正文、移除查询参数的最终地址和延迟读取的附件，不接触密码、Cookie 或认证票据。
@@ -149,7 +160,7 @@ val accounts = AccountLifetime()
 val modules = ModuleStore(ModuleSnapshot(), {})
 val adapter = NoticeAdapter(directory) { _, _ -> NoticeProviders({ source }) }
 val schools = SchoolSources(SchoolSource(SchoolId("demo"), adapter))
-val notices = NoticeBindings(accounts, modules, schools, { "sample" }) { it.index(context) }
+val notices = NoticeBindings(accounts, modules, schools.project { it }, { "sample" }) { it.index(context) }
 try {
     NoticeHost(notices.current()).use { window ->
         val section = window.sections.categories.first()
