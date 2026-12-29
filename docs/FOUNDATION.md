@@ -134,37 +134,43 @@
 | 恢复 | [工作区回归](../app/src/test/java/com/sh1roko/sdjupocket/modules/NoticeRegistrationTest.kt) | 页面 `official.notice/inbox`、设置行 `official.notice/entry.inbox` 和快捷动作 `official.notice/open` 各有用途。旧名称 `Notices` 仍可解析为页面或动作。停用时都不可进入，重新启用后恢复原排序和配置 |
 | 退出 | [外链回归](../app/src/test/java/com/sh1roko/sdjupocket/ui/screen/NoticeRouteTest.kt) | 宿主在验证地址之前、发出浏览器请求之前都检查窗口与服务绑定。离开页面立即撤销回调，释放阅读模型则由窗口的模型存储负责 |
 
-1. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 按登录代次和模块启用周期提供 `ViewModelStoreOwner`。进入资讯时，[noticeWindow](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 在对应所有者上固定 `ServiceLocator.notice` 绑定，交给页面模型工厂和两种外链回调。`NoticeRegistration.inbox.content` 获取或创建 `NoticeViewModel`。它只通过 [NoticeReaderService](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeServices.kt) 读取列表、快照和文章。
-2. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 为本次登录及模块启用周期保留一组 `AccountServices`。每个模型使用独立的 [NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt)。首次读取时解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 的 `campus.notice.read`。窗口间共享各栏目的快照和互斥锁。清理一个模型只取消该窗口的调用及图片、PDF 读取。
+1. [ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 的 `notices` 只登记了上海电机学院。每个 [SchoolSource](../app/src/main/java/com/sh1roko/sdjupocket/school/SchoolSources.kt) 把一个稳定的 `SchoolId` 与一套 [NoticeAdapter](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeBindings.kt) 关联。目录提供可用栏目及其顺序、名称和地址规则，工厂负责创建对应的公开来源和可选的校内来源。只有上海电机学院的工厂接收本校会话和凭据入口。
+2. [MainScreen](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/MainScreen.kt) 和 [noticeWindow](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/NoticeRoute.kt) 共享同一个 `NoticeBinding`。它决定模型存储、页面目录、阅读服务和外链策略。`NoticeRegistration.inbox.content` 获取或创建 `NoticeViewModel`。每个模型拥有单独的 [NoticeHost](../app/src/main/java/com/sh1roko/sdjupocket/di/NoticeHost.kt)。首次读取时才解析 [official.notice](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeModule.kt) 的 `campus.notice.read`。同一登录、模块启用周期和学校访问期间的窗口共享各栏目的快照和互斥锁。释放某一窗口不会影响其他窗口。
 3. [能力声明](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticeCapabilities.kt) 要求公开来源 `sdju.notice.public` 和本地索引 `campus.notice.index`，校内来源 `sdju.notice.campus` 可选。读取 [加密标题索引](../app/src/main/java/com/sh1roko/sdjupocket/data/mapping/NoticeIndexAdapter.kt) 不会创建网络客户端。旧数据经 [栏目地址规则](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt) 校验后使用。
 4. [学校来源](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt) 按栏目生成请求，解析列表并清理正文。[NoticeWeb](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/notices/NoticeWeb.kt) 实现 `SdjuNoticeSession`，管理跳转、认证和资源大小。公开栏目列表全程走匿名客户端。用户点开标题后才允许处理学校跳转至受保护的正文。适配器拿到页面正文、移除查询参数的最终地址和延迟读取的附件，不接触密码、Cookie 或认证票据。
-5. [AccountLifetime](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AccountLifetime.kt) 切换身份时先使旧代次失效，再取消旧任务。停用后重新启用也会换一组服务。读取前后、写入时和读取延迟附件时都要核对当前访问权限。更换学校实现需同时提供相应的 `NoticeDirectory` 和来源，按账号及来源隔离索引。
+5. [AccountLifetime](../app/src/main/java/com/sh1roko/sdjupocket/data/session/AccountLifetime.kt) 切换身份时先使旧代次失效，再取消旧任务。停用后重新启用也会换一组服务。每次切换学校会产生新的 `Visit`，即使切回同一学校也不能继续操作先前的窗口。耗时的编码和加密在锁外完成。最终提交顺序为账号、模块、学校，同时核对请求是否仍然有效。
 
 ### 替换公开来源
 
-在 `:app` 的挂起测试中，假设 `source` 实现 `PublicNoticeSource`，`store` 实现 `NoticeIndexStore`。下面的测试只注册公开来源，退出时释放整个测试账号的服务。
+在 `:app` 的挂起测试中，假设 `directory` 实现 `NoticeDirectory`，`source` 实现 `PublicNoticeSource`，`context` 是隔离测试应用的上下文。可以用同一页面检查另一个已编译的适配器。不要复用其他学校的认证会话。
 
 ```kotlin
 val accounts = AccountLifetime()
 val modules = ModuleStore(ModuleSnapshot(), {})
-val readers = AccountServices(accounts, modules, Builtin.Notice, NoticeCapabilities.reader) {
-    noticeRuntime(publicSource = { source }, index = { store })
-}
+val adapter = NoticeAdapter(directory) { _, _ -> NoticeProviders({ source }) }
+val schools = SchoolSources(SchoolSource(SchoolId("demo"), adapter))
+val notices = NoticeBindings(accounts, modules, schools, { "sample" }) { it.index(context) }
 try {
-    NoticeHost(readers.current()).use { window ->
-        val first = window.refresh(NoticeCategory.School).list
-        if (first.next != null) window.refresh(NoticeCategory.School, first)
+    NoticeHost(notices.current()).use { window ->
+        val section = window.sections.categories.first()
+        val first = window.refresh(section).list
+        first.items.firstOrNull()?.let { window.article(section, it) }
+        if (first.next != null) window.refresh(section, first)
     }
 } finally {
     accounts.rotate(accounts.generation) {}
 }
 ```
 
-翻页传回同一账号和栏目已发布的原始快照。新首页或成功保存的新分页会使旧游标失效。遇到 `NoticeListChanged` 时重新读取快照，避免旧窗口覆盖新结果。
+- **栏目**　[NoticeSections](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeDirectory.kt) 允许选择已有栏目、改名和排序。例如 `NoticeSections(NoticeCategory.Week to "本周动态")` 直接显示一个栏目。空菜单、重复栏目和相同的显示名称会在构造时被拒绝。栏目未声明时，入口、外链和宿主读取均不可用。已声明的校内栏目若暂缺在线服务，可读取本校缓存，但不转交给公开来源。
+- **来源切换**　可再向 `SchoolSources` 传入其他测试来源，执行 `schools.select(savedVisit, targetId)`，其中 `savedVisit` 在发起切换前从 `schools.state.value` 取得。重复注册同一标识会报错，未知目标和过时的选择事件返回 `false`。选中当前学校不触发重建。`Visit` 只在进程内使用。正式应用未开放切校入口，单一来源的注册不代表已实现多校登录。
+- **离线索引**　[NoticeCache](../app/src/main/java/com/sh1roko/sdjupocket/data/local/NoticeCache.kt) 用学校、栏目与账号确定加密记录。原校保留 `栏目/账号` 的键和加密附加数据，其他学校使用 `school/学校标识/栏目/账号`。仅原校允许读取缺少学校字段的旧记录。显式空值、类型错误或学校不符都视为不可用。重新保存时才补齐归属。整份资讯索引仍不参加备份。
+- **打开正文**　[NoticeReaderService](../contracts/notice/src/main/kotlin/com/sh1roko/sdjupocket/contracts/notice/NoticeServices.kt) 只接受当前服务在对应栏目发布的标题对象。复制字段、重新构造或直接解码数据库记录均不能作为打开凭据。[阅读进度](../features/notice/src/main/java/com/sh1roko/sdjupocket/features/notice/NoticePosition.kt) 只在本次登录的状态中保存学校、栏目、滚动位置和文章指纹。重建后按学校与栏目校验，从当前列表取得新对象。每次点开使用独立的动画状态。
+- **翻页**　传回同一访问和栏目发布的原始快照。新首页或成功保存的新分页会使旧游标失效。遇到 `NoticeListChanged` 时重新读取快照，避免旧窗口覆盖新结果。
 
 追加后超过 500 条时，额外标题只保留在浏览它们的窗口。其他窗口可以读取最后保存的完整分页。写入时若发生取消，下一次访问先核对磁盘中的索引。已知索引未变就恢复原窗口的翻页位置，索引已更新或无法核实时则作废旧游标。
 
-使用学校装配但只提供公开查询时，在 `noticeRuntime` 传入 `campusEnabled = false`，同时阻止文章跳转至受保护站点。参见 [宿主测试](../app/src/test/java/com/sh1roko/sdjupocket/di/NoticeHostTest.kt)、[模块集成测试](../app/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeModuleIntegrationTest.kt) 和 [分页测试](../features/notice/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeServiceTest.kt)。
+仅启用上海电机学院公开查询时，在 `sdjuNotices` 传入 `campusEnabled = false`。该选项也会阻止阅读器跟随重定向访问受保护站点。参见[双校同门户测试](../app/src/test/java/com/sh1roko/sdjupocket/di/NoticeSchoolsTest.kt)、[宿主测试](../app/src/test/java/com/sh1roko/sdjupocket/di/NoticeHostTest.kt)、[模块集成测试](../app/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeModuleIntegrationTest.kt) 和 [分页测试](../features/notice/src/test/java/com/sh1roko/sdjupocket/features/notice/NoticeServiceTest.kt)。
 
 ## 宿主中保留的全局访问
 
@@ -175,7 +181,7 @@ try {
 | 进程启动 | `PocketMotorApp` | 应用入口能按进程初始化依赖，且兼容 Provider 先启动 |
 | 身份与导航 | `ui/screen/` 下的 `MainScreen`、`MoreScreen`、`account/AccountInfoScreen` | 入口集中提供账号状态与退出操作，退出后释放旧页面模型 |
 | 页面模型 | `ui/viewmodel/` 下的 `LoginViewModel`、`OverviewViewModel`、`ScheduleViewModel`、`AcademicViewModel`、`CardViewModel`、`DadaViewModel`、`StudyViewModel`、`ElectricityViewModel`、`ElectricityLoginViewModel` | 由模型工厂注入所需仓库或登录接口，保留延迟创建和账号校验 |
-| 页面装配 | `NoticeRegistration`、`noticeWindow`、`SeatScreen`、`BackupScreen` | 宿主在进入页面时提供窗口能力、预约客户端或绑定当前账号和设置的备份仓库 |
+| 页面装配 | `NoticeRoute`、`SeatScreen`、`BackupScreen` | 宿主为停用状态的模块说明提供栏目描述，进入其他页面时提供预约客户端或绑定当前账号和设置的备份仓库 |
 | 驿站会话 | `ui/screen/station/` 下的 `StationScreen`、`StationCount`、`StationDocument`、`AddParcelScreen`、`TaobaoAccountScreen` | 统一注入当前账号的驿站会话，旧页面无法更新或解绑新会话 |
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |

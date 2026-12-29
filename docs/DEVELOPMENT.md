@@ -116,8 +116,8 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 ### 网络、存储与备份的边界
 
 - 在应用层选择网络配置。门户客户端使用持久化 Cookie 和登录代次检查，aTrust 使用单独的逐跳 Cookie 拦截器。手动 Cookie 仅对允许的 HTTPS 来源生效，网关可以为指定的业务站点写入会话。新增认证头时检查 `Http.kt` 中跨来源移除的字段，并扩展 `HttpProfileTest`。
-- `NoticeRegistration.reader` 声明阅读服务，`inbox` 提供页面和快捷动作。`:app` 的 `noticeWindow` 固定当前账号绑定并提供外链校验，`:features:notice` 按宿主提供的模型存储创建或复用 `NoticeViewModel`。同账号、同一启用周期内的窗口通过各自的 `NoticeHost` 共用阅读服务。先读本地标题，再异步刷新。返回时立即撤销页面外链回调，窗口释放时取消该窗口的读取，退出、切换账号及停用模块会使全部旧请求和附件失效。参见[资讯注册和读取流程](FOUNDATION.md#从资讯页面追到账号服务)。
-- `NoticeDirectory` 提供栏目入口及标题、游标、外链的校验规则。`SdjuPublicNotices` 和 `SdjuCampusNotices` 在学校适配器内解析列表和正文，宿主持有 `NoticeWeb` 和 `NoticeIndexAdapter`。正文恢复只从当前账号对应的栏目中匹配地址摘要，系统恢复状态中不保存标题、正文或 URL。
+- `NoticeRegistration.reader` 声明阅读服务，`inbox` 提供页面和快捷动作。`ServiceLocator.notices` 用同一学校绑定提供目录、模型、外链和阅读服务。窗口各用一个 `NoticeHost`，同校、同账号且处于同一次启用和访问期间的窗口共享查询。标题优先读本地，再异步刷新。退出、切换登录、切校或停用模块后，旧标题、分页、图片及 PDF 不再有效。参见[资讯注册和读取流程](FOUNDATION.md#从资讯页面追到账号服务)。
+- `NoticeDirectory` 提供可用栏目及其名称、顺序和地址规则。`SdjuPublicNotices` 和 `SdjuCampusNotices` 负责解析，宿主持有 `NoticeWeb` 和 `NoticeIndexAdapter`。原有离线标题归上海电机学院，其他学校有各自的缓存空间。恢复阅读时从对应学校和栏目重新匹配文章，系统恢复状态中不保存标题、正文或 URL。正式应用目前只登记上海电机学院。
 - `NoticeWeb` 为每个账号会话分别装配公开和认证传输。`NoticeRequests` 逐跳检查来源，公开内容并行读取，首次进入校内站点或公开重定向入口时取得互斥锁，直到整条链结束。等待锁和请求返回后重新检查账号，凭据只在获取时短暂持有账号锁。用 `NoticeRequestsTest` 模拟跳转和过期续期，无需真实账号。
 - 资讯和地图通过 `BoundedTransport` 读取有限大小的正文。对没有长度头的响应也检查实际长度。持久化会话依赖调用线程上的登录代次，不能直接将这些同步调用改成 OkHttp 异步回调。`:core:network:test` 使用本机回环端口验证断流、超时、取消和超限。
 - 数据库仍由 `AppDatabase` 统一打开并升级。`writeTransaction` 复用调用方连接，事务块内不挂起，异常回滚，成功后再通知观察者。`replaceContents` 调用方负责串行化，输出流交给 AtomicFile 结束写入。设备密钥别名、关联数据和偏好键由各存储调用方决定。
