@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -16,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.contracts.notice.*
 import com.sh1roko.sdjupocket.ui.component.*
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -33,31 +31,33 @@ fun NoticeScreen(
     active: Boolean,
     onBack: () -> Unit,
     model: NoticeViewModel,
+    schoolKey: String,
     openCategory: (NoticeCategory) -> Unit,
     open: (String) -> Unit,
 ) {
-    // Only match a restored key against the new session's list. No URL or title in a Bundle.
-    var savedKey by rememberSaveable(model) { mutableStateOf<ByteArray?>(null) }
-    var preferred by rememberSaveable(model) { mutableStateOf(model.feed.ui.value.category) }
-    val scroll = rememberSaveable(model, saver = LazyListState.Saver) { LazyListState() }
+    // A saved-state registry restores across processes. The saver also checks the durable school
+    // because rememberSaveable inputs alone only reset state during a live recomposition.
+    val position = rememberSaveable(model, schoolKey, saver = NoticePosition.saver(schoolKey)) {
+        NoticePosition(schoolKey, model.feed.ui.value.category)
+    }
+    val scroll = position.scroll
     // Replacing the owner must also dispose any outgoing WebView or retained transition.
-    key(model) {
+    key(model, schoolKey) {
         val feed = model.feed
         val state by feed.ui.collectAsState()
         var selected by remember { mutableStateOf<Headline?>(null) }
         val category = state.category
         LaunchedEffect(active, feed) {
-            if (active) feed.open(preferred)
+            if (active) feed.open(position.category)
         }
         LaunchedEffect(active, category, state.list, state.loading) {
-            val key = savedKey ?: return@LaunchedEffect
-            if (!active || selected != null || category != preferred) return@LaunchedEffect
-            val match = state.list?.items?.firstOrNull { it.restoreKey().contentEquals(key) }
-            if (match != null) selected = match
-            else if (!state.loading && state.list != null) savedKey = null
+            if (!active || selected != null || category != position.category) return@LaunchedEffect
+            val list = state.list ?: return@LaunchedEffect
+            selected = position.find(list)
+            if (selected == null && !state.loading) position.close()
         }
         fun closeArticle() {
-            savedKey = null
+            position.close()
             selected = null
         }
         AnimatedDetailPage(
@@ -80,11 +80,9 @@ fun NoticeScreen(
                             WindowDropdownPreference(
                                 title = "资讯类型", items = categories, selectedIndex = category.ordinal,
                                 onSelectedIndexChange = { index ->
-                                    if (index != category.ordinal) {
-                                        scroll.requestScrollToItem(0)
-                                        savedKey = null
-                                        preferred = NoticeCategory.entries[index]
-                                        feed.load(preferred)
+                                    if (active && index != category.ordinal) {
+                                        position.switchTo(NoticeCategory.entries[index])
+                                        feed.load(position.category)
                                     }
                                 },
                             )
@@ -136,8 +134,10 @@ fun NoticeScreen(
                                 ) {
                                     SettingNavRow(item.title, listOf(item.date, item.source)
                                         .filter(String::isNotBlank).joinToString("  ·  ").ifBlank { null }) {
-                                        savedKey = item.restoreKey()
-                                        selected = item
+                                        if (active && category == feed.ui.value.category) {
+                                            position.open(item)
+                                            selected = item
+                                        }
                                     }
                                 }
                             }
@@ -195,5 +195,3 @@ private fun NoticeDetail(
         }
     }
 }
-
-private fun Headline.restoreKey() = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())

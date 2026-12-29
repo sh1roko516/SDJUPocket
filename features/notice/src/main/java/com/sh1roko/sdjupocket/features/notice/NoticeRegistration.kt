@@ -11,6 +11,7 @@ import top.yukonga.miuix.kmp.icon.extended.Info
 
 /** Supplied by the signed-in host when a window actually displays this page. */
 class NoticeWindow(
+    val schoolKey: String,
     val createModel: () -> NoticeViewModel,
     val openCategory: (NoticeCategory) -> Unit,
     val open: (String) -> Unit,
@@ -29,7 +30,7 @@ object NoticeRegistration {
         action = "open",
         content = { active, back, window ->
             val model = viewModel<NoticeViewModel> { window.createModel() }
-            NoticeScreen(active, back, model, window.openCategory, window.open)
+            NoticeScreen(active, back, model, window.schoolKey, window.openCategory, window.open)
         },
     )
 }

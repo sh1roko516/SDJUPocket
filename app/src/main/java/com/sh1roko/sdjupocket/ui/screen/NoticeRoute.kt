@@ -48,6 +48,7 @@ internal class NoticeRoute(
     private val directory = binding.directory
 
     val window = NoticeWindow(
+        schoolKey = binding.school.value,
         createModel = {
             val host = NoticeHost(binding.reader)
             NoticeViewModel(host, host::close)
