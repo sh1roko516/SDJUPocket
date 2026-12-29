@@ -56,10 +56,13 @@ internal fun studyTab() = TabContent(
 internal fun homeworkSummary() = SummaryContent(
     tab = StudyRegistration.View.tab,
     usesClock = true,
-    manual = {
+    manual = { native ->
         val model = studyModel()
         SummaryRefresh(model.currentStudyState().refreshing) { allowed ->
-            if (allowed()) model.refresh()
+            if (native) {
+                // Native work is tied to the reader, not unrelated workspace or plugin changes.
+                if (allowed()) model.refresh()
+            } else model.refreshIf(allowed)
         }
     },
 ) { active ->

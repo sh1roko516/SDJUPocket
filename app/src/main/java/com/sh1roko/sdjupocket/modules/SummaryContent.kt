@@ -26,7 +26,8 @@ internal typealias SummaryRenderer = @Composable (SummaryInput) -> Unit
 internal class SummaryContent(
     val destination: Destination? = null,
     val tab: String? = null,
-    val manual: (@Composable () -> SummaryRefresh)? = null,
+    // A first-party summary and a plugin projection may share the same refresh.
+    val manual: (@Composable (native: Boolean) -> SummaryRefresh)? = null,
     val usesClock: Boolean = false,
     val source: ((OverviewOptions, ModuleSnapshot) -> OverviewItem?)? = null,
     val bind: @Composable (active: Boolean) -> SummaryRenderer,

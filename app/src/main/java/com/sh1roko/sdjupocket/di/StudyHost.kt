@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.contracts.study.*
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.data.session.AccountOperation
+import com.sh1roko.sdjupocket.data.session.StudyReadPermit
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -37,16 +38,19 @@ internal fun studyRuntime(
         withContext(Dispatchers.IO) {
             operation.check(coroutineContext)
             checkCurrent()
+            coroutineContext[StudyReadPermit]?.check()
             StudyWebClient(session, revision = revision).also { checkCurrent() }
         }
     }
     return studyRuntime(source, object : StudyReminderStore {
         override suspend fun begin(): StudyReminderUpdate? = withContext(Dispatchers.IO) {
             operation.check(coroutineContext)
+            coroutineContext[StudyReadPermit]?.check()
             val ticket = session.beginStudyRefresh(owner, generation, revision) ?: return@withContext null
             StudyReminderUpdate { assignments, now ->
                 withContext(Dispatchers.IO) {
                     val snapshot = assignments?.let { encodeStudyReminders(owner, it, now) }
+                    coroutineContext[StudyReadPermit]?.check()
                     operation.commit(coroutineContext) {
                         session.saveStudyReminders(owner, generation, ticket, snapshot)
                     }

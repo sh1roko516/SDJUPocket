@@ -122,9 +122,10 @@ private fun rememberVisibleAssignments(
         // Only retain a display snapshot during transitions. A hidden tab does not
         // observe the full study state. A relink immediately drops this snapshot.
         val frame = remember { mutableStateOf<AssignmentFrame?>(null) }
-        val current by rememberUpdatedState(newValue = {
-            study.ownsBinding(epoch) && surface.readsAssignments(owner, modules)
+        val grant by rememberUpdatedState(remember(surface, owner, modules) {
+            { surface.readsAssignments(owner, modules) }
         })
+        val current by rememberUpdatedState(newValue = { study.ownsBinding(epoch) && grant() })
         val foreground by rememberUpdatedState(active)
         // A refresh can finish between catalog publication and recomposition. Restart
         // on each new surface to replay any final state rejected by the old guard.
@@ -133,7 +134,7 @@ private fun rememberVisibleAssignments(
                 // Each frame identifies the revision it belongs to, even across two empty accounts.
                 study.state.collectLatest { ui ->
                     if (ui.bindingRevision != epoch || !current() || study.state.value !== ui) return@collectLatest
-                    if (automatic && ui.needsAssignments()) study.loadIfNeeded()
+                    if (automatic && ui.needsAssignments()) study.loadIfNeeded(grant)
                     while (current() && study.state.value === ui) {
                         val next = ui.assignmentFrame(Instant.now())
                         frame.value = next
@@ -145,7 +146,7 @@ private fun rememberVisibleAssignments(
         remember {
             AssignmentReader(
                 frame = { if (current()) frame.value else null },
-                refreshNow = { if (foreground && current()) study.refresh() },
+                refreshNow = { if (foreground && current()) study.refreshIf(grant) },
             )
         }
     }

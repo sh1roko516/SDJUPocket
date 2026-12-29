@@ -715,7 +715,7 @@ private fun HomeScreen(
                                 FloatingTopBarContent(
                                     title = stringResource(page.labelRes),
                                     modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
-                                    actions = { TopBarActions(page, modules, onOpen, refreshSources) },
+                                    actions = { TopBarActions(page, modules, onOpen, sources, refreshSources) },
                                 )
                             }
                         }
@@ -728,7 +728,7 @@ private fun HomeScreen(
                                 title = stringResource(page.labelRes),
                                 modifier = Modifier.fillMaxWidth().pageInteraction(active && page == selectedTab),
                                 color = Color.Transparent,
-                                actions = { TopBarActions(page, modules, onOpen, refreshSources) },
+                                actions = { TopBarActions(page, modules, onOpen, sources, refreshSources) },
                             )
                         }
                     }
@@ -848,6 +848,7 @@ private fun RowScope.TopBarActions(
     page: MainTab,
     modules: ModuleSnapshot,
     onOpen: (Destination) -> Unit,
+    nativeSources: List<OverviewItem>,
     refreshSources: () -> List<OverviewItem>?,
 ) {
     when (page) {
@@ -857,7 +858,7 @@ private fun RowScope.TopBarActions(
             val state by overview.uiState.collectAsState()
             val summaries = cards.mapNotNull { item ->
                 val manual = modules.summary(item)?.manual ?: return@mapNotNull null
-                item to key(item) { manual() }
+                item to key(item) { manual(item in nativeSources) }
             }
             val station = if (OverviewItem.Station in cards) viewModel<StationCountModel>(moduleOwner(Builtin.Station)) else null
             val refreshing = state.loading ||

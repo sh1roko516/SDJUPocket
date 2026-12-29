@@ -69,7 +69,7 @@ internal fun StudyAccountScreen(
     viewModel: StudyViewModel,
     modifier: Modifier = Modifier,
     active: Boolean = true,
-) {
+) = key(viewModel) {
     SecureWindow()
     if (active) {
         DisposableEffect(viewModel) {
@@ -101,7 +101,7 @@ internal fun StudyAccountScreen(
         }
         // Revoke pending confirmations and unsaved input on relink. The WebView above keeps
         // its lease when opening a legacy session advances the revision during preparation.
-        key(viewModel, state.bindingRevision) {
+        key(state.bindingRevision) {
             StudyAccountForm(viewModel, state, onBack)
         }
     }

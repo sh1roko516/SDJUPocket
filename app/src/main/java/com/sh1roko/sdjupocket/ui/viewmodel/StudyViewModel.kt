@@ -15,6 +15,7 @@ import com.sh1roko.sdjupocket.data.remote.study.StudyBrowserUnsupported
 import com.sh1roko.sdjupocket.data.remote.study.StudyInteractionRequired
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.data.session.StudyAccountAccess
+import com.sh1roko.sdjupocket.data.session.StudyReadPermit
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -77,6 +78,7 @@ class StudyViewModel : ViewModel() {
     val state = mutableState.asStateFlow()
     internal val usesLegacyWebSession get() = session.studyLinked && session.importedStudy == null
     private var refreshJob: Job? = null
+    private var refreshPermit: StudyReadPermit? = null
     private var accountJob: Job? = null
     private var passwordJob: Job? = null
     private var loaded = false
@@ -96,6 +98,7 @@ class StudyViewModel : ViewModel() {
                 val now = session.studyRevisions.value
                 if (revision == now && isCampusOwner()) return@collect
                 refreshJob?.cancel()
+                refreshPermit = null
                 accountJob?.cancel()
                 if (!browserAttached) clearBrowser()
                 revision = now
@@ -105,8 +108,8 @@ class StudyViewModel : ViewModel() {
         }
     }
 
-    fun loadIfNeeded() {
-        if (mutableState.value.connected && !loaded) refresh()
+    fun loadIfNeeded(allowed: (() -> Boolean)? = null) {
+        if (mutableState.value.connected && !loaded) sync(allowRenewal = true, allowed)
     }
 
     private fun accountState(message: String? = null): StudyUiState {
@@ -123,33 +126,55 @@ class StudyViewModel : ViewModel() {
 
     fun refresh() = sync(allowRenewal = true)
 
-    private fun sync(allowRenewal: Boolean) {
-        if (!modules.current.enabled(Builtin.Study)) return
-        if (!isCurrentOwner() || !mutableState.value.connected || mutableState.value.accountBusy ||
-            refreshJob?.isActive == true) return
+    internal fun refreshIf(allowed: () -> Boolean) = sync(allowRenewal = true, allowed)
+
+    private fun sync(allowRenewal: Boolean, allowed: (() -> Boolean)? = null) {
+        if (!modules.current.enabled(Builtin.Study) || !isCurrentOwner() ||
+            !mutableState.value.connected || allowed?.invoke() == false) return
+        if (refreshJob?.isActive == true) {
+            refreshPermit?.join(allowed)
+            return
+        }
+        if (mutableState.value.accountBusy) return
         val binding = ServiceLocator.study
         if (!binding.current() || !isCurrentOwner()) return
+        val permit = StudyReadPermit(allowed)
+        refreshPermit = permit
         mutableState.value = mutableState.value.copy(refreshing = true)
         refreshJob = viewModelScope.launchFor(modules, Builtin.Study) {
             try {
                 val outcome = attempt {
-                    binding.read {
-                        if (!binding.current() || !isCurrentOwner()) throw CancellationException()
-                        refresh(
-                            linked = session.studyLinked,
-                            canRenew = allowRenewal && session.canRenewStudy,
-                            renew = ::renew,
-                        ) { progress ->
-                            if (binding.current() && isCurrentOwner()) showProgress(progress)
+                    withContext(permit) {
+                        permit.check()
+                        binding.read {
+                            if (!binding.current() || !isCurrentOwner()) throw CancellationException()
+                            permit.check()
+                            refresh(
+                                linked = session.studyLinked,
+                                canRenew = allowRenewal && session.canRenewStudy,
+                                renew = {
+                                    permit.check()
+                                    renew()
+                                },
+                            ) { progress ->
+                                permit.check()
+                                if (binding.current() && isCurrentOwner()) showProgress(progress)
+                            }
                         }
                     }
                 }
-                if (isCurrentOwner() && binding.current()) finishSync(outcome)
+                if (permit.current() && isCurrentOwner() && binding.current()) finishSync(outcome)
             } finally {
                 val last = mutableState.value
-                // Do not clear a subsequent manual login or a new window's progress.
-                if (refreshJob === coroutineContext[Job] && isCurrentOwner() && last.refreshing) {
-                    mutableState.value = last.copy(refreshing = false, accountBusy = false)
+                // Drop short-lived callbacks, but never clear the next batch's authorization.
+                if (refreshPermit === permit) {
+                    refreshPermit = null
+                    if (isCurrentOwner() && last.refreshing) {
+                        mutableState.value = last.copy(
+                            refreshing = false, accountBusy = false,
+                            accountMessage = if (last.accountBusy) null else last.accountMessage,
+                        )
+                    }
                 }
             }
         }
@@ -265,13 +290,16 @@ class StudyViewModel : ViewModel() {
     }
 
     private suspend fun login(credentials: StudyCredentials, renewing: Boolean) {
-        val cookies = ServiceLocator.studyLogin.signIn(credentials, ::isCurrentOwner)
+        val permit = kotlin.coroutines.coroutineContext[StudyReadPermit]
+        val cookies = ServiceLocator.studyLogin.signIn(credentials) { isCurrentOwner() && permit?.current() != false }
+        permit?.check()
         if (!isCurrentOwner()) throw CancellationException()
         StudyWebClient(session, cookies, revision).courses()
         val (password, encrypted) = withContext(Dispatchers.IO) {
             credentials.seal(owner) to StudyWebClient.sealSession(cookies, owner)
         }
         val replaceWebLogin = session.studyLinked && !session.hasStudyPassword
+        permit?.check()
         val saved = access.commit { session.saveStudyLogin(owner, generation, revision, password, encrypted, renewing) }
         if (!saved) {
             if (renewing && isCurrentOwner() && !session.canRenewStudy) throw StudyInteractionRequired()

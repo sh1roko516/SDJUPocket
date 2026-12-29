@@ -14,6 +14,7 @@ import com.sh1roko.sdjupocket.core.storage.DeviceCipher
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.USER_AGENT
 import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
+import com.sh1roko.sdjupocket.data.session.StudyReadPermit
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -83,6 +84,7 @@ internal class StudyWebClient(
         var url = start
         repeat(5) {
             context.ensureActive()
+            context[StudyReadPermit]?.check()
             checkSession()
             if (StudyEndpoint.isLoginHost(url.host)) throw StudySignInRequired()
             if (url.host !in READ_HOSTS || !sameStudyEndpoint(start, url)) throw StudyPageChangedException()
@@ -95,8 +97,10 @@ internal class StudyWebClient(
                 .header("Cookie", cookie)
                 .get()
                 .build()
+            context[StudyReadPermit]?.check()
             val page = http.newCall(request).consumeCancellable { response ->
                 context.ensureActive()
+                context[StudyReadPermit]?.check()
                 checkSession()
                 if (response.isRedirect) {
                     val location = response.header("Location") ?: throw StudyPageChangedException()
