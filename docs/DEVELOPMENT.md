@@ -520,17 +520,31 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 - [作业摘要](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)按学习页相同的 `isDue` 和 `isUrgent` 规则处理，过滤当前时刻已截止的记录，同刻截止取原列表第一项。标题和课程名归并空白及控制字符，分别限 80 个 UTF-16 码元。时间按上海时区格式化，剩余时间按整分钟向下取整。时间变动只在本地重算，不触发服务请求。
 - `PluginEditorKey` 将恢复的输入绑定到本次登录、工作区及其修订、具体卡位、包摘要和安装来源。`SessionStore` 的随机窗口标识保留至本次登录结束，自动续期不变。它仅用于 UI 恢复，写入仍要核对账号代次、模块和原始快照。工作区里的「应用」只写草稿，概览或插件页的「保存」直接更新当前方案。
 - 私有工作区有插件设置才用 v2。每方案最多 64 个概览实例和 512 个页面卡片设置。页内用完整页面 ID 和完整卡片 ID 定位，概览用实例 UUID 定位。复制方案和卡片后分别编辑。公开模板导出不会携带这些字段，移除插件不会删除保留位置的备注。
-- 复验时按 [SDK 指南](../sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
+- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
 
-在 [作业便签示例](../sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
+在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
 
 ## 声明式 SDK
 
-开发示例与离线预览见 [SDK 指南](../sdk/README.md)。清单和节点定义由 [Schema](../sdk/schema.json) 维护。变更时同步宿主的受限解析器与 [共享用例](../sdk/compat/cases.json)，用 `python -B sdplugin generate` 重建 API 参考与类型提示。CI 在 SDK 目录运行生成一致性检查与独立 Python 测试，Android 的 `SdkCompatibilityTest` 将相同输入逐份装包再比较接受和拒绝结论。Android 的 `PluginAssignmentTest` 和 Python 回放还共用[作业时间用例](../sdk/compat/api5/next-assignment.json)。不要提交本地输出物、个人数据或签名材料。
+[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.6.0 支持声明式 API 1 至 5，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md)。学校适配器使用 [JVM 接口 0.1.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
+
+构建 Android 应用只需本仓库。`vendor/sdk/` 保存应用使用的示例和兼容样本，`contracts/` 保存应用编译所需的接口。普通应用改动只需在仓库根目录运行 `python tools/sdk/sync.py --check` 即可校验同步文件，不需要访问网络或检出 SDK 仓库。
+
+**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
+
+```shell
+python tools/sdk/sync.py --from ../SDJUPocket-SDK
+python tools/sdk/sync.py --check
+git diff
+```
+
+同步命令只读取 SDK 仓库的 Git 当前提交，忽略工作区中尚未提交的编辑。检查 [lock.json](../vendor/sdk/lock.json) 中的提交、版本和 SHA-256 清单。与该提交逐项对照时执行 `python tools/sdk/sync.py --check --from ../SDJUPocket-SDK`。同步中断可以用原提交重试。若目标有本地修改，先核对并保留自己的改动。新增输入或更改适配器接口版本时，需要先审阅并更新[同步工具](../tools/sdk/sync.py)中的允许清单和兼容范围。主仓 `sdk/` 下的旧工具保留为 0.5.0 的复现基线，不再作为 Android 构建输入。
+
+核对版本、接口和样本差异，按需修改宿主的受限解析器。Android 的 `SdkCompatibilityTest` 将[共享用例](../vendor/sdk/compat/cases.json)逐份装包并比较接受和拒绝结论。`PluginAssignmentTest` 和 Python 回放还共用[作业时间用例](../vendor/sdk/compat/api5/next-assignment.json)。提交时一并包含版本记录和同步文件。不要提交本地构建输出、个人数据或签名材料。
 
 ### 从示例安装到概览
 
-[应用构建](../app/build.gradle.kts)中的 `preparePluginExamples` 从 SDK 选取 `quick-note`、`next-course`、`assignment-focus` 的 `manifest.json` 和各自的一份视图。每个 `Zip` 任务固定顺序并去除源文件时间戳，之后 `Sync` 清理已不再选择的产物。生成目录同时供应用资源和 JVM 测试读取。Android 构建不执行 Python。调试预览、私有配置和 SDK 工具不要放进 APK。
+[应用构建](../app/build.gradle.kts)中的 `preparePluginExamples` 从 `vendor/sdk/examples/` 选取 `quick-note`、`next-course`、`assignment-focus` 的 `manifest.json` 和各自的一份视图。每个 `Zip` 任务固定顺序并去除源文件时间戳，之后 `Sync` 清理已不再选择的产物。生成目录同时供应用资源和 JVM 测试读取。Android 构建不执行 Python。调试预览、私有配置和 SDK 工具不要放进 APK。
 
 [PluginExample](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginExample.kt) 定义三个固定来源及其预期标识、标题和权限。仅当用户选择示例才读取 APK 中的对应文件，经过 `PluginCodec` 和本地安装确认。普通文件、内置示例与签名目录分别保留入口和失败重试方式。只在本地安装且整包摘要相同时直达原详情。示例安装不替换同标识的其他包，也不参与应用升级时的数据迁移。
 
@@ -540,7 +554,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ## 扩展目录与更新
 
-官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](../sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
+官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
 
 | 入口 | 确认来源的方法 | 升级与恢复 |
 | --- | --- | --- |

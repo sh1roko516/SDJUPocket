@@ -3,14 +3,14 @@ plugins {
     id("sdjupocket.android.compose")
 }
 
-// Only these reviewed manifests and views ship. Never package an SDK workspace, fixtures or dist/.
+// Only the reviewed SDK inputs in vendor/sdk/lock.json ship. SDK tools and test fixtures stay out.
 val pluginExamples = mapOf(
     "quick-note" to "note",
     "next-course" to "next",
     "assignment-focus" to "focus",
 ).map { (template, view) ->
     tasks.register<Zip>("bundlePlugin" + template.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }) {
-        from(rootProject.file("sdk/examples/$template")) { include("manifest.json", "views/$view.json") }
+        from(rootProject.file("vendor/sdk/examples/$template")) { include("manifest.json", "views/$view.json") }
         destinationDirectory.set(layout.buildDirectory.dir("plugin-examples/$template"))
         archiveFileName.set("$template.sdplugin")
         entryCompression = ZipEntryCompression.STORED
@@ -31,7 +31,7 @@ android {
     namespace = "com.sh1roko.sdjupocket"
 
     sourceSets.getByName("main").assets.srcDir(exampleAssets)
-    sourceSets.getByName("test").resources.srcDirs(rootProject.file("sdk/compat"), exampleAssets)
+    sourceSets.getByName("test").resources.srcDirs(rootProject.file("vendor/sdk/compat"), exampleAssets)
 
     defaultConfig {
         applicationId = "com.sh1roko.sdjupocket"

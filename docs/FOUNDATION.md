@@ -294,7 +294,7 @@ try {
 
 ## 声明式插件页面
 
-内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](../sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
+内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
 
 1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
@@ -303,8 +303,8 @@ try {
 5. [PluginSettings](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginSettings.kt) 先匹配每张卡片的配置版本、字段和类型，再根据开关或单选保留可见部分。读取、刷新和跳转依据同一份可见内容。宿主校验整个包的所有分支，插件不能动态请求权限或读取用户填入的文本。
 6. 工作区 v1 保存卡片和快捷动作的标识。含插件设置时，私有工作区使用 v2，在概览按实例编号、在页面按页面和卡片的完整标识分别保存。公开模板仍为 v1。停用、移除、撤权或隔离时保留配置，停止展示。切换账号会销毁对应界面。恢复备份不包含插件文件、权限或授权状态。
 
-[作业便签](../sdk/examples/assignment-focus)展示了需要登录的只读摘要如何接入。`PluginCodec` 在安装时验证 API 5、`study.assignments` 1.0.0 和 `study.assignments.read`，安装指针只对使用该权限的包追加第四位。`PluginProjections` 按可见实例和学习模块启用周期复核授权。卡片首次出现在前台且缺少数据时，宿主调用现有的学习服务。服务可沿用已保存的登录设置进行续期，插件不能指定地址、获取凭据或发起提交。
+[作业便签](../vendor/sdk/examples/assignment-focus)展示了需要登录的只读摘要如何接入。`PluginCodec` 在安装时验证 API 5、`study.assignments` 1.0.0 和 `study.assignments.read`，安装指针只对使用该权限的包追加第四位。`PluginProjections` 按可见实例和学习模块启用周期复核授权。卡片首次出现在前台且缺少数据时，宿主调用现有的学习服务。服务可沿用已保存的登录设置进行续期，插件不能指定地址、获取凭据或发起提交。
 
 [PluginAssignment](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)单次遍历当前会话的作业，生成最近一项的显示文字、剩余时间提示和总数。离开前台后停止订阅完整列表，只在转场中保留显示所需的信息。学习通绑定变化会废弃旧摘要，即使校园账号没有变化。进程重启后重新读取，提醒数据没有作业名且仅包含部分截止时间，不能用于恢复作业列表。
 
-外部能力和版本边界以 [SDK 兼容政策](../sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
+外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
