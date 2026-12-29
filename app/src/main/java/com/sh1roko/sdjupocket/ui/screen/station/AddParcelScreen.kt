@@ -78,7 +78,7 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
                     modifier = Modifier.fillMaxSize().padding(insets),
                     onVerification = { verification = true },
                 ) {
-                    if (it is PickupResult.Search || it == PickupResult.Unconfirmed) reader?.invalidate()
+                    if (it is PickupResult.Search || it == PickupResult.Unconfirmed) reader?.invalidate(parcelsChanged = true)
                     outcome = it
                     verification = false
                     submitted = null
@@ -112,9 +112,10 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
                             onClick = {
                                 focus.clearFocus()
                                 outcome = null
-                                if (session.stationAccounts.value === original) submitted = number
+                                if (reader != null && session.stationAccounts.value === original) submitted = number
                             },
-                            enabled = request == null && StationPage.validWaybill(number) && outcome !is PickupResult.Search,
+                            enabled = reader != null && request == null &&
+                                StationPage.validWaybill(number) && outcome !is PickupResult.Search,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColorsPrimary(),
                         ) { BusyButtonText(request != null, "搜索并添加", "查询中…") }

@@ -106,7 +106,11 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
     val profile = account.activeProfile
     // A backgrounded or hidden page must discard its expired identity barcode.
     var identity by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
-    var packages by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
+    val reader = if (active && resumed) stationReader(account) else null
+    // A submission from another window discards just this list, not the identity barcode.
+    // Ordinary reads must not cause each window to trigger a new read in the other.
+    val revision = key(reader) { reader?.state?.collectAsState()?.value?.parcelRevision }
+    var packages by remember(account, reader, revision) { mutableStateOf<PickupResult?>(null) }
     InkScaffold(
         title = "菜鸟驿站",
         onBack = onBack,
@@ -133,7 +137,6 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
             }
             return@InkScaffold
         }
-        val reader = stationReader(account)
         key(account) {
             fun expire() {
                 expired = true
@@ -151,7 +154,7 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
                         if (it == PickupResult.LoginRequired) expire() else identity = it
                     }
                 }
-                if (packages == null && reader != null) {
+                if (packages == null && reader != null) key(revision) {
                     PendingDocument(reader, profile, Modifier.fillMaxSize()) {
                         // A cross-origin frame can look like an authentication redirect. Only
                         // the identity document can expire the account, never a late list.

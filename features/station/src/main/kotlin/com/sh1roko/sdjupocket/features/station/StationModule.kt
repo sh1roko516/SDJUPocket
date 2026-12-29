@@ -39,14 +39,19 @@ class StationModule : PocketModule {
 
 /** One session per account. Timers belong to visible hosts, so an idle reader has no running job. */
 internal class StationReader(private val clock: StationClock) : StationService {
-    private class Entry(summary: StationSummary? = null, expiresAt: Long = 0L, val ticket: StationUpdate? = null) {
-        val snapshot = StationSnapshot(summary, expiresAt, loading = ticket != null)
+    private class Entry(
+        val revision: Long,
+        summary: StationSummary? = null,
+        expiresAt: Long = 0L,
+        val ticket: StationUpdate? = null,
+    ) {
+        val snapshot = StationSnapshot(summary, expiresAt, loading = ticket != null, parcelRevision = revision)
 
-        fun withTicket(next: StationUpdate?) = Entry(snapshot.summary, snapshot.expiresAt, next)
+        fun withTicket(next: StationUpdate?) = Entry(revision, snapshot.summary, snapshot.expiresAt, next)
     }
 
-    private val closed = Entry()
-    private val active = AtomicReference(Entry())
+    private val closed = Entry(0)
+    private val active = AtomicReference(Entry(0))
     private val snapshots = MutableStateFlow(active.get().snapshot)
     override val state = snapshots.asStateFlow()
 
@@ -83,7 +88,7 @@ internal class StationReader(private val clock: StationClock) : StationService {
             if (entry.ticket !== this) return@change null
             val ttl = if (summary is StationSummary.Ready) 180_000L else 30_000L
             val expires = clock.nowMillis().coerceAtMost(Long.MAX_VALUE - ttl) + ttl
-            Entry(summary, expires)
+            Entry(entry.revision, summary, expires)
         }
 
         override fun abandon() {
@@ -91,15 +96,15 @@ internal class StationReader(private val clock: StationClock) : StationService {
         }
     }
 
-    override fun invalidate() {
-        change { Entry() }
+    override fun invalidate(parcelsChanged: Boolean) {
+        change { Entry(if (parcelsChanged) it.revision + 1 else it.revision) }
     }
 
     override fun evictExpired(expected: StationSnapshot) {
         if (expected.summary == null) return
         change { entry ->
             if (entry.snapshot !== expected || clock.nowMillis() < expected.expiresAt) null
-            else Entry(ticket = entry.ticket)
+            else Entry(entry.revision, ticket = entry.ticket)
         }
     }
 

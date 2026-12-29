@@ -24,7 +24,13 @@ fun interface StationClock {
 }
 
 /** Use identity for timer and claim checks. An empty snapshot can still have a reader in flight. */
-class StationSnapshot(val summary: StationSummary?, val expiresAt: Long, val loading: Boolean = false)
+class StationSnapshot(
+    val summary: StationSummary?,
+    val expiresAt: Long,
+    val loading: Boolean,
+    /** Changes only when a submission may have altered the list, never on reads or timer expiry. */
+    val parcelRevision: Long,
+)
 
 interface StationUpdate {
     val current: Boolean
@@ -46,7 +52,7 @@ interface StationService {
     fun tryBegin(expected: StationSnapshot): StationUpdate?
 
     /** A manual refresh retires all tickets and emits a new empty snapshot, even if already empty. */
-    fun invalidate()
+    fun invalidate(parcelsChanged: Boolean = false)
 
     /** An old timer cannot clear a newer result or cancel an in-flight refresh. */
     fun evictExpired(expected: StationSnapshot)
