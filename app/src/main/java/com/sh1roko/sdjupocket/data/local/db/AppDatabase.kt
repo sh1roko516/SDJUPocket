@@ -152,7 +152,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     // ---------------- course_cache（课表离线缓存） ----------------
 
     internal data class CourseCacheRow(
-        val owner: ScheduleOwner,
+        val owner: SchoolAccountId,
         val term: String,
         val fetchedAt: Long,
         val payloadJson: String,
@@ -161,7 +161,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     /** 按账号、学校和学期覆盖写入。迁移旧缓存时保留已有数据。 */
     @Synchronized
     internal fun saveCourseCache(
-        owner: ScheduleOwner, term: String, payloadJson: String, legacyTimestamp: Long? = null,
+        owner: SchoolAccountId, term: String, payloadJson: String, legacyTimestamp: Long? = null,
     ): Boolean {
         if (owner.accountId < 0L || payloadJson.isBlank()) return false
         val values = owner.bind(ContentValues()).apply {
@@ -179,17 +179,17 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /** Compare the revision without copying the full calendar while holding the account commit lock. */
     @Synchronized
-    internal fun checkCalendarRevision(owner: ScheduleOwner, key: String, expected: Long) {
+    internal fun checkCalendarRevision(owner: SchoolAccountId, key: String, expected: Long) {
         require(owner.accountId >= 0L)
         val revision = readableDatabase.query(
-            "course_cache", arrayOf("fetchedAt"), "${ScheduleOwner.WHERE} AND term = ?",
+            "course_cache", arrayOf("fetchedAt"), "${SchoolAccountId.WHERE} AND term = ?",
             owner.args(key), null, null, null,
         ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
         require(revision == expected) { "课表来源已变更，请重新读取后再操作" }
     }
 
     @Synchronized
-    internal fun replaceCalendar(owner: ScheduleOwner, key: String, expected: Long, payload: String) {
+    internal fun replaceCalendar(owner: SchoolAccountId, key: String, expected: Long, payload: String) {
         checkCalendarRevision(owner, key, expected)
         writableDatabase.replaceOrThrow("course_cache", null, owner.bind(ContentValues()).apply {
             put("term", key)
@@ -200,17 +200,17 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /** The semester picker needs only the indexed keys, not the schedule payloads. */
     @Synchronized
-    internal fun courseCacheTerms(owner: ScheduleOwner): List<String> {
+    internal fun courseCacheTerms(owner: SchoolAccountId): List<String> {
         if (owner.accountId < 0L) return emptyList()
         return readableDatabase.query(
-            "course_cache", arrayOf("term"), ScheduleOwner.WHERE, owner.args(), null, null, null,
+            "course_cache", arrayOf("term"), SchoolAccountId.WHERE, owner.args(), null, null, null,
         ).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
     }
 
     /** Only the requested semester may be used as an offline fallback. */
-    internal fun loadCourseCache(owner: ScheduleOwner, term: String): CourseCacheRow? =
+    internal fun loadCourseCache(owner: SchoolAccountId, term: String): CourseCacheRow? =
         courseRows(owner, term, limit = 1).singleOrNull()
 
     /**
@@ -219,7 +219,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      * statement avoids that window and is bound to the account, school and row ID.
      */
     @Synchronized
-    internal fun courseRows(owner: ScheduleOwner, term: String? = null, limit: Int): List<CourseCacheRow> {
+    internal fun courseRows(owner: SchoolAccountId, term: String? = null, limit: Int): List<CourseCacheRow> {
         if (owner.accountId < 0L) return emptyList()
         require(limit > 0)
         val db = readableDatabase
@@ -228,14 +228,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         val sql = """
             SELECT id, term, fetchedAt, CASE WHEN length(CAST(payloadJson AS BLOB)) <= ${SchedulePayload.MAX_BYTES / 2}
                 THEN payloadJson END
-            FROM course_cache WHERE ${ScheduleOwner.WHERE}$clause ORDER BY id LIMIT ?
+            FROM course_cache WHERE ${SchoolAccountId.WHERE}$clause ORDER BY id LIMIT ?
         """.trimIndent()
         return db.rawQuery(sql, args).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     val payload = if (!cursor.isNull(3)) cursor.getString(3) else {
                         db.compileStatement(
-                            "SELECT payloadJson FROM course_cache WHERE ${ScheduleOwner.WHERE} AND id = ? " +
+                            "SELECT payloadJson FROM course_cache WHERE ${SchoolAccountId.WHERE} AND id = ? " +
                                 "AND length(CAST(payloadJson AS BLOB)) <= ?",
                         ).use { statement ->
                             statement.bindLong(1, owner.accountId)
@@ -253,9 +253,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    internal fun clearCourseCache(owner: ScheduleOwner) {
+    internal fun clearCourseCache(owner: SchoolAccountId) {
         if (owner.accountId < 0L) return
-        writableDatabase.delete("course_cache", ScheduleOwner.WHERE, owner.args())
+        writableDatabase.delete("course_cache", SchoolAccountId.WHERE, owner.args())
         CampusDataChanges.notifyChanged()
     }
 

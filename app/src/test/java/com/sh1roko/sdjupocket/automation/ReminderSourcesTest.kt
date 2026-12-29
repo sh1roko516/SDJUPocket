@@ -2,7 +2,7 @@ package com.sh1roko.sdjupocket.automation
 
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
-import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
+import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
@@ -119,7 +119,7 @@ class ReminderSourcesTest {
         val extra = ScheduleRule(RuleKind.Add, name = "自习", weekday = 1, slot = 2, weeks = setOf(2))
         val edit = ScheduleRule(RuleKind.Edit, target = "实验课", name = "实验课新名称", place = "新教室")
         fun read(rules: List<ScheduleRule>) = courseReminders(now, 7, rules) {
-            CourseCacheRow(ScheduleOwner(SchoolId.Sdju, 7), it.key, now, raw)
+            CourseCacheRow(SchoolAccountId(SchoolId.Sdju, 7), it.key, now, raw)
         }
         val items = requireNotNull(read(listOf(hide, extra)))
         assertEquals(listOf(now + 600_000, Instant.parse("2026-09-21T02:00:00Z").toEpochMilli()), items.map { it.at })
@@ -130,7 +130,7 @@ class ReminderSourcesTest {
     @Test fun checksActualSemesterPerDateAndRejectsUntrustedOrStaleCourseCaches() {
         val boundary = Instant.parse("2027-01-31T15:55:00Z").toEpochMilli()
         val raw = """{"2027-02-01":[{"weekIndex":1,"context":"新学期","startTime":"00:02"}]}"""
-        val row = CourseCacheRow(ScheduleOwner(SchoolId.Sdju, 7), "2026-2027-2", boundary, raw)
+        val row = CourseCacheRow(SchoolAccountId(SchoolId.Sdju, 7), "2026-2027-2", boundary, raw)
         val requested = mutableListOf<String>()
         val items = courseReminders(boundary, 7, emptyList()) { term ->
             requested += term.key
@@ -198,7 +198,7 @@ private fun courseReminders(
     val responses = ScheduleResponses { payload, term -> SdjuScheduleFormat.decode(term, payload) }
     val source = object : ScheduleSource {
         override suspend fun cached(term: AcademicTerm, readOnly: Boolean) =
-            load(term)?.asSchedule(ScheduleOwner(SchoolId.Sdju, accountId), term, responses)
+            load(term)?.asSchedule(SchoolAccountId(SchoolId.Sdju, accountId), term, responses)
         override suspend fun rules() = rules
         override suspend fun cachedTermKeys() = error("Unexpected term query")
     }

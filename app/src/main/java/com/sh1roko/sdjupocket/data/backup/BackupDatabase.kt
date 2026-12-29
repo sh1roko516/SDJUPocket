@@ -9,7 +9,7 @@ import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
-import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
+import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
 import com.sh1roko.sdjupocket.data.local.db.values
@@ -48,7 +48,7 @@ internal fun AppDatabase.snapshot(
     val rules: List<ScheduleRule>
     synchronized(this) {
         val id = findAccount(owner)?.id ?: -1L
-        val source = ScheduleOwner(schedule.school, id)
+        val source = SchoolAccountId(schedule.school, id)
         val original = schedule.school == SchoolId.Sdju
         var remaining = BackupCodec.MAX_ROWS
         fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
@@ -153,7 +153,7 @@ internal fun AppDatabase.merge(
         val academicModified = mutableSetOf<String>()
         writeTransaction { db ->
             val id = findAccount(owner)?.id ?: upsertAccount(owner, name)
-            val source = ScheduleOwner(schedule.school, id)
+            val source = SchoolAccountId(schedule.school, id)
             check(id >= 0)
             var inserted = insertCardTx(id, data.transactions)
             var updated = 0
@@ -200,7 +200,7 @@ internal fun AppDatabase.merge(
             plan.courses.forEach { course ->
                 val changed = mergeNewer(
                     "course_cache", source.bind(schedule.courseValues(course)),
-                    "${ScheduleOwner.WHERE} AND term = ? AND fetchedAt < ?",
+                    "${SchoolAccountId.WHERE} AND term = ? AND fetchedAt < ?",
                     source.args(course.term, course.fetchedAt.toString()),
                 )
                 if (changed) changedTerms.add(course.term)
@@ -208,7 +208,7 @@ internal fun AppDatabase.merge(
             plan.rules.forEach { rule ->
                 val changed = mergeNewer(
                     "schedule_rule", source.bind(schedule.ruleValues(rule)),
-                    "${ScheduleOwner.WHERE} AND ruleId = ? AND updatedAt < ?",
+                    "${SchoolAccountId.WHERE} AND ruleId = ? AND updatedAt < ?",
                     source.args(rule.id, rule.updatedAt.toString()),
                 )
                 if (changed) rulesModified = true
