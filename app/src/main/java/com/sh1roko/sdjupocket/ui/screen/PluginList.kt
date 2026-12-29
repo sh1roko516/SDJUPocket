@@ -1,17 +1,30 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginExample
 import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.InkScrollPane
+import com.sh1roko.sdjupocket.ui.component.PageContent
+import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
@@ -19,6 +32,65 @@ import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.component.pageInteraction
+import com.sh1roko.sdjupocket.ui.component.pageWidth
+import com.sh1roko.sdjupocket.ui.component.slideBetweenTabs
+
+internal enum class ExtensionSection(val kind: CatalogKind?) {
+    Official(CatalogKind.Official), Community(CatalogKind.Community), Local(null);
+
+    val label get() = kind?.title ?: "本地安装"
+
+    companion object {
+        fun forKind(kind: CatalogKind?) = entries.first { it.kind == kind }
+    }
+}
+
+internal fun PluginState.initialSection(): ExtensionSection {
+    // Take returning users directly to their existing installs, even after the single-directory upgrade.
+    val installed = plugins.map { it.installKind }.toSet()
+    return ExtensionSection.entries.firstOrNull { it.kind in installed }
+        ?: ExtensionSection.entries.firstOrNull { tab ->
+            tab.kind?.let { directory(it).run { catalog != null || catalogDamaged } } == true
+        }
+        ?: ExtensionSection.Official
+}
+
+@Composable
+internal fun ExtensionScaffold(
+    section: ExtensionSection,
+    interactive: Boolean,
+    onSection: (ExtensionSection) -> Unit,
+    onBack: () -> Unit,
+    content: @Composable (ExtensionSection, Boolean) -> Unit,
+) {
+    InkScaffold("扩展管理", onBack) { insets ->
+        InkScrollPane(insets, Modifier.pageWidth(), header = {
+            SegmentedTextSwitch(
+                options = ExtensionSection.entries.map { it.label },
+                selectedIndex = section.ordinal,
+                onSelect = { if (interactive) onSection(ExtensionSection.entries[it]) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                equalWidth = true,
+                enabled = interactive,
+            )
+        }) { padding ->
+            AnimatedContent(
+                targetState = section,
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                transitionSpec = { slideBetweenTabs(targetState.ordinal > initialState.ordinal) },
+                label = "extension source",
+            ) { page ->
+                val current = page == section && interactive
+                Box(Modifier.fillMaxSize().pageInteraction(current)) {
+                    PageContent(padding, contentPadding = PaddingValues(bottom = 24.dp)) {
+                        content(page, current)
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PluginList(
@@ -27,48 +99,64 @@ internal fun PluginList(
     interactive: Boolean,
     fresh: Boolean,
     pick: (PluginDocument) -> Unit,
+    section: ExtensionSection,
     onExample: (PluginExample) -> Unit,
     onBrowse: () -> Unit,
     onSelect: (String) -> Unit,
     request: (PluginPrompt) -> Unit,
 ) {
     val document = (reading as? PluginRead.Picked)?.document
-    PluginExamples(state.plugins.isEmpty(), (reading as? PluginRead.Bundled)?.example, interactive, onExample)
-    SettingsSection("本地安装 · 仅当前账号") {
-        if (document == PluginDocument.Local) {
-            SettingsRow("正在检查插件包…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        } else {
-            SettingNavRow("从文件安装", subtitle = "手动导入 .sdplugin，发布者身份未经验证。支持离线卡片和页面。") {
-                if (interactive) pick(PluginDocument.Local)
-            }
-        }
-        if (state.plugins.isNotEmpty() || state.paused) {
-            SettingsRowDivider()
+    val kind = section.kind
+    val installed = state.plugins.filter { it.installKind == kind }
+    if (state.paused || state.plugins.isNotEmpty()) {
+        val running = if (state.paused) 0 else state.plugins.count { it.enabled && it.ready && !it.blocked }
+        SettingsSection("当前账号 · 已启用 $running / ${state.plugins.size} 个扩展") {
             PausePlugins(state.paused, interactive, request)
         }
     }
-    if (state.plugins.isNotEmpty()) SettingsSection("已安装 · ${state.plugins.size}") {
-        state.plugins.forEachIndexed { index, plugin ->
+    if (installed.isNotEmpty()) SettingsSection("已安装的${kind?.title ?: "本地扩展"} · ${installed.size}") {
+        val directory = kind?.let(state::directory)
+        installed.forEachIndexed { index, plugin ->
             if (index > 0) SettingsRowDivider()
             val status = when {
-                plugin.blocked && state.catalogDamaged -> "目录损坏"
-                plugin.blocked && state.catalog?.blocks(plugin.pkg.id, plugin.pkg.version) == true -> "安全撤回"
+                plugin.blocked && directory?.catalogDamaged == true -> "目录损坏"
+                plugin.blocked && directory?.catalog?.blocks(plugin.pkg.id, plugin.pkg.version) == true -> "安全撤回"
                 plugin.blocked -> "已隔离"
                 !plugin.ready -> "待授权"
                 !plugin.enabled -> "未启用"
                 state.paused -> "已暂停"
                 else -> "已启用"
             }
-            val origin = if (plugin.channel == null) "本地安装" else "第三方目录 · ${channelName(plugin.channel)}"
-            SettingNavRow(plugin.pkg.name, "$origin\n${plugin.pkg.id} · ${plugin.pkg.version}", status) { onSelect(plugin.pkg.id) }
+            val update = if (fresh) state.updateFor(plugin) else null
+            val version = buildString {
+                append(plugin.pkg.version)
+                plugin.channel?.let { append(" · ").append(channelName(it)) }
+                if (update != null) append(" · 可更新至 ").append(update.version)
+            }
+            SettingNavRow(plugin.pkg.name, "$version\n${plugin.pkg.id}", status) {
+                if (interactive) onSelect(plugin.pkg.id)
+            }
         }
     }
-    CatalogSummary(state, fresh, document == PluginDocument.Index, interactive, pick, onBrowse, request)
+    if (kind == null) {
+        SettingsSection("安装到当前账号") {
+            if (document == PluginDocument.Local) {
+                SettingsRow("正在检查扩展包…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            } else {
+                SettingNavRow("从文件安装", subtitle = "手动导入 .sdplugin，无法核实发布者身份。签名包请从对应目录安装。") {
+                    if (interactive) pick(PluginDocument.Local)
+                }
+            }
+        }
+        PluginExamples(installed.isEmpty(), (reading as? PluginRead.Bundled)?.example, interactive, onExample)
+    } else {
+        CatalogSummary(state, fresh, document is PluginDocument.Index, interactive, pick, onBrowse, request, kind)
+    }
     if (state.quarantined.isNotEmpty()) {
-        SettingsSection("已隔离 · 无法验证插件包") {
+        SettingsSection("当前账号 · 无法验证的扩展") {
             state.quarantined.sorted().forEachIndexed { index, id ->
                 if (index > 0) SettingsRowDivider()
-                SettingsRow(id, subtitle = "插件不会运行。移除后可从可信来源重新安装。", trailing = {
+                SettingsRow(id, subtitle = "扩展已隔离，不会运行。移除后可从可信来源重新安装。", trailing = {
                     TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id)) }
                 })
             }
@@ -109,14 +197,14 @@ private fun PluginExamples(
 @Composable
 internal fun PausePlugins(paused: Boolean, interactive: Boolean, request: (PluginPrompt) -> Unit) {
     SettingSwitchRow(
-        "暂停全部插件", checked = paused, enabled = interactive,
-        subtitle = if (paused) "已暂停，可逐个检查或移除插件。内置模块仍可用。" else "保留启用状态和授权，暂时隐藏全部插件卡片、页面和快捷动作。",
+        "暂停全部扩展", checked = paused, enabled = interactive,
+        subtitle = if (paused) "已暂停，可逐个检查或移除扩展。内置组件仍可用。" else "同时暂停官方、社区和本地扩展。保留授权和设置，内置组件不受影响。",
         onCheckedChange = { pause ->
             val action = if (pause) "暂停" else "恢复"
             request(PluginPrompt(
-                "${action}全部插件？",
-                if (pause) "所有插件将停止显示数据。恢复时会沿用原有授权和启用状态。"
-                else "已启用的插件将按原有授权恢复显示。未启用和已隔离的插件会继续停用。",
+                "${action}全部扩展？",
+                if (pause) "当前账号的三类扩展都将暂停，卡片、页面和快捷操作会隐藏。恢复时会沿用原有授权和启用状态。"
+                else "已启用的扩展将按原有授权恢复显示。未启用和已隔离的扩展会继续停用。",
                 action, PluginChange.Pause(pause),
             ))
         },

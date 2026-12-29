@@ -81,7 +81,7 @@ internal fun MoreScreen(
         // Keep built-in entries stable as the local catalog becomes available. Up to four rows per plugin.
         for ((id, pages) in pageGroups) {
             item(key = "plugin/$id") {
-                SettingsSection("插件页面 · ${pages.first().install.pkg.name}") {
+                SettingsSection("${pages.first().install.originLabel} · ${pages.first().install.pkg.name}") {
                     pages.forEachIndexed { index, page ->
                         key(page.spec.id) {
                             if (index > 0) SettingsRowDivider(startInset = 64.dp)

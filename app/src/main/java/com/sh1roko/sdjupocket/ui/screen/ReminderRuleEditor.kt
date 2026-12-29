@@ -87,7 +87,7 @@ internal fun ReminderRuleEditor(
             SettingsSection("仅试算") {
                 SettingsRow(
                     "假设已启用此规则并解除暂停",
-                    subtitle = if (onTrial == null) "请先在模块管理中启用“${draft.kind.sourceModule.title}”再试算。"
+                    subtitle = if (onTrial == null) "请先在内置组件中启用“${draft.kind.sourceModule.title}”再试算。"
                     else "只读取本机数据，不会保存更改或发送通知。",
                 )
                 if (trial != null) {

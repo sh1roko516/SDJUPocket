@@ -97,7 +97,7 @@ internal fun PluginSettingsDialog(
                     ) { onApply(selection) }
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    SettingsRow(binding.title, subtitle = "本地插件 · ${pkg.name}\n$scopeLabel")
+                    SettingsRow(binding.title, subtitle = "${binding.install.originLabel} · ${pkg.name}\n$scopeLabel")
                     if (review) WorkspaceHint(when {
                         foreign -> "安装来源已变化。未读取旧设置，保存后将替换原有配置。"
                         schema == null -> "此版本不再提供设置。确认后将清除此卡片的旧配置。"

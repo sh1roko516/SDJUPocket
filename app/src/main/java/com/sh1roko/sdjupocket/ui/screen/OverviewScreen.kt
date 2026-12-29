@@ -153,7 +153,7 @@ internal fun OverviewScreen(
             }
             if (cards.isEmpty()) item {
                 val paused = modules.cards.isEmpty()
-                OverviewCard(if (paused) "模块管理" else "自定义工作区", TabOverviewIcon, {
+                OverviewCard(if (paused) "内置组件" else "自定义工作区", TabOverviewIcon, {
                     onOpen(if (paused) Destination.Modules else Destination.OverviewSettings)
                 }) {
                     OverviewDetail(if (paused) "卡片所属模块均已停用，点此重新启用" else "所有卡片均已隐藏，点此选择要显示的卡片")
@@ -257,7 +257,7 @@ internal fun ElectricitySummary(modifier: Modifier, state: ElectricitySummarySta
         when {
             state.roomNo.isBlank() -> {
                 Text(if (onOpen == null) "尚未设置房间号" else "填写房间号", style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.primary)
-                OverviewDetail(if (onOpen == null && !LocalOverviewPreview.current) "在模块管理中启用宿舍用电页后配置" else "配置后查看剩余电量与可用天数")
+                OverviewDetail(if (onOpen == null && !LocalOverviewPreview.current) "在内置组件中启用宿舍用电页后配置" else "配置后查看剩余电量与可用天数")
             }
             state.electricityAvailable -> {
                 fun energy(kwh: Double) = if (options[OverviewOption.PrecisePower]) format2(kwh) else format1(kwh)

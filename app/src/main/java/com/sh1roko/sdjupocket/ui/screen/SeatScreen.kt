@@ -252,7 +252,7 @@ private fun BookingHome(
                     ),
                 ) {
                     if (open == null) item(key = "read-only") {
-                        Hint("当前仅供查询。如需预约或取消，请在模块管理中启用「学校预约表单」。")
+                        Hint("当前仅供查询。如需预约或取消，请在内置组件中启用「学校预约表单」。")
                     }
                     if (shownTab != SeatTab.Current) item(key = "filters") {
                         AppCard(Modifier.fillMaxWidth().animateContentSize(tween(220)), insideMargin = PaddingValues(0.dp)) {

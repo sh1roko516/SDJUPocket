@@ -220,7 +220,7 @@ private fun ReminderList(
                 val rule = settings.rule(kind)
                 val source = kind.sourceModule
                 val available = modules.enabled(source)
-                val summary = if (!available) "请在模块管理中启用“${source.title}”" else when (kind) {
+                val summary = if (!available) "请在内置组件中启用“${source.title}”" else when (kind) {
                     ReminderKind.COURSE -> "上课前 15 分钟"
                     ReminderKind.HOMEWORK -> "距截止不足 24 小时"
                     ReminderKind.ELECTRICITY -> "宿舍剩余电量降至 ${rule.threshold.degrees()} 度以下"
