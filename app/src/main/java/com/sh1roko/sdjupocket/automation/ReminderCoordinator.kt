@@ -27,11 +27,13 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     private suspend fun <T> serialized(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         lock.withLock {
             current { }
-            block().also { session.accounts.check(generation) }
+            block().also { current {} }
         }
     }
 
-    suspend fun read(): ReminderState = serialized { store.read(owner) }
+    private fun projection() = store.read(owner).forSchool(school.source.id)
+
+    suspend fun read(): ReminderState = serialized { projection() }
 
     suspend fun exportSettings(): ReminderSettings? = read().settings.takeUnless { it == ReminderSettings() }
 
@@ -48,7 +50,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     suspend fun save(expected: ReminderSettings, settings: ReminderSettings): ReminderState = serialized {
         require(settings.rules.values.all { it.valid }) { "请检查提醒规则" }
         require(store.read(owner).settings == expected) { "设置已更改，请重新打开本地提醒" }
-        val saved = store.saveSettings(owner, settings)
+        val saved = store.saveSettings(owner, settings).forSchool(school.source.id)
         // A committed edit survives the editor and the account can change while sources are read.
         // Dispatch from the application observer even if this screen is already gone.
         CampusDataChanges.notifyChanged()
@@ -56,11 +58,11 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     }
 
     suspend fun preview(settings: ReminderSettings): ReminderResult = serialized {
-        runCheck(store.read(owner).copy(settings = settings), true)
+        runCheck(projection().copy(settings = settings), true)
     }
 
     suspend fun refresh(): ReminderState = serialized {
-        val result = runCheck(store.read(owner), false)
+        val result = runCheck(projection(), false)
         result.state.copy(last = result.records)
     }
 

@@ -64,6 +64,31 @@ class ReminderSourcesTest {
         assertEquals(other, item(SchoolId("second")))
     }
 
+    @Test fun lastCheckTimesFollowTheirOwnSchoolWithoutResettingTheBudget() {
+        val scope = reminderDigest(owner)
+        val course = ReminderRecord(now, ReminderReason.EMPTY, nextAt = now + 60_000)
+        val state = ReminderState(
+            ownerScope = scope, evaluatedAt = now,
+            last = mapOf(ReminderKind.COURSE to course, ReminderKind.HOMEWORK to course),
+            deliveries = mapOf(reminderDigest("old") to ReminderDelivery(ReminderKind.COURSE, now)),
+        )
+        val saved = ReminderCodec.encodeState(state)
+        assertFalse(saved.contains("courseSchool"))
+        val original = checkNotNull(ReminderCodec.decodeState(saved, scope))
+        assertEquals(state, original)
+        val second = SchoolId("other")
+        val switched = original.forSchool(second)
+        assertEquals(mapOf(ReminderKind.HOMEWORK to course), switched.last)
+        assertEquals(original.deliveries, switched.deliveries)
+        val updated = switched.copy(last = state.last)
+        val raw = ReminderCodec.encodeState(updated)
+        val reopened = checkNotNull(ReminderCodec.decodeState(raw, scope))
+        assertEquals(updated, reopened)
+        assertEquals(switched.last, reopened.forSchool(SchoolId.Sdju).last)
+        val invalid = org.json.JSONObject(raw).put("courseSchool", 42).toString()
+        assertNull(ReminderCodec.decodeState(invalid, scope))
+    }
+
     @Test fun readsOnlyEnabledRulesWithAvailableSources() {
         val all = ModuleSnapshot()
         val settings = ReminderSettings(rules = ReminderKind.entries.associateWith { ReminderRule(enabled = true) })

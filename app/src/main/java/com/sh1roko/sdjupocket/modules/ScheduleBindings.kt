@@ -34,16 +34,35 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
-/** Keep a rotation's editor, but discard its draft after a school switch or a foreign restore.
- * Compose does not validate rememberSaveable inputs when restoring a saved value. */
+/** Compose restores saved values before it compares inputs. A destroyed window can miss a
+ * whole A → B → A cycle. Only compare the visit sequence within the process that issued it. */
+internal class SchoolWindowKey(
+    visit: SchoolSources.Visit<*>,
+    private val process: String = processId,
+) {
+    private val school = visit.source.id.value
+    private val sequence = visit.sequence
+
+    fun save(key: String) = "$school/$process/$sequence/$key"
+
+    fun restore(saved: String): String? {
+        val parts = saved.split('/', limit = 4)
+        if (parts.size != 4 || parts[0] != school || parts[1].isEmpty()) return null
+        val previous = parts[2].toLongOrNull() ?: return null
+        if (parts[1] == process && previous != sequence) return null
+        return parts[3].takeIf { it.isNotEmpty() }
+    }
+
+    private companion object {
+        val processId = UUID.randomUUID().toString()
+    }
+}
+
 @Composable
 internal fun rememberSchoolKey(visit: SchoolSources.Visit<*>): String {
-    val id = visit.source.id.value
-    val saver = remember(id) {
-        Saver<String, String>(
-            save = { "$id/$it" },
-            restore = { value -> value.substringAfter('/').takeIf { value.startsWith("$id/") && it.isNotEmpty() } },
-        )
+    val saver = remember(visit) {
+        val keys = SchoolWindowKey(visit)
+        Saver<String, String>(save = { keys.save(it) }, restore = keys::restore)
     }
     return rememberSaveable(visit, saver = saver) { UUID.randomUUID().toString() }
 }

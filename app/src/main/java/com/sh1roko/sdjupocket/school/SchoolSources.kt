@@ -21,6 +21,7 @@ internal class SchoolSources<T : Any>(
     class Visit<T : Any> internal constructor(
         private val schools: SchoolSources<T>,
         val source: SchoolSource<T>,
+        val sequence: Long,
     ) {
         val changes: StateFlow<*> get() = schools.state
         fun current() = schools.current(this)
@@ -31,7 +32,7 @@ internal class SchoolSources<T : Any>(
     private val registered = (listOf(initial) + alternatives).associateBy { it.id }.also {
         require(it.size == alternatives.size + 1) { "学校来源重复" }
     }
-    @Volatile private var active = Visit(this, initial)
+    @Volatile private var active = Visit(this, initial, 0L)
     private val selected = MutableStateFlow(active)
     val state = selected.asStateFlow()
 
@@ -41,7 +42,7 @@ internal class SchoolSources<T : Any>(
             if (active !== expected) return false
             val target = registered[id] ?: return false
             if (target === expected.source) return true
-            active = Visit(this, target)
+            active = Visit(this, target, expected.sequence + 1L)
         }
         // An observer can resume inline. Never call it under the disk publication lock or
         // notify it of an older choice if another selection meanwhile completed.
