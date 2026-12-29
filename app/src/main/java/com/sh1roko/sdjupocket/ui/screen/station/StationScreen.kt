@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -93,12 +94,13 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
     val session = ServiceLocator.sessionStore
     val counts: StationCountModel = viewModel()
     var resumed by remember { mutableStateOf(false) }
+    val account = session.stationAccounts.collectAsState().value
     var expired by remember(active) { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         resumed = true
         onPauseOrDispose { resumed = false }
     }
-    val profile = if (expired) null else session.stationProfile?.takeIf { session.stationLinked }
+    val profile = account.activeProfile
     // A backgrounded or hidden page must discard its expired identity barcode.
     var identity by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
     var packages by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }

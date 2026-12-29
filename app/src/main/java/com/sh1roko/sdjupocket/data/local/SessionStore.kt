@@ -114,8 +114,9 @@ class SessionStore(context: Context) {
     /** Called only when publishing a verified identity, under the account lifetime lock. */
     @Synchronized
     internal fun saveSession(username: String, loginName: String, userName: String) {
+        val changed = loginName != this.loginName
         prefs.edit {
-            if (loginName != this@SessionStore.loginName) {
+            if (changed) {
                 remove(KEY_WINDOW_ID)
                 clearStudyReminders()
                 remove(KEY_STUDY_OWNER)
@@ -130,6 +131,7 @@ class SessionStore(context: Context) {
             putString(KEY_USER_NAME, userName)
             putLong(KEY_SAVED_AT, System.currentTimeMillis())
         }
+        if (changed) publishStation()
         CampusDataChanges.notifyChanged()
     }
 
@@ -137,6 +139,7 @@ class SessionStore(context: Context) {
     internal fun clearIdentity() {
         studyRequest = null
         prefs.edit { clear() }
+        publishStation()
         invalidators.forEach { it() }
         CampusDataChanges.notifyChanged()
     }
@@ -206,29 +209,45 @@ class SessionStore(context: Context) {
         return true
     }
 
-    // Random WebView profile name only. The profile owns all Taobao session material.
-    internal val stationProfile: String? get() = prefs.getString(KEY_STATION_PROFILE, null)
-    internal val stationLinked: Boolean get() = stationProfile != null && prefs.getBoolean(KEY_STATION_LINKED, false)
+    // The browser owns all Taobao session material. Every transition gets a fresh token,
+    // even if a cancelled attempt returns to the same unlinked state.
+    internal class StationAccount(val profile: String?, val linked: Boolean) {
+        val activeProfile get() = profile?.takeIf { linked }
+    }
+
+    private fun stationAccount(): StationAccount {
+        val profile = prefs.getString(KEY_STATION_PROFILE, null)
+        return StationAccount(profile, profile != null && prefs.getBoolean(KEY_STATION_LINKED, false))
+    }
+
+    private val stationChanges = MutableStateFlow(stationAccount())
+    internal val stationAccounts = stationChanges.asStateFlow()
+    internal val stationProfile: String? get() = stationChanges.value.profile
+    internal val stationLinked: Boolean get() = stationChanges.value.linked
+    private fun publishStation() { stationChanges.value = stationAccount() }
 
     @Synchronized
-    internal fun startStationLogin(): String? {
-        if (!isLoggedIn) return null
+    internal fun startStationLogin(expected: StationAccount): String? {
+        if (!isLoggedIn || stationChanges.value !== expected || expected.linked) return null
         val profile = "pickup-" + java.util.UUID.randomUUID()
         prefs.edit { putString(KEY_STATION_PROFILE, profile).remove(KEY_STATION_LINKED) }
+        publishStation()
         return profile
     }
 
     @Synchronized
     internal fun confirmStationLogin(profile: String): Boolean {
-        if (!isLoggedIn || stationProfile != profile) return false
+        if (!isLoggedIn || stationProfile != profile || stationLinked) return false
         prefs.edit { putBoolean(KEY_STATION_LINKED, true) }
+        publishStation()
         return true
     }
 
     @Synchronized
-    internal fun detachStation(profile: String): Boolean {
-        if (stationProfile != profile) return false
+    internal fun detachStation(profile: String, linked: Boolean = true): Boolean {
+        if (stationProfile != profile || stationLinked != linked) return false
         prefs.edit { remove(KEY_STATION_LINKED).remove(KEY_STATION_PROFILE) }
+        publishStation()
         return true
     }
 

@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.screen.station
 import android.os.SystemClock
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,7 +61,7 @@ internal fun BoxScope.StationCount(
         onPauseOrDispose { resumed = false }
     }
     val session = ServiceLocator.sessionStore
-    val profile = session.stationProfile?.takeIf { session.stationLinked }
+    val profile = session.stationAccounts.collectAsState().value.activeProfile
     if (profile == null) {
         content("淘宝账号未登录", "登录后查看待取包裹")
         return
@@ -75,7 +76,7 @@ internal fun BoxScope.StationCount(
                 ready = true
             }
             if (ready) {
-                StationDocument(StationPage.Pending, profile, Modifier.matchParentSize()) {
+                StationDocument(StationPage.Pending, profile, Modifier.matchParentSize(), use = StationUse.Summary) {
                     model.accept(profile, it)
                 }
             }

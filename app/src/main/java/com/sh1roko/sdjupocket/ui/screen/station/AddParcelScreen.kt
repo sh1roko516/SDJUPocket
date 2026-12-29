@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,7 +34,9 @@ import top.yukonga.miuix.kmp.basic.TextField
 @Composable
 internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: (Boolean) -> Unit) {
     val session = ServiceLocator.sessionStore
-    val profile = session.stationProfile?.takeIf { session.stationLinked }
+    val account = session.stationAccounts.collectAsState().value
+    val original = remember { account }
+    val profile = original.activeProfile?.takeIf { account === original }
     val focus = LocalFocusManager.current
     var input by remember { mutableStateOf(TextFieldValue()) }
     // A rotation or process restart must not resubmit a waybill.
@@ -54,6 +57,15 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
         onBack = { if (!submitting) onBack() },
     ) { insets ->
         if (!active) return@InkScaffold
+        if (account !== original) {
+            PageContent(insets) {
+                PickupCard {
+                    PickupNote(if (submitted == null) "淘宝账号已改变，请返回驿站重新打开。"
+                        else "淘宝账号已改变，无法确认之前的添加结果。请先核对原账号的待取列表。")
+                }
+            }
+            return@InkScaffold
+        }
         Box(Modifier.fillMaxSize().imePadding()) {
             val request = submitted
             if (request != null && profile != null) {
@@ -97,7 +109,7 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
                             onClick = {
                                 focus.clearFocus()
                                 outcome = null
-                                submitted = number
+                                if (session.stationAccounts.value === original) submitted = number
                             },
                             enabled = request == null && StationPage.validWaybill(number) && outcome !is PickupResult.Search,
                             modifier = Modifier.fillMaxWidth(),
