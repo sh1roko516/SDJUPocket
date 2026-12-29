@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.features.card.CardHistoryCursor
+import com.sh1roko.sdjupocket.features.card.CardHistoryBackfill
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel

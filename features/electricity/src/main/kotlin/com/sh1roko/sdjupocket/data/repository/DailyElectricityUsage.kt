@@ -8,7 +8,7 @@ import java.time.LocalDate
  * 同一房间按抄表日升序的原始流水（含旧缓存、补录和备份）。余额属于抄表日，
  * yestdayusage 和相邻读数之间的消耗属于前一天。只在这里转换一次。
  */
-internal fun dailyElectricityUsage(readings: List<ElecReading>): Map<String, Double> {
+fun dailyElectricityUsage(readings: List<ElecReading>): Map<String, Double> {
     val result = LinkedHashMap<String, Double>(readings.size)
     for ((index, reading) in readings.withIndex()) {
         val day = LocalDate.parse(reading.date).minusDays(1)

@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.elec
 
+import com.sh1roko.sdjupocket.adapters.sdju.electricity.SdjuMeter
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
@@ -31,9 +32,13 @@ class ElecApiDataSource(
 
     override suspend fun fetch(account: Account): ElectricityPayload? = query(account)?.payload
 
-    internal fun query(account: Account): Query? {
-        val roomNo = roomNoProvider().trim()
+    internal fun query(
+        account: Account,
+        roomNo: String = roomNoProvider().trim(),
+        checkCurrent: () -> Unit = {},
+    ): Query? {
         if (roomNo.isEmpty()) return null
+        checkCurrent()
         when (tokenStore.tokenStatus()) {
             ElecTokenStore.TokenStatus.MISSING ->
                 throw DataSourceUnavailableException("尚未获取电费令牌（需要 LSPosed 模块）")
@@ -45,42 +50,34 @@ class ElecApiDataSource(
         }
         val credentialGeneration = tokenStore.generation()
         val token = tokenStore.token
+        fun checkRead() {
+            checkCurrent()
+            if (roomNoProvider().trim() != roomNo || tokenStore.generation() != credentialGeneration) {
+                throw CancellationException("房间或用电凭据已更换")
+            }
+        }
+        checkRead()
         val owner = client.accountStudentNo(token)
+        checkRead()
         if (owner.isBlank() || owner != account.studentNo) {
             throw DataSourceUnavailableException("电费账号与当前校园账号不匹配，请重新授权")
         }
+
         val room = client.queryRoom(roomNo, token)
-
-        val today = ElectricityHistory.today()
-        val points = LinkedHashMap<String, ElecFlowPoint>()
-        // 拉当前月和前两个月，够首屏的日/周/月柱状图与热力图使用
-        for (offset in 0L until RECENT_MONTHS) {
-            val month = YearMonth.from(today).minusMonths(offset)
-            if (month < ElectricityHistory.firstMonth) break
-            runCatching { client.elecFlow(room.ssdm, month, token) }
-                .onSuccess { list -> list.forEach { points[it.date] = it } }
+        checkRead()
+        val meter = SdjuMeter(roomNo)
+        val result = meter.read(ElectricityHistory.today(), room.restElecDegree) { month ->
+            checkRead()
+            client.elecFlow(room.ssdm, month, token).also { checkRead() }
         }
-        val recent = points.values.filter { it.date >= ElectricityHistory.firstDateKey }
-        val trusted = meterBalancesTrusted(recent, room.restElecDegree)
-        val readings = buildElecReadings(roomNo, today, room.restElecDegree, recent, trusted)
-
-        val payload = ElectricityPayload(
-            roomId = roomNo,
-            readings = readings,
-            balance = room.restElecDegree,
-            snapshotDate = today.toString(),
-        )
-        return Query(payload) { month ->
+        checkRead()
+        return Query(result.payload) { month ->
             if (tokenStore.generation() != credentialGeneration || tokenStore.token != token) {
                 throw CancellationException("用电凭据已更换")
             }
-            client.elecFlow(room.ssdm, month, token).map { point ->
-                ElecReading(roomNo, point.date, point.yesterdayUsage, if (trusted) meterBalance(point) else null)
-            }
+            val rows = client.elecFlow(room.ssdm, month, token)
+            if (tokenStore.generation() != credentialGeneration) throw CancellationException("用电凭据已更换")
+            meter.history(month, rows, result.trusted)
         }
-    }
-
-    private companion object {
-        const val RECENT_MONTHS = 3L
     }
 }

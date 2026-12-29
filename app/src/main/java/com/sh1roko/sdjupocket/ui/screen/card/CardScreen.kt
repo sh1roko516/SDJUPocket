@@ -29,11 +29,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.contracts.card.CardData
+import com.sh1roko.sdjupocket.contracts.card.CardDay
+import com.sh1roko.sdjupocket.contracts.card.CardRange
+import com.sh1roko.sdjupocket.contracts.card.isSpend
 import com.sh1roko.sdjupocket.data.model.CardTx
-import com.sh1roko.sdjupocket.data.repository.CardDay
-import com.sh1roko.sdjupocket.data.repository.CardRange
-import com.sh1roko.sdjupocket.data.repository.CardRepository
-import com.sh1roko.sdjupocket.data.repository.isSpend
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
@@ -185,7 +185,7 @@ fun CardScreen(
 }
 
 @Composable
-private fun BalanceCard(data: CardRepository.CardData, error: String?) {
+private fun BalanceCard(data: CardData, error: String?) {
     error?.let {
         Text(
             text = it,
@@ -250,7 +250,7 @@ private fun StatisticsCard(state: CardUiState, preview: Boolean) {
 }
 
 @Composable
-private fun MerchantsCard(data: CardRepository.CardData) {
+private fun MerchantsCard(data: CardData) {
     AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
         FeatureCardHeader("常消费商户", MiuixIcons.Store)
         Spacer(modifier = Modifier.height(10.dp))

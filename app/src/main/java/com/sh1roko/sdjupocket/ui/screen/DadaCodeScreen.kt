@@ -38,28 +38,45 @@ fun DadaCodeScreen(
     custom: DadaStyle? = null,
     viewModel: DadaViewModel = viewModel(),
 ) {
-    val state by viewModel.uiState.collectAsState()
+    // A retained tab must never reuse a previous owner's bitmap, dialog or collected frame.
+    key(viewModel) {
+        PaymentContent(viewModel, custom, active, contentPadding, scrollUnderBottomBar)
+    }
+}
+
+@Composable
+private fun PaymentContent(
+    viewModel: DadaViewModel,
+    custom: DadaStyle?,
+    active: Boolean,
+    contentPadding: PaddingValues,
+    scrollUnderBottomBar: Boolean,
+) {
     var resumed by remember { mutableStateOf(false) }
     var plain by remember(custom, active) { mutableStateOf(false) }
     val style = if (plain || custom == null) DadaStyle() else custom
     if (active) {
         LifecycleResumeEffect(viewModel, custom?.receipts) {
             viewModel.startPolling(custom?.receipts ?: true)
-            resumed = true
+            resumed = viewModel.current()
             onPauseOrDispose {
                 resumed = false
                 viewModel.stopPolling()
             }
         }
     }
-    val showing = active && resumed && !state.hasDialog && !state.processing
+    val visible = active && resumed && viewModel.current()
+    val state = if (visible) viewModel.uiState.collectAsState().value else DadaUiState()
+    val showing = visible && !state.hasDialog && !state.processing
     if (showing) KeepScreenOnBrightnessEffect()
     val visibleCode = state.qrContent.takeIf { showing }
     var image by remember(visibleCode, style) { mutableStateOf<DadaBitmap?>(null) }
     var failed by remember(visibleCode, style) { mutableStateOf(false) }
     LaunchedEffect(visibleCode, style) {
         val content = visibleCode ?: return@LaunchedEffect
-        image = withContext(Dispatchers.Default) { DadaRenderer.render(content, style) }
+        val rendered = withContext(Dispatchers.Default) { DadaRenderer.render(content, style) }
+        if (!viewModel.current() || viewModel.uiState.value.qrContent != content) return@LaunchedEffect
+        image = rendered
         failed = image == null
     }
 
@@ -115,7 +132,7 @@ fun DadaCodeScreen(
             }
         }
     }
-    if (active && resumed && state.hasDialog) ReceiptDialog(state, viewModel::dismissReceipt)
+    if (visible && state.hasDialog) ReceiptDialog(state) { viewModel.dismissReceipt(state) }
 }
 
 @Composable

@@ -10,12 +10,14 @@ import com.sh1roko.sdjupocket.data.repository.CardReceiptMonitor
 import com.sh1roko.sdjupocket.data.repository.DadaSource
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.PaymentCode
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -43,8 +45,17 @@ internal data class DadaUiState(
         if (balance != null) this else copy(balance = cache.balance, cachedDate = cache.date, staleBalance = true)
 }
 
-class DadaViewModel internal constructor(private val source: () -> DadaSource) : ViewModel() {
+// A stale composition can run while the module is being removed. Do not admit it again on resume.
+internal fun paymentOperation(): AccountOperation? = try {
+    AccountOperation(ServiceLocator.sessionStore.accounts, ServiceLocator.modules, Builtin.Payment)
+} catch (_: CancellationException) {
+    null
+}
+
+class DadaViewModel internal constructor(private val source: (AccountOperation) -> DadaSource) : ViewModel() {
     constructor() : this(ServiceLocator::dadaRepository)
+
+    private val operation = paymentOperation()
 
     private val _uiState = MutableStateFlow(DadaUiState())
     internal val uiState = _uiState.asStateFlow()
@@ -56,9 +67,29 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
     private var monitor: CardReceiptMonitor? = null
     private var receiptsEnabled = false
 
+    private val retirement = ServiceLocator.modules.watch(Builtin.Payment) {
+        viewModelScope.launch { stopPolling() }
+    }
+
+    internal fun current(): Boolean {
+        val payment = operation ?: return false
+        return try {
+            payment.check(EmptyCoroutineContext)
+            true
+        } catch (_: CancellationException) {
+            false
+        }
+    }
+
+    private suspend fun checkActive() {
+        val payment = operation ?: throw CancellationException("达达码已停用")
+        payment.check(currentCoroutineContext())
+    }
+
     fun startPolling(receipts: Boolean) {
-        if (active != null) return
-        val repo = source()
+        val payment = operation ?: return
+        if (active != null || !current()) return
+        val repo = source(payment)
         active = repo
         receiptsEnabled = receipts
         cacheJob = viewModelScope.launch {
@@ -80,6 +111,11 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
         _uiState.value = DadaUiState()
     }
 
+    override fun onCleared() {
+        retirement.close()
+        stopPolling()
+    }
+
     private fun refreshBalance(repo: DadaSource) {
         balanceJob?.cancel()
         balanceJob = viewModelScope.launch {
@@ -93,8 +129,8 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
         }
     }
 
-    fun dismissReceipt() {
-        if (!_uiState.value.hasDialog) return
+    internal fun dismissReceipt(expected: DadaUiState) {
+        if (!current() || _uiState.value !== expected || !expected.hasDialog) return
         _uiState.update { it.copy(receipts = it.receipts.drop(1), payment = null, pendingConfirmation = false) }
         if (!_uiState.value.hasDialog) refresh()
     }
@@ -102,19 +138,20 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
     fun refresh() {
         val repo = active ?: return
         val state = _uiState.value
-        if (state.loading || state.processing || state.hasDialog) return
+        if (!current() || state.loading || state.processing || state.hasDialog) return
         cycle?.cancel()
         cycle = viewModelScope.launch {
             var retryBalanceAt = 0L
             while (isActive) {
+                checkActive()
                 _uiState.update { it.copy(loading = true, qrContent = null, processing = false,
                     error = null, receiptUnavailable = false) }
                 val code = try {
-                    repo.fetch().also { currentCoroutineContext().ensureActive() }
+                    repo.fetch().also { checkActive() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    currentCoroutineContext().ensureActive()
+                    checkActive()
                     _uiState.update { it.copy(loading = false, error = ErrorMessages.friendly(e) ?: "达达码获取失败") }
                     if ((_uiState.value.balance == null || _uiState.value.staleBalance) &&
                         balanceJob?.isActive != true && SystemClock.elapsedRealtime() >= retryBalanceAt) {
@@ -138,6 +175,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
                 val deadline = SystemClock.elapsedRealtime() + REFRESH_SECONDS * 1000L
                 val watcher = if (receiptsEnabled) launch { watch(repo, code) } else null
                 while (isActive && !_uiState.value.hasDialog) {
+                    checkActive()
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0 && !_uiState.value.processing) break
                     _uiState.update { it.copy(secondsLeft = ((remaining + 999) / 1000).toInt().coerceAtLeast(0)) }
@@ -159,7 +197,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
             try {
                 if (query != null) {
                     val notice = query()
-                    currentCoroutineContext().ensureActive()
+                    checkActive()
                     when (notice) {
                         CodeNotice.Waiting -> Unit
                         CodeNotice.Processing -> {
@@ -175,7 +213,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
                     }
                 } else {
                     val rows = repo.recent()
-                    currentCoroutineContext().ensureActive()
+                    checkActive()
                     val added = requireNotNull(monitor).accept(rows, System.currentTimeMillis())
                     if (added.isNotEmpty()) {
                         _uiState.update { it.copy(receipts = added, qrContent = null, receiptUnavailable = false) }
@@ -188,7 +226,7 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
+                checkActive()
                 _uiState.update { it.copy(receiptUnavailable = true) }
                 wait = (wait * 2).coerceAtMost(20_000L)
             }
@@ -201,11 +239,11 @@ class DadaViewModel internal constructor(private val source: () -> DadaSource) :
     }
 
     private suspend fun <T> optional(action: suspend () -> T): T? = try {
-        action().also { currentCoroutineContext().ensureActive() }
+        action().also { checkActive() }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        currentCoroutineContext().ensureActive()
+        checkActive()
         null
     }
 

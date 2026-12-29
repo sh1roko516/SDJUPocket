@@ -2,8 +2,9 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.sh1roko.sdjupocket.data.repository.CardRange
-import com.sh1roko.sdjupocket.data.repository.CardRepository
+import com.sh1roko.sdjupocket.contracts.card.CardData
+import com.sh1roko.sdjupocket.contracts.card.CardRange
+import com.sh1roko.sdjupocket.contracts.card.TransactionPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -19,11 +20,11 @@ import kotlinx.coroutines.launch
 data class CardUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
-    val data: CardRepository.CardData = CardRepository.CardData(),
+    val data: CardData = CardData(),
     val error: String? = null,
     /** 流水的时间范围 */
     val range: CardRange = CardRange.ThisWeek,
-    val transactions: CardRepository.TransactionPage = CardRepository.TransactionPage(range = CardRange.ThisWeek),
+    val transactions: TransactionPage = TransactionPage(range = CardRange.ThisWeek),
     /** 「全部」等范围先显示这么多条，滚到底部再继续加载 */
     val visibleRows: Int = ROWS_PER_BATCH,
     val readingTransactions: Boolean = false,
@@ -41,7 +42,7 @@ data class CardUiState(
     }
 }
 
-// The module outlives the card page. Retain the last completed read across visits, including
+// The view model outlives an individual visit. Retain the last completed read across visits, including
 // cancellation midway through a read. StateFlow replays only the newest revision on return.
 internal suspend fun observeCardHistory(
     updates: StateFlow<Long>,
@@ -71,7 +72,7 @@ internal suspend fun observeCardHistory(
 /** 校园卡 MVVM：余额 + 周/月/年/累计消费 + 常消费商户 + 按时间范围查看流水。 */
 class CardViewModel : ViewModel() {
 
-    private val repository = ServiceLocator.cardRepository
+    private val binding = ServiceLocator.card
 
     private val _uiState = MutableStateFlow(CardUiState())
     val uiState: StateFlow<CardUiState> = _uiState.asStateFlow()
@@ -88,7 +89,7 @@ class CardViewModel : ViewModel() {
         if (_uiState.value.loading) return
         refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
-            runCatching { repository.load(force) }
+            runCatching { binding.read { load(force) } }
                 .onSuccess { data ->
                     _uiState.update { it.copy(loading = false, refreshing = false, data = data) }
                     reloadTransactions()
@@ -112,7 +113,7 @@ class CardViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 range = range,
-                transactions = CardRepository.TransactionPage(range),
+                transactions = TransactionPage(range),
                 readingTransactions = true, transactionError = false,
                 visibleRows = CardUiState.ROWS_PER_BATCH,
             )
@@ -131,19 +132,19 @@ class CardViewModel : ViewModel() {
     /** 后台补进更早的流水后，统计和流水列表都只重读本地库 */
     private fun observeHistoryBackfill() {
         viewModelScope.launch {
-            repository.historyState.collect { history ->
+            binding.read { historyState }.collect { history ->
                 _uiState.update { it.copy(backfilling = history.backfilling, historyComplete = history.complete) }
             }
         }
         viewModelScope.launch {
-            observeCardHistory(repository.historyUpdates, _uiState.subscriptionCount, onReturn = {
+            observeCardHistory(binding.read { historyUpdates }, _uiState.subscriptionCount, onReturn = {
                 // An empty but successful statement must not trigger a new network request.
                 if (_uiState.value.data.recentPending) load()
             }) {
                 val refresh = refreshJob
                 refresh?.join()
                 val data = try {
-                    repository.localData()
+                    binding.read { localData() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -164,7 +165,7 @@ class CardViewModel : ViewModel() {
         val request = ++transactionRequest
         _uiState.update { it.copy(readingTransactions = true, transactionError = false) }
         val current = _uiState.value
-        val page = runCatching { repository.transactions(current.range, current.visibleRows, current.transactions) }
+        val page = runCatching { binding.read { transactions(current.range, current.visibleRows, current.transactions) } }
             .onFailure { error ->
                 if (request == transactionRequest) _uiState.update {
                     it.copy(readingTransactions = false, transactionError = error !is CancellationException)

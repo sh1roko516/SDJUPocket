@@ -15,6 +15,7 @@ import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
 import com.sh1roko.sdjupocket.platform.api.Scope
+import com.sh1roko.sdjupocket.ui.screen.DadaStyleScreen
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
@@ -23,6 +24,7 @@ import com.sh1roko.sdjupocket.ui.screen.electricity.ElectricityScreen
 import com.sh1roko.sdjupocket.ui.screen.noticeWindow
 import com.sh1roko.sdjupocket.ui.screen.station.StationScreen
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
+import com.sh1roko.sdjupocket.ui.theme.TabDadaCodeIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
@@ -42,6 +44,10 @@ import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Store
 import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.icon.extended.Theme
+import com.sh1roko.sdjupocket.features.card.CardRegistration
+import com.sh1roko.sdjupocket.features.card.CardRegistration.View as CardPage
+import com.sh1roko.sdjupocket.features.electricity.ElectricityRegistration
+import com.sh1roko.sdjupocket.features.electricity.ElectricityRegistration.View as ElectricityPage
 
 // Typed native adapters are registered alongside metadata. They receive the current screen
 // inputs only when composed, never during startup, enumeration or dependency checks.
@@ -65,8 +71,13 @@ internal enum class Builtin(
     StudyView(StudyViewRegistration.id, StudyViewRegistration.title, StudyViewRegistration.description,
         { TabStudyIcon }, requires = listOf(Study)),
     Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
-    Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
-    Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
+    Electricity(ElectricityRegistration.id, ElectricityRegistration.title, ElectricityRegistration.description, { ElectricityIcon }),
+    ElectricityView(ElectricityPage.id, ElectricityPage.title, ElectricityPage.description,
+        { ElectricityIcon }, requires = listOf(Electricity)),
+    Card(CardRegistration.id, CardRegistration.title, CardRegistration.description, { MiuixIcons.BankCards }),
+    CardView(CardPage.id, CardPage.title, CardPage.description, { MiuixIcons.BankCards }, requires = listOf(Card)),
+    Payment("official.card.payment", "达达码", "付款码、支付提示和二维码样式",
+        { TabDadaCodeIcon }, requires = listOf(Card)),
     Station(StationRegistration.id, StationRegistration.title, StationRegistration.description, { MiuixIcons.Store }),
     StationView(StationPage.id, StationPage.title, StationPage.description, { MiuixIcons.Store }, requires = listOf(Station)),
     Map("official.map", "校园地图", "校区切换、定位与离线底图", { MiuixIcons.Location }),
@@ -280,21 +291,35 @@ private val catalog: Catalog = Catalog().apply {
         }
         for (summary in AcademicRegistration.Summary.entries) card(summary.key, summary.item, summary.content())
     }
+    with(Builtin.ElectricityView) {
+        page(
+            ElectricityPage.page, Destination.Electricity, ElectricityPage.title, Section.Life,
+            ElectricityPage.position, ElectricityPage.description, ElectricityPage.action, namespace = Builtin.Electricity,
+        ) { active, back -> ElectricityScreen(onBack = back, active = active) }
+    }
     with(Builtin.Electricity) {
-        page("usage", Destination.Electricity, title, Section.Life, 10, "剩余电量与用电趋势", "open") {
-            active, back -> ElectricityScreen(onBack = back, active = active)
-        }
-        card("balance", OverviewItem.Electricity)
-        this@apply.services += Contribution(this, "campus.electricity.read", "房间电量查询")
-        this@apply.tasks += Contribution(this, "$id/renew", "用电登录定期续期与网络恢复续期")
+        val reader = ElectricityRegistration.reader
+        service(reader.module, reader.offer, reader.title)
+        card(ElectricityRegistration.balance, OverviewItem.Electricity, electricitySummary())
+        this@apply.tasks += Contribution(this, "$id/${ElectricityRegistration.renew}", "用电登录定期续期与网络恢复续期")
+    }
+    with(Builtin.CardView) {
+        page(
+            CardPage.page, Destination.Card, CardPage.title, Section.Life,
+            CardPage.position, CardPage.description, CardPage.action, namespace = Builtin.Card,
+        ) { active, back -> CardScreen(onBack = back, active = active) }
     }
     with(Builtin.Card) {
-        tab("$id/pay", "达达码", "Payment", 30)
-        page("history", Destination.Card, "校园卡", Section.Life, 20, "余额与交易明细", "open") {
-            active, back -> CardScreen(onBack = back, active = active)
+        val reader = CardRegistration.reader
+        service(reader.module, reader.offer, reader.title)
+        card(CardRegistration.balance, OverviewItem.Card, campusCardSummary())
+    }
+    with(Builtin.Payment) {
+        // Keep payment in the trusted host. Existing workspace IDs must continue to resolve.
+        tab("${Builtin.Card.id}/pay", title, "Payment", 30)
+        page("style", Destination.DadaStyle, "自定义达达码", namespace = Builtin.Card) { active, back ->
+            DadaStyleScreen(back, active)
         }
-        page("style", Destination.DadaStyle, "自定义达达码")
-        card("balance", OverviewItem.Card)
     }
     with(Builtin.StationView) {
         page(
