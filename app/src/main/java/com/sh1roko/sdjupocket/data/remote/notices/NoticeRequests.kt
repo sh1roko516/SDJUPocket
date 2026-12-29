@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.data.remote.notices
 
-import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeError
 import com.sh1roko.sdjupocket.core.network.NetworkAccessDenied
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
@@ -17,11 +16,12 @@ internal class Page(val url: HttpUrl, val bytes: ByteArray, val type: String) {
     fun html() = bytes.toString(Charsets.UTF_8)
 }
 
-internal const val HALL = SdjuNoticeDirectory.HALL
-internal const val PUBLIC = SdjuNoticeDirectory.PUBLIC
+// Host-owned network policy. Updating the adapter's directory must never expand cookie or ticket scope.
+internal const val PUBLIC = "www.sdju.edu.cn"
+internal const val HALL = "ehall.sdju.edu.cn"
 private const val GATE = "atrust.sdju.edu.cn"
 private const val SSO = "authserver.sdju.edu.cn"
-private val protectedHosts = setOf(HALL, SdjuNoticeDirectory.NEWS)
+private val protectedHosts = setOf(HALL, "mnews.sdju.edu.cn")
 private fun HttpUrl.trustedOrigin() = isHttps && port == 443 && username.isEmpty() && password.isEmpty()
 internal fun HttpUrl.isNoticeUrl() = trustedOrigin() && (host == PUBLIC || host in protectedHosts)
 internal fun HttpUrl.isAuthenticatedNoticeOrigin() = trustedOrigin() &&

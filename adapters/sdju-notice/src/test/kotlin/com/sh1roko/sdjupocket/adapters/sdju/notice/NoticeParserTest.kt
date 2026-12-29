@@ -133,6 +133,20 @@ class NoticeParserTest {
             .forEach { assertFalse((base + it).toHttpUrl().isNoticeIndexUrl()) }
     }
 
+    @Test fun campusReaderCountsOnlyStructuralNestingAndRejectsMalformedInput() {
+        val empty = """"data":{"count":0,"articles":[]}"""
+        // Quotes, structural characters and URL punctuation in strings must not affect depth.
+        val escaped = """{"message":"\"https://example.org/a#b;[{:}\"",$empty}"""
+        assertTrue(NoticeParser.campus(escaped, 0).items.isEmpty())
+        fun nested(levels: Int) = """{$empty,"other":${"[".repeat(levels)}0${"]".repeat(levels)}}"""
+        assertTrue(NoticeParser.campus(nested(15), 0).items.isEmpty())
+        for (bad in listOf(nested(16), """{$empty,"other":{"a":1,"\u0061":2}}""", "{$empty}{}")) {
+            val error = assertThrows(NoticeError::class.java) { NoticeParser.campus(bad, 0) }
+            assertNull(error.cause)
+            assertNull(error.message)
+        }
+    }
+
     @Test fun onlyVerifiedEmptyCampusResponsesCanClearTheList() {
         val empty = """{"data":{"count":0,"articles":[]}}"""
         val page = NoticeParser.campus(empty, 0)

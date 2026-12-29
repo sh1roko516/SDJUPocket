@@ -4,7 +4,6 @@ plugins {
 
 dependencies {
     api(project(":contracts:academic"))
-    api(project(":contracts:notice"))
     api(project(":contracts:schedule"))
     api(project(":contracts:electricity"))
     api(project(":contracts:card"))

@@ -1,0 +1,19 @@
+{
+  "revision": "afaec295f3709eb95c77c1f1a87be23e8dde4fdc",
+  "version": "0.1.0",
+  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
+  "adapterApi": "0.1.0",
+  "contracts": {
+    "NoticeDirectory.kt": "05d240f17af8a5b16aa8d1c21925b80cb049ef801ac22f82daf9328723a7f7ed",
+    "NoticeModels.kt": "b234662a1aac82f225da12160b13209d9cd29635630788db75ddd7bccea374f7",
+    "NoticeServices.kt": "2b20ea957365a41e32827f2633435524b921e5725d5e46c3a9b09bf9a1fd8a95"
+  },
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/NoticeJson.kt": "fbcb4ac236c0dbb1f6d96d7e5aabe582433f847573e565736c4460e351096092",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/NoticeParser.kt": "f5e02479aee9cf5a105d89f22fe3ad68fbfd25a3a51a9b2881da56f9fe987045",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeDirectory.kt": "0cadd3d83f6cf1b455596928b0510800dc1ad3f63335028e1afe80371843eb9b",
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSources.kt": "39e4fefd75f874e829997d95bd21e35f269fc01f9060fc3b67355237eb52cf67",
+    "test/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/NoticeParserTest.kt": "92852a98fbbe4fd05116d320ced463cd0290a6b2e3a579692b769583ab604b51",
+    "test/kotlin/com/sh1roko/sdjupocket/adapters/sdju/notice/SdjuNoticeSourcesTest.kt": "988c3478c2fc39e6c8cf4573d8ee335fb8665a8c662a3e8e36f27b51c469850b"
+  }
+}

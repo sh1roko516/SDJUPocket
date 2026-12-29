@@ -92,6 +92,7 @@ dependencies {
     implementation(project(":features:map"))
     implementation(project(":features:academic"))
     implementation(project(":adapters:sdju"))
+    implementation(project(":adapters:sdju-notice"))
     implementation(project(":adapters:chaoxing"))
     implementation(project(":adapters:taobao"))
     implementation(project(":platform:runtime"))
