@@ -35,7 +35,7 @@ internal fun ModuleSnapshot.needsWarmUp(scope: SessionManager.Scope, current: Mo
     fun active(module: Builtin) = enabled(module) && activation(module) === current.activation(module)
     return when (scope) {
         SessionManager.Scope.MPORTAL -> false // Campus login already established this session.
-        SessionManager.Scope.JWGL -> active(Builtin.ScheduleData) // Academic queries use a separate web session.
+        SessionManager.Scope.JWGL -> false // Only an online school source can request this session.
         SessionManager.Scope.EPAY -> active(Builtin.Card) || active(Builtin.Electricity)
     }
 }
