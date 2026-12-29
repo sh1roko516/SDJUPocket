@@ -1,17 +1,18 @@
 package com.sh1roko.sdjupocket.data.backup
 
-import com.sh1roko.sdjupocket.data.model.SchedulePayload
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
 import com.sh1roko.sdjupocket.data.repository.LocalTimetable
 import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
+import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -19,7 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleArchiveTest {
-    private val archive = LocalScheduleArchive(SdjuScheduleFormat)
+    private val archive = LocalScheduleArchive(SchoolId.Sdju, SdjuScheduleFormat)
 
     private fun term(week: Int) = CourseBackup("2026-$week", 1L, """{"courses":[{"weekIndex":$week}]}""")
 

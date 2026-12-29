@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScheduleRevisionsTest {
+    @Test fun emptyHistoriesDoNotAllowAnOldRequestToJoinANewVisit() {
+        val first = ScheduleRevisions.start()
+        val other = ScheduleRevisions.start()
+        val term = AcademicTerm(2026, 2)
+        val issued = ScheduleRevisions.Issued(first)
+        assertTrue(issued.current(first, term))
+        assertFalse(issued.current(other, term))
+        assertFalse(issued.current(other.record(setOf("2025-2026-2")), term))
+    }
+
     @Test fun waitingForIoOrTheCommitGateDoesNotRetargetARefresh() {
         val first = AcademicTerm(2026, 1)
         val other = AcademicTerm(2026, 2)

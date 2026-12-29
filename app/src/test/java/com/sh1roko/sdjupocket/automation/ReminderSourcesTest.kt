@@ -1,25 +1,27 @@
 package com.sh1roko.sdjupocket.automation
 
-import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
-import com.sh1roko.sdjupocket.data.model.ScheduleProjection
-import com.sh1roko.sdjupocket.data.model.ScheduleWindow
-import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
-import com.sh1roko.sdjupocket.data.model.ScheduleIndex
-import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
+import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
-import com.sh1roko.sdjupocket.data.model.ScheduleSource
-import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
-import com.sh1roko.sdjupocket.data.repository.asSchedule
-import kotlinx.coroutines.runBlocking
 import com.sh1roko.sdjupocket.data.model.RuleKind
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleSource
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebParser
+import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
+import com.sh1roko.sdjupocket.data.repository.asSchedule
+import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,7 +77,7 @@ class ReminderSourcesTest {
         val extra = ScheduleRule(RuleKind.Add, name = "自习", weekday = 1, slot = 2, weeks = setOf(2))
         val edit = ScheduleRule(RuleKind.Edit, target = "实验课", name = "实验课新名称", place = "新教室")
         fun read(rules: List<ScheduleRule>) = courseReminders(now, 7, rules) {
-            CourseCacheRow(7, it.key, now, raw)
+            CourseCacheRow(ScheduleOwner(SchoolId.Sdju, 7), it.key, now, raw)
         }
         val items = requireNotNull(read(listOf(hide, extra)))
         assertEquals(listOf(now + 600_000, Instant.parse("2026-09-21T02:00:00Z").toEpochMilli()), items.map { it.at })
@@ -86,7 +88,7 @@ class ReminderSourcesTest {
     @Test fun checksActualSemesterPerDateAndRejectsUntrustedOrStaleCourseCaches() {
         val boundary = Instant.parse("2027-01-31T15:55:00Z").toEpochMilli()
         val raw = """{"2027-02-01":[{"weekIndex":1,"context":"新学期","startTime":"00:02"}]}"""
-        val row = CourseCacheRow(7, "2026-2027-2", boundary, raw)
+        val row = CourseCacheRow(ScheduleOwner(SchoolId.Sdju, 7), "2026-2027-2", boundary, raw)
         val requested = mutableListOf<String>()
         val items = courseReminders(boundary, 7, emptyList()) { term ->
             requested += term.key
@@ -95,7 +97,9 @@ class ReminderSourcesTest {
         assertEquals(listOf("2026-2027-1", "2026-2027-2"), requested)
         assertEquals(boundary + 420_000, items!!.single().at)
         for (bad in listOf(
-            row.copy(accountId = 8), row.copy(term = "2025-2026-2"), row.copy(payloadJson = "{}"),
+            row.copy(owner = row.owner.copy(accountId = 8)),
+            row.copy(owner = row.owner.copy(school = SchoolId("other"))),
+            row.copy(term = "2025-2026-2"), row.copy(payloadJson = "{}"),
             row.copy(fetchedAt = boundary + 1), row.copy(fetchedAt = boundary - 7 * day),
         )) {
             assertNull(courseReminders(boundary, 7, emptyList()) { bad })
@@ -151,7 +155,8 @@ private fun courseReminders(
 ) = runBlocking {
     val responses = ScheduleResponses { payload, term -> SdjuScheduleFormat.decode(term, payload) }
     val source = object : ScheduleSource {
-        override suspend fun cached(term: AcademicTerm, readOnly: Boolean) = load(term)?.asSchedule(accountId, term, responses)
+        override suspend fun cached(term: AcademicTerm, readOnly: Boolean) =
+            load(term)?.asSchedule(ScheduleOwner(SchoolId.Sdju, accountId), term, responses)
         override suspend fun rules() = rules
         override suspend fun cachedTermKeys() = error("Unexpected term query")
     }

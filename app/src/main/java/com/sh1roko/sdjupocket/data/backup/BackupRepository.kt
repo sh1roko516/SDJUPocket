@@ -9,9 +9,12 @@ import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
+import com.sh1roko.sdjupocket.school.ScheduleAdapter
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolVisit
 import com.sh1roko.sdjupocket.workspace.WorkspaceStore
-import java.io.IOException
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -25,8 +28,8 @@ internal class BackupRepository(
     private val db: AppDatabase,
     private val electricity: ElectricityRepository,
     private val wallpaper: WallpaperArchive,
-    private val schedule: ScheduleArchive,
-    private val invalidateSchedule: (String, Set<String>) -> Unit,
+    private val visit: SchoolVisit<ScheduleAdapter>,
+    private val invalidateSchedule: (Set<String>) -> Unit,
     private val owner: String,
     private val generation: Long,
     private val workspace: WorkspaceStore,
@@ -34,11 +37,28 @@ internal class BackupRepository(
     private val resolver = appContext.contentResolver
     private val reminders = ReminderCoordinator(appContext, owner, generation)
 
-    fun isCurrent() = generation == session.generation && session.isLoggedIn && session.loginName == owner
+    private val schedule = LocalScheduleArchive(visit.id, visit.adapter.format)
+    val scheduleOnly = visit.id != SchoolId.Sdju
+
+    fun isCurrent() = visit.current() && generation == session.generation && session.isLoggedIn && session.loginName == owner
+
+    private fun checkOptions(study: Boolean, appearance: Boolean, images: Boolean) {
+        checkSession()
+        if (scheduleOnly && (study || appearance || images)) {
+            throw BackupFailure("当前学校仅支持备份和恢复课表及课程规则")
+        }
+    }
+
+    private fun <R> publish(write: () -> R) = session.accounts.commit(generation) {
+        visit.commit {
+            checkSession()
+            write()
+        }
+    }
 
     private fun checkSession() {
         if (!isCurrent()) {
-            throw BackupFailure("校园账号已变更，请重新打开备份页")
+            throw BackupFailure("学校或校园账号已变更，请重新打开备份页")
         }
     }
 
@@ -50,7 +70,7 @@ internal class BackupRepository(
         includeWallpaper: Boolean,
         includeOriginal: Boolean,
     ): String = withContext(Dispatchers.IO) {
-        checkSession()
+        checkOptions(includeStudy, includeAppearance, includeWallpaper || includeOriginal)
         val studyRevision = session.studyRevisions.value
         val study = if (includeStudy) {
             val blob = session.studyPassword(owner, generation, studyRevision)
@@ -62,10 +82,11 @@ internal class BackupRepository(
             }
         } else null
         val appearance = if (includeAppearance) settings.current else null
-        val state = if (includeAppearance) session.accounts.commit(generation) { workspace.snapshot(owner) } else null
+        val state = if (includeAppearance) publish { workspace.snapshot(owner) } else null
         val reminderSettings = if (includeAppearance) reminders.exportSettings() else null
         val data = db.snapshot(
-            owner, electricity.readRoomNo(), study, appearance, schedule, workspace = state, reminders = reminderSettings,
+            owner, if (scheduleOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
+            workspace = state, reminders = reminderSettings,
         )
         val context = currentCoroutineContext()
         fun write(files: WallpaperFiles?): String {
@@ -114,7 +135,7 @@ internal class BackupRepository(
         includeAppearance: Boolean,
         includeWallpaper: Boolean,
     ): RestoreReport = withContext(Dispatchers.IO) {
-        checkSession()
+        checkOptions(includeStudy, includeAppearance, includeWallpaper)
         if (includeWallpaper) wallpaper.stage { directory ->
             merge(uri, password, includeStudy, includeAppearance, directory)
         } else merge(uri, password, includeStudy, includeAppearance, null)
@@ -131,25 +152,28 @@ internal class BackupRepository(
         var images: WallpaperFiles? = null
         val stream = resolver.openInputStream(uri) ?: throw IOException()
         val data = stream.use { input ->
-            BackupCodec.decode(input, password, owner, directory, {
+            BackupCodec.decodeForSchool(input, password, owner, visit.id, directory, {
                 context.ensureActive()
                 checkSession()
             }) { images = it }
         }
         context.ensureActive()
         checkSession()
+        val plan = BackupMerge(owner, data, schedule)
+        context.ensureActive()
+        checkSession()
         val files = images
         val prepared = files?.let(wallpaper::prepare)
         // Resolve the old room against local evidence before importing any new readings.
-        electricity.readRoomNo()
+        if (!scheduleOnly) electricity.readRoomNo()
         val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
             data.study.seal(owner)
         } else {
             null
         }
         return reminders.duringRestore { restoreRules ->
-            val result = session.accounts.commit(generation) {
-                db.merge(owner, session.userName, data, schedule, invalidateSchedule) {
+            val result = publish {
+                db.merge(plan, session.userName, invalidateSchedule) {
                     context.ensureActive()
                     checkSession()
                 }
@@ -159,18 +183,18 @@ internal class BackupRepository(
                 if (directory != null) report.step("壁纸") {
                     if (files == null || prepared == null) "文件中没有壁纸图片，已保留本机壁纸"
                     else {
-                        session.accounts.commit(generation) { prepared() }
+                        publish { prepared() }
                         if (files.original == null) "已恢复壁纸图片" else "已恢复壁纸和可重新裁剪的原图"
                     }
                 }
                 if (data.room.isNotBlank()) report.step("房间号") {
-                    session.accounts.commit(generation) {
+                    publish {
                         if (electricity.roomNo.isBlank()) check(electricity.saveRoomNo(data.room, generation))
                     }
                     ""
                 }
                 if (includeStudy) report.step("学习通账号") {
-                    session.accounts.commit(generation) {
+                    publish {
                         when {
                             data.legacyStudy -> "旧版备份仅含网页登录状态，请使用账号密码重新登录学习通"
                             data.study == null -> "文件中没有学习通账号密码"
@@ -183,21 +207,20 @@ internal class BackupRepository(
                 if (includeAppearance) {
                     data.workspaceForRestore()?.let { incoming ->
                         report.step("工作区") {
-                            session.accounts.commit(generation) { workspace.merge(owner, incoming) }
+                            publish { workspace.merge(owner, incoming) }
                             "已按修订号合并当前账号的工作区"
                         }
                     }
                     data.reminders?.let { incoming ->
                         report.step("本地提醒") {
-                            checkSession()
-                            restoreRules(incoming)
+                            publish { restoreRules(incoming) }
                             "已恢复本地提醒设置，所有规则均已关闭。请在「本地提醒」中确认数据来源和通知权限后逐项开启。"
                         }
                     }
                     report.step("个性化设置") {
                         if (data.appearance == null) "文件中没有个性化设置，已保留本机配置"
                         else withContext(Dispatchers.Main.immediate) {
-                            session.accounts.commit(generation) {
+                            publish {
                                 // The device's legacy layout is also the migration source for other accounts.
                                 settings.restoreAppearance(data.appearance.copy(overview = settings.current.overview))
                             }

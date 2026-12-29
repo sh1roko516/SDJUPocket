@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
 import androidx.core.content.edit
+import com.sh1roko.sdjupocket.school.SchoolId
 
 /**
  * 教务侧缓存：idToken（含过期时间）+ 原始课表 JSON（按账号缓存）。
@@ -32,13 +33,18 @@ class JwglCacheStore(context: Context) {
         get() = prefs.getLong(KEY_SCHEDULE_SAVED_AT, 0L)
         set(value) = prefs.edit().putLong(KEY_SCHEDULE_SAVED_AT, value).apply()
 
+    // Keep the original name byte for byte. The other namespace starts outside the
+    // legacy prefix, even if a campus login contains slashes or underscores.
+    private fun termKey(school: SchoolId, owner: String) =
+        if (school == SchoolId.Sdju) "selected_term_$owner" else "school/${school.value}/selected_term_$owner"
+
     // An explicit preview survives a restart, but never carries over into the next term.
-    fun selectedTerm(owner: String, current: String): String =
-        prefs.getString("selected_term_$owner", null).orEmpty()
+    internal fun selectedTerm(school: SchoolId, owner: String, current: String): String =
+        prefs.getString(termKey(school, owner), null).orEmpty()
             .takeIf { it.startsWith("$current/") }?.substringAfter('/').orEmpty()
 
-    fun selectTerm(owner: String, current: String, selection: String) {
-        prefs.edit { putString("selected_term_$owner", "$current/$selection") }
+    internal fun selectTerm(school: SchoolId, owner: String, current: String, selection: String) {
+        prefs.edit { putString(termKey(school, owner), "$current/$selection") }
     }
 
     fun saveToken(token: String, expiresAtMillis: Long, owner: String) {
