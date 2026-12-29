@@ -56,6 +56,11 @@ test('request only the pending tab, distinguish loading, empty and actual rows',
   rows.push({ ...visible, dataset: { role: 'package-item' }, querySelector: sel =>
     sel.includes('title--') ? { innerText: 'A-123' } : sel.includes('desc--') ? { innerText: '示例快递' } : null })
   assert.deepEqual({ ...query().rows[0] }, { station: '东门示例站', title: 'A-123', detail: '示例快递' })
+  tab.innerText = '待取件 (3)'
+  assert.equal(query(), null)
+  tab.innerText = '待取件 1'
+  assert.equal(query().rows.length, 1)
+  tab.innerText = '待取件'
   rows.push(...Array(100).fill(rows[1]))
   const limited = query()
   assert.equal(limited.rows.length, 100)
@@ -247,4 +252,15 @@ test('station response includes only display lines for pending packages', async 
   ], 2))
   const card = { station: '东门', title: '取件码 A-22', detail: '示例快递' }
   assert.deepEqual(result, { kind: 'parcels', rows: [card, card] })
+})
+
+test('do not cache a partially rendered list as the exact pending count', async () => {
+  const row = { firstLine: [{ text: '虚构包裹' }] }
+  const group = n => [{ componentCode: 'packageList', data: { packageList: Array(n).fill(row) } }]
+  assert.equal(await lookup(pendingResponse(group(1), 3)), null)
+  assert.equal(await lookup(pendingResponse(group(1), 0)), null)
+  assert.equal((await lookup(pendingResponse(group(1), '1'))).rows.length, 1)
+  const capped = await lookup(pendingResponse(group(100), 103))
+  assert.equal(capped.limited, true)
+  assert.equal(capped.rows.length, 100)
 })

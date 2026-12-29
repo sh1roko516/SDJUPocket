@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.stationReader
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
@@ -54,11 +55,14 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.sh1roko.sdjupocket.ui.screen.moduleOwner
 
 private enum class Detail { Account, Add }
 
+// A paused window can miss a full disable/re-enable cycle. Retire the form with its
+// original view owner so it cannot re-submit a waybill to a replacement WebView.
 @Composable
-internal fun StationScreen(onBack: () -> Unit, active: Boolean) {
+internal fun StationScreen(onBack: () -> Unit, active: Boolean) = key(moduleOwner(Builtin.StationView)) {
     SecureWindow()
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var submitting by remember { mutableStateOf(false) }
@@ -149,7 +153,11 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
                 }
                 if (packages == null && reader != null) {
                     PendingDocument(reader, profile, Modifier.fillMaxSize()) {
-                        if (it == PickupResult.LoginRequired) expire() else packages = it
+                        // A cross-origin frame can look like an authentication redirect. Only
+                        // the identity document can expire the account, never a late list.
+                        packages = if (it == PickupResult.LoginRequired) {
+                            PickupResult.Error("无法验证待取列表，请重试或在账号页核对淘宝登录状态")
+                        } else it
                     }
                 }
                 val list = packages

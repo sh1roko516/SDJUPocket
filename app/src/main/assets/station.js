@@ -47,6 +47,26 @@
         return {kind:"barcode", image:src.slice(22)};
     }
 
+    // A tab counter can be painted before the final package cards arrive. Only a
+    // matching exact count (or the 100-row display cap) can confirm a partial list.
+    function pendingRows(rows, counter, truncated = false) {
+        const label = String(counter ?? "").replace(/\s/g, "");
+        const match = label.match(/^[（(]?([0-9]{1,8})(\+?)[）)]?$/);
+        if (match) {
+            const count = Number(match[1]);
+            if (match[2]) {
+                if (rows.length < 100 && !truncated) return null;
+                truncated = true;
+            } else if (truncated) {
+                if (count <= rows.length) return null;
+            } else if (count !== rows.length) {
+                if (rows.length !== 100 || count < 100) return null;
+                truncated = true;
+            }
+        }
+        return truncated ? {kind:"parcels", rows, limited:true} : {kind:"parcels", rows};
+    }
+
     function pendingPackages(body) {
         const components = body?.componentList;
         if (!Array.isArray(components)) return null;
@@ -73,14 +93,14 @@
                         const title = line(item.firstLine);
                         const detail = line(item.thirdLine);
                         if (!title && !detail) return null;
-                        if (rows.length >= 100) return {kind:"parcels", rows, limited:true};
+                        if (rows.length >= 100) return pendingRows(rows, tab.count, true);
                         rows.push({station, title, detail});
                     }
                 }
             }
         }
         if (!rows.length && !(empty && (tab.count === 0 || tab.count === "0"))) return null;
-        return {kind:"parcels", rows};
+        return pendingRows(rows, tab.count);
     }
 
     if (path.endsWith("/home")) {
@@ -113,6 +133,7 @@
             }
             return null;
         }
+        const counter = text(tab).slice("待取件".length);
         const rows = [];
         let station = "";
         const nodes = doc.querySelectorAll(
@@ -131,10 +152,10 @@
             const title = legacy ? field(content, "title") || field(content, "cbTitle") : field(content, "mainLine");
             const detail = field(content, legacy ? "desc" : "bottomLine");
             if (!title && !detail) return {kind:"unsupported"};
-            if (rows.length >= 100) return {kind:"parcels", rows, limited:true};
+            if (rows.length >= 100) return pendingRows(rows, counter, true);
             rows.push({station, title, detail});
         }
-        if (rows.length) return {kind:"parcels", rows};
+        if (rows.length) return pendingRows(rows, counter);
         // A missing card or a stale empty panel while switching tabs is not proof of zero.
         if (/[1-9]/.test(text(tab))) return null;
         const emptyPanels = doc.querySelectorAll('[data-role="empty"], [class^="empty--"], [class*=" empty--"]');

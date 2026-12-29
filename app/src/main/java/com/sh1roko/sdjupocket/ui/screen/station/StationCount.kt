@@ -27,7 +27,7 @@ private fun StationSummary.text(): String = when (this) {
         limited -> "至少 $count 件待取"
         else -> "$count 件待取"
     }
-    StationSummary.LoginRequired -> "请重新登录淘宝"
+    StationSummary.LoginRequired -> "请核对淘宝登录状态"
     StationSummary.Unavailable -> "暂时无法获取待取件数"
 }
 

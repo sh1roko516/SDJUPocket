@@ -20,6 +20,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -83,10 +84,17 @@ internal fun StationDocument(
         modifier = if (verifying) modifier else modifier.alpha(0f).clearAndSetSemantics { },
         factory = { context ->
             // Only an explicit recipient verification may receive touch input.
-            object : WebView(context) {
-                override fun dispatchTouchEvent(event: MotionEvent): Boolean =
-                    isEnabled && super.dispatchTouchEvent(event)
-            }.apply {
+            val web = webViewComponentOrNull {
+                object : WebView(context) {
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                        isEnabled && super.dispatchTouchEvent(event)
+                }
+            }
+            if (web == null) {
+                failure = PickupResult.Error("系统 WebView 不可用，请启用或更新后重试")
+                return@AndroidView View(context)
+            }
+            web.apply {
                 if (configureStation(profile)) {
                     browser = this
                     webViewClient = object : StationClient({ failure = loadError }) {
