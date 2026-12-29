@@ -54,10 +54,12 @@ internal class NoticeRoute(
     val window = NoticeWindow(
         schoolKey = binding.school.value,
         createModel = {
-            val host = NoticeHost(binding.reader)
-            NoticeViewModel(host, host::close)
+            val host = NoticeHost(binding)
+            NoticeViewModel(host, host.sections, host::close)
         },
-        openCategory = { category -> open { directory.categoryUrl(category) } },
+        openCategory = { category ->
+            if (category in binding.sections.categories) open { directory.categoryUrl(category) }
+        },
         open = { url -> open { url } },
     )
 

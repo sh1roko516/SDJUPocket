@@ -24,7 +24,6 @@ import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val updatedFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
-private val categories = NoticeCategory.entries.map { it.label }
 
 // Reference identity distinguishes two opens while an outgoing detail is still animating.
 private class Reading(val category: NoticeCategory, val item: Headline)
@@ -40,7 +39,9 @@ fun NoticeScreen(
 ) {
     // A saved-state registry restores across processes. The saver also checks the durable school
     // because rememberSaveable inputs alone only reset state during a live recomposition.
-    val position = rememberSaveable(model, schoolKey, saver = NoticePosition.saver(schoolKey)) {
+    val sections = model.sections
+    val saver = remember(schoolKey, sections) { NoticePosition.saver(schoolKey, sections) }
+    val position = rememberSaveable(model, schoolKey, saver = saver) {
         NoticePosition(schoolKey, model.feed.ui.value.category)
     }
     val scroll = position.scroll
@@ -77,19 +78,23 @@ fun NoticeScreen(
                     )
                 }
             } else {
-                InkScaffold(NoticeRegistration.inbox.title, onBack = onBack, actions = {
+                val title = sections.labels.singleOrNull() ?: NoticeRegistration.inbox.title
+                InkScaffold(title, onBack = onBack, actions = {
                     RefreshAction(state.loading) { feed.load(category) }
                 }) { insets ->
                     val list = state.list
                     InkScrollPane(insets, Modifier.pageWidth(), header = {
-                        AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        if (sections.categories.size > 1) AppCard(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             insideMargin = PaddingValues(0.dp)) {
                             WindowDropdownPreference(
-                                title = "资讯类型", items = categories, selectedIndex = category.ordinal,
+                                title = "资讯类型", items = sections.labels,
+                                selectedIndex = sections.categories.indexOf(category),
                                 onSelectedIndexChange = { index ->
-                                    if (active && index != category.ordinal) {
-                                        position.switchTo(NoticeCategory.entries[index])
-                                        feed.load(position.category)
+                                    val next = sections.categories.getOrNull(index)
+                                    if (active && next != null && next != category) {
+                                        position.switchTo(next)
+                                        feed.load(next)
                                     }
                                 },
                             )

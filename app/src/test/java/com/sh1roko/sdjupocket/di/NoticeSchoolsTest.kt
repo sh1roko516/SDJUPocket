@@ -53,6 +53,9 @@ class NoticeSchoolsTest {
     }
 
     private inner class Portal(val name: String) : NoticeDirectory, PublicNoticeSource {
+        override val sections = if (name == "a") NoticeSections.Default else NoticeSections(
+            NoticeCategory.Week to "本周安排", School to "学校动态",
+        )
         val id = SchoolId("school-$name")
         val base = URI("https://portal.invalid/$name/list")
         val next = if (name == "a") "?page=2" else "next|42"
@@ -93,11 +96,27 @@ class NoticeSchoolsTest {
     }
 
     private fun select(portal: Portal) = assertTrue(schools.select(schools.state.value, portal.id))
-    private fun host() = NoticeHost(bindings.current().reader)
+    private fun host() = NoticeHost(bindings.current())
     private fun window() = NoticeRoute(bindings.current(), true, { opened += it }, { fail() }).window
 
     @After fun retire() {
         accounts.rotate(accounts.generation) {}
+    }
+
+    @Test fun unsupportedSectionsDoNotReadDiskStartProvidersOrOpenInTheBrowser() = runBlocking {
+        select(b)
+        val current = host()
+        assertEquals(listOf(NoticeCategory.Week, School), current.sections.categories)
+        assertEquals(listOf("本周安排", "学校动态"), current.sections.labels)
+        val page = window()
+        page.openCategory(Campus)
+        assertTrue(opened.isEmpty())
+        assertTrue(runCatching { current.snapshot(Campus) }.exceptionOrNull() is NoticeError)
+        assertTrue(runCatching { current.refresh(Campus) }.exceptionOrNull() is NoticeError)
+        assertEquals(0, calls.get())
+        page.openCategory(NoticeCategory.Week)
+        assertEquals(listOf(b.categoryUrl(NoticeCategory.Week)), opened)
+        assertEquals(b.next, current.refresh(NoticeCategory.Week).list.next)
     }
 
     @Test fun sameUrlNeverRebindsTheOriginalItemCursorOrBrowserCallback() = runBlocking {

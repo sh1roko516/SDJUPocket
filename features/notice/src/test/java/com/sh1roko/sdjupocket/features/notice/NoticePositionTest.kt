@@ -5,6 +5,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.sh1roko.sdjupocket.contracts.notice.Headline
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
+import com.sh1roko.sdjupocket.contracts.notice.NoticeSections
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -23,7 +24,10 @@ class NoticePositionTest {
         assertFalse(bundle.contains(row.url))
         assertFalse(bundle.contains(row.title))
         assertNull(NoticePosition.saver("school-b").restore(bundle))
-        val restored = saver.restore(bundle)!!
+        val reduced = NoticeSections(NoticeCategory.School to "通知")
+        assertNull(NoticePosition.saver("school-a", reduced).restore(bundle))
+        val reordered = NoticeSections(NoticeCategory.Week to "本周", NoticeCategory.School to "动态")
+        val restored = NoticePosition.saver("school-a", reordered).restore(bundle)!!
         assertEquals(NoticeCategory.Week, restored.category)
         assertEquals(7, restored.scroll.firstVisibleItemIndex)
         assertEquals(13, restored.scroll.firstVisibleItemScrollOffset)

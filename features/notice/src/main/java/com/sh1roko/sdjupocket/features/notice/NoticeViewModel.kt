@@ -8,6 +8,7 @@ import com.sh1roko.sdjupocket.contracts.notice.NoticeIndexStore
 import com.sh1roko.sdjupocket.contracts.notice.NoticeList
 import com.sh1roko.sdjupocket.contracts.notice.NoticeListChanged
 import com.sh1roko.sdjupocket.contracts.notice.NoticeReaderService
+import com.sh1roko.sdjupocket.contracts.notice.NoticeSections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -18,9 +19,10 @@ import kotlinx.coroutines.launch
 
 class NoticeViewModel(
     internal val reader: NoticeReaderService,
+    internal val sections: NoticeSections,
     private val onClose: () -> Unit = {},
 ) : ViewModel() {
-    internal val feed = NoticeFeed(reader, viewModelScope)
+    internal val feed = NoticeFeed(reader, viewModelScope, sections.categories.first())
 
     override fun onCleared() = onClose()
 }
@@ -35,8 +37,12 @@ internal data class NoticeState(
 )
 
 /** Driven by one UI scope. A provider may ignore cancellation or return late after switching back. */
-internal class NoticeFeed(private val reader: NoticeReaderService, private val scope: CoroutineScope) {
-    private val state = MutableStateFlow(NoticeState())
+internal class NoticeFeed(
+    private val reader: NoticeReaderService,
+    private val scope: CoroutineScope,
+    initial: NoticeCategory = NoticeCategory.School,
+) {
+    private val state = MutableStateFlow(NoticeState(initial))
     val ui = state.asStateFlow()
     private var job: Job? = null
     private var revision = 0L

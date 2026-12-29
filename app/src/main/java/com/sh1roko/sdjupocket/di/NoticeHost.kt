@@ -25,14 +25,21 @@ internal fun noticeRuntime(
  */
 internal class NoticeHost(
     private val binding: AccountServices<NoticeReaderService>.Binding,
+    val sections: NoticeSections = NoticeSections.Default,
 ) : NoticeReaderService, AutoCloseable {
+    constructor(binding: NoticeBinding) : this(binding.reader, binding.sections)
+
     private val window = Job()
 
-    private suspend fun <T> read(block: suspend NoticeReaderService.() -> T): T = coroutineScope {
+    private suspend fun <T> read(
+        category: NoticeCategory,
+        block: suspend NoticeReaderService.() -> T,
+    ): T = coroutineScope {
         val request = coroutineContext.job
         val stop = window.invokeOnCompletion { request.cancel() }
         try {
             ensureActive()
+            if (category !in sections.categories) throw NoticeError("当前学校不提供此栏目")
             binding.read(block)
         } finally {
             stop.dispose()
@@ -40,17 +47,19 @@ internal class NoticeHost(
         }
     }
 
-    override suspend fun snapshot(category: NoticeCategory) = read { snapshot(category) }
-    override suspend fun refresh(category: NoticeCategory, previous: NoticeList?) = read { refresh(category, previous) }
+    override suspend fun snapshot(category: NoticeCategory) = read(category) { snapshot(category) }
+    override suspend fun refresh(category: NoticeCategory, previous: NoticeList?) = read(category) { refresh(category, previous) }
     override suspend fun article(category: NoticeCategory, item: Headline): Article {
-        val article = read { article(category, item) }
+        val article = read(category) { article(category, item) }
         return article.copy(
-            pdf = article.pdf?.guard(),
-            images = article.images.mapValues { it.value.guard() },
+            pdf = article.pdf?.guard(category),
+            images = article.images.mapValues { it.value.guard(category) },
         )
     }
 
-    private fun NoticeResource.guard() = NoticeResource { this@NoticeHost.read { this@guard.read() } }
+    private fun NoticeResource.guard(category: NoticeCategory) = NoticeResource {
+        this@NoticeHost.read(category) { this@guard.read() }
+    }
 
     override fun close() = window.cancel()
 }

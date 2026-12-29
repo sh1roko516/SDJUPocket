@@ -28,7 +28,9 @@ import kotlinx.coroutines.ensureActive
 internal class NoticeAdapter(
     val directory: NoticeDirectory,
     val bind: (generation: Long, checkAccess: () -> Unit) -> NoticeProviders,
-)
+) {
+    val sections = directory.sections
+}
 
 internal class NoticeProviders(
     val publicSource: () -> PublicNoticeSource,
@@ -36,11 +38,18 @@ internal class NoticeProviders(
 )
 
 /** Only this adapter has access to the SDJU login. Opening the menu never starts a client. */
-internal fun sdjuNotices(session: SessionStore, credentials: () -> CredentialStore) = SchoolSource(
+internal fun sdjuNotices(
+    session: SessionStore,
+    campusEnabled: Boolean = true,
+    credentials: () -> CredentialStore,
+) = SchoolSource(
     SchoolId.Sdju,
     NoticeAdapter(SdjuNoticeDirectory) { generation, check ->
-        val web by lazy { NoticeWeb(session, credentials, generation, true, check) }
-        NoticeProviders({ SdjuPublicNotices(web) }, { SdjuCampusNotices(web) })
+        val web by lazy { NoticeWeb(session, credentials, generation, campusEnabled, check) }
+        NoticeProviders(
+            publicSource = { SdjuPublicNotices(web) },
+            campusSource = if (campusEnabled) ({ SdjuCampusNotices(web) }) else null,
+        )
     },
 )
 
@@ -80,6 +89,7 @@ internal class NoticeBinding(
     }
 
     val directory get() = visit.source.adapter.directory
+    val sections get() = visit.source.adapter.sections
     val school get() = visit.source.id
 }
 
