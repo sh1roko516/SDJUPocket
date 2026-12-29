@@ -9,8 +9,11 @@ import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
-import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
 import java.time.LocalTime
@@ -67,8 +70,65 @@ class WidgetDataTest {
         add(monday.plusWeeks(1).toString(), 2, "下周课程", "", "08:10", "09:40")
     }.build()
 
-    private fun agenda(time: String, day: Long = 0, vararg rules: ScheduleRule) =
-        WidgetAgenda.from(index, ScheduleRules(rules.toList()), monday.plusDays(day).atTime(LocalTime.parse(time)))
+    private fun projection(index: ScheduleIndex, vararg rules: ScheduleRule) =
+        ScheduleProjection(ScheduleLoadResult(index, 1L, fromCache = true), rules.toList())
+
+    private fun agenda(time: String, day: Long = 0, vararg rules: ScheduleRule): WidgetAgenda {
+        val window = ScheduleWindow(mapOf(AcademicTerm.current(monday) to projection(index, *rules)))
+        return WidgetAgenda.from(window, monday.plusDays(day).atTime(LocalTime.parse(time)))
+    }
+
+    @Test fun weeklyCellsBoundTheSizeOfOverlappingImportsAndRespectHiddenPlaces() {
+        val entry = agenda("08:09").next!!
+        assertEquals(WeekCellText("", ""), weekCellText(emptyList(), true))
+        val normal = entry.copy(name = "电机学", place = "临港 教学楼")
+        assertEquals(WeekCellText("电机学\n教学楼", "电机学 临港 教学楼"), weekCellText(listOf(normal), true))
+        assertEquals(WeekCellText("电机学", "电机学"), weekCellText(listOf(normal), false))
+
+        val many = List(120) { entry.copy(name = "课程号🔔" + "课".repeat(496), place = "教室".repeat(250)) }
+        val visible = weekCellText(many, true)
+        assertEquals("课程号🔔 +119", visible.label)
+        assertTrue(visible.description.endsWith("另有117门课"))
+        assertTrue(visible.description.length < 250)
+        assertTrue("教室" in visible.description)
+        assertFalse("教室" in weekCellText(many, false).description)
+        assertTrue(weekCellText(many.take(1), true).label.length < 80)
+    }
+
+    @Test fun weekRowsKeepSpaceForTheDateHeadingAndUseTheDeclaredMinimumWhenSizeIsMissing() {
+        assertEquals(2, weekCellLines(0, 1f))
+        assertEquals(2, weekCellLines(140, 1f))
+        assertEquals(2, weekCellLines(250, 1f))
+        assertEquals(2, weekCellLines(250, 1.65f))
+        assertEquals(1, weekCellLines(250, 2f))
+        assertEquals(3, weekCellLines(332, 1.3f))
+        assertEquals(3, weekCellLines(800, 1f))
+    }
+
+    @Test fun shortWeekRowsKeepOverlapCountAndDoNotShortenWideTilesOrSpokenNames() {
+        val english = agenda("08:09").next!!.copy(name = "大学英语", place = "信息楼 B205")
+        val courses = listOf(english, english.copy(name = "机械设计"))
+        val full = weekCellText(courses, true)
+        assertEquals("大学英语 +1", full.label)
+        val compact = weekCellText(courses, true, lines = 2, widthDp = 250)
+        val wide = weekCellText(courses, true, lines = 2, widthDp = 340)
+        val single = weekCellText(courses, true, lines = 1, widthDp = 250)
+        assertEquals("大学\n+1", compact.label)
+        assertEquals("+1 大学英语", wide.label)
+        assertEquals("2节", single.label)
+        assertTrue(listOf(compact, wide, single).all { it.description == full.description })
+        assertEquals("大学英语 信息楼 B205，机械设计 信息楼 B205", full.description)
+    }
+
+    @Test fun compactWeekCellsKeepUnicodeIntactAndRespectHiddenClassrooms() {
+        val course = agenda("08:09").next!!.copy(name = "新🔔课程", place = "实训楼")
+        val single = weekCellText(listOf(course), false, lines = 2)
+        assertEquals(WeekCellText("新🔔课程", "新🔔课程"), single)
+        val compact = weekCellText(List(120) { course }, false, lines = 2)
+        assertEquals("新🔔\n+119", compact.label)
+        assertTrue(compact.description.endsWith("另有117门课"))
+        assertFalse("实训楼" in compact.description)
+    }
 
     @Test fun classStartsAndEndsAtTheActualMinute() {
         val before = agenda("08:09")
@@ -120,20 +180,21 @@ class WidgetDataTest {
             add(nextDay.toString(), 1, "停课", "", "08:10", "09:40")
             add(nextDay.toString(), 1, "春季课程", "", "10:00", "11:30")
         }.build()
-        val rules = ScheduleRules(listOf(ScheduleRule(RuleKind.Hide, term = nextDay.toString(), target = "停课")), spring)
-        val late = WidgetAgenda.from(current, ScheduleRules.Empty, sunday.atTime(23, 59)) { term, date ->
-            assertEquals(AcademicTerm(2026, 2), term)
-            assertEquals(nextDay, date)
-            rules.entriesOn(next, date)
-        }
+        val hide = ScheduleRule(RuleKind.Hide, term = nextDay.toString(), target = "停课")
+        val window = ScheduleWindow(mapOf(
+            AcademicTerm(2026, 1) to projection(current),
+            AcademicTerm(2026, 2) to projection(next, hide),
+        ))
+        val late = WidgetAgenda.from(window, sunday.atTime(23, 59))
         assertEquals(20, late.week)
         assertEquals("本学期", late.today.single().name)
+        assertEquals(listOf("本学期"), late.days.flatten().map { it.name })
         assertEquals("春季课程", late.nextLesson(true)?.name)
         assertNull(late.nextLesson(false))
         assertEquals(nextDay.atStartOfDay(), late.nextChange())
         assertEquals("明日首课", WidgetKind.nextText(late, WidgetAppearance()).first())
         assertEquals("2027-02-01", WidgetKind.Next.targetDate(WidgetData(late), WidgetAppearance()))
-        val early = WidgetAgenda.from(current, ScheduleRules.Empty, sunday.atTime(8, 15))
+        val early = WidgetAgenda.from(window, sunday.atTime(8, 15))
         assertEquals("本学期", WidgetKind.nextText(early, WidgetAppearance())[2])
         assertNull(WidgetKind.Next.targetDate(WidgetData(early), WidgetAppearance()))
     }
@@ -144,10 +205,8 @@ class WidgetDataTest {
         val next = ScheduleIndex.Builder(semester).apply {
             add("2027-02-01", 1, "春季首课", "", "10:00", "11:30")
         }.build()
-        val agenda = WidgetAgenda.from(null, ScheduleRules.Empty, now) { term, date ->
-            assertEquals(AcademicTerm(2026, 2), term)
-            next.entriesOn(date.toString())
-        }
+        val spring = AcademicTerm(2026, 2)
+        val agenda = WidgetAgenda.from(ScheduleWindow(mapOf(spring to projection(next))), now)
         val style = WidgetAppearance()
         val data = WidgetData(agenda)
         val shown = requireNotNull(WidgetKind.Next.agendaFor(data, style))
@@ -159,33 +218,111 @@ class WidgetDataTest {
         assertNull(WidgetKind.Day.targetDate(data, style))
         assertNull(WidgetKind.Next.targetDate(data.copy(hidden = "应用已加锁"), style))
         assertNull(WidgetKind.Next.agendaFor(data, style.set(WidgetOption.Tomorrow, false)))
-        val noLessons = WidgetAgenda.from(null, ScheduleRules.Empty, now) { _, _ -> emptyList() }
+        val empty = ScheduleWindow(mapOf(spring to projection(ScheduleIndex.Builder(semester).build())))
+        val noLessons = WidgetAgenda.from(empty, now)
         assertNull(WidgetKind.Next.agendaFor(WidgetData(noLessons), style))
-        assertNull(WidgetKind.Next.agendaFor(WidgetData(WidgetAgenda.from(null, ScheduleRules.Empty, now)), style))
+        val unavailable = WidgetAgenda.from(ScheduleWindow(emptyMap()), now)
+        assertNull(WidgetKind.Next.agendaFor(WidgetData(unavailable), style))
     }
 
     @Test fun midweekTermBoundaryDistinguishesMissingAndEmptyCacheAndRespectsTomorrowSwitch() {
         val last = LocalDate.of(2027, 8, 31)
-        val semester = Semester(LocalDate.of(2027, 2, 1), 31)
-        val old = ScheduleIndex.Builder(semester).apply {
-            add(last.plusDays(1).toString(), 31, "旧学期安排", "", "08:10", "09:40")
-        }.build()
+        val semester = Semester(LocalDate.of(2027, 2, 1), 30)
+        val previous = AcademicTerm(2026, 2) to projection(ScheduleIndex.Builder(semester).build())
         val style = WidgetAppearance()
-        val missing = WidgetAgenda.from(old, ScheduleRules.Empty, last.atTime(23, 59))
+        val missing = WidgetAgenda.from(ScheduleWindow(mapOf(previous)), last.atTime(23, 59))
         assertNull(missing.next)
         assertEquals("未缓存明日课表", WidgetKind.nextText(missing, style)[2])
         assertEquals("2027-09-01", WidgetKind.Next.targetDate(WidgetData(missing), style))
         assertNull(WidgetKind.Next.targetDate(WidgetData(missing), style.set(WidgetOption.Tomorrow, false)))
         assertEquals("今天无后续课", WidgetKind.nextText(missing, style.set(WidgetOption.Tomorrow, false))[2])
-        val empty = WidgetAgenda.from(old, ScheduleRules.Empty, last.atTime(23, 59)) { term, _ ->
-            assertEquals(AcademicTerm(2027, 1), term)
-            emptyList()
-        }
+        assertEquals("本周部分日期的课表不可用", WidgetKind.weekMessage(missing))
+        val autumn = ScheduleIndex.Builder(Semester(LocalDate.of(2027, 9, 6), 18)).build()
+        val complete = ScheduleWindow(mapOf(previous, AcademicTerm(2027, 1) to projection(autumn)))
+        val empty = WidgetAgenda.from(complete, last.atTime(23, 59))
         assertEquals("今明两天无后续课", WidgetKind.nextText(empty, style)[2])
         assertNull(WidgetKind.Next.targetDate(WidgetData(empty), style))
-        WidgetAgenda.from(old, ScheduleRules.Empty, last.minusDays(1).atTime(23, 59)) { _, _ ->
-            error("Unexpected extra cache read within one semester")
-        }
+        assertEquals("当前不在教学周", WidgetKind.weekMessage(empty))
+    }
+
+    private val boundary = LocalDate.of(2026, 8, 31) // Monday in both teaching calendars.
+    private val springTerm = AcademicTerm(2025, 2)
+
+    private fun splitWeek(unavailable: Set<AcademicTerm> = emptySet()): ScheduleWindow {
+        val spring = ScheduleIndex.Builder(Semester(LocalDate.of(2026, 2, 23), 30)).apply {
+            add("2026-08-31", 28, "春季收尾", "", "08:10", "09:40")
+            add("2026-09-01", 28, "旧课表的周二", "", "08:10", "09:40")
+        }.build()
+        val autumn = ScheduleIndex.Builder(Semester(boundary, 18)).apply {
+            add("2026-08-31", 1, "秋季课表的周一", "", "10:00", "11:30")
+            add("2026-09-01", 1, "停课", "", "08:10", "09:40")
+            add("2026-09-01", 1, "秋季首课", "", "10:00", "11:30")
+            add("2026-09-06", 1, "周日实验", "", "08:10", "09:40")
+            add("2026-09-07", 2, "第二周", "", "08:10", "09:40")
+        }.build()
+        val imported = ScheduleLoadResult(
+            autumn, 2L, fromCache = true, origin = ScheduleOrigin.ICS,
+            localRules = listOf(ScheduleRule(RuleKind.Hide, term = boundary.toString(), target = "停课")),
+        )
+        return ScheduleWindow(mapOf(
+            springTerm to projection(spring),
+            AcademicTerm(2026, 1) to ScheduleProjection(imported, emptyList()),
+        ), unavailable)
+    }
+
+    @Test fun weekUsesEachDatesOwnTermAndLocalRulesEvenWithTomorrowDisabled() {
+        val window = splitWeek()
+        val mondayNight = boundary.atTime(23, 59)
+        val weekOnly = WidgetAgenda.from(window, mondayNight, includeTomorrow = false)
+        val combined = WidgetAgenda.from(window, mondayNight)
+        assertEquals(28, weekOnly.week)
+        assertNull(weekOnly.next)
+        assertEquals("秋季首课", combined.next?.name)
+        assertEquals("2026-09-01", WidgetKind.Next.targetDate(WidgetData(combined), WidgetAppearance()))
+        assertEquals(weekOnly.days, combined.days)
+        assertEquals("春季收尾", combined.cell(0, 1).single().name)
+        assertTrue(combined.cell(1, 1).isEmpty())
+        assertEquals("秋季首课", combined.cell(1, 2).single().name)
+        assertEquals(listOf("春季收尾", "秋季首课", "周日实验"), combined.days.flatten().map { it.name })
+
+        val sunday = WidgetAgenda.from(window, mondayNight.plusDays(6))
+        assertEquals(1, sunday.week)
+        assertEquals(combined.days, sunday.days)
+        assertEquals("第二周", sunday.next?.name)
+        val nextOnly = WidgetAgenda.from(window, sunday.now, wholeWeek = false)
+        assertEquals("第二周", nextOnly.next?.name)
+        assertEquals(sunday.today, nextOnly.days.flatten())
+    }
+
+    @Test fun unavailableSchoolDayDoesNotHideOrReplaceAnAvailableIcsWeek() {
+        val agenda = WidgetAgenda.from(splitWeek(setOf(springTerm)), boundary.atTime(9, 0))
+        val style = WidgetAppearance()
+        val data = WidgetData(agenda)
+        assertFalse(agenda.cached(0))
+        assertTrue(agenda.cached(1))
+        assertNull(agenda.week)
+        assertTrue(agenda.today.isEmpty())
+        assertEquals("秋季首课", agenda.tomorrow?.name)
+        assertNull(WidgetKind.Day.agendaFor(data, style))
+        assertEquals(agenda, WidgetKind.Week.agendaFor(data, style))
+        assertNull(WidgetKind.weekMessage(agenda))
+        assertEquals(listOf("秋季首课", "周日实验"), agenda.days.flatten().map { it.name })
+        assertNull(WidgetKind.Week.agendaFor(data.copy(hidden = "应用已加锁"), style))
+    }
+
+    @Test fun continuingSemesterSuppliesTomorrowWhenItStillCoversTheDate() {
+        val term = ScheduleIndex.Builder(Semester(LocalDate.of(2026, 2, 23), 30)).apply {
+            add("2026-09-01", 28, "跨月实验", "", "08:10", "09:40")
+        }.build()
+        val window = ScheduleWindow(mapOf(springTerm to projection(term)))
+        val week = WidgetAgenda.from(window, boundary.atTime(23, 59))
+        assertTrue(week.tomorrowCached)
+        assertEquals("跨月实验", week.next?.name)
+        assertEquals(week.next, week.cell(1, 1).single())
+        val day = WidgetAgenda.from(window, week.now, wholeWeek = false, includeTomorrow = false)
+        assertTrue(day.todayCached)
+        assertNull(day.next)
+        assertTrue(day.days.flatten().isEmpty())
     }
 
     @Test fun localRulesApplyToAllSizesAndPreserveOverlaps() {

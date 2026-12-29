@@ -53,6 +53,8 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.rememberScheduleFactory
+import com.sh1roko.sdjupocket.modules.summarySource
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.LocalBarGravity
 import com.sh1roko.sdjupocket.ui.component.rememberQuantizedGravityAngle
@@ -79,11 +81,12 @@ import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.EntryTarget
+import com.sh1roko.sdjupocket.scheduleEntryDate
+import java.time.LocalDate
 import com.sh1roko.sdjupocket.automation.ReminderCoordinator
 import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
@@ -135,6 +138,7 @@ internal fun MainScreen(
     entryRequest: EntryTarget? = null,
     onEntryHandled: () -> Unit = {},
     recovery: Boolean = false,
+    entryDate: LocalDate? = null,
 ) {
     val store = ServiceLocator.sessionStore
     var loggingOut by remember { mutableStateOf(false) }
@@ -161,7 +165,7 @@ internal fun MainScreen(
         exiting = loggingOut,
     ) { generation, window ->
         key(recovery) {
-            SignedInScreen(modifier, entryRequest, onEntryHandled, recovery, window, generation) {
+            SignedInScreen(modifier, entryRequest, entryDate, onEntryHandled, recovery, window, generation) {
                 if (!loggingOut && generation == store.generation) {
                     loggingOut = true
                     scope.launch {
@@ -192,6 +196,7 @@ private class SignedInWindow(
 private fun SignedInScreen(
     modifier: Modifier,
     entryRequest: EntryTarget?,
+    entryDate: LocalDate?,
     onEntryHandled: () -> Unit,
     recovery: Boolean,
     window: SignedInWindow,
@@ -234,13 +239,15 @@ private fun SignedInScreen(
     // before import, or returning from backup would issue a new online refresh over the restore.
     val owners = Builtin.entries.map { owner ->
         val revision = if (owner == Builtin.Academic) 0 else dataRevision
-        rememberStore(factory, revision, modules.activation(owner))
+        val activation = modules.activation(owner)
+        val creator = if (owner == Builtin.ScheduleView) rememberScheduleFactory(activation, revision) else factory
+        rememberStore(creator, revision, activation)
     }
     val stores = remember(factory, dataRevision, modules) {
         Builtin.entries.associateWith { owners[it.ordinal] }
     }
     val overviewActivation = remember(
-        modules.activation(Builtin.ScheduleData), modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
+        modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
     ) { Any() }
     val overviewStore = rememberStore(factory, dataRevision, overviewActivation)
     val sessionOwner = stores.getValue(Builtin.Host)
@@ -376,7 +383,7 @@ private fun SignedInScreen(
     )
     val editing = route == Destination.OverviewSettings || route == Destination.Reminders ||
         savingSource || savingPlugin || controls.editing
-    LaunchedEffect(entryRequest, backup.busy, sessionOwner, modules, editing) {
+    LaunchedEffect(entryRequest, entryDate, backup.busy, sessionOwner, modules, editing) {
         val request = entryRequest ?: return@LaunchedEffect
         if (editing || backup.busy || moduleStore.current !== modules) return@LaunchedEffect
         if (request == EntryTarget.Power) {
@@ -387,7 +394,8 @@ private fun SignedInScreen(
             selectTab(MainTab.Study)
         } else if (modules.allowsTab(MainTab.Schedule.name)) {
             back()
-            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday(request == EntryTarget.Tomorrow)
+            val date = scheduleEntryDate(request, entryDate)
+            ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
             selectTab(MainTab.Schedule)
         } else {
             explainDisabled()
@@ -449,9 +457,14 @@ private fun SignedInScreen(
                             },
                         )
                     }
-                    Destination.ScheduleRules -> key(cellKey) { ScheduleRulesScreen(cellKey, active, back) }
-                    Destination.ScheduleCalendar -> {
+                    // A paused window may miss the disabled frame entirely. Never rebind an
+                    // existing editor or confirmation to a new activation's write permission.
+                    Destination.ScheduleRules -> key(cellKey, schedulePageKey(modules), dataRevision) {
+                        ScheduleRulesScreen(cellKey, active, back)
+                    }
+                    Destination.ScheduleCalendar -> key(schedulePageKey(modules), dataRevision) {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
+                        LaunchedEffect(schedule, active) { if (active) schedule.openSelected() }
                         var sources by rememberSaveable { mutableStateOf(false) }
                         val closeSources = { sources = false }
                         AnimatedDetailPage(
@@ -471,8 +484,13 @@ private fun SignedInScreen(
                                     retry = { schedule.load(true) },
                                     onBack = back,
                                     onSelectWeek = { week ->
-                                        schedule.requestWeek(week)
-                                        back()
+                                        if (active && !sources && currentWorkspace() &&
+                                            schedule.uiState.value.term == state.term && !schedule.uiState.value.locating
+                                        ) {
+                                            schedule.requestWeek(week)
+                                            back()
+                                            selectTab(MainTab.Schedule)
+                                        }
                                     },
                                 )
                             }
@@ -563,6 +581,12 @@ internal val LocalOverviewStore = androidx.compose.runtime.compositionLocalOf<Vi
 @Composable
 internal fun moduleOwner(module: Builtin) = LocalModuleStores.current[module] ?: checkNotNull(LocalViewModelStoreOwner.current)
 
+// The activation is an in-process token. Its hash cannot identify a restored Compose group
+// in a new process. Save only a page key, never the editor or the permission to write.
+@Composable
+private fun schedulePageKey(modules: ModuleSnapshot): String =
+    rememberSaveable(modules.activation(Builtin.ScheduleView)) { java.util.UUID.randomUUID().toString() }
+
 @Composable
 private fun rememberStore(
     factory: ViewModelProvider.Factory,
@@ -614,13 +638,7 @@ private fun HomeScreen(
     }
     val pluginRows = remember(visibleCards, plugins) { plugins.overviewRows(visibleCards) }
     val sources = remember(visibleCards, modules) {
-        buildSet {
-            visibleCards.mapNotNullTo(this) { card ->
-                card.item?.takeUnless {
-                    it == OverviewItem.Clock && (!card.options[OverviewOption.Week] || !modules.enabled(Builtin.ScheduleData))
-                }
-            }
-        }.toList()
+        visibleCards.mapNotNullTo(linkedSetOf(), modules::summarySource).toList()
     }
     // Only the manual refresh includes plugin projections. Toggling one must not restart
     // unrelated built-in subscriptions or retry a failed plan request.
@@ -756,10 +774,11 @@ private fun HomeScreen(
                                                 onOpen = onOpen,
                                                 onOpenPlugin = onOpenPlugin,
                                                 onManagePlugin = onManagePlugin,
-                                                onOpenSchedule = { tomorrow ->
+                                                onOpenSchedule = open@{ date ->
+                                                    if (!pageActive || !currentWorkspace()) return@open
                                                     // Only create the schedule VM when the shortcut is actually tapped.
                                                     if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
-                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showToday(tomorrow)
+                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
                                                     }
                                                     onSelect(MainTab.Schedule)
                                                 },
@@ -848,8 +867,8 @@ private fun RowScope.TopBarActions(
         MainTab.Schedule -> {
             val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
             val state by schedule.uiState.collectAsState()
-            RefreshAction(refreshing = state.loading || state.refreshing) { schedule.load(true) }
-            TopBarAction("规则", enabled = state.loaded && state.rulesReady) { onOpen(Destination.ScheduleRules) }
+            RefreshAction(refreshing = state.loading || state.refreshing, enabled = !state.locating) { schedule.load(true) }
+            TopBarAction("规则", enabled = state.loaded && state.rulesReady && !state.locating) { onOpen(Destination.ScheduleRules) }
         }
         MainTab.Study -> {
             val studyState by studyViewModel.state.collectAsState()

@@ -29,12 +29,16 @@ internal fun ScheduleRuleEditor(
     state: ScheduleUiState,
     week: Int,
     busy: Boolean,
+    original: ScheduleRule?,
     onBack: () -> Unit,
     onSave: (ScheduleRule) -> Unit,
     onRemove: () -> Unit,
 ) {
     val custom = rule.kind == RuleKind.Add
-    val existing = remember(state.rules, rule.id) { state.rules.items.any { it.id == rule.id } }
+    val existing = original != null
+    val stale = remember(state.rules, rule.id, original) {
+        state.rules.items.find { it.id == rule.id } != original
+    }
     val title = when {
         custom -> if (existing) "编辑自定义课程" else "添加自定义课程"
         rule.kind == RuleKind.Hide -> "隐藏课程"
@@ -63,6 +67,7 @@ internal fun ScheduleRuleEditor(
         }
     }
     val problem = when {
+        stale -> "这条规则已变更，请返回后重新打开"
         custom && name.text.isBlank() -> "请填写课程名称"
         custom && weeks.isEmpty() -> "请至少选择一个教学周"
         rule.kind == RuleKind.Edit &&
@@ -82,6 +87,7 @@ internal fun ScheduleRuleEditor(
         },
     ) { insets ->
         PageContent(insets = insets, contentPadding = PaddingValues(bottom = 32.dp)) {
+            if (stale) RuleHint("这条规则已变更。草稿仍可查看，请返回后重新打开。")
             if (!custom) {
                 SettingsSection("应用范围") {
                     SettingsRow(rule.target, subtitle = rule.rangeText())
@@ -134,14 +140,14 @@ internal fun ScheduleRuleEditor(
                     }
                 }
             }
-            if (existing) {
+            if (existing && !stale) {
                 SettingsSection("管理") {
                     SettingSwitchRow("启用规则", enabled, { enabled = it })
                     SettingsRowDivider()
                     SettingsRow("删除规则", onClick = onRemove)
                 }
             }
-            RuleHint(problem ?: "仅对当前课表来源生效，不会修改原始课程。")
+            if (!stale) RuleHint(problem ?: "仅对当前课表来源生效，不会修改原始课程。")
         }
     }
 }

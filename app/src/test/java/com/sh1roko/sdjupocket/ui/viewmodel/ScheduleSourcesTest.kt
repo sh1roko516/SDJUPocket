@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
+import com.sh1roko.sdjupocket.data.local.RuleConflict
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
@@ -26,23 +28,47 @@ class ScheduleSourcesTest {
     )
 
     @Test fun sameMondayKeepsManualAndImportedRulesSeparate() {
-        val added = local.withRule(ScheduleOrigin.MANUAL, add, false)
-        val changed = added.withRule(ScheduleOrigin.MANUAL, add.copy(name = "自习二"), false)
+        val added = local.withRule(ScheduleOrigin.MANUAL, ScheduleRuleEdit(null, add))
+        val initial = added.manual!!.rules.single()
+        val changed = added.withRule(ScheduleOrigin.MANUAL, ScheduleRuleEdit(initial, add.copy(name = "自习二")))
         val preview = ScheduleInventory(10L, changed, null).describe(term)
         assertEquals(1, preview.manualCount)
         assertEquals(1, preview.icsCount)
         assertNull(preview.schoolCount)
-        val manual = LocalSnapshot(term, 1L, 10L, changed).result!!
+        val manual = LocalSnapshot(10L, changed).result!!
         assertEquals("自习二", manual.localRules.single().name)
         assertEquals(10L, manual.sourceRevision)
         assertEquals(0, manual.schedule.size)
         val other = changed.copy(active = ScheduleOrigin.ICS)
-        assertThrows(IllegalArgumentException::class.java) { other.withRule(ScheduleOrigin.MANUAL, add, true) }
-        val imported = LocalSnapshot(term, 2L, 11L, other).result!!
+        val saved = manual.localRules.single()
+        val remove = ScheduleRuleEdit(saved, saved, remove = true)
+        assertThrows(IllegalArgumentException::class.java) { other.withRule(ScheduleOrigin.MANUAL, remove) }
+        assertThrows(RuleConflict::class.java) {
+            changed.withRule(ScheduleOrigin.MANUAL, ScheduleRuleEdit(initial, initial, remove = true))
+        }
+        val imported = LocalSnapshot(11L, other).result!!
         assertTrue(imported.localRules.isEmpty())
         assertEquals(1, imported.schedule.size)
-        assertEquals(local, changed.withRule(ScheduleOrigin.MANUAL, add, true))
-        assertNull(LocalSnapshot(term, 3L, 12L, other.copy(active = ScheduleOrigin.SCHOOL)).result)
+        assertEquals(local, changed.withRule(ScheduleOrigin.MANUAL, remove))
+        assertNull(LocalSnapshot(12L, other.copy(active = ScheduleOrigin.SCHOOL)).result)
+    }
+
+    @Test fun anEditorCannotOverwriteAnotherWindowOrRestoreEvenWithAnEqualTimestamp() {
+        val original = ScheduleRule(RuleKind.Edit, target = "实验", name = "原名称")
+        val draft = original.copy(name = "草稿")
+        val newer = original.copy(name = "已修改")
+        val edit = ScheduleRuleEdit(original, draft)
+        edit.checkCalendar(semester.firstMonday)
+        assertThrows(RuleConflict::class.java) { edit.checkCalendar(null) }
+        assertThrows(RuleConflict::class.java) { edit.checkCalendar(semester.firstMonday.minusWeeks(1)) }
+        assertEquals(draft.name, edit.resolve(original)?.name)
+        assertThrows(RuleConflict::class.java) { edit.resolve(null) }
+        assertThrows(RuleConflict::class.java) { edit.resolve(newer) }
+        assertThrows(RuleConflict::class.java) { ScheduleRuleEdit(null, draft).resolve(newer) }
+        assertThrows(RuleConflict::class.java) { ScheduleRuleEdit(original, original, remove = true).resolve(newer) }
+        assertThrows(IllegalArgumentException::class.java) { ScheduleRuleEdit(original, add) }
+        assertThrows(IllegalArgumentException::class.java) { ScheduleRuleEdit(null, draft, remove = true) }
+        assertNull(ScheduleRuleEdit(original, original, remove = true).resolve(original))
     }
 
     @Test fun defaultDatesStayInRequestedSemesterWithoutASchoolCache() {

@@ -2,7 +2,8 @@
     android:layout_width="match_parent" android:layout_height="0dp"
     android:layout_weight="1" android:gravity="center_vertical">
     <TextView android:id="@+id/widget_slot" style="@style/WidgetDetail"
-        android:layout_width="36dp" android:textSize="11sp" />
+        android:layout_width="36dp" android:layout_height="match_parent"
+        android:autoSizeTextType="uniform" android:autoSizePresetSizes="@array/widget_grid_sizes" />
     <TextView android:id="@+id/widget_cell_0" style="@style/WidgetCell" />
     <TextView android:id="@+id/widget_cell_1" style="@style/WidgetCell" />
     <TextView android:id="@+id/widget_cell_2" style="@style/WidgetCell" />

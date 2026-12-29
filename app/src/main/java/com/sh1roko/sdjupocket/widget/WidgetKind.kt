@@ -34,8 +34,13 @@ internal enum class WidgetKind(
     }
 
     internal fun agendaFor(data: WidgetData, style: WidgetAppearance): WidgetAgenda? =
-        data.agenda?.takeIf {
-            data.hidden == null && (it.todayCached || (this == Next && style[WidgetOption.Tomorrow] && it.tomorrow != null))
+        data.agenda?.takeIf { agenda ->
+            data.hidden == null && when (this) {
+                Week -> agenda.days.indices.any { agenda.cached(it) }
+                Next -> agenda.todayCached || (style[WidgetOption.Tomorrow] && agenda.tomorrow != null)
+                Day -> agenda.todayCached
+                Power -> false
+            }
         }
 
     internal fun targetDate(data: WidgetData, style: WidgetAppearance): String? {
@@ -51,6 +56,7 @@ internal enum class WidgetKind(
         height: Int,
         style: WidgetAppearance,
         preview: Boolean = false,
+        width: Int = WEEK_MIN_DP,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, layout)
         val palette = WidgetPalette(context, style)
@@ -89,17 +95,17 @@ internal enum class WidgetKind(
             }
             Day, Week -> {
                 val empty = problem ?: when {
+                    this == Week && agenda != null -> weekMessage(agenda)
                     agenda?.week == null -> "当前不在教学周"
-                    this == Day && agenda.today.isEmpty() -> "今天没有安排课程"
-                    this == Day && style[WidgetOption.DayRemaining] && agenda.remaining.isEmpty() -> "今天的课已结束"
-                    this == Week && agenda.days.all { it.isEmpty() } -> "这周没有安排课程"
+                    agenda.today.isEmpty() -> "今天没有安排课程"
+                    style[WidgetOption.DayRemaining] && agenda.remaining.isEmpty() -> "今天的课已结束"
                     else -> null
                 }
                 views.setTextViewText(R.id.widget_message, empty.orEmpty())
                 views.visible(R.id.widget_message, empty != null)
                 if (this == Day) views.daily(context, palette, if (problem == null) agenda else null, height, style)
                 else views.weekly(context, palette, if (empty == null) agenda else null,
-                    if (problem == null) agenda?.week else null, style)
+                    if (problem == null) agenda?.week else null, style, width, height)
             }
         }
         return views
@@ -184,7 +190,17 @@ internal enum class WidgetKind(
             }
         }
 
-        private fun RemoteViews.weekly(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?, style: WidgetAppearance) {
+        internal fun weekMessage(agenda: WidgetAgenda): String? = when {
+            agenda.days.any { it.isNotEmpty() } -> null
+            agenda.days.indices.any { !agenda.cached(it) } -> "本周部分日期的课表不可用"
+            agenda.week == null -> "当前不在教学周"
+            else -> "这周没有安排课程"
+        }
+
+        private fun RemoteViews.weekly(
+            context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, week: Int?,
+            style: WidgetAppearance, width: Int, height: Int,
+        ) {
             setTextViewText(R.id.widget_badge, week?.let { "第 $it 周" }.orEmpty())
             palette.badge(this, false)
             visible(R.id.widget_badge, week != null && style[WidgetOption.WeekBadge])
@@ -195,12 +211,16 @@ internal enum class WidgetKind(
             days.forEachIndexed { i, id ->
                 val date = agenda.now.toLocalDate().plusDays((i - agenda.dayIndex).toLong())
                 val dayName = "一二三四五六日"[i].toString()
-                setTextViewText(id, if (style[WidgetOption.WeekDates]) date.dayOfMonth.toString() else dayName)
-                setContentDescription(id, "${date.monthValue} 月 ${date.dayOfMonth} 日 星期$dayName")
+                val cached = agenda.cached(i)
+                val label = if (style[WidgetOption.WeekDates]) date.dayOfMonth.toString() else dayName
+                setTextViewText(id, if (cached) label else "—")
+                val description = "${date.monthValue} 月 ${date.dayOfMonth} 日 星期$dayName"
+                setContentDescription(id, if (cached) description else "$description，课表不可用")
                 setInt(id, "setBackgroundResource", if (i == agenda.dayIndex) R.drawable.widget_active else 0)
                 palette.tint(this, id, R.color.widget_monet_active)
                 palette.text(this, id, if (i == agenda.dayIndex) palette.onActive else palette.muted)
             }
+            val lines = weekCellLines(height, context.resources.configuration.fontScale)
             ScheduleEntry.TIME_SLOTS.forEachIndexed { index, (time, _) ->
                 val row = RemoteViews(context.packageName, R.layout.widget_week_row)
                 row.setTextViewText(R.id.widget_slot, if (style[WidgetOption.WeekSlots]) "时段${index + 1}" else time)
@@ -209,17 +229,10 @@ internal enum class WidgetKind(
                     val matches = agenda.cell(day, index + 1)
                     val first = matches.firstOrNull()
                     val live = matches.any(agenda::ongoing)
-                    val label = when {
-                        first == null -> ""
-                        matches.size > 1 -> first.name.take(4) + " +" + (matches.size - 1)
-                        style[WidgetOption.WeekPlace] && first.place.isNotBlank() ->
-                            first.name + "\n" + first.place.trim().substringAfterLast(' ')
-                        else -> first.name
-                    }
-                    row.setTextViewText(id, label)
-                    row.setContentDescription(id, matches.joinToString("，") {
-                        if (style[WidgetOption.WeekPlace]) it.name + " " + it.place else it.name
-                    })
+                    val text = weekCellText(matches, style[WidgetOption.WeekPlace], lines, width)
+                    if (first != null && lines < 3) row.setInt(id, "setMaxLines", lines)
+                    row.setTextViewText(id, text.label)
+                    row.setContentDescription(id, text.description)
                     row.setInt(id, "setBackgroundResource", when {
                         live -> R.drawable.widget_active
                         first != null -> R.drawable.widget_tint

@@ -1,9 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -29,7 +26,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,13 +37,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.SummaryInput
+import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import androidx.compose.foundation.lazy.LazyRow
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
@@ -58,13 +54,12 @@ import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
 import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
-import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
-import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import java.time.Instant
+import java.time.LocalDate
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -91,7 +86,7 @@ internal fun OverviewScreen(
     focus: OverviewFocus? = null,
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
-    onOpenSchedule: (Boolean) -> Unit = {},
+    onOpenSchedule: (LocalDate) -> Unit = {},
     onOpenHomework: () -> Unit = {},
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
@@ -112,7 +107,7 @@ internal fun OverviewScreen(
     val renderers = summaries.associateWith { summary -> key(summary) { summary.bind(active) } }
     val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
     val clock = rememberCampusClock(active && (data.examVisible || visible.any {
-        it == OverviewItem.Homework || it == OverviewItem.Schedule || modules.summary(it)?.usesClock == true
+        it == OverviewItem.Homework || modules.summary(it)?.usesClock == true
     }))
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
@@ -121,9 +116,7 @@ internal fun OverviewScreen(
     if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
         studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
     }
-    if (active && (OverviewItem.Schedule in visible || OverviewItem.Clock in visible)) {
-        LaunchedEffect(clock, viewModel) { snapshotFlow { clock.value }.collect { viewModel.onClockTick() } }
-    }
+    val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
     // A single visible instance owns the WebView. All copies observe the same count.
     val stationLeader by remember(cards, scroll) {
         val candidates = cards.filter { it.item == OverviewItem.Station && it.options[OverviewOption.ParcelCount] }
@@ -205,7 +198,6 @@ internal fun OverviewScreen(
                             else CampusCardSummary(Modifier.weight(1f), state, it.options, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Schedule -> TodayScheduleCard(state, clock, options, { onOpenSchedule(instance.offset == 1) }, instance.offset == 1)
                     card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
                     card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
@@ -222,7 +214,7 @@ internal fun OverviewScreen(
                         val render = renderers[summary]
                         if (summary != null && render != null) {
                             val open = summary.destination?.let { target -> { onOpen(target) } }
-                            render(SummaryInput(active && inView, state.semester, clock, options, open))
+                            render(SummaryInput(active && inView, courses, instance.offset, clock, options, open))
                         } else OverviewDetail("暂时无法展示该卡片")
                     }
                 }
@@ -282,88 +274,6 @@ internal fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options
             state.assignmentError != null -> OverviewDetail(state.assignmentError)
             pending != null -> OverviewDetail("暂无待交作业")
             else -> LoadingHint("正在读取作业")
-        }
-    }
-}
-
-@Composable
-internal fun TodayScheduleCard(
-    state: OverviewUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?,
-    tomorrow: Boolean = false,
-) {
-    val entries = if (tomorrow) state.tomorrowCourses else state.todayCourses
-    OverviewCard(if (tomorrow) "明日课表" else "今日课表", TabScheduleIcon, onOpen) {
-        val rulesUnavailable = if (tomorrow) state.tomorrowRulesUnavailable else state.scheduleRulesUnavailable
-        if (rulesUnavailable) {
-            OverviewDetail("课程规则读取失败，请刷新重试")
-            return@OverviewCard
-        }
-        val adjacent = tomorrow && state.adjacentTerm
-        if (adjacent && state.adjacentUpdatedAt == null) {
-            OverviewDetail("暂无新学期课表")
-        } else if ((tomorrow && state.tomorrowRulesLoading) || (!adjacent && state.todayTitle.isBlank())) {
-            LoadingHint("正在读取课表")
-        } else if (tomorrow && (adjacent || state.scheduleError == null)) {
-            val title = entries.firstOrNull()?.let { "首节 ${it.startTime} · ${it.name}" } ?: "明天没课"
-            MetricText(title, style = MiuixTheme.textStyles.title3)
-        }
-        else if (!tomorrow && state.todayTitle != "今日课表") MetricText(state.todayTitle, style = MiuixTheme.textStyles.title3)
-        if (tomorrow && entries.isNotEmpty()) OverviewDetail("共 ${entries.size} 节课")
-        if (!tomorrow && state.todayDetail.isNotBlank()) OverviewDetail(state.todayDetail)
-        val cachedAt = if (adjacent) state.adjacentUpdatedAt
-            else state.scheduleUpdatedAt.takeIf { state.scheduleFromCache }
-        val origin = if (tomorrow) state.tomorrowOrigin else state.todayOrigin
-        if (origin != null && origin != ScheduleOrigin.SCHOOL) {
-            OverviewDetail(origin.title)
-        } else if (cachedAt != null && cachedAt > 0L) {
-            OverviewDetail("离线数据 · 更新于 ${ScheduleViewModel.formatUpdatedAt(cachedAt)}")
-        }
-        if (!adjacent) state.scheduleError?.let {
-            Text(it, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.error)
-        }
-        if (options[OverviewOption.Courses] && entries.isNotEmpty()) {
-            val courses = if (!tomorrow && options[OverviewOption.Remaining]) {
-                val now = clock.value.atZone(com.sh1roko.sdjupocket.data.model.campusTimeZone).toLocalTime()
-                entries.filter { course ->
-                    runCatching { java.time.LocalTime.parse(course.endTime.take(5)) > now }.getOrDefault(true)
-                }
-            } else entries
-            if (courses.isNotEmpty()) {
-                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    courses.forEach { CourseTimelineRow(it, options) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CourseTimelineRow(course: ScheduleEntry, options: OverviewOptions) {
-    val colors = MiuixTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.background(colors.primary.copy(alpha = 0.10f), RoundedCornerShape(8.dp))) {
-            Text(
-                if (options[OverviewOption.EndTime] && course.endTime.isNotBlank()) {
-                    course.startTime + "\n" + course.endTime
-                } else course.startTime,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                style = MiuixTheme.textStyles.footnote1,
-                color = colors.primary,
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(course.name, style = MiuixTheme.textStyles.footnote1)
-            val details = listOfNotNull(
-                course.place.trim().let { if (options[OverviewOption.FullPlace]) it else it.substringAfterLast(' ') }
-                    .takeIf { it.isNotBlank() },
-                course.teacher.takeIf { options[OverviewOption.Teacher] && it.isNotBlank() },
-            )
-            if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
-            if (options[OverviewOption.LessonNote] && course.note.isNotBlank()) OverviewDetail(course.note)
         }
     }
 }

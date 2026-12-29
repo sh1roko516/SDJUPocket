@@ -10,17 +10,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
-import java.time.LocalDate
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.component.ScreenshotHost
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
 import com.sh1roko.sdjupocket.ui.theme.LocalIsDarkTheme
 import com.sh1roko.sdjupocket.ui.theme.SdjupocketTheme
 import com.sh1roko.sdjupocket.widget.WidgetKind
-import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
-import com.sh1roko.sdjupocket.automation.ReminderKind
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -31,7 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 应用唯一 Activity。
  */
 class MainActivity : ComponentActivity() {
-    private val entryRequest = mutableStateOf<EntryTarget?>(null)
+    private val entryRequest = mutableStateOf<PendingEntry?>(null)
 
     private var notificationsAllowed: Boolean? = null
 
@@ -51,24 +50,24 @@ class MainActivity : ComponentActivity() {
 
     private fun receiveEntry(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        entryRequest.value = when (intent.action) {
+        val today = LocalDate.now(campusTimeZone)
+        val target = when (intent.action) {
             WidgetKind.ACTION_OPEN -> widgetEntryTarget(
                 intent.getStringExtra(WidgetKind.EXTRA_KIND),
                 intent.getStringExtra(WidgetKind.EXTRA_TARGET_DATE),
-                LocalDate.now(campusTimeZone),
+                today,
             )
-            OPEN_REMINDER -> when (intent.getStringExtra("kind")) {
-                ReminderKind.COURSE.name -> {
-                    val zone = com.sh1roko.sdjupocket.automation.ReminderEngine.DEFAULT_ZONE
-                    val at = java.time.Instant.ofEpochMilli(intent.getLongExtra("at", 0))
-                    val date = at.atZone(zone).toLocalDate()
-                    if (date == java.time.LocalDate.now(zone).plusDays(1)) EntryTarget.Tomorrow else EntryTarget.Schedule
-                }
-                ReminderKind.HOMEWORK.name -> EntryTarget.Homework
-                ReminderKind.ELECTRICITY.name -> EntryTarget.Power
-                else -> null
-            }
+            OPEN_REMINDER -> reminderEntryTarget(intent.getStringExtra("kind"), intent.getLongExtra("at", 0L), today)
             else -> null
+        }
+        entryRequest.value = PendingEntry.received(target, today)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        entryRequest.value?.let { pending ->
+            outState.putString(ENTRY_TARGET, pending.target.name)
+            outState.putString(ENTRY_DATE, pending.date?.toString())
         }
     }
 
@@ -87,7 +86,14 @@ class MainActivity : ComponentActivity() {
                 // A missing or unreadable wallpaper leaves the default theme in place.
             }
         }
-        if (savedInstanceState == null) receiveEntry(intent)
+        if (savedInstanceState == null) {
+            receiveEntry(intent)
+        } else {
+            // The launch intent can already have been consumed or replaced by onNewIntent.
+            entryRequest.value = PendingEntry.restored(
+                savedInstanceState.getString(ENTRY_TARGET), savedInstanceState.getString(ENTRY_DATE),
+            )
+        }
         enableEdgeToEdge()
         val legacySplash = LaunchMotion.install(this)
         // On Android 12+ the system draws the animated icon during first-frame preparation.
@@ -114,6 +120,8 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val FIRST_FRAME_WAIT_MS = 800L
         const val WALLPAPER_WAIT_MS = 1_200L
+        const val ENTRY_TARGET = "sdjupocket.pending.target"
+        const val ENTRY_DATE = "sdjupocket.pending.date"
     }
 
     private fun showContent() {
@@ -131,10 +139,12 @@ class MainActivity : ComponentActivity() {
                 // 启动解锁：开启 PIN / 生物识别后先验证再进主界面
                 AppLockGate {
                     ScreenshotHost(this@MainActivity) {
+                        val pending = entryRequest.value
                         MainScreen(
                             recovery = intent.action == "com.sh1roko.sdjupocket.action.RECOVERY",
-                            entryRequest = entryRequest.value,
-                            onEntryHandled = { entryRequest.value = null },
+                            entryRequest = pending?.target,
+                            entryDate = pending?.date,
+                            onEntryHandled = { if (entryRequest.value == pending) entryRequest.value = null },
                         )
                     }
                 }

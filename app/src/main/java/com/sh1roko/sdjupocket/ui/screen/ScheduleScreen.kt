@@ -108,7 +108,12 @@ fun ScheduleScreen(
     viewModel: ScheduleViewModel = viewModel(),
     active: Boolean = true,
 ) {
+    LaunchedEffect(viewModel, active) { if (active) viewModel.openSelected() }
     val state by viewModel.uiState.collectAsState()
+    if (state.locating) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingHint("正在定位教学周") }
+        return
+    }
     val clock = rememberCampusClock(active)
     val today by remember(clock) {
         derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }
@@ -137,13 +142,11 @@ fun ScheduleScreen(
     // settledPage can change between a drag and its fling. Wait for the pager to
     // stop before composing the next offscreen grid, unless it is already visible.
     var idlePage by remember(pagerState) { mutableIntStateOf(pagerState.currentPage) }
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, active, totalWeeks) {
         snapshotFlow { if (pagerState.isScrollInProgress) null else pagerState.currentPage }
             .collect { page ->
-                if (page != null) {
-                    idlePage = page
-                    viewModel.visibleWeek = page + 1
-                }
+                if (page != null) idlePage = page
+                if (active) viewModel.onPageChanged(term, totalWeeks, page)
             }
     }
     val center by remember(pagerState) {
@@ -227,7 +230,7 @@ fun ScheduleScreen(
                 state.origin == ScheduleOrigin.MANUAL -> "手动课表 · 点击空白格添加课程"
                 state.origin == ScheduleOrigin.ICS -> "ICS 课表 · 课程详情中可查看实际时间"
                 state.fromCache && state.updatedAt > 0L ->
-                    "离线数据 · 更新于 " + ScheduleViewModel.formatUpdatedAt(state.updatedAt)
+                    "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt)
                 else -> null
             }
             cacheHint?.let { hint ->

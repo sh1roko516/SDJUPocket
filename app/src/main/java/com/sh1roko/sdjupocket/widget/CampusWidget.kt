@@ -14,7 +14,6 @@ import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.WidgetOption
-import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -133,16 +132,12 @@ internal object WidgetUpdates {
             val accountId = if (WidgetKind.Power in active) db.findAccount(owner)?.id else null
             val agenda = if (active.any { it != WidgetKind.Power } && modules.current === snapshot) runCatching {
                 val date = now.toLocalDate()
-                val window = ServiceLocator.schedule.localWindow(
-                    date, includeTomorrow = WidgetKind.Next in active && appearance[WidgetOption.Tomorrow],
-                )
-                val current = window[date]
-                WidgetAgenda.from(
-                    current?.schedule, current?.rules ?: ScheduleRules.Empty, now,
-                    separateTomorrow = window.termFor(date) != window.termFor(date.plusDays(1)),
-                ) { _, adjacent ->
-                    window.entriesOn(adjacent)
-                }
+                val wholeWeek = WidgetKind.Week in active
+                val includeTomorrow = WidgetKind.Next in active && appearance[WidgetOption.Tomorrow]
+                val host = ServiceLocator.schedule
+                val window = if (wholeWeek) host.localWeek(date, includeTomorrow)
+                    else host.localWindow(date, includeTomorrow)
+                WidgetAgenda.from(window, now, wholeWeek, includeTomorrow)
             }.getOrNull() else null
             val power = if (WidgetKind.Power in active && accountId != null && room.isNotBlank() &&
                 modules.current === snapshot) runCatching {
@@ -161,13 +156,16 @@ internal object WidgetUpdates {
             val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
                 else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
+            val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
+                else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, WEEK_MIN_DP)
             val hidden = privacyMessage() ?: kind.disabledMessage(snapshot)
-            val views = kind.build(context, hidden?.let { WidgetData(hidden = it) } ?: data, height, appearance)
+            fun build(content: WidgetData) = kind.build(context, content, height, appearance, width = width)
+            val views = build(hidden?.let { WidgetData(hidden = it) } ?: data)
             runCatching {
                 synchronized(session) {
                     val reason = privacyMessage()
                     val safe = if (reason == null || reason == hidden) views else
-                        kind.build(context, WidgetData(hidden = reason), height, appearance)
+                        build(WidgetData(hidden = reason))
                     // A switch always queues a fresh render. Never publish from the previous activation.
                     modules.withSnapshot { if (it === snapshot) manager.updateAppWidget(id, safe) }
                 }

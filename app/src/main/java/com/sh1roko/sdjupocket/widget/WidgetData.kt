@@ -1,10 +1,10 @@
 package com.sh1roko.sdjupocket.widget
 
-import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -20,15 +20,18 @@ internal fun dayRowCount(heightDp: Int, fontScale: Float): Int {
     return (available / (24 * scale)).toInt().coerceIn(1, 5)
 }
 
-internal data class WidgetAgenda(
+internal class WidgetAgenda private constructor(
     val now: LocalDateTime,
     val week: Int?,
-    val days: List<List<ScheduleEntry>>,
-    val tomorrow: ScheduleEntry?,
-    val tomorrowCached: Boolean = true,
-    val todayCached: Boolean = true,
+    private val projected: List<List<ScheduleEntry>?>,
+    tomorrowEntries: List<ScheduleEntry>?,
 ) {
     val dayIndex = now.dayOfWeek.value - 1
+    val days = projected.map { it.orEmpty() }
+    fun cached(day: Int) = projected[day] != null
+    val todayCached = cached(dayIndex)
+    val tomorrowCached = tomorrowEntries != null
+    val tomorrow = tomorrowEntries?.firstOrNull()
     val today = days[dayIndex]
     private val time = now.format(clockFormat)
     val remaining = today.filter { it.endTime.take(5) > time }
@@ -55,35 +58,46 @@ internal data class WidgetAgenda(
     }
 
     companion object {
+        /** Each date uses the same term selection and rules as the other offline readers. */
         fun from(
-            index: ScheduleIndex?,
-            rules: ScheduleRules,
+            window: ScheduleWindow,
             now: LocalDateTime,
-            separateTomorrow: Boolean = AcademicTerm.current(now.toLocalDate().plusDays(1)) != AcademicTerm.current(now.toLocalDate()),
-            readAdjacent: (AcademicTerm, LocalDate) -> List<ScheduleEntry>? = { _, _ -> null },
+            wholeWeek: Boolean = true,
+            includeTomorrow: Boolean = true,
         ): WidgetAgenda {
             val date = now.toLocalDate()
-            val nextDate = date.plusDays(1)
-            val nextTerm = AcademicTerm.current(nextDate)
-            if (index == null) {
-                val lessons = if (separateTomorrow) readAdjacent(nextTerm, nextDate) else null
-                return WidgetAgenda(
-                    now, null, List(7) { emptyList() }, lessons?.minByOrNull { it.startTime },
-                    tomorrowCached = lessons != null, todayCached = false,
-                )
+            val week = window[date]?.takeIf { it.covers(date) }?.schedule?.semester?.weekOf(date)
+            return project(now, week, wholeWeek, includeTomorrow, window::entriesOn)
+        }
+
+        /** The gallery has a single fictional timetable and no account window. */
+        fun from(index: ScheduleIndex, rules: ScheduleRules, now: LocalDateTime): WidgetAgenda {
+            val week = index.semester.weekOf(now.toLocalDate()).takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }
+            return project(now, week, wholeWeek = true, includeTomorrow = true) { date ->
+                rules.entriesOn(index, date).sortedBy { it.startTime }
             }
-            val semester = index.semester
-            val week = semester.weekOf(date)
-            val days = semester.datesOf(week).map { rules.entriesOn(index, it).sortedBy { row -> row.startTime } }
-            val lessons = when {
-                separateTomorrow -> readAdjacent(nextTerm, nextDate)
-                date.dayOfWeek.value == 7 -> rules.entriesOn(index, nextDate)
-                else -> days[date.dayOfWeek.value]
+        }
+
+        private fun project(
+            now: LocalDateTime,
+            week: Int?,
+            wholeWeek: Boolean,
+            includeTomorrow: Boolean,
+            entriesOn: (LocalDate) -> List<ScheduleEntry>?,
+        ): WidgetAgenda {
+            val today = now.dayOfWeek.value - 1
+            val monday = now.toLocalDate().minusDays(today.toLong())
+            val days = List(7) { day ->
+                if (wholeWeek || day == today || (includeTomorrow && day == today + 1)) {
+                    entriesOn(monday.plusDays(day.toLong()))
+                } else null
             }
-            return WidgetAgenda(
-                now, week.takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }, days,
-                lessons?.minByOrNull { it.startTime }, tomorrowCached = lessons != null,
-            )
+            val tomorrow = when {
+                !includeTomorrow -> null
+                today == 6 -> entriesOn(monday.plusWeeks(1))
+                else -> days[today + 1]
+            }
+            return WidgetAgenda(now, week, days, tomorrow)
         }
     }
 }
@@ -104,3 +118,55 @@ internal data class WidgetData(
     val roomConfigured: Boolean = false,
     val hidden: String? = null,
 )
+
+// Matches the minimum and resize dimensions in widget_week.xml.
+internal const val WEEK_MIN_DP = 250
+
+/** Reserve the panel insets, heading, weekday strip and 1dp margins above and below each slot. */
+internal fun weekCellLines(heightDp: Int, fontScale: Float): Int {
+    val slots = ScheduleEntry.TIME_SLOTS.size
+    val heading = 24 * fontScale.coerceAtLeast(1f)
+    // Some launchers omit the size or initially send the short widget's height.
+    val available = heightDp.coerceAtLeast(WEEK_MIN_DP) - 36 - heading - 28 - 2 * slots
+    // A line of CJK glyphs at the 9dp lower preset uses about 13.5dp including leading.
+    return (available / (slots * 13.5f)).toInt().coerceIn(1, 3)
+}
+
+internal data class WeekCellText(val label: String, val description: String)
+
+/**
+ * RemoteViews repeats each spanning lesson in every occupied slot. Keep the entire
+ * grid bounded even when an imported calendar contains hundreds of overlapping events.
+ */
+internal fun weekCellText(
+    matches: List<ScheduleEntry>,
+    showPlace: Boolean,
+    lines: Int = 3,
+    widthDp: Int = WEEK_MIN_DP,
+): WeekCellText {
+    val first = matches.firstOrNull() ?: return WeekCellText("", "")
+    // The 36dp time column and two 22dp insets are outside the grid. Each day has 1dp side margins.
+    val cellWidth = (widthDp - 44 - 36) / 7 - 2
+    val label = when {
+        matches.size > 1 && lines == 1 -> "${matches.size}节"
+        // Below three glyphs per line keep a separate line for the overlap count.
+        matches.size > 1 && lines == 2 && cellWidth < 29 ->
+            first.name.prefix(2, "") + "\n+" + (matches.size - 1)
+        matches.size > 1 && lines == 2 -> "+${matches.size - 1} " + first.name.prefix(4, "")
+        matches.size > 1 -> first.name.prefix(4, "") + " +" + (matches.size - 1)
+        showPlace && first.place.isNotBlank() ->
+            first.name.prefix(40) + "\n" + first.place.trim().substringAfterLast(' ').prefix(30)
+        else -> first.name.prefix(40)
+    }
+    val spoken = 3
+    val description = matches.joinToString("，", limit = spoken, truncated = "另有${matches.size - spoken}门课") {
+        val name = it.name.prefix(40)
+        if (showPlace && it.place.isNotBlank()) name + " " + it.place.prefix(30) else name
+    }
+    return WeekCellText(label, description)
+}
+
+private fun String.prefix(limit: Int, suffix: String = "…"): String {
+    if (length <= limit || codePointCount(0, length) <= limit) return this
+    return substring(0, offsetByCodePoints(0, limit)) + suffix
+}

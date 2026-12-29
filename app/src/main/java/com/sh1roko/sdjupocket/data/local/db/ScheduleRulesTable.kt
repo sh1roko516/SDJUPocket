@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.local.db
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
 
@@ -32,10 +33,16 @@ internal fun ScheduleRule.values() = ContentValues().apply {
     put("payload", ScheduleRuleCodec.encode(this@values))
 }
 
-internal fun AppDatabase.saveRule(account: Long, rule: ScheduleRule, remove: Boolean) = synchronized(this) {
+internal fun AppDatabase.saveRule(account: Long, edit: ScheduleRuleEdit) = synchronized(this) {
     require(account >= 0)
-    if (remove) {
-        writableDatabase.delete("schedule_rule", "accountId = ? AND ruleId = ?", arrayOf(account.toString(), rule.id))
+    val where = "accountId = ? AND ruleId = ?"
+    val args = arrayOf(account.toString(), edit.id)
+    val current = readableDatabase.query("schedule_rule", arrayOf("payload"), where, args, null, null, null).use {
+        if (it.moveToFirst()) ScheduleRuleCodec.decode(it.getBlob(0)) else null
+    }
+    val rule = edit.resolve(current)
+    if (rule == null) {
+        check(writableDatabase.delete("schedule_rule", where, args) == 1)
     } else {
         val fields = rule.values().apply { put("accountId", account) }
         check(writableDatabase.replaceOrThrow("schedule_rule", null, fields) >= 0)
