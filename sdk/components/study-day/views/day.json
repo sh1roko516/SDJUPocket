@@ -1,0 +1,18 @@
+{
+  "type": "group",
+  "children": [
+    {"type": "ifSetting", "field": "first", "equals": "assignment", "children": [
+      {"type": "status", "text": "待交作业"},
+      {"type": "nextAssignment"}
+    ]},
+    {"type": "status", "text": "下一节课"},
+    {"type": "nextCourse"},
+    {"type": "ifSetting", "field": "first", "equals": "course", "children": [
+      {"type": "status", "text": "待交作业"},
+      {"type": "nextAssignment"}
+    ]},
+    {"type": "ifSetting", "field": "memo", "equals": "on", "children": [
+      {"type": "settingText", "field": "note"}
+    ]}
+  ]
+}

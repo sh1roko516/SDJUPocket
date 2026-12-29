@@ -218,7 +218,7 @@
 | 环节 | 执行者 | 不变量 |
 | --- | --- | --- |
 | 声明 | [AccountReader 与 ReaderPage](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/NativeContributions.kt) | 校验账号作用域、已声明的服务、页面键与可选动作键。通过类型参数保留图标和内容，不依赖 Android 或 Compose |
-| 编排 | [内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) | `Builtin.Notice` 取用 `NoticeRegistration.inbox`，宿主指定「学校事务」分组和 `Destination.Notices`。更多和模块管理在组合对应行时取图标。枚举目录不访问账号或创建模型 |
+| 编排 | [内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) | `Builtin.Notice` 取用 `NoticeRegistration.inbox`，宿主指定「学校事务」分组和 `Destination.Notices`。更多和内置组件在组合对应行时取图标。枚举目录不访问账号或创建模型 |
 | 恢复 | [工作区回归](../app/src/test/java/com/sh1roko/sdjupocket/modules/NoticeRegistrationTest.kt) | 页面 `official.notice/inbox`、设置行 `official.notice/entry.inbox` 和快捷动作 `official.notice/open` 各有用途。旧名称 `Notices` 仍可解析为页面或动作。停用时都不可进入，重新启用后恢复原排序和配置 |
 | 退出 | [外链回归](../app/src/test/java/com/sh1roko/sdjupocket/ui/screen/NoticeRouteTest.kt) | 宿主在验证地址之前、发出浏览器请求之前都检查窗口与服务绑定。离开页面立即撤销回调，释放阅读模型则由窗口的模型存储负责 |
 
@@ -281,7 +281,9 @@ try {
 
 ## 内置功能与入口
 
-应用内从「更多 → 个性化 → 模块管理」查看一个功能的依赖、相关入口及任务。停用不会删除历史、账号、卡片设置或系统已放置的小组件。重新启用后按原有顺序恢复。课表页面和课程数据是两项独立能力。只关闭页面仍可查看今日课程与桌面课表，关闭数据则同时暂停依赖页面。手动关闭过的子项不会因父项恢复而被强行开启。
+「更多 → 个性化」把管理范围分开。内置组件通过 Gradle 编译并随 APK 更新，开关对本机所有账号生效。扩展管理以当前账号为范围，分别管理官方组件、社区插件和手动安装的声明式包。三类来源在概览和工作区共用展示契约，安装身份、授权和更新边界由宿主控制。详见[离线插件目录](DEVELOPMENT.md#离线插件目录)。
+
+应用内从「更多 → 个性化 → 内置组件」查看一个功能的依赖、相关入口及任务。停用不会删除历史、账号、卡片设置或系统已放置的小组件。重新启用后按原有顺序恢复。课表页面和课程数据是两项独立能力。只关闭页面仍可查看今日课程与桌面课表，关闭数据则同时暂停依赖页面。手动关闭过的子项不会因父项恢复而被强行开启。
 
 - 在 [内置清单](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) 登记拥有者及稳定 ID。页面、底栏、卡片保留旧枚举作为兼容键，新增原生内容可在声明处绑定 Compose 函数。带参数的教学日历、账号、备份、付款等仍由宿主显式调度。不得从导入文件解析类名或任意 Intent。
 - `Builtin.icon` 和 `MoreEntry.icon` 都是延迟调用的图标工厂。入口默认沿用所属模块的图标。若入口语义不同，在登记页面时覆盖，参见[图标对应关系测试](../app/src/test/java/com/sh1roko/sdjupocket/modules/BuiltinIconsTest.kt)。
