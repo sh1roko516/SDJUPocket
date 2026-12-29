@@ -527,11 +527,11 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ## 上海电机学院资讯适配器
 
-[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/afaec295f3709eb95c77c1f1a87be23e8dde4fdc) 的 `:notice` 维护校务公告、一周安排及校内通知。应用的 `:adapters:sdju-notice` 编译该仓库的[固定源码](../adapters/sdju-notice/src)和测试，使用主应用的 `:contracts:notice`。应用单独检出即可构建，无需在本机安装适配器制品。原生适配器更新随 APK 交付。仅开发资讯实现时，可在独立仓库按其 README 构建本地 Maven 制品。
+[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/aa69608ca47ef69f3d08aaad007c6111ce9474db) 的 `:notice` 维护校务公告、一周安排及校内通知。应用的 `:adapters:sdju-notice` 编译该仓库的[固定源码](../adapters/sdju-notice/src)和测试，使用主应用的 `:contracts:notice`。应用单独检出即可构建，无需在本机安装适配器制品。原生适配器更新随 APK 交付。仅开发资讯实现时，可在独立仓库按其 README 构建本地 Maven 制品。
 
 ### 更新资讯实现
 
-1. 在独立仓库按其 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/afaec295f3709eb95c77c1f1a87be23e8dde4fdc/gradle.properties) 准备接口，修改代码和合成样本，运行 `./gradlew :notice:check :notice:publish`。核对实现版本和兼容的 SDK 接口，提交代码。
+1. 在独立仓库按其 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/aa69608ca47ef69f3d08aaad007c6111ce9474db/gradle.properties) 准备接口，修改代码和合成样本，运行 `./gradlew :notice:check :notice:publish`。核对实现版本和兼容的 SDK 接口，提交代码。
 2. 在主应用仓库执行以下命令。同步工具从指定仓库当前 Git 提交导入审核范围内的源码和用例，忽略未提交文件。宿主保留自己的构建脚本和依赖声明。再次同步前，请确认没有直接修改快照文件。
 
 ```shell
