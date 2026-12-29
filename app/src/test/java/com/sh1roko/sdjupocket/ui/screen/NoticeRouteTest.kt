@@ -27,7 +27,7 @@ class NoticeRouteTest {
     private fun route(active: Boolean = true, directory: NoticeDirectory = SdjuNoticeDirectory): NoticeRoute {
         val adapter = NoticeAdapter(directory) { _, _ -> error("Links must never start a reader") }
         val services = NoticeBindings(
-            accounts, modules, SchoolSources(SchoolSource(SchoolId.Sdju, adapter)),
+            accounts, modules, SchoolSources(SchoolSource(SchoolId.Sdju, adapter)).project { it },
             account = { error("Links must not read credentials") },
             index = { error("Links must not open the cache") },
         )

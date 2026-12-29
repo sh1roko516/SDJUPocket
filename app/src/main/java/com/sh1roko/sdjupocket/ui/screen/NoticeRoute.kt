@@ -24,7 +24,10 @@ internal val LocalNoticeBinding = compositionLocalOf<NoticeBinding?> { null }
 @Composable
 internal fun noticeSubtitle(): String {
     val sections = LocalNoticeBinding.current?.sections
-        ?: ServiceLocator.notices.schools.state.collectAsState().value.source.adapter.sections
+        ?: ServiceLocator.notices.schools.let { schools ->
+            val visit = schools.state.collectAsState().value
+            remember(schools, visit) { schools.capture().adapter.sections }
+        }
     return remember(sections) { NoticeRegistration.subtitle(sections) }
 }
 
@@ -73,7 +76,7 @@ internal class NoticeRoute(
         open = { url -> open { url } },
     )
 
-    private fun current() = active && !closed && binding.reader.current()
+    private fun current() = active && !closed && binding.visit.current() && binding.reader.current()
 
     private inline fun open(url: () -> String) {
         if (!current()) return

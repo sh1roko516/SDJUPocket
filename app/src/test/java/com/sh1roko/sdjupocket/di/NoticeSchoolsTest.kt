@@ -33,7 +33,7 @@ class NoticeSchoolsTest {
     private val a = Portal("a")
     private val b = Portal("b")
     private val schools = SchoolSources(a.source(), b.source())
-    private val bindings = NoticeBindings(accounts, modules, schools, { login }) { Index(it) }
+    private val bindings = NoticeBindings(accounts, modules, schools.project { it }, { login }) { Index(it) }
     private var beforeRequest: suspend (String) -> Unit = {}
     private var beforeCommit: suspend () -> Unit = {}
 

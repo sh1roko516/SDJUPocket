@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.school
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -39,14 +40,40 @@ internal class SchoolSources<T : Any>(
         return true
     }
 
-    fun check(expected: Visit<T>) {
-        if (active !== expected) throw CancellationException("学校来源已切换")
+    /** Projections share a single publication and one identity, including on A → B → A. */
+    fun <R : Any> project(adapter: (T) -> R) = SchoolVisits(state) {
+        val visit = state.value
+        SchoolVisit(this, visit, adapter(visit.source.adapter))
+    }
+
+    fun current(expected: Visit<*>) = active === expected
+
+    fun check(expected: Visit<*>) {
+        if (!current(expected)) throw CancellationException("学校来源已切换")
     }
 
     /** Last lock after the account and module. Prepare expensive work before entering it. */
     @Synchronized
-    fun commit(expected: Visit<T>, write: () -> Unit) {
+    fun <R> commit(expected: Visit<*>, write: () -> R): R {
         check(expected)
-        write()
+        return write()
     }
+}
+
+/** A feature receives one typed adapter. It cannot change the school's other services. */
+internal class SchoolVisits<T : Any>(
+    val state: StateFlow<*>,
+    val capture: () -> SchoolVisit<T>,
+)
+
+internal class SchoolVisit<T : Any> internal constructor(
+    private val schools: SchoolSources<*>,
+    val key: SchoolSources.Visit<*>,
+    val adapter: T,
+) {
+    val id get() = key.source.id
+    val changes get() = schools.state
+    fun current() = schools.current(key)
+    fun check() = schools.check(key)
+    fun <R> commit(write: () -> R) = schools.commit(key, write)
 }

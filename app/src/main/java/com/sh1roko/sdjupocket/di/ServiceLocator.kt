@@ -1,28 +1,22 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.school.SchoolSources
+import android.content.Context
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
-import com.sh1roko.sdjupocket.features.study.StudyCapabilities
-import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
 import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
 import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
-import com.sh1roko.sdjupocket.data.local.SettingsStore
-import android.content.Context
-import com.sh1roko.sdjupocket.data.session.AccountOperation
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.HistorySyncStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
-import com.sh1roko.sdjupocket.data.remote.buildATrustClient
 import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
+import com.sh1roko.sdjupocket.data.remote.buildATrustClient
 import com.sh1roko.sdjupocket.data.remote.buildHttpClient
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
@@ -34,19 +28,27 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpayElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
-import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
-import com.sh1roko.sdjupocket.data.session.SessionManager
-import com.sh1roko.sdjupocket.data.session.CachedJwglSession
 import com.sh1roko.sdjupocket.data.runtime.ElectricityTokenRenewal
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
+import com.sh1roko.sdjupocket.data.session.AccountOperation
+import com.sh1roko.sdjupocket.data.session.CachedJwglSession
+import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
+import com.sh1roko.sdjupocket.features.study.StudyCapabilities
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolSource
+import com.sh1roko.sdjupocket.school.SchoolSources
 
 /**
  * 极简手动 DI（暂不引入 Hilt，减少构建风险）。
@@ -99,9 +101,13 @@ object ServiceLocator {
         sessionStore.loginName, sessionStore.generation, workspaces,
     )
 
+    private val schools by lazy {
+        SchoolSources(SchoolSource(SchoolId.Sdju, sdjuNotices(sessionStore) { credentialStore }))
+    }
+
     internal val notices by lazy {
         NoticeBindings(
-            sessionStore.accounts, modules, SchoolSources(sdjuNotices(sessionStore) { credentialStore }),
+            sessionStore.accounts, modules, schools.project { it },
             account = { sessionStore.loginName },
             index = { it.index(appContext) },
         )
