@@ -49,10 +49,18 @@
 | 接口 | 谁提供 | 何时使用 |
 | --- | --- | --- |
 | `campus.schedule.source` | 宿主提供当前账号的 `ScheduleSource` | 按学期读缓存、学期列表和课程规则。只读请求禁止初始化登录、迁移或写库 |
-| `campus.schedule.refresh` | 宿主可选提供 `ScheduleRefresh` | 只在前台主动刷新时使用。未装配时回读本地，缺缓存时明确报错 |
+| `campus.schedule.refresh` | 宿主可选提供 `ScheduleRefresh` | 前台打开教务课表、查看需要更新的课程卡或主动刷新时使用。未装配时回读本地，缺缓存时明确报错 |
 | `campus.schedule.read` | `official.schedule` 提供 `ScheduleService` | 周课表与概览读学期快照。小组件、提醒与插件摘要使用相同的离线日历和显示规则 |
 
-[ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt)在首次后台读取时组装服务。每个登录代次和课程模块启用周期共享一个账号作用域。停用、重新启用或切换账号后，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
+[ScheduleRegistration](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleRegistration.kt) 在 Kotlin/JVM 模块中声明课程数据和周视图的稳定标识。[Builtins](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) 将这些声明绑定到 Android 界面与导航，按 `official.schedule.view` 依赖 `official.schedule` 的单一方向解析开关。原有工作区键、图标与别名保持兼容。
+
+| 用户选择 | 读者与入口 |
+| --- | --- |
+| 数据和页面都开启 | 提供 `official.schedule/day`、`official.schedule.view/week`、教学日历、规则和打开日历动作。工作区隐藏的入口可临时打开，返回后不改写底栏设置 |
+| 仅开启数据 | 今日与明日课程、显示教学周的时钟、课表小组件、上课提醒和已获授权的下一节课按需读取。明确关闭的周视图不通过卡片或快捷方式重新启用 |
+| 关闭数据 | 周视图随依赖停用，课程读取和旧编辑器停止工作。普通时钟仍可显示时间。恢复开关后沿用原来的布局与模块偏好 |
+
+[ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt) 在首次后台读取时组装服务。每个登录代次和课程模块启用周期共享一个账号作用域。停用、重新启用或切换账号后，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
 
 [学校课表契约](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/SchoolSchedule.kt)把需要认证的在线查询和纯离线解析分开。`SchoolScheduleSource` 只接收目标学期，返回含该学期索引和原始快照的 `SchoolScheduleDocument`。`SchoolScheduleFormat` 负责读缓存和预检备份。两者只提供给随应用编译的实现。
 
@@ -60,7 +68,11 @@
 
 [ScheduleRefreshes](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleRefreshes.kt)在同一账号和模块启用周期内共享同一学期的请求。不同学期可并行请求。同一学期切换来源或恢复备份时，旧请求的等待者立即改读当前来源，失效响应不能提交。仅在最后一个等待者离开时取消该请求。会话续期另有独立作用域。教务写入和来源变化分开发出通知，按学期保留最近的变化，避免互相触发网络刷新。概览和课表的测试需覆盖已打开的页面、跨学期的相邻两天以及后台恢复备份。
 
-[ScheduleResponses](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleResponses.kt) 最多复用同一账号两个学期的只读索引，键包含完整响应内容。恢复的课表即使与原记录时间相同，也要核对内容。超过 524,288 个 UTF-16 代码单元的快照按需解析，不进入常驻缓存。规则在读取时单独应用。概览和课表首次展示恢复的数据后，用户可手动刷新。首次打开没有缓存且请求失败时，也应接收同学期其他页面后续写入的结果。
+连续打开概览和周课表时，自动刷新可以复用当前数据模块在 30 秒内成功提交的结果。计时包含设备休眠，最多记录两个学期。主动刷新跳过这项复用，遇到在途请求仍共享同一次查询。取消、失败、切换来源、恢复备份或重新启用模块都不能使旧结果获得新的有效期。
+
+[ScheduleReads](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleReads.kt) 为各账号的读者分别复用最近两个学期的来源与教务行，以及一个规则版本。同键的并发请求共享首次读取。并发控制只锁定索引表的查找与替换，查询和解析在锁外执行，异常和缺失的教务行允许下次重读。只读调用可以复用已发布的索引，不能触发旧偏好的迁移。
+
+[ScheduleResponses](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleResponses.kt) 最多复用同一账号两个学期的只读索引，键包含完整响应内容。恢复的课表即使与原记录时间相同，也要核对内容。超过 524,288 个 UTF-16 代码单元的快照按需解析，原始响应不进入该索引缓存。规则在读取时单独应用。概览和课表首次展示恢复的数据后，用户可手动刷新。首次打开没有缓存且请求失败时，也应接收同学期其他页面后续写入的结果。
 
 新教务响应以解压后的 UTF-8 字节数为准，上限为 1 MiB，与备份单项一致。旧版偏好中的超限快照只读。SQLite 中超过 512 KiB 的课表行按账号和行号单独读取，单行最多 16 MiB，避免把整行塞进 `CursorWindow`。备份导出时，只对超过单项上限的教务副本尝试精简。适配器必须重新解析并比对学期、教学周和每天的课次。无法完整保留或精简后仍超限时提示用户，不能截断、静默跳过或回写原表。
 
@@ -68,7 +80,11 @@
 
 [LocalSchedulesCodec](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/LocalSchedules.kt) 限制单个学期记录为 1 MiB，每份课表最多 4096 个课次和 4096 条规则。修改时在账号和模块提交锁内核对该行的 `fetchedAt`，整行替换并通知各读取方。备份独立校验本地记录，按学期取较新的完整行，不跨来源合并规则。保留空记录可防止旧备份复活已删除的来源。遇到坏记录必须由用户确认重置，重置仍要校验原版本。
 
-离线窗口按上海日期查今天和明天，同一学期最多读一次，规则按实际教学周投影。名义学期不覆盖当天时，在可能跨学期的月份尝试相邻学期。最多 30 周的本地学期可能延续至 5 月或 11 月。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
+[ScheduleDays](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleDays.kt) 合并概览所需的日期。只显示明日课程时不查询今天的教务数据。时钟需要教学周时只增加本地日期。分属不同学期的两天可以各用一种来源。显示时核对上海日期、相关学期的来源和教务写入版本，以及当前规则版本。已覆盖当天的本地课表不因无关邻学期的刷新而消失。
+
+`ScheduleService.localWindow` 按上海日期查今天和明天。`localWeek` 依次投影周一到周日，周日需要下一节时还可读取下周一。两个方法均只读，每个学期在一次投影中最多读一次。无缓存、规则不可用和当天无课分别处理。桌面周课表在密集重叠时显示前三门及剩余数量，约束标题、地点和无障碍文字的长度，详情仍保留全部课程。两个接口均供应用内模块使用。
+
+名义学期不覆盖当天时，在可能跨学期的月份尝试相邻学期。最多 30 周的本地学期可能延续至 5 月或 11 月。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
 
 [ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。[内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt)登记课表、资讯、学习通与教务查询时核对模块 ID、账号作用域和实际提供的接口。
 
