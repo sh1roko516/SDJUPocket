@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.widget.WidgetKind
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -33,6 +34,13 @@ class PendingEntryTest {
         assertEquals(monday, scheduleEntryDate(pending.target, pending.date, monday))
         assertEquals(EntryTarget.Schedule, course(midnight + 86_400_000L))
         assertEquals(EntryTarget.Schedule, course(0))
+    }
+
+    @Test fun midnightReminderUsesTheSelectedCampusAtTapTime() {
+        val at = Instant.parse("2025-08-31T15:30:00Z").toEpochMilli()
+        fun course(zone: String) = reminderEntryTarget(ReminderKind.COURSE.name, at, sunday, ZoneId.of(zone))
+        assertEquals(EntryTarget.Tomorrow, course("Asia/Tokyo"))
+        assertEquals(EntryTarget.Schedule, course("Asia/Shanghai"))
     }
 
     @Test fun invalidFutureAndExpiredWidgetDatesStayOnToday() {

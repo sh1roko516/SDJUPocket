@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.features.schedule
 
 import com.sh1roko.sdjupocket.data.model.Semester
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
@@ -36,7 +36,7 @@ object IcsImport {
     private val days = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
     private val keys = setOf("FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST")
 
-    fun parse(text: String, semester: Semester): IcsPreview {
+    fun parse(text: String, semester: Semester, calendar: SchoolCalendar = SchoolCalendar.Legacy): IcsPreview {
         require(text.length <= 1024 * 1024) { TOO_LARGE }
         val events = readCalendar(text)
         // A detached exception or cancellation could otherwise resurrect the master's old time.
@@ -48,7 +48,7 @@ object IcsImport {
         var characters = 0
         for (event in events) {
             val expansion = try {
-                if (event.disabled || event.uid in disabled) null else expand(event, semester)
+                if (event.disabled || event.uid in disabled) null else expand(event, semester, calendar.zone)
             } catch (_: DateTimeException) {
                 null
             } catch (_: IllegalArgumentException) {
@@ -147,7 +147,7 @@ object IcsImport {
     }
 
     private data class Property(val value: String, val parameters: Map<String, String>) {
-        fun time(zone: ZoneId = campusTimeZone, raw: String = value): ZonedDateTime {
+        fun time(zone: ZoneId, raw: String = value): ZonedDateTime {
             require(parameters.getOrDefault("VALUE", "DATE-TIME").equals("DATE-TIME", true))
             return parseTime(raw, parameters["TZID"], zone)
         }
@@ -214,13 +214,13 @@ object IcsImport {
 
     private class Expansion(val candidates: Int, val lessons: List<ImportedLesson>)
 
-    private fun expand(event: Event, semester: Semester): Expansion {
+    private fun expand(event: Event, semester: Semester, campusTimeZone: ZoneId): Expansion {
         require(!event.invalid)
         val fields = event.fields
         val name = requireNotNull(fields["SUMMARY"]).label()
         require(name.isNotEmpty())
         val place = fields["LOCATION"]?.label().orEmpty()
-        val start = requireNotNull(fields["DTSTART"]).time()
+        val start = requireNotNull(fields["DTSTART"]).time(campusTimeZone)
         val duration = fields["DURATION"]?.let {
             require("DTEND" !in fields)
             Duration.parse(it.value)
@@ -237,7 +237,7 @@ object IcsImport {
                 } else excludedTimes.add(property.time(start.zone, value).toInstant())
             }
         }
-        val starts = fields["RRULE"]?.let { weekly(it.value, start, semester) } ?: listOf(start)
+        val starts = fields["RRULE"]?.let { weekly(it.value, start, semester, campusTimeZone) } ?: listOf(start)
         val lessons = starts.mapNotNull { time ->
             if (time.toLocalDate() in excludedDates || time.toInstant() in excludedTimes) return@mapNotNull null
             val local = time.withZoneSameInstant(campusTimeZone)
@@ -250,7 +250,7 @@ object IcsImport {
         return Expansion(starts.size, lessons)
     }
 
-    private fun weekly(value: String, start: ZonedDateTime, semester: Semester): List<ZonedDateTime> {
+    private fun weekly(value: String, start: ZonedDateTime, semester: Semester, campusTimeZone: ZoneId): List<ZonedDateTime> {
         val rules = mutableMapOf<String, String>()
         for (part in value.trim().uppercase().split(';')) {
             val key = part.substringBefore('=')

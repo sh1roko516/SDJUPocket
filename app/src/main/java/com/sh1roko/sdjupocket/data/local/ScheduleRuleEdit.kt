@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.local
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 
 internal class RuleConflict(message: String = "这条规则已变更，请返回后重新打开") : IllegalStateException(message)
@@ -15,6 +16,10 @@ internal class ScheduleRuleEdit(
     init {
         require(original == null || original.id == id)
         require(!remove || original != null)
+    }
+
+    fun validate(calendar: SchoolCalendar) {
+        if (!remove) draft.validate(calendar)
     }
 
     fun checkCalendar(firstMonday: java.time.LocalDate?) {

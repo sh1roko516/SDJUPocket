@@ -53,6 +53,8 @@ internal data class CourseDays(
 internal class ScheduleOverviewViewModel internal constructor(private val host: ScheduleHost) : ViewModel() {
     constructor() : this(ServiceLocator.schedule)
 
+    val calendar get() = host.calendar
+
     private val content = MutableStateFlow(CourseDays())
     val state = content.asStateFlow()
 

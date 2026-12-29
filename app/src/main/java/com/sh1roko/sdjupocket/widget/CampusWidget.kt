@@ -14,11 +14,10 @@ import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.WidgetOption
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -121,7 +120,8 @@ internal object WidgetUpdates {
         val generation = session.generation
         val rooms = if (WidgetKind.Power in active) EpaySessionStore(context, session) { ServiceLocator.appDatabase } else null
         val room = rooms?.readRoomNo().orEmpty()
-        val now = LocalDateTime.now(campusTimeZone)
+        val clock = ZonedDateTime.now(ServiceLocator.schoolCalendar.zone)
+        val now = clock.toLocalDateTime()
         fun privacyMessage() = widgetPrivacy(
             settings.isPinEnabled, session.isLoggedIn && owner.isNotBlank(),
             generation == session.generation && owner == session.loginName && room == rooms?.roomNo.orEmpty() &&
@@ -175,19 +175,21 @@ internal object WidgetUpdates {
                 .onFailure { Log.w("CampusWidgets", "Render failed: " + it.javaClass.simpleName) }
         }
         val boundary = data.agenda?.nextChange() ?: data.power?.let { now.toLocalDate().plusDays(1).atStartOfDay() }
-        val next = boundary.takeIf { privacyMessage() == null }
+        val next = boundary?.takeIf { privacyMessage() == null }?.let {
+            ZonedDateTime.ofLocal(it, clock.zone, clock.offset).toInstant().toEpochMilli()
+        }
         modules.withSnapshot {
             if (it === snapshot && school.current()) school.commit { schedule(context, next) }
         }
     }
 
     /** Non-wakeup alarm. A delayed alarm recalculates from the current clock on delivery. */
-    private fun schedule(context: Context, boundary: LocalDateTime?) {
+    private fun schedule(context: Context, boundary: Long?) {
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         val intent = Intent(context, WidgetClock::class.java).setAction(WidgetClock.ACTION_TICK)
         val flags = if (boundary == null) PendingIntent.FLAG_NO_CREATE else PendingIntent.FLAG_UPDATE_CURRENT
         val tick = PendingIntent.getBroadcast(context, 0, intent, flags or PendingIntent.FLAG_IMMUTABLE) ?: return
         if (boundary == null) alarms.cancel(tick)
-        else alarms.set(AlarmManager.RTC, boundary.atZone(campusTimeZone).toInstant().toEpochMilli(), tick)
+        else alarms.set(AlarmManager.RTC, boundary, tick)
     }
 }

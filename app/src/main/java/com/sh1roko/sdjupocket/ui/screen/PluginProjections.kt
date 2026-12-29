@@ -20,7 +20,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.studyModel
@@ -187,7 +186,7 @@ private fun rememberVisibleCourse(
                                 if (!surface.readsCourse(owner, modules)) break
                                 val text = try {
                                     withContext(Dispatchers.IO) {
-                                        surface.courseText(owner, modules, LocalDateTime.now(campusTimeZone))
+                                        surface.courseText(owner, modules, LocalDateTime.now(surface.zone))
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel

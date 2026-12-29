@@ -15,6 +15,8 @@ import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
+import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
 import com.sh1roko.sdjupocket.data.repository.asSchedule
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
@@ -22,6 +24,7 @@ import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +36,25 @@ class ReminderSourcesTest {
     private val now = Instant.parse("2026-09-20T15:55:00Z").toEpochMilli()
     private val day = 86_400_000L
     private val owner = "synthetic-owner"
+
+    @Test fun courseWindowWakeAndMeterUseTheSameCampusMidnight() {
+        // now is Monday 00:55 in Tokyo but still Sunday 23:55 in Shanghai.
+        val zone = ZoneId.of("Asia/Tokyo")
+        val calendar = SchoolCalendar("测试学校", "东区", zone, listOf("07:30" to "08:15"), SchoolCalendar.Legacy.terms)
+        val index = ScheduleIndex.Builder(Semester.Legacy, calendar).apply {
+            add("2026-09-20", 1, "昨天", "", "07:30", "08:15")
+            add("2026-09-22", 2, "明天", "", "07:30", "08:15")
+        }.build()
+        val window = ScheduleWindow(mapOf(
+            AcademicTerm(2026, 1) to ScheduleProjection(ScheduleLoadResult(index, now, true), emptyList()),
+        ))
+        val tomorrow = Instant.parse("2026-09-21T15:00:00Z").toEpochMilli()
+        assertEquals(tomorrow, reminderWakeAt(null, true, now, zone))
+        val item = courseReminders(now, window, SchoolId("test"))!!.single()
+        assertEquals(Instant.parse("2026-09-21T22:30:00Z").toEpochMilli(), item.at)
+        val meter = ElecReading("room-a", "2026-09-21", 1.2, 0.0)
+        assertEquals(PowerReading(0.0, tomorrow - day, "room-a"), powerReading("room-a", meter, zone))
+    }
 
     @Test fun localSchedulesDoNotExpireAfterSevenDays() {
         val term = AcademicTerm(2026, 1)

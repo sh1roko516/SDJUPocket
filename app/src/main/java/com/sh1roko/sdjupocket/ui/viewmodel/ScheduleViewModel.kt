@@ -21,9 +21,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
-import com.sh1roko.sdjupocket.features.schedule.adjacentTerm
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +50,7 @@ data class ScheduleUiState(
     val rulesReady: Boolean = false,
     val rulesError: String? = null,
     val weekRequest: ScheduleWeekRequest? = null,
-    val term: AcademicTerm = AcademicTerm.current(),
+    val term: AcademicTerm = schedule.calendar.current(LocalDate.now(schedule.calendar.zone)),
     val origin: ScheduleOrigin = ScheduleOrigin.SCHOOL,
     val sourceRevision: Long = 0L,
     val cachedTermKeys: List<String> = emptyList(),
@@ -61,6 +59,7 @@ data class ScheduleUiState(
     /** 是否展示的是本地缓存（离线数据） */
     val fromCache: Boolean = false,
 ) {
+    val calendar get() = schedule.calendar
     val requestedWeek: Int? get() = weekRequest?.week
     val semester: Semester get() = schedule.semester
     val totalWeeks get() = maxOf(schedule.totalWeeks, rules.lastWeek)
@@ -98,11 +97,19 @@ class ScheduleViewModel internal constructor(
 
     constructor() : this(ServiceLocator.schedule)
 
+    internal val calendar = schedule.calendar
+    private fun emptyIndex(term: AcademicTerm) = ScheduleIndex.Builder(calendar.suggested(term), calendar).build()
     private val editor = schedule.Editor()
     private val restoredTerms = ScheduleRevisions.RestoredTerms()
     private var pendingRestore: ScheduleRevisions? = null
     private val _uiState = MutableStateFlow(
-        ScheduleUiState(term = window.selected ?: schedule.selectedTerm().also { window.selected = it }),
+        run {
+            val term = window.selected?.takeIf(calendar::supports)
+                ?: schedule.selectedTerm().takeIf(calendar::supports)
+                ?: calendar.current(LocalDate.now(calendar.zone))
+            window.selected = term
+            ScheduleUiState(term = term, schedule = emptyIndex(term))
+        },
     )
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
     private var ruleRead: ScheduleHost.RuleRead? = null
@@ -137,17 +144,17 @@ class ScheduleViewModel internal constructor(
 
     internal suspend fun sources(term: AcademicTerm): ScheduleSources {
         checkTerm(term)
-        val result = editor.inventory(term).describe(term)
+        val result = editor.inventory(term).describe(term, calendar)
         checkTerm(term)
         return result
     }
 
     internal suspend fun previewIcs(term: AcademicTerm, uri: android.net.Uri, semester: Semester): IcsPreview {
         checkTerm(term)
-        require(term.containsStart(semester.firstMonday) && semester.teachingWeeks <= 30)
+        require(calendar.containsStart(term, semester.firstMonday) && semester.teachingWeeks <= 30)
         val preview = withContext(Dispatchers.IO) {
             val text = readCalendarFile { ServiceLocator.openCalendar(uri) }
-            IcsImport.parse(text, semester)
+            IcsImport.parse(text, semester, calendar)
         }
         checkTerm(term)
         return preview
@@ -199,7 +206,7 @@ class ScheduleViewModel internal constructor(
                     )
                     return@collect
                 }
-                val next = state.copy(rules = ScheduleRules(rows, state.semester), rulesReady = true, rulesError = null)
+                val next = state.copy(rules = ScheduleRules(rows, state.semester, calendar), rulesReady = true, rulesError = null)
                 _uiState.value = if (state.rulesReady && pendingDate == null) next else resolveWeek(next)
                 confirmRestore()
             }
@@ -310,7 +317,7 @@ class ScheduleViewModel internal constructor(
     // A short cached calendar or late hide/add rules must not consume a date request as week 1.
     private fun resolveWeek(state: ScheduleUiState): ScheduleUiState {
         if (state.locating || !state.loaded || !state.rulesReady) return state
-        val date = pendingDate ?: LocalDate.now(campusTimeZone)
+        val date = pendingDate ?: LocalDate.now(calendar.zone)
         val week = state.weekToOpen(date)
         if (week == null) {
             pendingDate = date
@@ -330,12 +337,12 @@ class ScheduleViewModel internal constructor(
         saveChoice = null
         _uiState.update { it.copy(locating = true) }
         dateLookup = viewModelScope.launch {
-            val target = if (adjacentTerm(date) == null) AcademicTerm.current(date) else try {
+            val target = if (calendar.adjacent(date).isEmpty()) calendar.current(date) else try {
                 schedule.localWindow(date, includeTomorrow = false).termFor(date)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                AcademicTerm.current(date)
+                calendar.current(date)
             }
             ensureActive()
             saveChoice = choice
@@ -354,6 +361,7 @@ class ScheduleViewModel internal constructor(
     }
 
     fun selectTerm(term: AcademicTerm) {
+        if (!calendar.supports(term)) return
         val choice = editor.chooseTerm() ?: return
         cancelDate()
         opened = true
@@ -376,7 +384,7 @@ class ScheduleViewModel internal constructor(
         window.selected = term
         pendingRestore = null
         _uiState.value = ScheduleUiState(
-            term = term, rulesReady = currentRules?.rows != null, rulesError = schoolRuleError,
+            term = term, schedule = emptyIndex(term), rulesReady = currentRules?.rows != null, rulesError = schoolRuleError,
             cachedTermKeys = _uiState.value.cachedTermKeys,
         )
         load()
@@ -434,7 +442,7 @@ class ScheduleViewModel internal constructor(
                 } else if (sourceChanged) {
                     _uiState.update {
                         ScheduleUiState(
-                            term = term, cachedTermKeys = it.cachedTermKeys,
+                            term = term, schedule = emptyIndex(term), cachedTermKeys = it.cachedTermKeys,
                             refreshing = !restored, loading = !restored, rulesReady = currentRules?.rows != null, rulesError = schoolRuleError,
                             error = if (restored) "当前来源暂无课表，请刷新重试" else null,
                         )

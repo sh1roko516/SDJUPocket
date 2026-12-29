@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import com.sh1roko.sdjupocket.ui.component.*
@@ -160,7 +161,7 @@ private fun TermSources(
             var draft by remember { mutableStateOf(initial) }
             val semester = draft
             val settings: @Composable () -> Unit = {
-                SemesterSettings(term, semester, interactive) { draft = it }
+                SemesterSettings(model.calendar, term, semester, interactive) { draft = it }
             }
             if (manual) {
                 SubPageScaffold("新建手动课表", back) {
@@ -243,15 +244,17 @@ private fun SourceChoices(
 }
 
 @Composable
-private fun SemesterSettings(term: AcademicTerm, semester: Semester, enabled: Boolean, update: (Semester) -> Unit) {
+private fun SemesterSettings(
+    school: SchoolCalendar, term: AcademicTerm, semester: Semester, enabled: Boolean, update: (Semester) -> Unit,
+) {
     val first = semester.firstMonday
     val weeks = semester.teachingWeeks
     SettingsSection(term.fullLabel) {
         SemesterStep("第一周周一", first.toString()) {
-            TopBarAction("提前", enabled && term.containsStart(first.minusWeeks(1))) {
+            TopBarAction("提前", enabled && school.containsStart(term, first.minusWeeks(1))) {
                 update(semester.copy(firstMonday = first.minusWeeks(1)))
             }
-            TopBarAction("推后", enabled && term.containsStart(first.plusWeeks(1))) {
+            TopBarAction("推后", enabled && school.containsStart(term, first.plusWeeks(1))) {
                 update(semester.copy(firstMonday = first.plusWeeks(1)))
             }
         }

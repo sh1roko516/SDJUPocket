@@ -45,12 +45,12 @@ internal fun ScheduleIndex.weekDays(week: Int, rules: ScheduleRules = ScheduleRu
         val cells = buildList {
             var slot = 1
             var next = 0
-            while (slot <= ScheduleEntry.TIME_SLOTS.size) {
+            while (slot <= calendar.slots.size) {
                 val first = next
                 var end = slot + 1
                 while (next < entries.size && entries[next].slot < end) {
                     val entry = entries[next++]
-                    end = maxOf(end, entry.slot + entry.span).coerceAtMost(ScheduleEntry.TIME_SLOTS.size + 1)
+                    end = maxOf(end, entry.slot + entry.span).coerceAtMost(calendar.slots.size + 1)
                 }
                 add(ScheduleCell(slot, end - slot, entries.subList(first, next)))
                 slot = end

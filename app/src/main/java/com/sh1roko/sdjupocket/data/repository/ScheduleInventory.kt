@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
@@ -13,6 +14,7 @@ internal class UnreadableCalendar(val revision: Long) :
 internal class LocalSnapshot(
     val revision: Long,
     val data: LocalSchedules,
+    private val calendar: SchoolCalendar = SchoolCalendar.Legacy,
 ) {
     val result by lazy {
         val table = when (data.active) {
@@ -21,7 +23,7 @@ internal class LocalSnapshot(
             ScheduleOrigin.ICS -> checkNotNull(data.ics)
         }
         ScheduleLoadResult(
-            table.index(), revision, fromCache = true, origin = data.active,
+            table.index(calendar), revision, fromCache = true, origin = data.active,
             localRules = table.rules, sourceRevision = revision,
         )
     }

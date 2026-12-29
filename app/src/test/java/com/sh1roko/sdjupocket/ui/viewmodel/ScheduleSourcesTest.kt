@@ -6,14 +6,18 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.TermStart
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
 import com.sh1roko.sdjupocket.data.repository.LocalTimetable
 import com.sh1roko.sdjupocket.data.repository.ScheduleInventory
 import com.sh1roko.sdjupocket.data.repository.withRule
 import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.util.concurrent.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
@@ -78,6 +82,17 @@ class ScheduleSourcesTest {
             assertTrue(selected.containsStart(state.suggested.firstMonday))
             assertEquals(18, state.suggested.teachingWeeks)
         }
+    }
+
+    @Test fun localSourcesUseTheThirdTermsOpeningAndRespectTheLocalWeekLimit() {
+        val school = SchoolCalendar(
+            "示例学校", "北校区", ZoneId.of("Asia/Tokyo"), SchoolCalendar.Legacy.slots,
+            listOf(TermStart(9, weeks = 32), TermStart(1), TermStart(5, weeks = 8)),
+        )
+        val inventory = ScheduleInventory(0L, LocalSchedules(), null)
+        val summer = inventory.describe(term.copy(number = 3), school)
+        assertEquals(Semester(LocalDate.of(2027, 5, 3), 8), summer.suggested)
+        assertEquals(30, inventory.describe(term, school).suggested.teachingWeeks)
     }
 
     @Test fun calendarReadIsStrictBoundedAndStripsBom() {

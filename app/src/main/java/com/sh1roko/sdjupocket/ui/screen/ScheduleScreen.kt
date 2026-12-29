@@ -60,12 +60,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.ui.component.CardFinish
-import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.LocalCardStyle
 import com.sh1roko.sdjupocket.ui.component.LocalTabSettled
@@ -115,8 +114,9 @@ fun ScheduleScreen(
         return
     }
     val clock = rememberCampusClock(active)
-    val today by remember(clock) {
-        derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }
+    val school = state.calendar
+    val today by remember(clock, school) {
+        derivedStateOf { clock.value.atZone(school.zone).toLocalDate() }
     }
     val totalWeeks = state.totalWeeks
     val showGrid = state.rulesReady && state.loaded
@@ -215,7 +215,7 @@ fun ScheduleScreen(
                 .onSizeChanged { headerHeight = it.height },
         ) {
             if (state.loaded) {
-                val label = if (term.startYear == AcademicTerm.current(today).startYear) term.label
+                val label = if (term.startYear == school.current(today).startYear) term.label
                     else "${term.startYear}–${term.startYear + 1} ${term.label}"
                 WeekHeader(pagerState, state.semester, label, onOpenCalendar)
             } else {
@@ -230,7 +230,7 @@ fun ScheduleScreen(
                 state.origin == ScheduleOrigin.MANUAL -> "手动课表 · 点击空白格添加课程"
                 state.origin == ScheduleOrigin.ICS -> "ICS 课表 · 课程详情中可查看实际时间"
                 state.fromCache && state.updatedAt > 0L ->
-                    "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt)
+                    "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt, school.zone)
                 else -> null
             }
             cacheHint?.let { hint ->
@@ -312,11 +312,20 @@ private fun WeekHeader(
     }
 }
 
+/** Mark a non-standard weekend without changing the familiar Monday–Sunday timetable. */
+@Composable
+internal fun weekdayHeaderColor(school: SchoolCalendar, weekday: Int): Color {
+    val colors = MiuixTheme.colorScheme
+    return if (weekday in school.weekends && school.weekends != SchoolCalendar.Legacy.weekends) colors.primary
+    else colors.onSurfaceVariantSummary
+}
+
 @Composable
 private fun WeekGrid(
     week: Int, today: LocalDate, schedule: ScheduleIndex, rules: ScheduleRules,
     onOpenCell: (String) -> Unit, topPadding: Dp, bottomPadding: Dp,
 ) {
+    val slots = schedule.calendar.slots
     val days = remember(week, schedule, rules) { schedule.weekDays(week, rules) }
     val colors = MiuixTheme.colorScheme
     val todayShape = RoundedCornerShape(10.dp)
@@ -326,10 +335,10 @@ private fun WeekGrid(
             .fillMaxSize()
             .padding(horizontal = 6.dp),
     ) {
-        // 让网格尽量撑满可视高度（5 节）
+        // 按当前校区的节次分配可视高度，较长课表可纵向滚动
         val available = maxHeight - topPadding - bottomPadding - HEADER_HEIGHT
         val cellHeight = with(LocalDensity.current) {
-            (available / ScheduleEntry.TIME_SLOTS.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp).roundToPx().toDp()
+            (available / slots.size.toFloat()).coerceIn(MIN_CELL_HEIGHT, 110.dp).roundToPx().toDp()
         }
         val dayWidth = with(LocalDensity.current) {
             ((constraints.maxWidth - TIME_COLUMN_WIDTH.roundToPx()).coerceAtLeast(0) / days.size).toDp()
@@ -352,7 +361,7 @@ private fun WeekGrid(
                             text = if (isToday) "今天" else WEEK_LABELS[dayIndex],
                             style = MiuixTheme.textStyles.footnote2,
                             fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isToday) colors.onPrimary else colors.onSurfaceVariantSummary,
+                            color = if (isToday) colors.onPrimary else weekdayHeaderColor(schedule.calendar, day.date.dayOfWeek.value),
                         )
                         Text(
                             text = day.label,
@@ -366,7 +375,7 @@ private fun WeekGrid(
 
             Row(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.width(TIME_COLUMN_WIDTH)) {
-                    ScheduleEntry.TIME_SLOTS.forEachIndexed { index, slot ->
+                    slots.forEachIndexed { index, slot ->
                         Column(
                             modifier = Modifier.height(cellHeight),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -392,7 +401,7 @@ private fun WeekGrid(
                 }
 
                 Box {
-                    CourseBlur(days)
+                    CourseBlur(days, slots.size)
                     val style = LocalCardStyle.current
                     val liquid = style.effect == CardFinish.Liquid && style.blurRadius != null
                     Row {
@@ -402,9 +411,9 @@ private fun WeekGrid(
                                 .copy(alpha = style.opacity)
                             Box(
                                 modifier = Modifier.width(dayWidth)
-                                    .height(cellHeight * ScheduleEntry.TIME_SLOTS.size)
+                                    .height(cellHeight * slots.size)
                                     .background(if (isToday) colors.primary.copy(alpha = 0.10f) else Color.Transparent, todayShape)
-                                    .courseGrid(day.cells, isToday, if (liquid) null else tint),
+                                    .courseGrid(day.cells, slots.size, isToday, if (liquid) null else tint),
                             ) {
                                 for (cell in day.cells) {
                                     val entry = cell.entry
@@ -419,7 +428,8 @@ private fun WeekGrid(
                                             val action = if (entry == null) "add" else "details"
                                             onOpenCell("${day.date}/${cell.slot}/$action")
                                         }
-                                    if (entry == null) Spacer(tile) else CourseCell(entry, cell.entries.size, tile)
+                                    if (entry == null) Spacer(tile)
+                                    else CourseCell(entry, slots[entry.slot - 1].first, cell.entries.size, tile)
                                 }
                             }
                         }
@@ -434,7 +444,7 @@ private fun WeekGrid(
 // One drawing node per day. Keep the same pixel grid as CourseBlur, including
 // multi-slot courses, without measuring empty cells or allocating per-cell borders.
 @Composable
-private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean, fill: Color?): Modifier {
+private fun Modifier.courseGrid(cells: List<ScheduleCell>, slotCount: Int, isToday: Boolean, fill: Color?): Modifier {
     val colors = MiuixTheme.colorScheme
     val outline = colors.primary.copy(alpha = if (isToday) 0.46f else 0.24f)
     val empty = colors.outline.copy(alpha = 0.4f)
@@ -443,7 +453,7 @@ private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean, fil
         val stroke = Stroke(ceil(0.5.dp.toPx()))
         val inset = stroke.width / 2f
         val radius = COURSE_RADIUS.toPx()
-        val height = size.height / ScheduleEntry.TIME_SLOTS.size
+        val height = size.height / slotCount
         val width = size.width - gap * 2f
         onDrawBehind {
             if (width <= stroke.width) return@onDrawBehind
@@ -466,7 +476,7 @@ private fun Modifier.courseGrid(cells: List<ScheduleCell>, isToday: Boolean, fil
 }
 
 @Composable
-private fun CourseCell(entry: ScheduleEntry, count: Int, modifier: Modifier) {
+private fun CourseCell(entry: ScheduleEntry, scheduledStart: String, count: Int, modifier: Modifier) {
     val colors = MiuixTheme.colorScheme
     val titleColor = lerp(colors.onSurface, colors.primary, 0.30f)
     val roomColor = lerp(colors.onSurfaceVariantSummary, colors.primary, 0.24f)
@@ -483,7 +493,7 @@ private fun CourseCell(entry: ScheduleEntry, count: Int, modifier: Modifier) {
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
-        if (entry.startTime != ScheduleEntry.TIME_SLOTS[entry.slot - 1].first) {
+        if (entry.startTime != scheduledStart) {
             Text(entry.startTime, fontSize = 9.sp, color = titleColor, maxLines = 1)
         }
         if (count > 1 || entry.customId != null) {

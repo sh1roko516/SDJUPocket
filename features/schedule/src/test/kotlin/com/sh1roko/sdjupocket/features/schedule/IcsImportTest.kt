@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.features.schedule
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
 import java.time.LocalDate
 import java.time.LocalTime
@@ -46,6 +47,20 @@ class IcsImportTest {
         """.trimIndent().replace("\n 103", "\n\t103").replace("\n", "\r\n")
         val expected = ImportedLesson(monday, "高等数学,A;B\\C 实验", "楼:103", LocalTime.of(7, 45), LocalTime.of(9, 15))
         assertEquals(IcsPreview(listOf(expected), 0, 0), IcsImport.parse("\uFEFF$raw", semester))
+    }
+
+    @Test fun usesSchoolZoneForFloatingEventsAndConvertsUtcBeforeWeeklyClipping() {
+        val profile = SchoolCalendar(
+            "海港学院", "海港", java.time.ZoneId.of("Asia/Tokyo"),
+            SchoolCalendar.Legacy.slots, SchoolCalendar.Legacy.terms,
+        )
+        val text = calendar(
+            event("RRULE:FREQ=WEEKLY;COUNT=2", start = "DTSTART:20260913T153000Z", end = "DURATION:PT15M"),
+            event(start = "DTSTART:20260914T081000"),
+        )
+        val rows = IcsImport.parse(text, semester, profile).lessons
+        assertEquals(listOf(monday, monday, monday.plusWeeks(1)), rows.map { it.date })
+        assertEquals(listOf("00:30", "08:10", "00:30"), rows.map { it.start.toString() })
     }
 
     @Test fun clipsByShanghaiDateAfterConversionAndAcceptsDurationOrExplicitEnd() {

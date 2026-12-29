@@ -15,6 +15,7 @@ import android.service.notification.StatusBarNotification
 import com.sh1roko.sdjupocket.MainActivity
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -88,7 +89,7 @@ internal class ReminderNotifications(private val app: Context) {
 
     private var channelReady = false
 
-    fun send(action: ReminderAction, now: Long, inputs: ReminderInputs): Boolean {
+    fun send(action: ReminderAction, now: Long, inputs: ReminderInputs, zone: ZoneId): Boolean {
         val service = manager ?: return false
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) return false
@@ -110,7 +111,7 @@ internal class ReminderNotifications(private val app: Context) {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val request = if (action.kind == ReminderKind.COURSE && item != null) {
                 intent.putExtra("at", item.at)
-                1000 + java.time.Instant.ofEpochMilli(item.at).atZone(ReminderEngine.DEFAULT_ZONE).dayOfYear
+                1000 + java.time.Instant.ofEpochMilli(item.at).atZone(zone).dayOfYear
             } else 500 + action.kind.ordinal
             val target = PendingIntent.getActivity(app, request, intent, FLAGS)
             val slot = action.kind.ordinal

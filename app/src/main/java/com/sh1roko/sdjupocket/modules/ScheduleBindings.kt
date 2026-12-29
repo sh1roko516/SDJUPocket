@@ -18,8 +18,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
-import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
 import com.sh1roko.sdjupocket.school.SchoolSources
@@ -71,15 +70,17 @@ internal fun rememberSchoolKey(visit: SchoolSources.Visit<*>): String {
     return rememberSaveable(visit, saver = saver) { UUID.randomUUID().toString() }
 }
 
-private val windowTermSaver = Saver<ScheduleViewModel.WindowTerm, String>(
+private fun windowTermSaver(calendar: SchoolCalendar) = Saver<ScheduleViewModel.WindowTerm, String>(
     save = { it.selected?.key },
-    restore = { ScheduleViewModel.WindowTerm(AcademicTerm.parseKey(it)) },
+    restore = { ScheduleViewModel.WindowTerm(calendar.parseKey(it)) },
 )
 
 /** Restore the editor's term before the first composition, without opening an unused week page. */
 @Composable
 internal fun rememberScheduleFactory(activation: Any?, revision: Int): ViewModelProvider.Factory {
-    val term = rememberSaveable(activation, revision, saver = windowTermSaver) { ScheduleViewModel.WindowTerm() }
+    val calendar = ServiceLocator.schoolCalendar
+    val saver = remember(calendar) { windowTermSaver(calendar) }
+    val term = rememberSaveable(activation, revision, calendar, saver = saver) { ScheduleViewModel.WindowTerm() }
     return remember(term) {
         viewModelFactory {
             initializer { ScheduleViewModel(ServiceLocator.schedule, term) }
@@ -104,6 +105,8 @@ internal class CourseSummaries(
     private val model: ScheduleOverviewViewModel,
     val open: (LocalDate) -> Unit,
 ) {
+    val zone get() = model.calendar.zone
+
     @Composable
     fun visible(): CourseDays? = model.visible(model.state.collectAsState().value, today)
 }
@@ -121,9 +124,10 @@ internal fun rememberCourseSummaries(
     val demand = remember(cards) { CourseDemand.from(cards) } ?: return null
     val model = viewModel<ScheduleOverviewViewModel>(moduleOwner(Builtin.ScheduleData))
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val today by remember(clock) { derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() } }
-    if (active) LaunchedEffect(lifecycle, model, demand, today) {
-        val dates = ScheduleDays(today, demand.offsets, demand.clockWeek)
+    val calendar = model.calendar
+    val today by remember(clock, calendar) { derivedStateOf { clock.value.atZone(calendar.zone).toLocalDate() } }
+    if (active) LaunchedEffect(lifecycle, model, demand, today, calendar) {
+        val dates = ScheduleDays(today, demand.offsets, demand.clockWeek, calendar)
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.observe(dates) }
     }
     return CourseSummaries(today, model, open)
@@ -141,7 +145,7 @@ internal fun daySummary() = SummaryContent(
         if (feed != null) {
             val date = feed.today.plusDays(input.offset.toLong())
             val day = feed.visible()?.days?.get(date)
-            TodayScheduleCard(day, input.clock, input.options, { feed.open(date) }, input.offset == 1)
+            TodayScheduleCard(day, input.clock, input.options, { feed.open(date) }, input.offset == 1, feed.zone)
         }
     }
     render
@@ -156,8 +160,8 @@ internal fun clockSummary() = SummaryContent(
     },
 ) { _ ->
     val render: SummaryRenderer = { input ->
-        val calendar = if (input.options[OverviewOption.Week]) input.courses?.visible()?.calendar else null
-        ClockSummary(input.inView, calendar, input.options)
+        val feed = input.courses?.takeIf { input.options[OverviewOption.Week] }
+        ClockSummary(input.inView, feed?.visible()?.calendar, input.options, feed?.zone ?: ServiceLocator.schoolCalendar.zone)
     }
     render
 }

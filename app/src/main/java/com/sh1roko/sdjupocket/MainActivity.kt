@@ -12,7 +12,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.sh1roko.sdjupocket.automation.OPEN_REMINDER
 import com.sh1roko.sdjupocket.data.local.SettingsStore
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AppLockGate
 import com.sh1roko.sdjupocket.ui.component.ScreenshotHost
 import com.sh1roko.sdjupocket.ui.screen.MainScreen
@@ -50,14 +50,19 @@ class MainActivity : ComponentActivity() {
 
     private fun receiveEntry(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val today = LocalDate.now(campusTimeZone)
+        if (intent.action != WidgetKind.ACTION_OPEN && intent.action != OPEN_REMINDER) {
+            entryRequest.value = null
+            return
+        }
+        val zone = ServiceLocator.schoolCalendar.zone
+        val today = LocalDate.now(zone)
         val target = when (intent.action) {
             WidgetKind.ACTION_OPEN -> widgetEntryTarget(
                 intent.getStringExtra(WidgetKind.EXTRA_KIND),
                 intent.getStringExtra(WidgetKind.EXTRA_TARGET_DATE),
                 today,
             )
-            OPEN_REMINDER -> reminderEntryTarget(intent.getStringExtra("kind"), intent.getLongExtra("at", 0L), today)
+            OPEN_REMINDER -> reminderEntryTarget(intent.getStringExtra("kind"), intent.getLongExtra("at", 0L), today, zone)
             else -> null
         }
         entryRequest.value = PendingEntry.received(target, today)

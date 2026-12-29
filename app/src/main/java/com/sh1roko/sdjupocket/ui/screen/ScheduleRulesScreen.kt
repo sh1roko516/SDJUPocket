@@ -71,7 +71,10 @@ internal fun ScheduleRulesScreen(
     LaunchedEffect(model, active) { if (active) model.openSelected() }
     // Capture a specific schedule for the editor and its asynchronous save, even after a refresh.
     val state = model.uiState.collectAsState().value
-    val binding = "${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"
+    val slots = state.calendar.slots
+    // MainScreen scopes this page by school. A calendar update can also change the slots
+    // of a restored editor within that same school, even with the same term and revision.
+    val binding = "$slots/${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"
     var editingScope by rememberSaveable(cellKey) { mutableStateOf<String?>(null) }
     var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
     var editingExisting by rememberSaveable { mutableStateOf(false) }
@@ -98,12 +101,14 @@ internal fun ScheduleRulesScreen(
         return
     }
     val context = LocalContext.current
-    val date = remember(cellKey) { cellKey?.substringBefore('/')?.let(LocalDate::parse) }
-    val slot = cellKey?.substringAfter('/')?.substringBefore('/')?.toInt() ?: 1
+    val date = remember(cellKey) {
+        cellKey?.let { runCatching { LocalDate.parse(it.substringBefore('/')) }.getOrNull() }
+    }
+    val slot = if (cellKey == null) 1 else cellKey.substringAfter('/').substringBefore('/').toIntOrNull() ?: 0
     val quickAdd = cellKey?.endsWith("/add") == true
     val week = date?.let(state.semester::weekOf) ?: model.visibleWeek.coerceIn(1, state.totalWeeks)
-    if (week !in 1..state.totalWeeks) {
-        SubPageScaffold("课表规则", onBack) { RuleHint("所选日期已不在本学期课表中") }
+    if ((cellKey != null && date == null) || week !in 1..state.totalWeeks || slot !in 1..slots.size) {
+        SubPageScaffold("课表规则", onBack) { RuleHint("所选日期或节次已不在本学期课表中") }
         return
     }
     var confirm by remember(binding, active) { mutableStateOf<Confirmation?>(null) }
@@ -118,7 +123,7 @@ internal fun ScheduleRulesScreen(
         }
         editingScope = binding
         val saved = original(rule)
-        editorTarget = ScheduleRuleCodec.encode(saved ?: rule)
+        editorTarget = ScheduleRuleCodec.encode(saved ?: rule, slots.size)
         editingExisting = saved != null
         editing = true
     }
@@ -171,7 +176,7 @@ internal fun ScheduleRulesScreen(
     readyState.SaveableStateProvider("rules") {
         val initial = rememberSaveable {
             ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
-                weeks = setOf(week), name = "新课程").let(ScheduleRuleCodec::encode)
+                weeks = setOf(week), name = "新课程").let { ScheduleRuleCodec.encode(it, slots.size) }
         }
 
         AnimatedDetailPage(
@@ -180,7 +185,13 @@ internal fun ScheduleRulesScreen(
         ) { nested ->
             val bytes = if (quickAdd) initial else editorTarget
             if ((nested || quickAdd) && bytes != null) {
-                val rule = remember(bytes) { ScheduleRuleCodec.decode(bytes) }
+                val rule = remember(bytes, slots) {
+                    runCatching { ScheduleRuleCodec.decode(bytes, slots.size) }.getOrNull()
+                }
+                if (rule == null) {
+                    SubPageScaffold("课表规则", onBack) { RuleHint("课程规则已失效，请返回课表重新打开。") }
+                    return@AnimatedDetailPage
+                }
                 val expected = rule.takeIf { editingExisting && !quickAdd }
                 key(rule.id) {
                     ScheduleRuleEditor(

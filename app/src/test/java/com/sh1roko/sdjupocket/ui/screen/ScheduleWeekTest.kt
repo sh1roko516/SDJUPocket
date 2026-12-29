@@ -1,7 +1,11 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.TermStart
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,6 +58,25 @@ class ScheduleWeekTest {
             assertEquals((1..5).toList(), day.cells.map { it.slot })
             assertTrue(day.cells.all { it.span == 1 && it.entry == null })
         }
+    }
+
+    @Test fun sixPeriodsRetainAllWeekdaysAndTheLastPeriodEvenOnAWeekend() {
+        val school = SchoolCalendar(
+            "示例学校", "北校区", ZoneId.of("Asia/Tokyo"),
+            SchoolCalendar.Legacy.slots + ("19:10" to "19:55"),
+            listOf(TermStart(9), TermStart(1), TermStart(5, weeks = 8)), weekends = setOf(5, 6),
+        )
+        val semester = school.suggested(AcademicTerm(2026, 3))
+        val friday = semester.firstMonday.plusDays(4)
+        val days = ScheduleIndex.Builder(semester, school).apply {
+            add(semester.firstMonday.toString(), 1, "连堂", "", "17:30", "19:55")
+            add(friday.toString(), 1, "选修", "", "19:10", "19:55")
+        }.build().weekDays(1)
+        assertEquals(semester.datesOf(1), days.map { it.date })
+        assertTrue(days.all { day -> day.cells.sumOf { it.span } == 6 })
+        assertEquals(2, days.first().cells.last().span)
+        assertEquals(6, days[4].cells.last().entry?.slot)
+        assertNull(days.last().cells.last().entry)
     }
 
     @Test fun spanningCoursesKeepAllConflictingCoursesAccessible() {

@@ -20,6 +20,7 @@ import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.automation.sourceModule
 import com.sh1roko.sdjupocket.ui.component.*
 import java.time.LocalTime
+import java.time.ZoneId
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -29,6 +30,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun ReminderRuleEditor(
     draft: ReminderDraft,
     settings: ReminderSettings,
+    zone: ZoneId,
     enabled: Boolean,
     saving: Boolean,
     permission: @Composable () -> Unit,
@@ -76,7 +78,7 @@ internal fun ReminderRuleEditor(
                     ReminderKind.ELECTRICITY -> PowerTrigger(draft, enabled)
                 }
             }
-            SettingsSection("本机通知 · 北京时间") {
+            SettingsSection("本机通知 · ${zone.reminderLabel}") {
                 permission()
                 SettingsRowDivider()
                 QuietHours(draft, enabled)
@@ -93,9 +95,9 @@ internal fun ReminderRuleEditor(
                 if (trial != null) {
                     SettingsRowDivider()
                     SettingsRow(
-                        "试算结果 · 北京时间",
+                        "试算结果 · ${zone.reminderLabel}",
                         modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                        subtitle = trial.description() + if (trial.nextAt == null) "\n暂无下次检查时间" else "",
+                        subtitle = trial.description(zone) + if (trial.nextAt == null) "\n暂无下次检查时间" else "",
                     )
                 }
                 Button(

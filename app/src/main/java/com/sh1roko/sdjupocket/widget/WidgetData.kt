@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.repository.dailyElectricityUsage
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -14,15 +15,16 @@ import java.util.Locale
 internal val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
 /** Leave both 18dp insets, the title row and its gap intact even when the host is short. */
-internal fun dayRowCount(heightDp: Int, fontScale: Float): Int {
+internal fun dayRowCount(heightDp: Int, fontScale: Float, slots: Int = SchoolCalendar.Legacy.slots.size): Int {
     val scale = fontScale.coerceAtLeast(1f)
     val available = heightDp - 36 - (20 * scale + 4)
-    return (available / (24 * scale)).toInt().coerceIn(1, 5)
+    return (available / (24 * scale)).toInt().coerceIn(1, slots)
 }
 
 internal class WidgetAgenda private constructor(
     val now: LocalDateTime,
     val week: Int?,
+    val calendar: SchoolCalendar,
     private val projected: List<List<ScheduleEntry>?>,
     tomorrowEntries: List<ScheduleEntry>?,
 ) {
@@ -47,8 +49,10 @@ internal class WidgetAgenda private constructor(
         return today.drop(minOf(first, (today.size - count).coerceAtLeast(0))).take(count)
     }
 
-    fun cell(day: Int, slot: Int): List<ScheduleEntry> =
-        days[day].filter { slot in it.slot until it.slot + it.span }
+    fun cell(day: Int, slot: Int) = cell(day, slot..slot)
+
+    fun cell(day: Int, slots: IntRange): List<ScheduleEntry> =
+        days[day].filter { it.slot <= slots.last && it.slot + it.span > slots.first }
 
     fun nextChange(): LocalDateTime {
         val date = now.toLocalDate()
@@ -67,13 +71,13 @@ internal class WidgetAgenda private constructor(
         ): WidgetAgenda {
             val date = now.toLocalDate()
             val week = window[date]?.takeIf { it.covers(date) }?.schedule?.semester?.weekOf(date)
-            return project(now, week, wholeWeek, includeTomorrow, window::entriesOn)
+            return project(now, week, window.schoolCalendar, wholeWeek, includeTomorrow, window::entriesOn)
         }
 
         /** The gallery has a single fictional timetable and no account window. */
         fun from(index: ScheduleIndex, rules: ScheduleRules, now: LocalDateTime): WidgetAgenda {
             val week = index.semester.weekOf(now.toLocalDate()).takeIf { it in 1..maxOf(index.totalWeeks, rules.lastWeek) }
-            return project(now, week, wholeWeek = true, includeTomorrow = true) { date ->
+            return project(now, week, index.calendar, wholeWeek = true, includeTomorrow = true) { date ->
                 rules.entriesOn(index, date).sortedBy { it.startTime }
             }
         }
@@ -81,6 +85,7 @@ internal class WidgetAgenda private constructor(
         private fun project(
             now: LocalDateTime,
             week: Int?,
+            calendar: SchoolCalendar,
             wholeWeek: Boolean,
             includeTomorrow: Boolean,
             entriesOn: (LocalDate) -> List<ScheduleEntry>?,
@@ -97,7 +102,7 @@ internal class WidgetAgenda private constructor(
                 today == 6 -> entriesOn(monday.plusWeeks(1))
                 else -> days[today + 1]
             }
-            return WidgetAgenda(now, week, days, tomorrow)
+            return WidgetAgenda(now, week, calendar, days, tomorrow)
         }
     }
 }
@@ -122,14 +127,29 @@ internal data class WidgetData(
 // Matches the minimum and resize dimensions in widget_week.xml.
 internal const val WEEK_MIN_DP = 250
 
-/** Reserve the panel insets, heading, weekday strip and 1dp margins above and below each slot. */
-internal fun weekCellLines(heightDp: Int, fontScale: Float): Int {
-    val slots = ScheduleEntry.TIME_SLOTS.size
-    val heading = 24 * fontScale.coerceAtLeast(1f)
-    // Some launchers omit the size or initially send the short widget's height.
-    val available = heightDp.coerceAtLeast(WEEK_MIN_DP) - 36 - heading - 28 - 2 * slots
-    // A line of CJK glyphs at the 9dp lower preset uses about 13.5dp including leading.
-    return (available / (slots * 13.5f)).toInt().coerceIn(1, 3)
+// Some launchers omit the size or initially send the short widget's height.
+private fun weekGridHeight(heightDp: Int, fontScale: Float): Float =
+    heightDp.coerceAtLeast(WEEK_MIN_DP) - 36 - 24 * fontScale.coerceAtLeast(1f) - 28
+
+// The 9dp CJK preset needs 13.5dp with leading, plus 1dp above and below each cell.
+private const val WEEK_LINE_DP = 13.5f
+
+/** Combine adjacent slots only when individual rows would clip. Never drop the last lessons. */
+internal fun weekRows(heightDp: Int, fontScale: Float, slots: Int): List<IntRange> {
+    val count = (weekGridHeight(heightDp, fontScale) / (WEEK_LINE_DP + 2)).toInt().coerceIn(1, slots)
+    return List(count) { i -> (i * slots / count + 1)..((i + 1) * slots / count) }
+}
+
+internal fun weekCellLines(heightDp: Int, fontScale: Float, rows: Int = SchoolCalendar.Legacy.slots.size): Int {
+    val available = weekGridHeight(heightDp, fontScale) - 2 * rows
+    return (available / (rows * WEEK_LINE_DP)).toInt().coerceIn(1, 3)
+}
+
+/** A merged row can contain only a later class. Its first slot's start would be misleading. */
+internal fun weekSlotLabel(range: IntRange, start: String, showSlots: Boolean): String = when {
+    range.first != range.last -> "${range.first}–${range.last}"
+    showSlots -> "时段${range.first}"
+    else -> start
 }
 
 internal data class WeekCellText(val label: String, val description: String)
@@ -143,6 +163,7 @@ internal fun weekCellText(
     showPlace: Boolean,
     lines: Int = 3,
     widthDp: Int = WEEK_MIN_DP,
+    merged: Boolean = false,
 ): WeekCellText {
     val first = matches.firstOrNull() ?: return WeekCellText("", "")
     // The 36dp time column and two 22dp insets are outside the grid. Each day has 1dp side margins.
@@ -161,7 +182,9 @@ internal fun weekCellText(
     val spoken = 3
     val description = matches.joinToString("，", limit = spoken, truncated = "另有${matches.size - spoken}门课") {
         val name = it.name.prefix(40)
-        if (showPlace && it.place.isNotBlank()) name + " " + it.place.prefix(30) else name
+        val time = if (merged) " ${it.startTime.take(5)} 至 ${it.endTime.take(5)}" else ""
+        val place = if (showPlace && it.place.isNotBlank()) " " + it.place.prefix(30) else ""
+        name + time + place
     }
     return WeekCellText(label, description)
 }

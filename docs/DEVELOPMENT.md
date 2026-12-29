@@ -198,7 +198,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通、教务、�
 ### 概览、课表与达达码
 
 - `OverviewLayout` 保留旧版布局的读取与备份兼容性。每个校园账号首次进入时由 `WorkspaceState.migrate` 生成默认方案，之后由本账号工作区维护其顺序和实例参数。编辑仅修改草稿，点保存后写入。全部隐藏时仍提供进入设置的入口。
-- `OverviewScreen` 只为已启用的卡片触发刷新。平板上仅在用电和校园卡相邻时并排，保留用户排序。时钟按本机时间显示，教学周遵循课表的 `Semester`，考试时间按上海时区比较。考试与培养方案通过 [AcademicBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/AcademicBindings.kt) 绑定 `SummaryContent`。同类卡只绑定一次栏目，每个实例独立传递展示选项。固定和悬浮顶栏使用同一组刷新操作，点击时重新核对账号、工作区、启用状态和插件权限。没有教务卡或授权投影时，概览不创建教务模型。概览不会查询成绩单。
+- `OverviewScreen` 只为已启用的卡片触发刷新。平板上仅在用电和校园卡相邻时并排，保留用户排序。时钟按本机时间显示，教学周遵循课表的 `Semester`，考试摘要按校历时区比较。考试与培养方案通过 [AcademicBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/AcademicBindings.kt) 绑定 `SummaryContent`。同类卡只绑定一次栏目，每个实例独立传递展示选项。固定和悬浮顶栏使用同一组刷新操作，点击时重新核对账号、工作区、启用状态和插件权限。没有教务卡或授权投影时，概览不创建教务模型。概览不会查询成绩单。
 - 菜鸟卡片进入可见区域并在前台停留 450 毫秒后才会创建待取列表的短时 WebView。与驿站详情共享按淘宝关联隔离的件数。成功结果最多复用 3 分钟，失败提示保留 30 秒。重复卡片和多个窗口只领取一次概览查询。概览不请求身份码，不保留运单或取件信息。界面离开或应用暂停时释放查询页面。
 - `OverviewViewModel` 只负责问候区的校园账号信息。[BalanceBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/BalanceBindings.kt) 为用电和校园卡分别取得数据模块的 `ElectricitySummaryViewModel` 和 `CardSummaryViewModel`。同一窗口重复放置同类卡片时，共享读取和手动刷新，每份卡片单独使用自己的显示选项。关闭详情页后继续显示摘要，去掉跳转和箭头。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定。
 - [课表模块登记](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleRegistration.kt) 集中声明共享读者、概览卡、三种小组件、周视图标签和二级入口。[ScheduleBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/ScheduleBindings.kt) 按窗口绑定内容。`ScheduleOverviewViewModel` 负责合并日期、观察本地变更并按学期刷新，`ScheduleViewModel` 只在课表页面及其子页使用。同类课程卡保留各自的日期和显示选项。确认调用方仍在前台且工作区有效后才发起刷新，已启动的请求可交给周课表继续等待。
@@ -527,13 +527,13 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 - [作业摘要](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)按学习页相同的 `isDue` 和 `isUrgent` 规则处理，过滤当前时刻已截止的记录，同刻截止取原列表第一项。标题和课程名归并空白及控制字符，分别限 80 个 UTF-16 码元。时间按上海时区格式化，剩余时间按整分钟向下取整。时间变动只在本地重算，不触发服务请求。
 - `PluginEditorKey` 将恢复的输入绑定到本次登录、工作区及其修订、具体卡位、包摘要和安装来源。`SessionStore` 的随机窗口标识保留至本次登录结束，自动续期不变。它仅用于 UI 恢复，写入仍要核对账号代次、模块和原始快照。工作区里的「应用」只写草稿，概览或插件页的「保存」直接更新当前方案。
 - 私有工作区有插件设置才用 v2。每方案最多 64 个概览实例和 512 个页面卡片设置。页内用完整页面 ID 和完整卡片 ID 定位，概览用实例 UUID 定位。复制方案和卡片后分别编辑。公开模板导出不会携带这些字段，移除插件不会删除保留位置的备注。
-- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
+- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
 
-在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
+在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
 
 ## 上海电机学院数据适配器
 
-[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/9ad0d78787e894d25b44a8eaccd20ecd552931a4) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
+[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/59e5335d0566b5dbd2f16300e0f294b3ec1a8059) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
 
 | 独立仓库 | 主应用快照 | 用途 |
 | --- | --- | --- |
@@ -543,7 +543,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 | `:epay` | [epay 0.1.0](../adapters/sdju-epay/lock.json) | 交易表格、会话提示、校园卡余额与房间电费响应 |
 | `:electricity` | [用电 0.1.0](../adapters/sdju-electricity/lock.json) | 房间核对、抄表分页、同日读数和余额可信度 |
 | `:academic` | [教务 0.1.0](../adapters/sdju-academic/lock.json) | 教务菜单、考试安排、已公布成绩、重修标识和培养方案完成情况 |
-| `:schedule` | [课表 0.1.0](../adapters/sdju-schedule/lock.json) | 教务查询、学期过滤、课程解析、教学周和旧缓存校验 |
+| `:schedule` | [课表 0.2.0](../adapters/sdju-schedule/lock.json) | 教务查询、学期过滤、课程解析、教学周和旧缓存校验 |
 | `:notice` | [资讯 0.1.1](../adapters/sdju-notice/lock.json) | 校务公告、一周安排、校内通知和正文解析 |
 | `:json` | [共用解析](../core/common/src/main/kotlin/com/sh1roko/sdjupocket/core/common/BoundedJson.kt) | 独立构建时提供限深和重复字段校验。应用核对相同源码，只编译一份 |
 
@@ -568,11 +568,17 @@ python -B tools/sdk/sdju.py --check
 
 ### 验证其他学校实现
 
-按[海港学院示例](../tools/sdk/README-harbor.md)在独立工程生成课表和资讯实现，再将本地 JAR 仅接到宿主单元测试。[学校装配](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt)共享同一学校选择，未配置的教务访问只读取本地。学校切换后旧读取器无法再次发布结果。课表检验学期和周数范围，公告检验栏目、标题地址和分页位置。正式应用尚未提供学校选择，其他业务、时区和校历仍须按接入学校逐项验证。
+按[海港学院示例](../tools/sdk/README-harbor.md)在独立工程生成课表和资讯实现，再将本地 JAR 仅接到宿主单元测试。[学校装配](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt)共享同一学校选择，未配置的教务访问只读取本地。学校切换后旧读取器无法再次发布结果。课表检验学期和周数范围，公告检验栏目、标题地址和分页位置。正式应用只注册上海电机学院。示例另验证第三学期、第六节课和手动规则的备份恢复。其他真实学校的登录与业务仍需单独接入。
+
+#### 声明校区校历
+
+1. 在学校适配器中创建一份不可变的 [SchoolCalendar](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/SchoolCalendar.kt)，提供校名、校区名、时区、每日 1 至 16 个有序时段和按学年排列的 1 至 6 个学期。每个学期声明名义起始日、允许的开学月份和建议周数。学校返回的首周周一与实际周数优先。休息日按 ISO 星期编号标记，周一到周日始终保留七列。
+2. 将同一份校历传给 `ScheduleAdapter` 和 `ScheduleIndex.Builder`。从账号访问对象读取校历，跨异步边界保留这次访问，切校后丢弃旧结果。旧适配器缺省使用上海电机学院的双学期五时段。新适配器用 `calendar.parseKey` 校验所属学期，避免用双学期兼容入口解析第三学期。
+3. 验证学期交界前后的周视图、课表来源、离线概览、规则、提醒及小组件。ICS 浮动时间使用校区时区，带时区的事件先换算再按日期筛选。学期键与本地课表格式保持不变，备份只在目标学校校历允许的范围内生效。
 
 ### 更新学校实现
 
-1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/9ad0d78787e894d25b44a8eaccd20ecd552931a4/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。
+1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/59e5335d0566b5dbd2f16300e0f294b3ec1a8059/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。
 2. 在主仓运行以下命令。以下以单独更新教务为例。课表使用 `--module schedule`，资讯使用 `--module notice`，用电使用 `--module electricity`，空间预约使用 `--module seats`，地图使用 `--module map`。`--module card` 和 `--module epay` 都会同步校园卡与 epay 两个模块。省略模块参数时处理全部模块。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
 
 ```shell
@@ -620,11 +626,11 @@ python -B -m unittest discover -s tools/sdk
 
 ## 声明式 SDK
 
-[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.6.0 支持声明式 API 1 至 5，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md)。学校适配器使用 [JVM 接口 0.1.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
+[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.6.0 支持声明式 API 1 至 5，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/README.md)。学校适配器使用 [JVM 接口 0.2.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
 
 构建 Android 应用只需本仓库。`vendor/sdk/` 保存应用使用的示例和兼容样本，`contracts/` 保存应用编译所需的接口。在仓库根目录运行 `python tools/sdk/sync.py --check` 和 `python tools/sdk/sdju.py --check` 即可校验同步文件，不需要访问网络或检出 SDK 仓库。
 
-**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
+**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
 
 ```shell
 python tools/sdk/sync.py --from ../SDJUPocket-SDK
@@ -648,7 +654,7 @@ git diff
 
 ## 扩展目录与更新
 
-官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
+官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
 
 | 入口 | 确认来源的方法 | 升级与恢复 |
 | --- | --- | --- |
@@ -672,7 +678,7 @@ git diff
 
 ## 本地提醒
 
-- `automation/ReminderEngine` 是纯 Kotlin 求值器，统一使用毫秒时刻和上海时区。按账号、发生实例和规则去重，持久化最少量的执行游标。没有账户身份、时间回拨或缓存不完整时不投递。真实通知只包含固定提示和打开目标。
+- `automation/ReminderEngine` 是纯 Kotlin 求值器，按毫秒时刻与所选学校的时区求值。按账号、发生实例和规则去重，持久化最少量的执行游标。没有账户身份、时间回拨或缓存不完整时不投递。真实通知只包含固定提示和打开目标。
 - `ReminderSources` 读取本地课程、明确待交的近期作业摘要、当前房间电量。引入来源时必须定义时效、撤权与停用语义，禁止从提醒入口发起登录或刷新。试算使用相同数据，不能改动游标或通知。
 - `ReminderReceipts` 只在实际投递成功后跟踪回执。若中途切校、停用模块或数据更新使检查失效，先验证原账号仍有效，再保存已投递记录、当天配额消耗和已发送的低电量提醒对应的状态。不得用失效结果覆盖下次检查时间。预览不产生回执，正常批次只写一次。通知投递与文件替换由两个系统完成，进程在两者之间被终止时无法保证只投递一次。
 - `ReminderCoordinator` 串行化保存、恢复与检查。每次规则保存和业务变动都触发本地重算。闹钟为单个非精确唤醒信号，进程重启或系统时间变化时重算，系统不保证准时到达。提醒设置自个性化备份 v11 起可选，旧档不改变规则，恢复的规则一律禁用。

@@ -16,7 +16,6 @@ import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.ScheduleRefresh
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
@@ -45,6 +44,7 @@ internal class ScheduleRepository(
     val generation = sessionStore.generation
     val owner = sessionStore.loginName
     private val school = visit.id
+    private val calendar = visit.adapter.calendar
 
     // Only ScheduleSessions retains the active repository. Each visit (including A → B → A)
     // gets its own memory, parsed responses and revision history. Disk ownership is stable.
@@ -59,14 +59,15 @@ internal class ScheduleRepository(
         owner.isNotBlank() && owner == sessionStore.loginName
 
     fun selectedTerm(): AcademicTerm {
-        val today = java.time.LocalDate.now(campusTimeZone)
-        return AcademicTerm.restore(today, cacheStore.selectedTerm(school, owner, AcademicTerm.current(today).key))
+        val today = java.time.LocalDate.now(calendar.zone)
+        return calendar.restore(today, cacheStore.selectedTerm(school, owner, calendar.current(today).key))
     }
 
     private fun recordOwner() = db.findAccount(owner)?.let { SchoolAccountId(school, it.id) }
 
     /** The host checks the captured generation and activation again after constructing this adapter. */
     inner class Source : ScheduleSource {
+        override val schoolCalendar get() = calendar
         private val operation = AccountOperation(sessionStore.accounts, modules, Builtin.ScheduleData)
         private val schoolSource by lazy {
             visit.adapter.open(generation) { checkAccess() }
@@ -95,7 +96,8 @@ internal class ScheduleRepository(
         }
 
         fun rememberTerm(view: ModuleStore.Admission, term: AcademicTerm) = publish(EmptyCoroutineContext, view) {
-            cacheStore.selectTerm(school, owner, AcademicTerm.current().key, term.key)
+            require(calendar.supports(term))
+            cacheStore.selectTerm(school, owner, calendar.current(java.time.LocalDate.now(calendar.zone)).key, term.key)
         }
 
         // One window may straddle a semester boundary. Include the source revision in both keys.
@@ -106,15 +108,16 @@ internal class ScheduleRepository(
         private fun key(term: AcademicTerm) = term to (changes.value[term]?.version ?: 0L)
 
         private fun snapshot(term: AcademicTerm): LocalSnapshot {
+            require(calendar.supports(term))
             val key = key(term)
             return calendars.get(key) {
                 val row = recordOwner()?.let { db.loadCourseCache(it, LocalSchedulesCodec.key(term)) }
                 val data = if (row == null) LocalSchedules() else try {
-                    LocalSchedulesCodec.decode(term, row.payloadJson)
+                    LocalSchedulesCodec.decode(term, row.payloadJson, calendar)
                 } catch (_: IllegalArgumentException) {
                     throw UnreadableCalendar(row.fetchedAt)
                 }
-                LocalSnapshot(row?.fetchedAt ?: 0L, data)
+                LocalSnapshot(row?.fetchedAt ?: 0L, data, calendar)
             }
         }
 
@@ -145,7 +148,7 @@ internal class ScheduleRepository(
         private suspend fun storeSources(
             view: ModuleStore.Admission, term: AcademicTerm, expected: Long, data: LocalSchedules,
         ) {
-            val payload = LocalSchedulesCodec.encode(term, data)
+            val payload = LocalSchedulesCodec.encode(term, data, calendar)
             publish(currentCoroutineContext(), view) {
                 val account = checkNotNull(resolveOwner())
                 db.replaceCalendar(account, LocalSchedulesCodec.key(term), expected, payload)
@@ -157,16 +160,18 @@ internal class ScheduleRepository(
         suspend fun save(
             view: ModuleStore.Admission, term: AcademicTerm, origin: ScheduleOrigin, revision: Long, edit: ScheduleRuleEdit,
         ) {
+            require(calendar.supports(term))
+            edit.validate(calendar)
             if (origin == ScheduleOrigin.SCHOOL) {
                 // A restored school document can move the first Monday without a local-source edit.
                 // Decode outside the commit gate. A newer publication inside the gate wins.
                 val before = changes.value[term]
-                val calendar = offline(term)
+                val previous = offline(term)
                 publish(currentCoroutineContext(), view) {
                     val account = checkNotNull(resolveOwner())
                     synchronized(db) {
                         db.checkCalendarRevision(account, LocalSchedulesCodec.key(term), revision)
-                        val latest = memory.peek(owner, term.key) ?: calendar.takeIf { changes.value[term] === before }
+                        val latest = memory.peek(owner, term.key) ?: previous.takeIf { changes.value[term] === before }
                         edit.checkCalendar(latest?.schedule?.semester?.firstMonday)
                         db.saveRule(account, edit)
                     }
@@ -177,7 +182,7 @@ internal class ScheduleRepository(
         }
 
         override suspend fun rules(): List<ScheduleRule> = ruleRows.get(ruleChanges.value) {
-            recordOwner()?.let(db::scheduleRules).orEmpty()
+            recordOwner()?.let(db::scheduleRules).orEmpty().onEach { it.validate(calendar) }
         }
 
         override suspend fun cachedTermKeys(): List<String> =
@@ -310,7 +315,7 @@ internal class ScheduleRepository(
     }
 
     private fun AcademicTerm.containsStartOfCache(at: Long): Boolean =
-        this == AcademicTerm.current(Instant.ofEpochMilli(at).atZone(campusTimeZone).toLocalDate())
+        this == calendar.current(Instant.ofEpochMilli(at).atZone(calendar.zone).toLocalDate())
 
     private fun resolveOwner(): SchoolAccountId? {
         if (owner.isBlank()) return null

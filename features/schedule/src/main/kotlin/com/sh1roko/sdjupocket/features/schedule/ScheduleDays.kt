@@ -1,12 +1,18 @@
 package com.sh1roko.sdjupocket.features.schedule
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import java.time.LocalDate
 
 /** One local window for the requested dates. A teaching-week clock is a local reader only. */
-class ScheduleDays(val today: LocalDate, offsets: Set<Int>, val clockWeek: Boolean) {
+class ScheduleDays(
+    val today: LocalDate,
+    offsets: Set<Int>,
+    val clockWeek: Boolean,
+    private val calendar: SchoolCalendar = SchoolCalendar.Legacy,
+) {
     init {
         require(offsets.all { it == 0 || it == 1 })
         require(offsets.isNotEmpty() || clockWeek)
@@ -16,15 +22,15 @@ class ScheduleDays(val today: LocalDate, offsets: Set<Int>, val clockWeek: Boole
     val first = if (clockWeek) today else cards.first()
     val includeTomorrow = cards.lastOrNull()?.isAfter(first) == true
     private val requested = (cards + first).distinct()
-    val terms = requested.flatMap { listOfNotNull(AcademicTerm.current(it), adjacentTerm(it)) }.toSet()
+    val terms = requested.flatMap { listOf(calendar.current(it)) + calendar.adjacent(it) }.toSet()
 
     /** A fallback term matters only while the nominal semester cannot cover that date. */
     fun relevantTerms(window: ScheduleWindow): Set<AcademicTerm> = buildSet {
         for (date in requested) {
-            val nominal = AcademicTerm.current(date)
+            val nominal = calendar.current(date)
             add(nominal)
             if (window.termFor(date) != nominal || window[date]?.covers(date) != true) {
-                adjacentTerm(date)?.let(::add)
+                addAll(calendar.adjacent(date))
             }
         }
     }

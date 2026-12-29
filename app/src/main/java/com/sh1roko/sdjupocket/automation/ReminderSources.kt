@@ -11,6 +11,7 @@ import com.sh1roko.sdjupocket.school.SchoolSources
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -35,6 +36,7 @@ internal suspend fun reminderInputs(
     modules: ModuleSnapshot,
     now: Long,
     settings: ReminderSettings,
+    zone: ZoneId,
 ): ReminderInputs {
     if (!settings.active || owner.isBlank() || now <= 0L) return ReminderInputs()
     val session = ServiceLocator.sessionStore
@@ -46,14 +48,14 @@ internal suspend fun reminderInputs(
     val courses = if (settings.shouldRead(ReminderKind.COURSE, modules)) readLocal {
         val host = ServiceLocator.schedule
         if (host.visit.key !== school) return@readLocal null
-        courseReminders(now, host.localWindow(campusDate(now)), school.source.id)
+        courseReminders(now, host.localWindow(campusDate(now, zone)), school.source.id)
     } else null
     val room = if (settings.shouldRead(ReminderKind.ELECTRICITY, modules) && current()) {
         readLocal { ServiceLocator.readElectricityRoom().takeIf(String::isNotBlank) }
     } else null
     val power = if (room != null) readLocal {
-        val reading = ServiceLocator.electricity.read { latest(room, campusDate(now)) }
-        powerReading(room, reading)
+        val reading = ServiceLocator.electricity.read { latest(room, campusDate(now, zone)) }
+        powerReading(room, reading, zone)
     } else null
     val homework = if (settings.shouldRead(ReminderKind.HOMEWORK, modules) && current()) {
         readLocal {
@@ -68,7 +70,7 @@ internal suspend fun reminderInputs(
     return ReminderInputs(courses, homework, power?.takeIf { it.sourceId == ServiceLocator.electricityRoom })
 }
 
-private fun campusDate(now: Long) = Instant.ofEpochMilli(now).atZone(ReminderEngine.DEFAULT_ZONE).toLocalDate()
+private fun campusDate(now: Long, zone: ZoneId) = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
 /** A malformed source is unavailable. Independent modules can still supply valid items. */
 private inline fun <T> readLocal(block: () -> T?): T? = try {
@@ -82,7 +84,8 @@ private inline fun <T> readLocal(block: () -> T?): T? = try {
 internal fun courseReminders(
     now: Long, window: ScheduleWindow, school: SchoolId = SchoolId.Sdju,
 ): List<ReminderItem>? {
-    val today = campusDate(now)
+    val zone = window.schoolCalendar.zone
+    val today = campusDate(now, zone)
     val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
         val projection = window[date] ?: return@mapNotNull null
         if (projection.updatedAt !in 1L..now) return@mapNotNull null
@@ -93,7 +96,7 @@ internal fun courseReminders(
             } catch (_: DateTimeParseException) {
                 return@lesson null
             }
-            val at = date.atTime(start).atZone(ReminderEngine.DEFAULT_ZONE).toInstant().toEpochMilli()
+            val at = date.atTime(start).atZone(zone).toInstant().toEpochMilli()
             // Renaming a lesson or correcting its room should not create a second occurrence.
             val id = entry.customId?.let { reminderDigest("custom", it) }
                 ?: reminderDigest("lesson", entry.originalName)
@@ -105,11 +108,13 @@ internal fun courseReminders(
 }
 
 /** The meter stores a reading day, not a refresh timestamp. The engine enforces the 48h limit. */
-internal fun powerReading(room: String, reading: ElecReading?): PowerReading? {
+internal fun powerReading(
+    room: String, reading: ElecReading?, zone: ZoneId = ReminderEngine.DEFAULT_ZONE,
+): PowerReading? {
     if (room.isBlank() || reading == null || reading.roomId != room) return null
     val value = reading.balance?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
     val date = readLocal { LocalDate.parse(reading.date) } ?: return null
-    val at = date.atStartOfDay(ReminderEngine.DEFAULT_ZONE).toInstant().toEpochMilli()
+    val at = date.atStartOfDay(zone).toInstant().toEpochMilli()
     return PowerReading(value, at, room)
 }
 

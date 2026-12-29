@@ -1,11 +1,12 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 internal object ReminderEngine {
-    val DEFAULT_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+    val DEFAULT_ZONE: ZoneId get() = SchoolCalendar.Legacy.zone
     private const val MINUTE = 60_000L
     private const val DAY = 24 * 60 * MINUTE
     private const val MAX_AGE = 2 * DAY

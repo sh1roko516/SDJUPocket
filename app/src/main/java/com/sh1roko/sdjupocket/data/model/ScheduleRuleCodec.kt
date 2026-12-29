@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.model
 
+import com.sh1roko.sdjupocket.school.SchoolId
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -9,8 +10,12 @@ import java.io.DataOutputStream
 internal object ScheduleRuleCodec {
     const val MAX_BYTES = 12 * 1024
 
-    fun encode(rule: ScheduleRule): ByteArray = with(rule) {
-        validate()
+    // The table and archive envelope can be read before the active school adapter is bound.
+    // Keep the original school's five-slot format strict. Each adapter checks its actual range.
+    fun storageSlots(school: SchoolId): Int = if (school == SchoolId.Sdju) 5 else 16
+
+    fun encode(rule: ScheduleRule, slotCount: Int = 5): ByteArray = with(rule) {
+        validateSlots(slotCount)
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
             out.writeByte(1)
@@ -34,7 +39,7 @@ internal object ScheduleRuleCodec {
         bytes.toByteArray()
     }
 
-    fun decode(bytes: ByteArray): ScheduleRule {
+    fun decode(bytes: ByteArray, slotCount: Int = 5): ScheduleRule {
         require(bytes.size in 1..MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).run {
             require(readUnsignedByte() == 1)
@@ -49,7 +54,7 @@ internal object ScheduleRuleCodec {
                 teacher = readUTF(), note = readUTF(),
             )
             require(available() == 0)
-            rule.validate()
+            rule.validateSlots(slotCount)
             rule
         }
     }
