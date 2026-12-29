@@ -43,17 +43,18 @@ internal fun AppDatabase.snapshot(
     schedule: ScheduleArchive,
     workspace: WorkspaceState? = null,
     reminders: ReminderSettings? = null,
+    checkActive: () -> Unit,
 ): AccountBackup {
     val readings: List<ElecReading>
     val transactions: List<CardTx>
     val balances: List<BalanceSnapshot>
     val courses: List<CourseBackup>
-    val academic: List<AcademicRow>
-    val omitted: Int
+    val source: SchoolAccountId
+    val academic: AcademicExport
     val rules: List<ScheduleRule>
     synchronized(this) {
         val id = findAccount(owner)?.id ?: -1L
-        val source = SchoolAccountId(schedule.school, id)
+        source = SchoolAccountId(schedule.school, id)
         val original = schedule.school == SchoolId.Sdju
         var remaining = BackupCodec.MAX_ROWS
         fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
@@ -81,9 +82,12 @@ internal fun AppDatabase.snapshot(
         courses = raw.map(schedule::readCourse)
         val headers = academicHeaders(source, BackupCodec.MAX_ROWS + 1)
         academic = academicForExport(headers) { keys -> academicRows(source, keys) }
-        omitted = headers.size - academic.size
         rules = scheduleRules(source)
     }
+    // The exported rows are frozen. Do not hold the database monitor while decoding old history,
+    // checking the session or observing cancellation.
+    checkActive()
+    academic.verifyOmitted(checkActive) { keys -> academicRows(source, keys) }
     return AccountBackup(
         owner = owner,
         room = room.takeIf { it.matches(Regex("[0-9]{6}")) && readings.any { row -> row.roomId == room } }.orEmpty(),
@@ -91,8 +95,8 @@ internal fun AppDatabase.snapshot(
         transactions = transactions,
         balances = balances,
         courses = courses.map(schedule::forExport),
-        academic = academic,
-        omittedGradeTerms = omitted,
+        academic = academic.rows,
+        omittedGradeTerms = academic.omittedCount,
         rules = rules,
         appearance = appearance,
         workspace = workspace,
@@ -102,20 +106,50 @@ internal fun AppDatabase.snapshot(
     ).also { it.checkScope() }
 }
 
-/** Keep every listed semester (even a stale one), then the newest unlisted history that fits. */
+internal class AcademicExport(
+    val rows: List<AcademicRow>,
+    private val omitted: List<AcademicHeader> = emptyList(),
+) {
+    val omittedCount get() = omitted.size
+
+    fun verifyOmitted(checkActive: () -> Unit, read: (List<String>) -> List<AcademicRow>) {
+        // Limit each database visit to four payloads. The order of an IN query is unspecified.
+        omitted.asSequence().chunked(4).forEach { batch ->
+            checkActive()
+            val saved = read(batch.map { it.key }).associateBy { it.key }
+            for (header in batch) {
+                val row = saved[header.key]
+                if (row == null || row.fetchedAt != header.fetchedAt || row.payload.size != header.bytes) {
+                    throw BackupFailure("教务记录已更新，请重新导出")
+                }
+                checkAcademicCache { row.validate() }
+            }
+        }
+    }
+}
+
+private inline fun <T> checkAcademicCache(read: () -> T): T = try {
+    read()
+} catch (_: IOException) {
+    throw BackupFailure("教务缓存不完整，请刷新后重新导出")
+} catch (_: IllegalArgumentException) {
+    throw BackupFailure("教务缓存异常，请刷新后重新导出")
+}
+
+/** Freeze the current index, referenced terms and newest history that fits in a single snapshot. */
 internal fun academicForExport(
     headers: List<AcademicHeader>,
     read: (List<String>) -> List<AcademicRow>,
-): List<AcademicRow> {
-    if (headers.isEmpty()) return emptyList()
+): AcademicExport {
+    if (headers.isEmpty()) return AcademicExport(emptyList())
     if (headers.size > BackupCodec.MAX_ROWS) throw BackupFailure("教务记录过多，已超出备份上限")
     fun load(batch: List<AcademicHeader>): List<AcademicRow> {
         if (batch.sumOf { it.bytes.toLong() } > BackupCodec.MAX_BYTES) throw BackupFailure("教务记录超过 16 MB 限制")
         return read(batch.map { it.key }).also { require(it.size == batch.size) }
     }
-    try {
+    return checkAcademicCache {
         require(headers.all { it.bytes in 1..AcademicRow.MAX_BYTES })
-        if (headers.size <= AcademicRow.MAX_ROWS) return load(headers)
+        if (headers.size <= AcademicRow.MAX_ROWS) return@checkAcademicCache AcademicExport(load(headers))
         require(headers.mapTo(hashSetOf()) { it.key }.size == headers.size)
         val index = headers.singleOrNull { it.key == AcademicSection.Grades.key }
             ?: throw BackupFailure("无法确定当前成绩目录，请刷新成绩后重新导出")
@@ -124,13 +158,7 @@ internal fun academicForExport(
         val remaining = AcademicRow.MAX_ROWS - required.size
         if (remaining < 0) throw BackupFailure("当前教务记录过多，已超出备份上限")
         val ordered = history.sortedWith(compareByDescending<AcademicHeader> { it.fetchedAt }.thenBy { it.key })
-        // Never silently omit a corrupt row. Bound temporary payloads even after many merges.
-        ordered.drop(remaining).chunked(4).forEach { batch -> load(batch).forEach { it.validate() } }
-        return load(required + ordered.take(remaining))
-    } catch (_: IOException) {
-        throw BackupFailure("教务缓存不完整，请刷新后重新导出")
-    } catch (_: IllegalArgumentException) {
-        throw BackupFailure("教务缓存异常，请刷新后重新导出")
+        AcademicExport(load(required + ordered.take(remaining)), ordered.drop(remaining))
     }
 }
 

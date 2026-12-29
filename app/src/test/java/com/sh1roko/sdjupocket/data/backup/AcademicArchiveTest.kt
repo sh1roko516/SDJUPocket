@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.local.db.AcademicHeader
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
+import java.util.concurrent.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -18,9 +19,10 @@ import org.junit.Test
 internal fun academicForExport(rows: List<AcademicRow>): List<AcademicRow> {
     val byKey = rows.associateBy { it.key }
     val headers = rows.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }
-    return academicForExport(headers) { keys ->
-        if (keys.size == rows.size) rows else keys.map(byKey::getValue)
-    }
+    fun read(keys: List<String>) = if (keys.size == rows.size) rows else keys.map(byKey::getValue)
+    val export = academicForExport(headers, ::read)
+    export.verifyOmitted({}, ::read)
+    return export.rows
 }
 
 class AcademicArchiveTest {
@@ -146,18 +148,42 @@ class AcademicArchiveTest {
             rows(100..101, 20).first()
         val byKey = data.associateBy { it.key }
         val requests = mutableListOf<Int>()
-        val selected = academicForExport(data.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }) { keys ->
+        fun read(keys: List<String>): List<AcademicRow> {
             requests.add(keys.size)
-            keys.map(byKey::getValue)
+            return keys.reversed().map(byKey::getValue)
         }
+        val snapshot = academicForExport(data.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }, ::read)
+        val selected = snapshot.rows
+        assertEquals(listOf(1, AcademicRow.MAX_ROWS), requests)
+        assertEquals(870, snapshot.omittedCount)
+        snapshot.verifyOmitted({}, ::read)
         assertEquals(AcademicRow.MAX_ROWS, selected.size)
         assertEquals(listOf("100", "101"), grades.restore(selected)!!.data.map { it.semester })
-        assertEquals(1, requests.first())
-        assertTrue(requests.dropLast(1).all { it <= 4 })
-        assertEquals(AcademicRow.MAX_ROWS, requests.last())
+        assertTrue(requests.drop(2).all { it <= 4 })
         assertEquals(data.size + 1, requests.sum())
         val huge = (1..17).map { AcademicHeader("grade:$it", 1L, AcademicRow.MAX_BYTES) }
         assertThrows(BackupFailure::class.java) { academicForExport(huge) { error("must not load payloads") } }
+    }
+
+    @Test fun historyVerificationHonorsCancellationAndRefusesRacedRows() {
+        val history = rows(1..128, 10).drop(1) + rows(129..145, 15)
+        val byKey = history.associateBy { it.key }
+        val headers = history.map { AcademicHeader(it.key, it.fetchedAt, it.payload.size) }
+        val snapshot = academicForExport(headers) { keys -> keys.map(byKey::getValue) }
+        var batches = 0
+        assertThrows(CancellationException::class.java) {
+            snapshot.verifyOmitted({ if (batches == 1) throw CancellationException() }) { keys ->
+                batches++
+                keys.map(byKey::getValue)
+            }
+        }
+        assertEquals(1, batches)
+        assertThrows(BackupFailure::class.java) { snapshot.verifyOmitted({}) { emptyList() } }
+        assertThrows(BackupFailure::class.java) {
+            snapshot.verifyOmitted({}) { keys ->
+                keys.map { AcademicRow(it, 99, byKey.getValue(it).payload) }
+            }
+        }
     }
 
     @Test fun oversizedSnapshotsCannotGuessTheIndexOrDiscardInvalidRows() {

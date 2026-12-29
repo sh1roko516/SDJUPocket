@@ -84,24 +84,24 @@ internal class BackupRepository(
         val appearance = if (includeAppearance) settings.current else null
         val state = if (includeAppearance) publish { workspace.snapshot(owner) } else null
         val reminderSettings = if (includeAppearance) reminders.exportSettings() else null
+        val context = currentCoroutineContext()
+        fun checkExport() {
+            context.ensureActive()
+            checkSession()
+            if (includeStudy && studyRevision != session.studyRevisions.value) {
+                throw BackupFailure("学习通账号已变更，请重新导出")
+            }
+        }
         val data = db.snapshot(
             owner, if (schoolDataOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
-            workspace = state, reminders = reminderSettings,
+            workspace = state, reminders = reminderSettings, checkActive = ::checkExport,
         )
-        val context = currentCoroutineContext()
         fun write(files: WallpaperFiles?): String {
             if (data.size == 0 && study == null && appearance == null && files == null) {
                 throw BackupFailure("当前账号还没有可备份的数据")
             }
             var opened = false
             try {
-                fun checkExport() {
-                    context.ensureActive()
-                    checkSession()
-                    if (includeStudy && studyRevision != session.studyRevisions.value) {
-                        throw BackupFailure("学习通账号已变更，请重新导出")
-                    }
-                }
                 BackupCodec.write(data, password, files, ::checkExport) {
                     checkExport()
                     val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
