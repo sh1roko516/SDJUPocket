@@ -36,7 +36,7 @@ private suspend fun WebView.project(script: String): String? = suspendCancellabl
 }
 
 internal enum class StationUse(val module: Builtin) {
-    Account(Builtin.Host), Summary(Builtin.Station), Page(Builtin.Station),
+    Account(Builtin.Host), Summary(Builtin.Station), Page(Builtin.StationView),
 }
 
 /** A short-lived renderer for one exact document. Authentication redirects are rejected. */
@@ -60,7 +60,7 @@ internal fun StationDocument(
     var failure by remember { mutableStateOf<PickupResult?>(null) }
     val session = ServiceLocator.sessionStore
     val account = session.stationAccounts.collectAsState().value
-    val current = remember(use, profile) {
+    val current = remember(use, profile, page) {
         val generation = session.generation
         val modules = ServiceLocator.modules
         val activation = modules.current.activation(use.module)

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.stationReader
 import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
@@ -36,6 +37,7 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
     val session = ServiceLocator.sessionStore
     val account = session.stationAccounts.collectAsState().value
     val original = remember { account }
+    val reader = stationReader(original)
     val profile = original.activeProfile?.takeIf { account === original }
     val focus = LocalFocusManager.current
     var input by remember { mutableStateOf(TextFieldValue()) }
@@ -76,6 +78,7 @@ internal fun AddParcelScreen(onBack: () -> Unit, active: Boolean, onSubmitting: 
                     modifier = Modifier.fillMaxSize().padding(insets),
                     onVerification = { verification = true },
                 ) {
+                    if (it is PickupResult.Search || it == PickupResult.Unconfirmed) reader?.invalidate()
                     outcome = it
                     verification = false
                     submitted = null

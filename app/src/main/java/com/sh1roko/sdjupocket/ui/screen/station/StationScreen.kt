@@ -34,10 +34,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.stationReader
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
@@ -92,7 +92,6 @@ internal fun expireStation(profile: String) {
 @Composable
 private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> Unit, addParcel: () -> Unit) {
     val session = ServiceLocator.sessionStore
-    val counts: StationCountModel = viewModel()
     var resumed by remember { mutableStateOf(false) }
     val account = session.stationAccounts.collectAsState().value
     var expired by remember(active) { mutableStateOf(false) }
@@ -130,7 +129,8 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
             }
             return@InkScaffold
         }
-        key(profile) {
+        val reader = stationReader(account)
+        key(account) {
             fun expire() {
                 expired = true
                 expireStation(profile)
@@ -147,9 +147,8 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
                         if (it == PickupResult.LoginRequired) expire() else identity = it
                     }
                 }
-                if (packages == null) {
-                    StationDocument(StationPage.Pending, profile, Modifier.fillMaxSize()) {
-                        counts.accept(profile, it)
+                if (packages == null && reader != null) {
+                    PendingDocument(reader, profile, Modifier.fillMaxSize()) {
                         if (it == PickupResult.LoginRequired) expire() else packages = it
                     }
                 }

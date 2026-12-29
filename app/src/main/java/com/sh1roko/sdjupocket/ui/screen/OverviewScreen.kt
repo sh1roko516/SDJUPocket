@@ -4,7 +4,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -39,7 +38,6 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.features.study.assignmentSummary
-import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.SummaryInput
 import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
@@ -49,7 +47,6 @@ import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
-import com.sh1roko.sdjupocket.ui.screen.station.StationCount
 import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
 import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
@@ -113,12 +110,6 @@ internal fun OverviewScreen(
         onPauseOrDispose { viewModel.onScreenHidden() }
     }
     val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
-    // A single visible instance owns the WebView. All copies observe the same count.
-    val stationLeader by remember(cards, scroll) {
-        val candidates = cards.filter { it.item == OverviewItem.Station && it.options[OverviewOption.ParcelCount] }
-            .map { it.instance }.toSet()
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key in candidates }?.key }
-    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
         val rows = remember(cards, wide) { overviewRows(cards, wide) { it.item } }
@@ -196,19 +187,11 @@ internal fun OverviewScreen(
                     }
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
                     card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
-                    card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
-                        val open = { onOpen(Destination.Station) }
-                        if (options[OverviewOption.ParcelCount]) {
-                            StationCount(active && stationLeader == instance.instance, model = androidx.lifecycle.viewmodel.compose.viewModel(moduleOwner(Builtin.Station))) { count, hint ->
-                                StationSummary(options, count, hint, open)
-                            }
-                        } else StationSummary(options, null, "查看身份码与包裹详情", open)
-                    }
                     else -> {
                         val summary = modules.summary(card)
                         val render = renderers[summary]
                         if (summary != null && render != null) {
-                            val open: (() -> Unit)? = summary.destination?.let { target -> { onOpen(target) } }
+                            val open: (() -> Unit)? = summary.destination?.takeIf(modules::allows)?.let { target -> { onOpen(target) } }
                                 ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
                             render(SummaryInput(active && inView, courses, instance.offset, clock, options, open))
                         } else OverviewDetail("暂时无法展示该卡片")
@@ -242,7 +225,7 @@ internal fun StationSummary(options: OverviewOptions, count: String?, hint: Stri
             if (count == null) LoadingHint("正在查询待取包裹")
             else MetricText(count, style = MiuixTheme.textStyles.title3)
         }
-        if (options[OverviewOption.StationHint]) OverviewDetail(hint)
+        if (options[OverviewOption.StationHint] || (onOpen == null && !options[OverviewOption.ParcelCount])) OverviewDetail(hint)
     }
 }
 

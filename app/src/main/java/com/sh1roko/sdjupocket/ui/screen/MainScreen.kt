@@ -53,8 +53,8 @@ import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.TabInput
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.rememberScheduleFactory
 import com.sh1roko.sdjupocket.modules.rememberSchoolKey
 import com.sh1roko.sdjupocket.modules.studyModel
@@ -83,7 +83,6 @@ import com.sh1roko.sdjupocket.ui.theme.TabScheduleIcon
 import com.sh1roko.sdjupocket.ui.theme.TabStudyIcon
 import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.ui.screen.station.StationCountModel
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.EntryTarget
@@ -860,7 +859,6 @@ private fun RowScope.TopBarActions(
                 val manual = modules.summary(item)?.manual ?: return@mapNotNull null
                 item to key(item) { manual(item in nativeSources) }
             }
-            val station = if (OverviewItem.Station in cards) viewModel<StationCountModel>(moduleOwner(Builtin.Station)) else null
             val refreshing = state.loading ||
                 summaries.any { (_, handle) -> handle.loading }
             RefreshAction(refreshing) {
@@ -870,7 +868,6 @@ private fun RowScope.TopBarActions(
                 for ((item, handle) in summaries) {
                     if (item in current) handle.request { refreshSources()?.contains(item) == true }
                 }
-                if (OverviewItem.Station in current) station?.refresh()
             }
         }
         MainTab.Payment -> TopBarAction("自定义") { onOpen(Destination.DadaStyle) }

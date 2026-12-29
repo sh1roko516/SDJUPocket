@@ -48,7 +48,7 @@ internal fun PickupResult.afterSubmission(submitted: Boolean): PickupResult =
     if (submitted && (this == PickupResult.LoginRequired || this == parseError)) PickupResult.Unconfirmed else this
 
 internal fun decodePickup(page: StationPage, fields: JSONObject): PickupResult = runCatching {
-    when (fields.opt("kind")) {
+    when (fields.opt("kind") as? String ?: return@runCatching parseError) {
         "login" -> PickupResult.LoginRequired
         "barcode" -> {
             require(page == StationPage.Identity)

@@ -7,6 +7,8 @@ import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration.View as WeekView
+import com.sh1roko.sdjupocket.features.station.StationRegistration
+import com.sh1roko.sdjupocket.features.station.StationRegistration.View as StationPage
 import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.features.study.StudyRegistration.View as StudyViewRegistration
 import com.sh1roko.sdjupocket.platform.api.Offer
@@ -65,7 +67,8 @@ internal enum class Builtin(
     Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
     Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
-    Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要", { MiuixIcons.Store }),
+    Station(StationRegistration.id, StationRegistration.title, StationRegistration.description, { MiuixIcons.Store }),
+    StationView(StationPage.id, StationPage.title, StationPage.description, { MiuixIcons.Store }, requires = listOf(Station)),
     Map("official.map", "校园地图", "校区切换、定位与离线底图", { MiuixIcons.Location }),
     Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录", { MiuixIcons.GridView });
 
@@ -156,19 +159,23 @@ private class Catalog {
         subtitle: String = "",
         action: String? = null,
         icon: () -> ImageVector = this.icon,
+        namespace: Builtin = this,
         content: DetailContent? = null,
     ) {
         if (content != null) details[destination] = content
-        val page = Contribution(this, "$id/$key", title, destination.name)
+        // A view split must not invalidate earlier workspace, backup or shortcut identifiers.
+        require(namespace == this || namespace in requires)
+        val prefix = namespace.id
+        val page = Contribution(this, "$prefix/$key", title, destination.name)
         require(destinations.put(destination, page) == null)
         this@Catalog.pages += page
         if (group != null) {
-            val setting = Contribution(this, "$id/entry.$key", title, destination.name)
+            val setting = Contribution(this, "$prefix/entry.$key", title, destination.name)
             this@Catalog.settings += setting
             rows += Row(group, position, MoreEntry(setting.id, title, subtitle, destination, icon))
         }
         // Actions only open a known destination. Editing credentials and making payments stay with the host.
-        if (action != null) this@Catalog.actions += Contribution(this, "$id/$action", title, destination.name)
+        if (action != null) this@Catalog.actions += Contribution(this, "$prefix/$action", title, destination.name)
     }
 
     /** The registry holds a provider, never a particular page's session or callbacks. */
@@ -187,7 +194,10 @@ private class Catalog {
 
     fun Builtin.card(key: String, item: OverviewItem, content: SummaryContent? = null) {
         if (content != null) {
-            content.destination?.let { require(destinations[it]?.owner == this) }
+            content.destination?.let {
+                val page = destinations.getValue(it).owner
+                require(this == page || this in page.requires)
+            }
             summaries[item] = content
         }
         val card = Contribution(this, "$id/$key", item.title, item.id)
@@ -266,7 +276,7 @@ private val catalog: Catalog = Catalog().apply {
         for (route in AcademicRegistration.Page.entries) {
             val entry = route.binding(icon)
             page(entry.key, route.destination, entry.title, Section.School, entry.position,
-                entry.subtitle, entry.action, entry.icon, entry.content)
+                entry.subtitle, entry.action, entry.icon, content = entry.content)
         }
         for (summary in AcademicRegistration.Summary.entries) card(summary.key, summary.item, summary.content())
     }
@@ -286,11 +296,16 @@ private val catalog: Catalog = Catalog().apply {
         page("style", Destination.DadaStyle, "自定义达达码")
         card("balance", OverviewItem.Card)
     }
+    with(Builtin.StationView) {
+        page(
+            StationPage.page, Destination.Station, StationPage.title, Section.Life,
+            StationPage.position, StationPage.description, StationPage.action, namespace = Builtin.Station,
+        ) { active, back -> StationScreen(onBack = back, active = active) }
+    }
     with(Builtin.Station) {
-        page("parcels", Destination.Station, title, Section.Life, 40, "身份码与待取包裹", "open") {
-            active, back -> StationScreen(onBack = back, active = active)
-        }
-        card("summary", OverviewItem.Station)
+        val reader = StationRegistration.reader
+        service(reader.module, reader.offer, reader.title)
+        card(StationRegistration.summary, OverviewItem.Station, stationSummary())
     }
     Builtin.Map.page("campus", Destination.CampusMap, "校园地图", Section.Life, 30, "校区切换、定位与离线底图", "open") {
         active, back -> CampusMapScreen(onBack = back, active = active)

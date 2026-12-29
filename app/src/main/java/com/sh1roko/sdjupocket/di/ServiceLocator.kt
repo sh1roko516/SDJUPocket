@@ -43,7 +43,7 @@ import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.session.CachedJwglSession
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
-import com.sh1roko.sdjupocket.features.study.StudyRegistration
+import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.school.ScheduleAdapter
@@ -136,8 +136,11 @@ object ServiceLocator {
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 
+    private val stationServices by lazy { stationReaders(sessionStore, modules) }
+    internal val station get() = stationServices.current()
+
     private val studyReaders by lazy {
-        AccountServices(sessionStore.accounts, modules, Builtin.Study, StudyRegistration.reader.offer, sessionStore.studyRevisions) {
+        AccountServices(sessionStore.accounts, modules, Builtin.Study, StudyCapabilities.reader, sessionStore.studyRevisions) {
             studyRuntime(sessionStore, modules, checkCurrent = it)
         }
     }
