@@ -17,6 +17,7 @@ import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
 import com.sh1roko.sdjupocket.data.model.Semester
@@ -465,10 +466,9 @@ class ScheduleViewModel internal constructor(
         val school = result.origin == ScheduleOrigin.SCHOOL
         val rows = currentRules?.rows
         val rules = when {
-            !school -> ScheduleRules(result.localRules, semester)
-            rows == null -> ScheduleRules.Empty
-            state.origin == result.origin && state.loaded && state.rulesReady && semester == state.semester -> state.rules
-            else -> ScheduleRules(rows, semester)
+            school && rows == null -> ScheduleRules.Empty
+            school && state.origin == result.origin && state.loaded && state.rulesReady && semester == state.semester -> state.rules
+            else -> ScheduleProjection(result, rows.orEmpty()).rules
         }
         val reset = !state.loaded || state.origin != result.origin || state.semester != semester
         rememberChoice(term)

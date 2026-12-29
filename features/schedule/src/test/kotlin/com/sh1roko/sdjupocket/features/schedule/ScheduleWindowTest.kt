@@ -3,6 +3,9 @@ package com.sh1roko.sdjupocket.features.schedule
 import com.sh1roko.sdjupocket.data.model.*
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -44,6 +47,49 @@ class ScheduleWindowTest {
         val local = school.copy(origin = ScheduleOrigin.MANUAL)
         assertEquals(1, ScheduleProjection(school, listOf(hide)).entriesOn(monday).size)
         assertEquals(2, ScheduleProjection(local, listOf(hide)).entriesOn(monday).size)
+    }
+
+    @Test fun dayAndWeekShareTheManualIndexAcrossConcurrentReads() = runBlocking {
+        val rule = ScheduleRule(RuleKind.Add, weekday = 1, slot = 1, weeks = setOf(1, 2), name = "自习")
+        val snapshot = ScheduleLoadResult(
+            ScheduleIndex.Empty, 1, true, origin = ScheduleOrigin.MANUAL, localRules = listOf(rule),
+        )
+        val source = object : ScheduleSource by source({ error("school rules") }, { null }) {
+            override suspend fun cached(term: AcademicTerm, readOnly: Boolean) = snapshot.takeIf { term == autumn }
+        }
+        val indexes = List(16) { i ->
+            async(Dispatchers.Default) {
+                val window = if (i % 2 == 0) readScheduleWeek(source, monday, false) else readScheduleWindow(source, monday, true)
+                assertEquals("自习", window.entriesOn(monday)!!.single().name)
+                window[monday]!!.rules
+            }
+        }.awaitAll()
+        indexes.forEach { assertSame(indexes.first(), it) }
+    }
+
+    @Test fun replacingAnImportedSnapshotAtTheSameRevisionDoesNotCarryItsEdits() {
+        val firstRoom = ScheduleRule(RuleKind.Edit, target = "第一节", place = "一楼")
+        val old = ScheduleLoadResult(cache, 1, true, origin = ScheduleOrigin.ICS, localRules = listOf(firstRoom))
+        val changed = old.copy(localRules = listOf(firstRoom.copy(place = "二楼")))
+        fun read(snapshot: ScheduleLoadResult) = ScheduleProjection(snapshot, emptyList())
+        val before = read(old)
+        val after = read(changed)
+        assertSame(before.rules, read(old).rules)
+        assertNotSame(before.rules, after.rules)
+        assertEquals("一楼", before.entriesOn(monday).first().place)
+        assertEquals("二楼", after.entriesOn(monday).first().place)
+        assertEquals("", read(changed.copy(localRules = emptyList())).entriesOn(monday).first().place)
+    }
+
+    @Test fun aCachedSchoolDocumentAlwaysUsesTheLatestIndependentRules() {
+        val hide = ScheduleRule(RuleKind.Hide, target = "第一节")
+        val document = ScheduleLoadResult(cache, 1, true)
+        fun names(vararg edits: ScheduleRule) =
+            ScheduleProjection(document, edits.toList()).entriesOn(monday).map { it.name }
+        assertEquals(listOf("第一节", "第二节"), names())
+        assertEquals(listOf("第二节"), names(hide))
+        assertEquals(listOf("第一节"), names(hide.copy(target = "第二节")))
+        assertEquals(listOf("第一节", "第二节"), names())
     }
 
     @Test fun emptyWindowDoesNotFetchRulesOrScanOtherSemesters() = runBlocking {

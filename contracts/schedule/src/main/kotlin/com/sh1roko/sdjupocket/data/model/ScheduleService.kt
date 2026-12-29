@@ -12,6 +12,7 @@ enum class ScheduleOrigin(val title: String) { SCHOOL("教务系统"), MANUAL("�
  *
  * @param updatedAt 数据写入本地缓存的时间（毫秒）；[fromCache] 为 true 表示本次展示的是缓存
  * @param error 后台刷新失败时的原因（有缓存时只作为小字提示，不阻断展示）
+ * @param localRules 手动或 ICS 课表的规则快照。修改规则时创建新的读取结果，不能原地修改列表或周次集合。
  */
 data class ScheduleLoadResult(
     val schedule: ScheduleIndex,
@@ -21,7 +22,16 @@ data class ScheduleLoadResult(
     val origin: ScheduleOrigin = ScheduleOrigin.SCHOOL,
     val localRules: List<ScheduleRule> = emptyList(),
     val sourceRevision: Long = 0L,
-)
+) {
+    // Local edits live in this calendar document. Copies get their own index, even at the same revision.
+    // School rules can change independently of the document, so always apply the supplied rows there.
+    private val localIndex = if (origin == ScheduleOrigin.SCHOOL) null else lazy {
+        ScheduleRules(localRules, schedule.semester)
+    }
+
+    internal fun rulesFor(schoolRules: List<ScheduleRule>) =
+        localIndex?.value ?: ScheduleRules(schoolRules, schedule.semester)
+}
 
 /** A single account's cache. readOnly consumers must not migrate, create accounts or sign in. */
 interface ScheduleSource {
@@ -48,7 +58,7 @@ class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
     val schedule = result.schedule
     val updatedAt = result.updatedAt
     val origin = result.origin
-    val rules = ScheduleRules(if (origin == ScheduleOrigin.SCHOOL) rows else result.localRules, schedule.semester)
+    val rules = result.rulesFor(rows)
 
     val calendar = schedule.semester.let { semester ->
         val weeks = maxOf(schedule.totalWeeks, rules.lastWeek).coerceAtMost(60)
