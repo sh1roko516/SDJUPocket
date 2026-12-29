@@ -107,15 +107,16 @@ class NoticeHostTest {
 
     @Test fun everyResourceIsRevokedOnLogoutAndReactivation() = runBlocking {
         val first = host()
-        val image = first.article(School, row).images.values.single()
+        val image = first.article(School, first.refresh(School).list.items.single()).images.values.single()
         image.read()
         accounts.rotate(0) {}
         assertTrue(runCatching { image.read() }.exceptionOrNull() is CancellationException)
         assertTrue(runCatching { first.refresh(School) }.exceptionOrNull() is CancellationException)
         val next = host()
-        val pdf = next.article(School, row).pdf!!
+        val pdf = next.article(School, next.snapshot(School)!!.items.single()).pdf!!
         val started = CompletableDeferred<Unit>()
         onDownload = { started.complete(Unit); awaitCancellation() }
+        cached = null // A reactivated host must not return the previous service's in-memory page.
         val download = async { pdf.read() }
         withTimeout(5_000) {
             started.await()

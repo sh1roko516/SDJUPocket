@@ -1,22 +1,8 @@
 package com.sh1roko.sdjupocket.di
 
-import android.content.Context
-import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuCampusNotices
-import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuPublicNotices
 import com.sh1roko.sdjupocket.contracts.notice.*
-import com.sh1roko.sdjupocket.data.local.CredentialStore
-import com.sh1roko.sdjupocket.data.local.NoticeCache
-import com.sh1roko.sdjupocket.data.local.SessionStore
-import com.sh1roko.sdjupocket.data.mapping.NoticeIndexAdapter
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
-import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
-import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -33,42 +19,27 @@ internal fun noticeRuntime(
     if (campusSource != null) add(provider(NoticeCapabilities.campusSource, campusSource))
 })
 
-internal fun noticeRuntime(
-    context: Context,
-    session: SessionStore,
-    modules: ModuleStore,
-    directory: NoticeDirectory,
-    campusEnabled: Boolean = true,
-    credentials: () -> CredentialStore,
-): ModuleRuntime {
-    val operation = AccountOperation(session.accounts, modules, Builtin.Notice)
-    val owner = session.loginName
-    fun checkAccess() {
-        operation.check(EmptyCoroutineContext)
-        if (owner.isBlank() || owner != session.loginName) throw CancellationException("校园账号已变更")
-    }
-    val web by lazy { NoticeWeb(session, credentials, operation.generation, campusEnabled, ::checkAccess) }
-    return noticeRuntime(
-        publicSource = { SdjuPublicNotices(web) },
-        campusSource = if (campusEnabled) ({ SdjuCampusNotices(web) }) else null,
-        index = { NoticeIndexAdapter(NoticeCache(context, owner), directory, ::checkAccess, operation::commit) },
-    )
-}
-
 /**
  * Each window has its own lifetime, including image/PDF reads from detached WebView threads.
  * All windows for this login and activation resolve the same reader, feed locks and page identities.
  */
 internal class NoticeHost(
     private val binding: AccountServices<NoticeReaderService>.Binding,
+    val sections: NoticeSections = NoticeSections.Default,
 ) : NoticeReaderService, AutoCloseable {
+    constructor(binding: NoticeBinding) : this(binding.reader, binding.sections)
+
     private val window = Job()
 
-    private suspend fun <T> read(block: suspend NoticeReaderService.() -> T): T = coroutineScope {
+    private suspend fun <T> read(
+        category: NoticeCategory,
+        block: suspend NoticeReaderService.() -> T,
+    ): T = coroutineScope {
         val request = coroutineContext.job
         val stop = window.invokeOnCompletion { request.cancel() }
         try {
             ensureActive()
+            if (category !in sections.categories) throw NoticeError("当前学校不提供此栏目")
             binding.read(block)
         } finally {
             stop.dispose()
@@ -76,17 +47,19 @@ internal class NoticeHost(
         }
     }
 
-    override suspend fun snapshot(category: NoticeCategory) = read { snapshot(category) }
-    override suspend fun refresh(category: NoticeCategory, previous: NoticeList?) = read { refresh(category, previous) }
+    override suspend fun snapshot(category: NoticeCategory) = read(category) { snapshot(category) }
+    override suspend fun refresh(category: NoticeCategory, previous: NoticeList?) = read(category) { refresh(category, previous) }
     override suspend fun article(category: NoticeCategory, item: Headline): Article {
-        val article = read { article(category, item) }
+        val article = read(category) { article(category, item) }
         return article.copy(
-            pdf = article.pdf?.guard(),
-            images = article.images.mapValues { it.value.guard() },
+            pdf = article.pdf?.guard(category),
+            images = article.images.mapValues { it.value.guard(category) },
         )
     }
 
-    private fun NoticeResource.guard() = NoticeResource { this@NoticeHost.read { this@guard.read() } }
+    private fun NoticeResource.guard(category: NoticeCategory) = NoticeResource {
+        this@NoticeHost.read(category) { this@guard.read() }
+    }
 
     override fun close() = window.cancel()
 }

@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.modules
 
+import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
+import com.sh1roko.sdjupocket.contracts.notice.NoticeSections
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.ui.screen.workspaceLabel
@@ -8,6 +10,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NoticeRegistrationTest {
+    @Test fun descriptionsFollowTheActiveDirectoryAndItsOrder() {
+        val single = NoticeSections(NoticeCategory.Week to "校历周报")
+        assertEquals("校历周报", NoticeRegistration.subtitle(single))
+        val reordered = NoticeSections(NoticeCategory.Week to "本周", NoticeCategory.School to "公告")
+        assertEquals("本周与公告", NoticeRegistration.subtitle(reordered))
+    }
+
     // Deliberately independent of the new declaration. These names already exist on users' devices.
     private val page = "official.notice/inbox"
     private val action = "official.notice/open"

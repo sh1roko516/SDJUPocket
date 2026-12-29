@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * One lazy graph per campus login and module activation, shared across windows.
+ * One lazy graph per campus login, module activation and optional source revision, shared across windows.
  * Capture the binding when the consumer is created, not after dispatching the first request.
  */
 internal class AccountServices<T : Any>(
@@ -27,8 +27,8 @@ internal class AccountServices<T : Any>(
     private val modules: ModuleStore,
     private val module: Builtin,
     private val offer: Offer<T>,
-    private val revisions: StateFlow<Long>? = null,
-    private val create: () -> ModuleRuntime,
+    private val revisions: StateFlow<*>? = null,
+    private val create: (checkCurrent: () -> Unit) -> ModuleRuntime,
 ) {
     private val active = AtomicReference<Binding?>()
 
@@ -39,18 +39,20 @@ internal class AccountServices<T : Any>(
         private val activation = modules.current.activation(module)
         private val revision = revisions?.value
 
+        fun boundTo(source: Any) = revision === source
+
         fun current() = accounts.generation == generation && revision == revisions?.value && modules.current.let {
             it.enabled(module) && it.activation(module) === activation
         }
 
         private fun checkCurrent() {
-            if (!current()) throw CancellationException("账号或模块已切换")
+            if (!current()) throw CancellationException("账号、模块或来源已切换")
         }
 
         private val graph by lazy {
             checkCurrent()
             val parent = accounts.scope(generation).coroutineContext.job
-            val runtime = create()
+            val runtime = create(::checkCurrent)
             val handle = runtime.app.child()
             val lifetime = SupervisorJob(parent)
             val subscription = modules.watch(module) { lifetime.cancel() }

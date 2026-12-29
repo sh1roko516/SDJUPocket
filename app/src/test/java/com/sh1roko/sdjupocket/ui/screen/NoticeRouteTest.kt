@@ -4,11 +4,14 @@ import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuNoticeDirectory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeCategory
 import com.sh1roko.sdjupocket.contracts.notice.NoticeDirectory
 import com.sh1roko.sdjupocket.data.session.AccountLifetime
-import com.sh1roko.sdjupocket.di.AccountServices
-import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
+import com.sh1roko.sdjupocket.di.NoticeAdapter
+import com.sh1roko.sdjupocket.di.NoticeBindings
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolSource
+import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,16 +19,20 @@ import org.junit.Test
 class NoticeRouteTest {
     private val accounts = AccountLifetime()
     private val modules = ModuleStore(ModuleSnapshot(), {})
-    private val services = AccountServices(accounts, modules, Builtin.Notice, NoticeRegistration.reader.offer) {
-        error("Resolving a link must never start a reader")
-    }
     private val opened = mutableListOf<String>()
     private var warnings = 0
     private val school = SdjuNoticeDirectory.categoryUrl(NoticeCategory.School)
     private val week = SdjuNoticeDirectory.categoryUrl(NoticeCategory.Week)
 
-    private fun route(active: Boolean = true, directory: NoticeDirectory = SdjuNoticeDirectory) =
-        NoticeRoute(services.current(), directory, active, { opened += it }, { warnings++ })
+    private fun route(active: Boolean = true, directory: NoticeDirectory = SdjuNoticeDirectory): NoticeRoute {
+        val adapter = NoticeAdapter(directory) { _, _ -> error("Links must never start a reader") }
+        val services = NoticeBindings(
+            accounts, modules, SchoolSources(SchoolSource(SchoolId.Sdju, adapter)),
+            account = { error("Links must not read credentials") },
+            index = { error("Links must not open the cache") },
+        )
+        return NoticeRoute(services.current(), active, { opened += it }, { warnings++ })
+    }
 
     @Test fun detachedWindowCannotOpenQueuedLinksOrToasts() {
         val first = route()

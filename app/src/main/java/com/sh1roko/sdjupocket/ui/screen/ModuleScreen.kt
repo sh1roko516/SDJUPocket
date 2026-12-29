@@ -58,7 +58,7 @@ internal fun ModuleScreen(onBack: () -> Unit, active: Boolean) {
                         if (index > 0) SettingsRowDivider(startInset = 64.dp)
                         SettingNavRow(
                             item.title,
-                            subtitle = item.summary,
+                            subtitle = item.displaySummary(),
                             value = when {
                                 snapshot.enabled(item) -> "已启用"
                                 item.id in snapshot.disabled -> "已停用"
@@ -134,7 +134,7 @@ private fun ModuleDetail(
             SettingSwitchRow(
                 title = if (saving) "正在更新…" else "启用模块",
                 checked = enabled,
-                subtitle = if (blockers.isEmpty()) module.summary
+                subtitle = if (blockers.isEmpty()) module.displaySummary()
                 else "需要先启用" + blockers.joinToString("、") { "“${it.title}”" } + "。打开开关可一并启用。",
                 enabled = active && !saving,
                 onCheckedChange = { target ->
@@ -206,3 +206,6 @@ internal fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): St
         add(if (enable) "将沿用原有设置。" else "本机所有账号都会受影响。已有数据和布局将保留。")
     }.joinToString("\n\n")
 }
+
+@Composable
+private fun Builtin.displaySummary(): String = if (this == Builtin.Notice) noticeSubtitle() else summary
