@@ -181,7 +181,8 @@ internal class ScheduleRepository(
         }
 
         fun refresher(scope: CoroutineScope, committed: (AcademicTerm) -> Unit): ScheduleRefresh {
-            val requests = ScheduleRefreshes(scope)
+            // Sleep also consumes the short hand-off window between the overview and week page.
+            val requests = ScheduleRefreshes(scope, android.os.SystemClock::elapsedRealtimeNanos)
             return ScheduleRefresh { term ->
                 // Capture the entry before reading the selection or joining a request. A source
                 // switch (even away and back) and a restore both retire this exact entry.
@@ -190,7 +191,7 @@ internal class ScheduleRepository(
                 val entry = operation.commit(context) {
                     if (issued.current(changes.value, term)) memory.entry(owner, term.key) else null
                 } ?: return@ScheduleRefresh cached(term, readOnly = true) ?: error("课表来源已变更，请重新读取")
-                snapshot(term).result ?: refreshSchool(term, entry, requests, committed)
+                snapshot(term).result ?: refreshSchool(term, entry, requests, issued.automatic, committed)
             }
         }
 
@@ -198,10 +199,11 @@ internal class ScheduleRepository(
             term: AcademicTerm,
             entry: ScheduleMemory.Entry,
             requests: ScheduleRefreshes,
+            automatic: Boolean,
             committed: (AcademicTerm) -> Unit,
         ): ScheduleLoadResult {
             val fresh = try {
-                requests.load(entry) {
+                requests.load(entry, automatic) {
                     val context = currentCoroutineContext()
                     operation.check(context)
                     val document = schoolSource.fetch(term)

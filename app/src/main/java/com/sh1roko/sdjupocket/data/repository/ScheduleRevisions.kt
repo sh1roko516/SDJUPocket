@@ -19,7 +19,10 @@ internal class ScheduleRevisions private constructor(
     fun changedSince(previous: ScheduleRevisions, term: AcademicTerm) = this[term] !== previous[term]
 
     /** Carry the caller's selection across dispatcher/service boundaries without exposing it to the school. */
-    class Issued(private val seen: ScheduleRevisions) : AbstractCoroutineContextElement(Key) {
+    class Issued(
+        private val seen: ScheduleRevisions,
+        val automatic: Boolean = false,
+    ) : AbstractCoroutineContextElement(Key) {
         fun current(latest: ScheduleRevisions, term: AcademicTerm) = !latest.changedSince(seen, term)
 
         companion object Key : CoroutineContext.Key<Issued>

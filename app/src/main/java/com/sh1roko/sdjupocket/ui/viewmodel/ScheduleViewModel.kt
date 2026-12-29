@@ -439,7 +439,7 @@ class ScheduleViewModel internal constructor(
                 }
             }
             try {
-                apply(term, schedule.refresh(term, issued), refreshing = false)
+                apply(term, schedule.refresh(term, issued, automatic = mode == Load.Open), refreshing = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

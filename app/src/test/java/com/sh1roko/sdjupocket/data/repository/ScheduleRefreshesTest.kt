@@ -11,6 +11,55 @@ class ScheduleRefreshesTest {
     private val entry = memory.entry("A", "first")
     private val result = ScheduleLoadResult(ScheduleIndex.Empty, 20, fromCache = false)
 
+    @Test fun automaticHandoffOnlyReusesARecentSuccessForTheSameEntry() = runBlocking {
+        var time = 1L
+        val requests = ScheduleRefreshes(this) { time }
+        var calls = 0
+        suspend fun load(key: ScheduleMemory.Entry = entry, auto: Boolean = true) =
+            requests.load(key, auto) { result.copy(updatedAt = (++calls).toLong()) }
+        val first = load()
+        time += 29_999_999_999L
+        assertSame(first, load())
+        time++
+        assertNotSame(first, load())
+        val manual = load(auto = false)
+        assertEquals(3, calls)
+        assertSame(manual, load())
+        val other = memory.entry("A", "second")
+        assertNotSame(manual, load(other))
+        assertSame(manual, load())
+        load(memory.entry("A", "third"))
+        assertNotSame(manual, load())
+        memory.invalidate("A", setOf("first"))
+        assertNull(load())
+        load(memory.entry("A", "first"))
+        assertEquals(7, calls)
+    }
+
+    @Test fun failedOrCancelledManualRefreshCannotMakeTheNextOpenLookFresh() = runBlocking {
+        var now = 0L
+        val requests = ScheduleRefreshes(this) { now }
+        assertSame(result, requests.load(entry) { result })
+        assertNull(requests.load(entry) { null })
+        val cached = result.copy(fromCache = true)
+        assertSame(cached, requests.load(entry, automatic = true) { cached })
+        assertSame(result, requests.load(entry, automatic = true) { result })
+        val waiting = CompletableDeferred<Unit>()
+        val manual = launch {
+            requests.load(entry) {
+                waiting.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        waiting.await()
+        manual.cancelAndJoin()
+        val fresh = result.copy(updatedAt = 40)
+        assertSame(fresh, requests.load(entry, automatic = true) { fresh })
+        now--
+        assertSame(result, requests.load(entry, automatic = true) { result })
+        assertSame(fresh, ScheduleRefreshes(this) { now }.load(entry, automatic = true) { fresh })
+    }
+
     @Test fun sharedUntilLastReaderLeavesAndOtherTermsStayIndependent() = runBlocking {
         val requests = ScheduleRefreshes(this)
         val started = CompletableDeferred<Unit>()

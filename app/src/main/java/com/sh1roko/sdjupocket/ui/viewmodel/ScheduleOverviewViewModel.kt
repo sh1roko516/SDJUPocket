@@ -100,12 +100,12 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
 
     // Only an active visit may start a request. Keep an admitted request with the
     // window's data owner so the week page can join it even after the card leaves composition.
-    private fun fetch(term: AcademicTerm, issued: ScheduleRevisions) {
+    private fun fetch(term: AcademicTerm, issued: ScheduleRevisions, automatic: Boolean) {
         if (awaiting(term)) return
         pending[term] = issued
         viewModelScope.launch {
             try {
-                val result = host.refresh(term, issued)
+                val result = host.refresh(term, issued, automatic)
                 ensureActive()
                 if (host.current() && !host.sourceChanges.value.changedSince(issued, term)) {
                     attempts[term] = Attempt(issued[term], host.schoolWrites.value[term], !result.fromCache)
@@ -201,7 +201,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                         }
                         if (attempts[term]?.let { it.selection === selection[term] } == true) continue
                     }
-                    if (explicit == null || explicit.allowed()) fetch(term, issued)
+                    if (explicit == null || explicit.allowed()) fetch(term, issued, automatic = explicit == null)
                 }
             }
             first = false
