@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
+import java.time.YearMonth
 
 private fun electricityHistoryKey(account: String, room: String) = "elec:$account:$room"
 
@@ -36,8 +37,10 @@ class HistorySyncStore(context: Context) {
 
     fun elecCursor(account: String, room: String): ElecCursor? {
         val raw = prefs.getString(electricityHistoryKey(account, room), null) ?: return null
+        // 旧版只取第一页也可能写入完成进度。保留原键供房间归属迁移，按整月重新核对一次。
         val parts = raw.split(SEPARATOR)
-        if (parts.size != 4 || parts[0].length != 7) return null
+        if (parts.size != 5 || parts.last() != METER_FORMAT) return null
+        if (parts[0].length != 7 || runCatching { YearMonth.parse(parts[0]) }.isFailure) return null
         return ElecCursor(
             nextMonth = parts[0],
             emptyStreak = parts[1].toIntOrNull() ?: 0,
@@ -49,15 +52,16 @@ class HistorySyncStore(context: Context) {
     fun saveElecCursor(account: String, room: String, cursor: ElecCursor) {
         prefs.edit().putString(
             electricityHistoryKey(account, room),
-            listOf(cursor.nextMonth, cursor.emptyStreak, cursor.errors, if (cursor.done) 1 else 0).joinToString(SEPARATOR),
+            listOf(cursor.nextMonth, cursor.emptyStreak, cursor.errors, if (cursor.done) 1 else 0, METER_FORMAT)
+                .joinToString(SEPARATOR),
         ).apply()
     }
 
     fun cardCursor(account: String): CardCursor? {
         val raw = prefs.getString(cardKey(account), null) ?: return null
         val parts = raw.split(SEPARATOR)
-        // 旧格式只记了是否完成，无法证明中间没有缺页。升级后重新核对一次。
-        if (parts.size != 3) return null
+        // 成功交易与旧的全部交易页码不同。首次升级重新核对，旧流水仍按单号去重。
+        if (parts.size != 4 || parts.last() != CARD_FORMAT) return null
         val nextPage = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
         return CardCursor(errors = parts[0].toIntOrNull() ?: 0, done = parts[1] == "1", nextPage = nextPage)
     }
@@ -65,7 +69,7 @@ class HistorySyncStore(context: Context) {
     fun saveCardCursor(account: String, cursor: CardCursor) {
         prefs.edit().putString(
             cardKey(account),
-            listOf(cursor.errors, if (cursor.done) 1 else 0, cursor.nextPage).joinToString(SEPARATOR),
+            listOf(cursor.errors, if (cursor.done) 1 else 0, cursor.nextPage, CARD_FORMAT).joinToString(SEPARATOR),
         ).apply()
     }
 
@@ -84,5 +88,7 @@ class HistorySyncStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "sdjupocket_history_sync"
         const val SEPARATOR = "|"
+        const val METER_FORMAT = "paged"
+        const val CARD_FORMAT = "success"
     }
 }

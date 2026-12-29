@@ -1,15 +1,35 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.adapters.sdju.electricity.SdjuMeter
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.remote.elec.ElecFlowPoint
+import com.sh1roko.sdjupocket.data.remote.elec.ElecPayloadParser
 import com.sh1roko.sdjupocket.data.remote.elec.buildElecReadings
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricityUiState
 import java.time.LocalDate
+import java.time.YearMonth
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DailyElectricityUsageTest {
+    @Test fun pagedMeterHistorySelectsLatestReadingAndMovesUsageExactlyOnce() {
+        val month = YearMonth.of(2027, 1)
+        val stamps = listOf("02 08:00:00", "01 09:00:00", "01 08:00:00")
+        val points = ElecPayloadParser.month(month, "11#101") { page, _ ->
+            val usage = listOf(0, 4, 7)[page - 1]
+            JSONObject(
+                """{"data":{"pageNo":$page,"pageSize":1,"totalCount":3,"list":[
+                   {"jlsj":"2027-01-${stamps[page - 1]}","ssdm":"11#101","yestdayusage":$usage}
+                ]}}""",
+            )
+        }
+        val rows = SdjuMeter("111101").history(month, points, trusted = false)
+        assertEquals(listOf("2027-01-01", "2027-01-02"), rows.map { it.date })
+        assertEquals(mapOf("2026-12-31" to 4.0, "2027-01-01" to 0.0), dailyElectricityUsage(rows))
+    }
+
     @Test fun previousDayUsageAndMeterDayBalanceStayDistinctOnCharts() {
         val today = LocalDate.of(2026, 12, 20)
         val readings = buildElecReadings(

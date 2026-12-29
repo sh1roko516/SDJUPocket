@@ -417,7 +417,7 @@ class ElectricityRepository internal constructor(
             },
             fetchMonth = { month ->
                 checkActiveRoom()
-                query.fetchMonth(month)
+                query.fetchMonth(month, ::checkActiveRoom)
             },
         )
         backfill.run { _, readings ->

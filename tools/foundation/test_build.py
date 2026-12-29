@@ -131,6 +131,10 @@ def exercise_boundaries(project):
     # The contract only exports platform:api for release, so a debug consumer is valid.
     settings = project / "settings.gradle.kts"
     append(settings, 'include(":adapters:sdju", ":contracts:bridge", ":platform:api")')
+    append(settings, 'include(":adapters:sdju-card", ":adapters:sdju-epay")')
+    for name in ("sdju-card", "sdju-epay"):
+        write(project / "adapters" / name / "build.gradle.kts", 'plugins { id("sdjupocket.jvm.library") }')
+    append(project / "adapters/sdju-card/build.gradle.kts", 'dependencies { api(project(":adapters:sdju-epay")) }')
     adapter = project / "adapters/sdju/build.gradle.kts"
     bridge = project / "contracts/bridge/build.gradle.kts"
     write(adapter, """
@@ -176,6 +180,7 @@ def exercise_boundaries(project):
     """)
     append(adapter, """
         dependencies {
+            implementation(project(":adapters:sdju-epay"))
             implementation(project(":contracts:bridge"))
             add("releaseImplementation", project(":contracts:bridge"))
         }
@@ -187,6 +192,7 @@ def exercise_boundaries(project):
           ":features:sample --debugImplementation--> :app",
           ":features:sample --releaseApi--> :features:other",
           ":platform:runtime --implementation--> :adapters:sdju",
+          ":adapters:sdju --implementation--> :adapters:sdju-epay",
           ":adapters:sdju --implementation--> :contracts:bridge --debugApi--> :platform:api",
           ":adapters:sdju --implementation--> :contracts:bridge --releaseApi--> :platform:api",
           ":adapters:sdju --debugImplementation--> :contracts:bridge --debugApi--> :platform:api",

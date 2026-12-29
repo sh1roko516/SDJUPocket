@@ -1,0 +1,11 @@
+{
+  "revision": "ca891e98e8fa790a147bba1f6aee673cc4f26921",
+  "jsonVersion": "0.1.0",
+  "jsonSha256": "a6d81afd4f3d1f8bf52e47d64b63448524a622f6f96bb8e3e9fde22fbc124b93",
+  "version": "0.1.0",
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/data/model/EpayModels.kt": "56ac158ee5c72ee961b17f10b628d5a5be22ad7d5a7f990320d3160c844ebd41",
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/epay/EpayHtmlParser.kt": "dac7f1352b6a15480a6a4479a8a60155f889fa48e34e31f2c9bc0246aafaec27",
+    "test/kotlin/com/sh1roko/sdjupocket/data/remote/epay/EpayHtmlParserTest.kt": "2c5bdfccb8936213d4d41f177e1b9a985c261e7cf3219e98b46758f1bab2ae93"
+  }
+}

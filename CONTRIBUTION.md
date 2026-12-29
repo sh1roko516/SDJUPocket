@@ -17,7 +17,7 @@
 
 ## 开始开发
 
-制作声明式组件、维护插件工具或开发学校适配器接口，请先看 [SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK)。修改考试安排、成绩、培养方案、课表、教学日历数据、校务公告、一周安排或校内通知的解析逻辑，请在 [SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/8e53c28e98be5c453857f3593f94c2aec1f74389) 提交，再按[学校适配器同步流程](docs/DEVELOPMENT.md#上海电机学院数据适配器)同步。只开发 Android 应用时，克隆本仓库即可。跨仓变更按[开发手册](docs/DEVELOPMENT.md#声明式-sdk)更新并验证固定版本的输入文件。
+制作声明式组件、维护插件工具或开发学校适配器接口，请先看 [SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK)。修改考试安排、成绩、培养方案、课表、教学日历数据、校务公告、一周安排、校内通知、校园卡流水或宿舍用电的解析逻辑，请在 [SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/ca891e98e8fa790a147bba1f6aee673cc4f26921) 提交，再按[学校适配器同步流程](docs/DEVELOPMENT.md#上海电机学院数据适配器)同步。只开发 Android 应用时，克隆本仓库即可。跨仓变更按[开发手册](docs/DEVELOPMENT.md#声明式-sdk)更新并验证固定版本的输入文件。
 
 1. 克隆仓库，从最新的 `origin/release/v1.0.x` 创建描述目的的分支，例如 `fix/study-deadline`。
 2. 参考[开发手册](docs/DEVELOPMENT.md)安装 JDK 21 与 Android SDK，先用 Wrapper 构建 `:app:assembleDebug`。

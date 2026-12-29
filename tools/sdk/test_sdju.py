@@ -29,11 +29,12 @@ class AdapterSyncTest(unittest.TestCase):
     def test_sdk_may_advance_but_each_contract_and_json_reader_must_match(self):
         self.sdk["revision"] = "e" * 40
         (self.root / sync.LOCK).write_text(json.dumps(self.sdk), encoding="utf-8")
-        for name, (lock, sources) in self.incoming.items():
-            self.assertEqual(sdju.MODULES[name].check(self.root, sync.check(self.root)), lock)
-            for invalid in [dict(lock, adapterApi="0.2.0"), dict(lock, contracts={}), dict(lock, jsonSha256="")]:
-                with self.assertRaises(ValueError):
-                    sdju.update(self.root, {name: (invalid, sources)})
+        for name, (lock, _) in self.incoming.items():
+            module = sdju.MODULES[name]
+            self.assertEqual(module.check(self.root, sync.check(self.root)), lock)
+            for field, value in (("adapterApi", "0.2.0"), ("contracts", {}), ("jsonSha256", "")):
+                with self.subTest(module=name, field=field), self.assertRaises(ValueError):
+                    module.validate(self.root, dict(lock, **{field: value}), self.sdk)
 
     def test_refuse_new_unreviewed_inputs(self):
         for module in sdju.MODULES.values():
@@ -54,6 +55,27 @@ class AdapterSyncTest(unittest.TestCase):
         sdju.update(self.root, {"notice": (new, data)})
         self.assertEqual(self.notice.check(self.root, self.sdk), new)
         self.assertEqual(local.read_bytes(), b"uncommitted")
+
+    def test_card_and_epay_share_a_revision_without_extra_sdk_or_json_copies(self):
+        for name in ("card", "epay"):
+            self.assertEqual(["epay", "card"], [m.name for m in sdju.selection(name)])
+            with self.assertRaisesRegex(ValueError, "card 和 epay"):
+                sdju.update(self.root, {name: self.incoming[name]})
+        lock, data = self.incoming["epay"]
+        self.assertNotIn("contracts", lock)
+        self.assertNotIn("jsonSha256", self.incoming["card"][0])
+        with self.assertRaisesRegex(ValueError, "card 和 epay"):
+            sdju.update(self.root, dict(self.incoming, epay=(dict(lock, revision="0" * 40), data)))
+
+    def test_meter_can_sync_without_touching_card_or_epay(self):
+        module, = sdju.selection("electricity")
+        card = self.root / sdju.MODULES["card"].lock
+        card.write_bytes(b"local work")
+        lock, data = self.incoming["electricity"]
+        updated = dict(lock, revision="a" * 40)
+        sdju.update(self.root, {"electricity": (updated, data)})
+        self.assertEqual(updated, module.check(self.root, self.sdk))
+        self.assertEqual(b"local work", card.read_bytes())
 
     def test_snapshot_is_portable_across_windows_and_linux(self):
         for name, (lock, sources) in self.incoming.items():

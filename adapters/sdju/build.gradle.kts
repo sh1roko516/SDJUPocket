@@ -3,13 +3,8 @@ plugins {
 }
 
 dependencies {
-    api(project(":contracts:electricity"))
-    api(project(":contracts:card"))
     api(project(":contracts:seats"))
     api(project(":contracts:map"))
-    implementation(project(":core:common"))
-    implementation(libs.coroutines.core)
-    implementation(libs.jsoup)
     implementation(libs.okhttp)
     // The Android framework provides org.json at runtime.
     compileOnly(libs.json.test)

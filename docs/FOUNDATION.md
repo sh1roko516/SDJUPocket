@@ -11,6 +11,9 @@
                    ├─ implementation ──▶ :adapters:sdju-notice
                    ├─ implementation ──▶ :adapters:sdju-schedule
                    ├─ implementation ──▶ :adapters:sdju-academic
+                   ├─ implementation ──▶ :adapters:sdju-card
+                   ├─ implementation ──▶ :adapters:sdju-epay
+                   ├─ implementation ──▶ :adapters:sdju-electricity
                    ├─ implementation ──▶ :adapters:chaoxing
                    ├─ implementation ──▶ :adapters:taobao
                    ├─ implementation ──▶ :contracts:schedule
@@ -42,11 +45,12 @@
                    └─ implementation ──▶ :core:common
 :adapters:sdju-academic ─ api ─────────▶ :contracts:academic
                    └─ implementation ──▶ :core:common
-:adapters:sdju     ── api ─────────────▶ :contracts:electricity
-                   ├─ api ─────────────▶ :contracts:card
-                   ├─ api ─────────────▶ :contracts:seats
-                   ├─ api ─────────────▶ :contracts:map
-                   └─ implementation ──▶ :core:common
+:adapters:sdju-electricity ─ api ──────▶ :contracts:electricity
+:adapters:sdju-card ── api ────────────▶ :contracts:card
+                   └─ api ─────────────▶ :adapters:sdju-epay
+:adapters:sdju-epay ── implementation ─▶ :core:common
+:adapters:sdju     ── api ─────────────▶ :contracts:seats
+                   └─ api ─────────────▶ :contracts:map
 :adapters:chaoxing ── api ─────────────▶ :contracts:study
                    └─ implementation ──▶ :core:common
 :adapters:taobao   ── api ─────────────▶ :contracts:station
@@ -73,7 +77,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju-academic` 负责考试、成绩和培养方案的教务查询与解析。`:adapters:sdju` 实现抄表记录校验、一卡通流水转换、空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju-academic` 负责考试、成绩和培养方案的教务查询与解析。`:adapters:sdju-electricity` 校验房间和抄表记录。`:adapters:sdju-card` 使用 `:adapters:sdju-epay` 的交易类型，这一条单向依赖由构建规则单独检查。`:adapters:sdju` 实现空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -185,8 +189,8 @@
 
 ### 用电、校园卡与付款码
 
-- 用电的两个输入都要注册。桌面小组件使用 `latest` 和 `recent`，低电量提醒只调 `latest`。宿主的 `LocalMeterReadings` 从本机数据库读取当前房间。仅在概览或详情调用 `load` 时，来源才会打开对应房间的查询，联网、存储和续期由宿主处理。[SdjuMeter](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/electricity/SdjuMeter.kt) 检查抄表月份，同一天取最后一次抄表。`ElectricityReader` 汇总实际用电日和预计可用天数。
-- 校园卡由 `CardRepository` 提供 `CardLedger`。[SdjuCardSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSource.kt) 通过宿主提供的余额、流水回调读取一卡通，负责交易字段转换。`CardQueries` 合并同时发起的在线同步，再分别读取概览统计或详情数据。分页游标只在原账本内使用。
+- 用电的两个输入都要注册。桌面小组件使用 `latest` 和 `recent`，低电量提醒只调 `latest`。宿主的 `LocalMeterReadings` 从本机数据库读取当前房间。仅在概览或详情调用 `load` 时，来源才会打开对应房间的查询，联网、存储和续期由宿主处理。[SdjuMeter](../adapters/sdju-electricity/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/electricity/SdjuMeter.kt) 检查抄表月份，同一天取最后一次抄表。`ElectricityReader` 汇总实际用电日和预计可用天数。
+- 校园卡由 `CardRepository` 提供 `CardLedger`。[SdjuCardSource](../adapters/sdju-card/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSource.kt) 通过宿主提供的余额、流水回调读取一卡通，负责交易字段转换。`CardQueries` 合并同时发起的在线同步，再分别读取概览统计或详情数据。分页游标只在原账本内使用。
 - [BalanceBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/BalanceBindings.kt) 将两种概览卡分别绑定到数据模块。停用页面时，摘要仍可更新，移除跳转。停用宿舍用电数据还会取消后台续期和网络恢复监听。微信小程序授权仍可在登录信息中管理。
 - 达达码与校园卡详情分别依赖校园卡数据。付款码、亮度调整、消费通知和二维码样式留在宿主。达达码需要时可以独立续期当前账号的小程序授权。关闭达达码不影响校园卡同步，关闭校园卡数据会使旧付款操作失效。两种账号服务都不向声明式插件公开。
 

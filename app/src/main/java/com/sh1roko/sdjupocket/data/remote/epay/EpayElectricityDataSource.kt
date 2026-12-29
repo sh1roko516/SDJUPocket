@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.data.model.DataSourceUnavailableException
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
 import com.sh1roko.sdjupocket.data.model.ElectricityPayload
+import com.sh1roko.sdjupocket.data.remote.elec.ElecPayloadParser
 import com.sh1roko.sdjupocket.data.remote.energy.ElectricityDataSource
 
 /**
@@ -28,6 +29,9 @@ class EpayElectricityDataSource(
         val roomNo = session.roomNo
         if (roomNo.isBlank()) return null
         val bill = epayClient.queryElectric(roomNo)
+        if (!ElecPayloadParser.matchesRoom(roomNo, bill.roomName)) {
+            throw DataSourceUnavailableException("电费查询返回的房间不匹配，请核对房间号")
+        }
         val degree = bill.restDegree
             ?: throw DataSourceUnavailableException(
                 "未查询到该房间的用电数据（接口已连接，该房间可能未接入电控系统）",

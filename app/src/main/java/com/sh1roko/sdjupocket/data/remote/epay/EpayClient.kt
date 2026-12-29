@@ -94,7 +94,7 @@ class EpayClient(
         EpayHtmlParser.parseBalance(html)
     }
 
-    /** 交易流水（tabNo=1 全部），默认抓 2 页（约 40 条） */
+    /** 交易流水（tabNo=3 成功），默认抓 2 页（约 40 条） */
     @Throws(EpayException::class)
     suspend fun fetchTransactions(pages: Int = 2): List<EpayTransaction> = withContext(Dispatchers.IO) {
         val all = ArrayList<EpayTransaction>()
@@ -110,7 +110,7 @@ class EpayClient(
     /** 交易流水的某一页（按时间倒序，每页 [TRANSACTIONS_PER_PAGE] 条；不满一页就是最后一页） */
     @Throws(EpayException::class)
     suspend fun fetchTransactionPage(page: Int): List<EpayTransaction> = withContext(Dispatchers.IO) {
-        EpayHtmlParser.parseTransactions(getHtml("/epay/consume/query?pageNo=$page&tabNo=1"))
+        EpayHtmlParser.parseTransactions(getHtml("/epay/consume/query?pageNo=$page&tabNo=3"))
     }
 
     /** 宿舍剩余电量（queryelectricbill） */
@@ -128,15 +128,21 @@ class EpayClient(
             .post(form)
             .build()
         executeFollowingWebVpn(request).use { response ->
-            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw EpayException("电费接口失败（HTTP " + response.code + "）")
             }
+            val body = response.boundedBody().string()
             if (body.contains(ATRUST_PORTAL_MARKER)) {
                 throw EpayException("校园卡会话已过期")
             }
             EpayHtmlParser.parseElectric(body)
         }
+    }
+
+    private fun okhttp3.Response.boundedBody(): okhttp3.ResponseBody {
+        val content = body ?: throw EpayException("epay 返回空响应")
+        if (content.source().request(MAX_RESPONSE_BYTES + 1)) throw EpayException("epay 响应过大")
+        return content
     }
 
     private fun getHtml(path: String): String {
@@ -155,7 +161,7 @@ class EpayClient(
             if (!response.isSuccessful) {
                 throw EpayException("epay 请求失败（HTTP " + response.code + "）")
             }
-            val bytes = response.body?.bytes() ?: ByteArray(0)
+            val bytes = response.boundedBody().bytes()
             if (String(bytes, Charsets.UTF_8).contains(ATRUST_PORTAL_MARKER)) {
                 throw EpayException("校园卡会话已过期")
             }
@@ -217,6 +223,7 @@ class EpayClient(
         /** aTrust 会话失效时会把请求 307 到门户 login 页，正文里带这个路径 */
         private const val ATRUST_PORTAL_MARKER = "portal/shortcut.html"
         private const val VERIFY_PATH = "controller/v1/public/verify"
+        private const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024
         private const val MAX_VERIFY_FOLLOWS = 3
         /** aTrust 拦截页里的 JS 跳转地址：locationUrl = "https://..." */
         private val VERIFY_JS_REGEX = Regex("locationUrl\\s*=\\s*\"([^\"]+)\"")

@@ -1,0 +1,15 @@
+{
+  "revision": "ca891e98e8fa790a147bba1f6aee673cc4f26921",
+  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
+  "adapterApi": "0.1.0",
+  "version": "0.1.0",
+  "contracts": {
+    "CardHistory.kt": "2995f51ba9b871d3f5301f802e60b89cef7ec6344b9c0772528285c747310d86",
+    "CardModels.kt": "4c3463e746fc337da1fecb07b86478f9ede992d62447516c1ed2f1c9981be194",
+    "CardDataSource.kt": "f1aa1cc481af9843ca7387a9e8c7956e5ba388e940abba9058295670ccce81c3"
+  },
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSource.kt": "d5fbda09fbb616b533bd1520538487be8049e9a85c45f4eba4f2321386cd44d7",
+    "test/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSourceTest.kt": "6047c118e653ef575d2482564545cc20a3d379d24ffd50102677fd0279919a0d"
+  }
+}

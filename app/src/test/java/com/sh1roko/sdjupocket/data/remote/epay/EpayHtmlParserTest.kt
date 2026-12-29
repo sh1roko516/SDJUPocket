@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.remote.epay
 
+import com.sh1roko.sdjupocket.adapters.sdju.card.SdjuCardSource
 import com.sh1roko.sdjupocket.data.model.EpayException
 import com.sh1roko.sdjupocket.features.card.CardHistoryBackfill
 import com.sh1roko.sdjupocket.features.card.CardHistoryCursor
@@ -52,6 +53,27 @@ class EpayHtmlParserTest {
             assertEquals(6.8, item.amount, 0.001)
             assertThrows(EpayException::class.java) { EpayHtmlParser.parseTransactions(html.replace("6.80", "6.80?")) }
         }
+    }
+
+    @Test fun failedTransactionStopsBackfillWithoutAdvancingOrDiscardingBalance() = runBlocking {
+        var cursor = CardHistoryCursor(nextPage = 4)
+        var html = row.replace("</tr>", """<td><span class="label">未付款</span></td></tr>""")
+        val source = SdjuCardSource(20, { 19.5 }, { EpayHtmlParser.parseTransactions(html) })
+        assertEquals(19.5, source.fetch().balance, 0.001)
+        val saved = mutableListOf<String>()
+        val backfill = CardHistoryBackfill(
+            pageSize = 20,
+            loadCursor = { cursor },
+            saveCursor = { cursor = it },
+            fetchPage = source::fetchPage,
+            store = { rows -> saved.addAll(rows.map { it.time }); rows.size },
+        )
+        assertEquals(CardHistoryBackfill.Outcome.FAILED, backfill.run())
+        assertEquals(4, cursor.nextPage)
+        assertEquals(emptyList<String>(), saved)
+        html = html.replace("未付款", "交易成功").replace("093012", "93012")
+        assertEquals(CardHistoryBackfill.Outcome.COMPLETE, backfill.run())
+        assertEquals(listOf("2026-12-19 09:30"), saved)
     }
 
     @Test fun failedParsingKeepsTheSamePageRetryable() = runBlocking {
