@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.contracts.card.CardData
 import com.sh1roko.sdjupocket.contracts.card.CardRange
 import com.sh1roko.sdjupocket.contracts.card.TransactionPage
+import com.sh1roko.sdjupocket.contracts.card.cardToday
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -78,6 +79,8 @@ class CardViewModel : ViewModel() {
     val uiState: StateFlow<CardUiState> = _uiState.asStateFlow()
 
     private var transactionRequest = 0L
+    // Reading the summary can finish before a page read is cancelled by navigation.
+    private var transactionRevision = -1L
     private var refreshJob: Job? = null
 
     init {
@@ -85,11 +88,13 @@ class CardViewModel : ViewModel() {
         load()
     }
 
-    fun load(force: Boolean = false) {
+    fun load(force: Boolean = false) = refresh(force, localOnly = false)
+
+    private fun refresh(force: Boolean, localOnly: Boolean) {
         if (_uiState.value.loading) return
         refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
-            runCatching { binding.read { load(force) } }
+            runCatching { binding.read { if (localOnly) localData() else load(force) } }
                 .onSuccess { data ->
                     _uiState.update { it.copy(loading = false, refreshing = false, data = data) }
                     reloadTransactions()
@@ -140,21 +145,26 @@ class CardViewModel : ViewModel() {
             val updates = binding.read { historyUpdates }
             observeCardHistory(updates, _uiState.subscriptionCount, onReturn = {
                 // An empty but successful statement must not trigger a new network request.
-                if (_uiState.value.data.recentPending) load()
+                val data = _uiState.value.data
+                if (data.recentPending) load()
+                else if (data.asOf != null && data.asOf != cardToday()) refresh(force = false, localOnly = true)
             }) {
                 val refresh = refreshJob
                 refresh?.join()
-                if (refresh !== refreshJob || _uiState.value.data.revision >= updates.value) return@observeCardHistory
-                val data = try {
-                    binding.read { localData() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
                 if (refresh !== refreshJob) return@observeCardHistory
-                if (data != null && data.available) _uiState.update { it.copy(data = data) }
-                if (!_uiState.value.transactionError) reloadTransactions()
+                val revision = updates.value
+                if (_uiState.value.data.revision < revision) {
+                    val data = try {
+                        binding.read { localData() }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (refresh !== refreshJob) return@observeCardHistory
+                    if (data != null && data.available) _uiState.update { it.copy(data = data, error = null) }
+                }
+                if (transactionRevision < revision && !_uiState.value.transactionError) reloadTransactions()
             }
         }
     }
@@ -174,6 +184,9 @@ class CardViewModel : ViewModel() {
                 }
                 if (error is CancellationException) throw error
             }.getOrNull() ?: return
-        if (request == transactionRequest) _uiState.update { it.copy(transactions = page, readingTransactions = false) }
+        if (request == transactionRequest) {
+            transactionRevision = current.data.revision
+            _uiState.update { it.copy(transactions = page, readingTransactions = false) }
+        }
     }
 }

@@ -35,6 +35,7 @@ enum class ElectricityOrigin { LOCAL, METER, FALLBACK }
 
 class ElectricityReport(
     val revision: Long,
+    val asOf: LocalDate,
     val origin: ElectricityOrigin,
     val latest: ElecReading?,
     val rows: List<ElecReading>,

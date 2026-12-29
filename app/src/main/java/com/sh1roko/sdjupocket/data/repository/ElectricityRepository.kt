@@ -70,10 +70,11 @@ class ElectricityRepository internal constructor(
 
     // Backup restore is a host operation. On-screen edits must also belong to the live view.
     internal fun saveRoomNo(
-        value: String, expectedGeneration: Long, editor: ModuleStore.Admission? = null,
+        value: String, expectedGeneration: Long, expectedRoom: String, editor: ModuleStore.Admission? = null,
     ): Boolean {
         val retired = synchronized(sessionStore) {
             if (expectedGeneration != sessionStore.generation || sessionStore.loginName.isBlank()) return false
+            if (expectedRoom != roomNo) return false
             val previous = roomRevision
             val changed = roomNo != value.trim()
             val persist = {
@@ -113,6 +114,7 @@ class ElectricityRepository internal constructor(
 
     data class ElectricityData(
         internal val revision: Long = 0L,
+        internal val asOf: LocalDate? = null,
         val available: Boolean = false,
         val roomId: String = "",
         val remainingKwh: Double = 0.0,
@@ -217,6 +219,7 @@ class ElectricityRepository internal constructor(
         }
         ElectricityData(
             revision = report.revision,
+            asOf = report.asOf,
             available = latest != null,
             roomId = room.number,
             remainingKwh = latest?.balance ?: 0.0,

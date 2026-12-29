@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.sh1roko.sdjupocket.data.model.ElectricityHistory
+import java.time.LocalDate
 
 internal data class ElectricitySummaryState(
     val loading: Boolean = false,
@@ -41,6 +43,10 @@ internal class ElectricitySummaryViewModel : ViewModel() {
     private var loaded = false
     private var credentials = ElecCredentialBus.revision.value
     private var history = 0L
+    private var appliedDay: LocalDate? = null
+
+    private fun upToDate(revision: Long) =
+        revision <= history && (appliedDay == null || appliedDay == ElectricityHistory.today())
 
     fun show() {
         if (!binding.current()) return
@@ -51,10 +57,10 @@ internal class ElectricitySummaryViewModel : ViewModel() {
             launch { CampusDataChanges.events.collect { reconcile() } }
             val source = withContext(Dispatchers.IO) { ServiceLocator.electricityRepository }
             source.historyUpdates.collect { revision ->
-                if (revision <= history) return@collect
+                if (upToDate(revision)) return@collect
                 val running = request
                 running?.join()
-                if (request !== running || !binding.current() || history >= revision) return@collect
+                if (request !== running || !binding.current() || upToDate(revision)) return@collect
                 val data = try {
                     source.load(localOnly = true)
                 } catch (_: CancellationException) {
@@ -128,6 +134,7 @@ internal class ElectricitySummaryViewModel : ViewModel() {
 
     private fun publish(data: ElectricityRepository.ElectricityData) {
         history = data.revision
+        appliedDay = data.asOf
         state.update {
             it.copy(
                 electricityAvailable = data.available,

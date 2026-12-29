@@ -98,6 +98,7 @@ internal class ElectricityReader(
         val usage = dailyElectricityUsage(rows)
         return ElectricityReport(
             revision = revision,
+            asOf = today,
             origin = origin,
             latest = latest,
             rows = rows,

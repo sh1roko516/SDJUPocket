@@ -453,9 +453,12 @@ private fun ElectricitySettings(
     }
     val valid = validatedRoomNumber(room.text) != null
     fun save() {
-        if (viewModel.saveRoomNo(room.text)) {
+        if (viewModel.saveRoomNo(room.text, state.roomNo)) {
             focus.clearFocus()
             onBack()
+        } else {
+            viewModel.syncModuleState()
+            Toast.makeText(context, "未保存，请核对当前房间号后重试", Toast.LENGTH_SHORT).show()
         }
     }
 
