@@ -24,10 +24,10 @@ class SignCatalog {
     };
 
     public static void main(String[] args) throws Exception {
-        if ((args.length != 4 && args.length != 5) || ("--demo".equals(args[3]) && args.length == 5)) {
+        if ((args.length != 4 && args.length != 5) || (args.length == 5 && args[3].startsWith("--"))) {
             throw new IllegalArgumentException(
                 "Usage: java SignCatalog.java metadata.properties packageDir output.json " +
-                "(--demo | current.catalog.p12 [previous.catalog.p12])"
+                "(--unsigned | --demo | current.catalog.p12 [previous.catalog.p12])"
             );
         }
         new SignCatalog().publish(args);
@@ -42,10 +42,12 @@ class SignCatalog {
         try (var reader = Files.newBufferedReader(metadata, UTF_8)) {
             config.load(reader);
         }
-        KeyPair current = "--demo".equals(args[3]) ? demo() : key(Path.of(args[3]));
+        boolean unsigned = "--unsigned".equals(args[3]);
+        KeyPair current = unsigned ? null : "--demo".equals(args[3]) ? demo() : key(Path.of(args[3]));
         KeyPair previous = args.length == 5 ? key(Path.of(args[4])) : null;
-        String fingerprint = digest(current.getPublic().getEncoded());
+        String fingerprint = unsigned ? "" : digest(current.getPublic().getEncoded());
         Set<String> retired = new LinkedHashSet<>(csv("retiredKeys"));
+        if (unsigned && !retired.isEmpty()) throw new IllegalArgumentException("Unsigned catalog cannot retire keys");
         if (previous != null) retired.add(digest(previous.getPublic().getEncoded()));
         if (retired.size() > 64 || retired.stream().anyMatch(key -> !key.matches("[0-9a-f]{64}")))
             throw new IllegalArgumentException("Invalid retired keys");
@@ -55,9 +57,11 @@ class SignCatalog {
         int count = number("entries", 64);
         var body = new StringJoiner(",", "{", "}");
         body.add("\"schema\":1");
-        body.add("\"publicKey\":" + quote(b64(current.getPublic().getEncoded())));
-        if (previous != null) body.add("\"previousKey\":" + quote(b64(previous.getPublic().getEncoded())));
-        body.add("\"retiredKeys\":" + array(retired));
+        if (!unsigned) {
+            body.add("\"publicKey\":" + quote(b64(current.getPublic().getEncoded())));
+            if (previous != null) body.add("\"previousKey\":" + quote(b64(previous.getPublic().getEncoded())));
+            body.add("\"retiredKeys\":" + array(retired));
+        }
         body.add("\"sequence\":" + number("sequence", Integer.MAX_VALUE));
         body.add("\"issuedAtMillis\":" + quote(Long.toString(now)));
         body.add("\"expiresAtMillis\":" + quote(Long.toString(expires)));
@@ -68,6 +72,19 @@ class SignCatalog {
         if (!config.isEmpty()) throw new IllegalArgumentException("Unknown fields: " + config.keySet());
 
         byte[] payload = body.toString().getBytes(UTF_8);
+        byte[] result = unsigned ? payload : envelope(payload, current, previous);
+        if (result.length > INDEX_LIMIT) throw new IllegalArgumentException("Catalog exceeds 256 KiB");
+        Files.write(output, result, StandardOpenOption.CREATE_NEW);
+        if (unsigned) {
+            System.out.println("Unsigned community index. Package digests do not establish publisher identity.");
+        } else {
+            System.out.println("Publisher SHA-256 " + fingerprint);
+            System.out.println("Retired keys " + String.join(",", retired));
+        }
+        System.out.println("Created " + output.getFileName());
+    }
+
+    private static byte[] envelope(byte[] payload, KeyPair current, KeyPair previous) throws Exception {
         String encoded = b64(payload);
         var chunks = new StringJoiner(",", "[", "]");
         for (int i = 0; i < encoded.length(); i += 512) {
@@ -77,12 +94,7 @@ class SignCatalog {
         envelope.add("\"payload\":" + chunks);
         envelope.add("\"signature\":" + sign(current, "catalog", payload));
         if (previous != null) envelope.add("\"rotation\":" + sign(previous, "catalog rotation", payload));
-        byte[] result = envelope.toString().getBytes(UTF_8);
-        if (result.length > INDEX_LIMIT) throw new IllegalArgumentException("Catalog exceeds 256 KiB");
-        Files.write(output, result, StandardOpenOption.CREATE_NEW);
-        System.out.println("Publisher SHA-256 " + fingerprint);
-        System.out.println("Retired keys " + String.join(",", retired));
-        System.out.println("Created " + output.getFileName());
+        return envelope.toString().getBytes(UTF_8);
     }
 
     private String entry(String prefix, Path folder, KeyPair publisher, long now) throws Exception {
@@ -123,7 +135,7 @@ class SignCatalog {
         row.add("\"file\":" + quote(name));
         row.add("\"size\":" + bytes.length);
         row.add("\"sha256\":" + quote(hash));
-        row.add("\"signature\":" + sign(publisher, "plugin", bytes));
+        if (publisher != null) row.add("\"signature\":" + sign(publisher, "plugin", bytes));
         return row.toString();
     }
 
