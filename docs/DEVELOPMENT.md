@@ -71,8 +71,9 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:contracts:map`](../contracts/map/build.gradle.kts) | 底图几何、地点、图层来源与离线读写接口 |
 | [`:adapters:chaoxing`](../adapters/chaoxing/build.gradle.kts) | 课程目录、作业、考试页面解析与备用入口 |
 | [`:adapters:taobao`](../adapters/taobao/build.gradle.kts) | 淘宝页面地址与运单号约束、待取件数校验 |
-| [`:adapters:sdju-notice`](../adapters/sdju-notice/build.gradle.kts) | [独立资讯适配器](#上海电机学院资讯适配器)的固定版本源码与测试。只依赖资讯契约及解析库 |
-| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、课表查询月份、抄表记录、epay 网页解析、一卡通流水字段映射、空间预约查询和校区地图解析。需要认证时由宿主提供会话 |
+| [`:adapters:sdju-schedule`](../adapters/sdju-schedule/build.gradle.kts) | [独立课表适配器](#上海电机学院数据适配器)的固定版本源码与测试，负责查询月份、课程与校历解析、旧记录压缩 |
+| [`:adapters:sdju-notice`](../adapters/sdju-notice/build.gradle.kts) | [独立资讯适配器](#上海电机学院数据适配器)的固定版本源码与测试。只依赖资讯契约及解析库 |
+| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、抄表记录、epay 网页解析、一卡通流水字段映射、空间预约查询和校区地图解析。需要认证时由宿主提供会话 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示、排序与临期摘要、续期与本地提醒，独立登记学习页面 |
 | [`:features:station`](../features/station/build.gradle.kts) | 待取摘要读取和跨窗口复用，独立登记驿站入口与件数卡片 |
@@ -369,7 +370,7 @@ v6 新增独立的课表规则表，不改写原始课表。v5 仅新增教务�
 
 根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
 
-课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test :adapters:sdju-notice:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
+课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test :adapters:sdju-notice:test :adapters:sdju-schedule:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 
@@ -525,24 +526,37 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
 
-## 上海电机学院资讯适配器
+## 上海电机学院数据适配器
 
-[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/aa69608ca47ef69f3d08aaad007c6111ce9474db) 的 `:notice` 维护校务公告、一周安排及校内通知。应用的 `:adapters:sdju-notice` 编译该仓库的[固定源码](../adapters/sdju-notice/src)和测试，使用主应用的 `:contracts:notice`。应用单独检出即可构建，无需在本机安装适配器制品。原生适配器更新随 APK 交付。仅开发资讯实现时，可在独立仓库按其 README 构建本地 Maven 制品。
+[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/1a7c169e6862b3767964661270c310dff7346971) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
 
-### 更新资讯实现
+| 独立仓库 | 主应用快照 | 用途 |
+| --- | --- | --- |
+| `:schedule` | [课表 0.1.0](../adapters/sdju-schedule/lock.json) | 教务查询、学期过滤、课程解析、教学周和旧缓存校验 |
+| `:notice` | [资讯 0.1.1](../adapters/sdju-notice/lock.json) | 校务公告、一周安排、校内通知和正文解析 |
+| `:json` | [共用解析](../core/common/src/main/kotlin/com/sh1roko/sdjupocket/core/common/BoundedJson.kt) | 独立构建时提供限深和重复字段校验。应用核对相同源码，只编译一份 |
 
-1. 在独立仓库按其 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/aa69608ca47ef69f3d08aaad007c6111ce9474db/gradle.properties) 准备接口，修改代码和合成样本，运行 `./gradlew :notice:check :notice:publish`。核对实现版本和兼容的 SDK 接口，提交代码。
-2. 在主应用仓库执行以下命令。同步工具从指定仓库当前 Git 提交导入审核范围内的源码和用例，忽略未提交文件。宿主保留自己的构建脚本和依赖声明。再次同步前，请确认没有直接修改快照文件。
+### 更新学校实现
+
+1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/1a7c169e6862b3767964661270c310dff7346971/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :schedule:publish` 单独生成课表及其依赖。提交后再同步。
+2. 在主仓运行以下命令。省略 `--module schedule` 时处理全部模块，资讯单独更新用 `--module notice`。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
 
 ```shell
-python -B tools/sdk/sdju.py --from ../SDJUPocket-Adapter-SDJU
-python -B tools/sdk/sdju.py --check --from ../SDJUPocket-Adapter-SDJU
+python -B tools/sdk/sdju.py --module schedule --from ../SDJUPocket-Adapter-SDJU
+python -B tools/sdk/sdju.py --module schedule --check --from ../SDJUPocket-Adapter-SDJU
+python -B tools/sdk/sdju.py --check
 python -B -m unittest discover -s tools/sdk
-./gradlew :adapters:sdju-notice:test :app:testDebugUnitTest --tests '*Notice*'
+./gradlew :adapters:sdju-schedule:test :adapters:sdju-notice:test :app:testDebugUnitTest --tests '*Schedule*' --tests '*Semester*' --tests '*Notice*'
 ```
 
-3. 审阅[锁文件](../adapters/sdju-notice/lock.json)和差异。快照固定实现版本、适配器提交、原始 SDK 提交、接口版本以及资讯契约和源码摘要。仅变动无关 SDK 文件时，允许继续使用相同的资讯实现。新增文件需先调整[导入清单](../tools/sdk/sdju.py)。压缩合并后重新同步到正式提交。
-4. 只校验本地输入时运行 `python -B tools/sdk/sdju.py --check`。Gradle 编译前也会核对实际资讯契约和快照内容。若应用工作区里已有本地编辑，同步器会停止覆盖。中断后用相同提交重试。
+3. 审阅锁文件中的实现版本、提交、SDK 版本、契约和文件摘要。应用依赖由宿主维护。新增源码时先审阅[导入清单](../tools/sdk/sdju.py)。适配器压缩合并后，把快照和文档链接更新到正式提交。
+4. [编译前检查](../gradle/sdju-adapter.gradle.kts)分别核对课表的四份接口文件、资讯的三份接口文件及两者的共用 JSON 读取函数。只升级无关 SDK 工具无需同步两个模块。
+
+### 课表与学期
+
+[学校课表来源](../adapters/sdju-schedule/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/schedule/SdjuScheduleSource.kt)只向宿主传递代表月份。宿主负责教务地址、认证、响应限额、账号归属和落盘。教学日历从记录的日期及周次确定学期首周和末周。学期菜单由当前学年与已缓存学期合成，8 月还允许选择即将开始的秋季学期。没有单独的学校学期列表请求。
+
+在线数据超过 1 MiB 时保留原课表。读取旧数据时仍可解析历史大记录，导出压缩要核对起始周、末周及逐日课程。手动课表、ICS、规则、学期选择和教学日历界面继续由宿主管理。规则、概览与小组件共用同一学期索引。
 
 ### 请求与账号
 

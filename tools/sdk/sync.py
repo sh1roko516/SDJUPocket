@@ -135,8 +135,8 @@ def replace_file(dst, raw):
         Path(temporary.name).unlink(missing_ok=True)
 
 
-def write_snapshot(root, lock_name, lock, data, prefix=""):
-    """Install only validated destinations, retaining local edits and allowing interrupted retries."""
+def plan_snapshot(root, lock_name, lock, data, prefix=""):
+    """Preflight every target before writing. A partial import can be retried from the same commit."""
     target = root / lock_name
     if target.is_symlink() or target.resolve() != target:
         raise ValueError("不能通过链接更新锁文件")
@@ -156,16 +156,20 @@ def write_snapshot(root, lock_name, lock, data, prefix=""):
             if digest(current) != old.get(name):
                 raise ValueError("目标文件有本地修改，停止覆盖 " + name)
         pending[dst] = raw
-    # Commit the lock last, after every input was preflighted.
+    pending[target] = (json.dumps(lock, indent=2) + "\n").encode()
+    return pending
+
+
+def write_snapshot(pending):
+    # Each module's lock is inserted after its source files.
     for dst, raw in pending.items():
         replace_file(dst, raw)
-    replace_file(target, (json.dumps(lock, indent=2) + "\n").encode())
 
 
 def update(root, lock, data):
     validate(lock)
     check_extras(root, lock)
-    write_snapshot(root, LOCK, lock, data)
+    write_snapshot(plan_snapshot(root, LOCK, lock, data))
     return check(root)
 
 

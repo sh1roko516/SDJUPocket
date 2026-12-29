@@ -257,7 +257,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [开发手册](docs/DEVELOPMENT.md) | 搭建环境、应用架构、模块入口与本地构建 |
-| [上海电机学院适配器](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/aa69608ca47ef69f3d08aaad007c6111ce9474db) | 校务公告、一周安排和校内通知的独立源码、解析样本与[接入方式](docs/DEVELOPMENT.md#上海电机学院资讯适配器) |
+| [上海电机学院适配器](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/1a7c169e6862b3767964661270c310dff7346971) | 课表、校历和资讯的独立源码、解析样本与[接入方式](docs/DEVELOPMENT.md#上海电机学院数据适配器) |
 | [开发规范](docs/DEVELOPMENT-STANDARDS.md) | 数据隔离、会话、UI 与交付约定 |
 | [离线插件 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/README.md) | 从模板创建卡片和页面、检查权限、模拟数据并打包 |
 | [学校适配器接口](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/adapter-api) | 用 Kotlin 开发学校数据源，随应用编译 |

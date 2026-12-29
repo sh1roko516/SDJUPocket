@@ -64,8 +64,45 @@ class SdjuScheduleSourceTest {
     @Test fun oversizedLegacySnapshotsStayReadableButCannotBeNewDocuments() = runBlocking {
         val text = "测".repeat(SchedulePayload.MAX_BYTES / 3)
         val raw = """{"2026-09-07":[{"weekIndex":"1","context":"A","startTime":"08:10"}],"meta":"$text"}"""
-        assertEquals(1, SdjuScheduleFormat.decode(autumn, raw).size)
-        assertTrue(runCatching { SdjuScheduleSource { raw }.fetch(autumn) }.isFailure)
+        assertTrue(raw.length < SchedulePayload.MAX_BYTES)
+        val before = SdjuScheduleFormat.decode(autumn, raw)
+        val compact = requireNotNull(SdjuScheduleFormat.compactLegacy(autumn, raw))
+        assertTrue(SchedulePayload.fits(compact))
+        assertEquals(before.entriesOn("2026-09-07"), SdjuScheduleFormat.decode(autumn, compact).entriesOn("2026-09-07"))
+        for (payload in listOf(raw, raw.dropLast(1))) {
+            val failure = runCatching { SdjuScheduleSource { payload }.fetch(autumn) }.exceptionOrNull()
+            assertTrue(failure is SchoolScheduleError)
+            assertTrue(failure?.message.orEmpty().contains("1 MiB"))
+        }
+    }
+
+    @Test fun extendedDatesCannotAbortImportOrContributeToTheSemester() {
+        val extreme = """"-999999999-01-01":[{"weekIndex":2,"type":0}]"""
+        assertFalse(SdjuScheduleFormat.acceptsBackup(autumn, "{$extreme}"))
+        val mixed = """{$extreme,"2023-09-04":[{"weekIndex":99}],"2026-09-07":[{"weekIndex":1,"type":0}]}"""
+        assertTrue(SdjuScheduleFormat.acceptsBackup(autumn, mixed))
+        assertEquals(1, SdjuScheduleFormat.decode(autumn, mixed).totalWeeks)
+        assertThrows(IllegalArgumentException::class.java) {
+            SdjuScheduleFormat.acceptsBackup(null, """{"legacy":[{"weekIndex":61}]}""")
+        }
+    }
+
+    @Test fun emptyFinalWeekAcrossNewYearSurvivesCompactionAndExcludesSpringCourses() {
+        val raw = """{
+            "2026-09-07":[{"weekIndex":1,"type":1,"context":"甲","startTime":"08:10"}],
+            "2027-01-11":[{"weekIndex":19,"type":0}],
+            "2027-01-18":[{"weekIndex":20,"type":0,"teachingWeek":false}],
+            "2027-02-22":[{"weekIndex":1,"type":1,"context":"乙","startTime":"10:00"}]
+        }"""
+        val compact = requireNotNull(SdjuScheduleFormat.compactLegacy(autumn, raw))
+        for (payload in listOf(raw, compact)) {
+            val index = SdjuScheduleFormat.decode(autumn, payload)
+            assertEquals(19, index.totalWeeks)
+            assertEquals("2027-01-11", index.semester.mondayOf(19).toString())
+            assertTrue(index.entriesOn("2027-01-11").isEmpty())
+            assertEquals(listOf("甲"), index.courseNames())
+        }
+        assertEquals(listOf("乙"), SdjuScheduleFormat.decode(spring, raw).courseNames())
     }
 
     @Test fun decimalWeeksAreExactAndDuplicateDatesAreRejected() {

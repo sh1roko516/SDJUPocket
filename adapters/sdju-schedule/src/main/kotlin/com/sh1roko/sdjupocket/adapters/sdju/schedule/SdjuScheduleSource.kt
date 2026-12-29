@@ -20,6 +20,11 @@ class SdjuScheduleSource(private val readMonth: suspend (YearMonth) -> String) :
         // getSchedules returns a seven-month window straddling semester boundaries.
         val month = if (term.number == 1) YearMonth.of(term.startYear, 11) else YearMonth.of(term.startYear + 1, 5)
         val raw = readMonth(month)
+        // Three bytes per UTF-16 unit is an upper bound. Avoid an extra encoding for small
+        // responses. SchoolScheduleDocument still validates the payload before publication.
+        if (raw.length > SchedulePayload.MAX_BYTES / 3 && !SchedulePayload.fits(raw)) {
+            throw SchoolScheduleError("课表数据超过 1 MiB，已保留原课表")
+        }
         return SchoolScheduleDocument(term, raw, SdjuScheduleFormat.decode(term, raw))
     }
 }
@@ -118,8 +123,14 @@ object SdjuScheduleFormat : SchoolScheduleFormat {
     private fun parse(root: JSONObject, term: AcademicTerm): ScheduleIndex {
         if (root.has("error") || root.has("msg")) throw SchoolScheduleError("课表接口异常")
         val calendars = mutableMapOf<LocalDate, Calendar>()
+        val firstYear = term.startYear + (term.number - 1)
         for (key in root.keys()) {
+            // SDJU dates have four-digit years. Extended ISO years near LocalDate.MIN
+            // can underflow when walking back to the first Monday.
+            if (key.length != 10) continue
             val date = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
+            // Even a 60-week term cannot reach beyond the next calendar year.
+            if (date.year !in firstYear..(firstYear + 1)) continue
             val items = root.optJSONArray(key) ?: continue
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
