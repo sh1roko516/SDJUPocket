@@ -1,4 +1,4 @@
-package com.sh1roko.sdjupocket.data.remote.station
+package com.sh1roko.sdjupocket.adapters.taobao
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
