@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.extensions.PluginChange.Remove
 import com.sh1roko.sdjupocket.extensions.PluginChange.Rollback
 import com.sh1roko.sdjupocket.extensions.PluginChange.SelectChannel
 import com.sh1roko.sdjupocket.extensions.PluginChange.SkipVersion
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 import java.io.ByteArrayOutputStream
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -55,20 +56,71 @@ class PluginCatalogStoreTest {
         apply(Enable(ID, true))
     }
 
-    @Test fun officialNamespaceRequiresTrustedSignerAndAnOfficialImport() {
+    @Test fun namesDoNotConferOfficialStatusOrRestrictOtherChannels() {
         val store = open()
-        val id = OfficialCatalog.PREFIX + "exams"
-        val fakePackage = archive(1, id, OfficialCatalog.SOURCE)
-        val fakeRow = row(fakePackage).replace(ID, id)
-        val fakeIndex = index(1, fakeRow, OfficialCatalog.SOURCE)
-        store.reject(fakeIndex.copy(kind = CatalogKind.Official))
-        store.reject(fakeIndex)
-        store.reject(index(1, fakeRow))
-        store.reject(index(1, source = OfficialCatalog.SOURCE))
-        store.reject(Install(archive(1, id)))
-        store.reject(Install(archive(1, source = OfficialCatalog.SOURCE)))
-        store.reject(Install(fakePackage))
-        assertTrue(open().state().plugins.isEmpty())
+        val id = "pocket.components.exams"
+        val source = "pocket.components"
+        val bytes = archive(1, id, source)
+        val draft = index(1, row(bytes).replace(ID, id), source)
+        store.reject(draft.copy(kind = CatalogKind.Official))
+        store.apply(draft)
+        store.apply(InstallFromCatalog(bytes, store.entry()))
+        val installed = open().state().plugins.single()
+        assertEquals(CatalogKind.Community, installed.catalogKind)
+        store.reject(Install(archive(2, id, source), installed.pkg.sha256))
+        store.apply(Remove(id))
+        store.apply(Install(bytes))
+        assertNull(open().state().plugins.single().catalogKind)
+    }
+
+    @Test fun unsignedCommunityBindsUrlAndExactPackageWithoutTakingOverExistingTrust() {
+        val url = "https://example.org/catalog/index.json"
+        val store = open()
+        val initial = plainIndex(1, first, url)
+        assertThrows(IllegalArgumentException::class.java) { CatalogVerifier.verify(initial.bytes, nowMillis = now) }
+        store.reject(initial.copy(kind = CatalogKind.Official, indexUrl = null))
+        store.reject(initial.copy(indexUrl = "http://example.org/unsafe.json"))
+        store.reject(initial.copy(bytes = plainIndex(1, second, url).bytes))
+        store.apply(initial)
+        val restored = open()
+        val directory = restored.state().directory(CatalogKind.Community)
+        assertTrue(directory.matchesIndex(initial.bytes))
+        assertFalse(directory.catalog!!.signed)
+        assertEquals(url, directory.indexUrl)
+        restored.reject(InstallFromCatalog(second, restored.entry()))
+        restored.apply(InstallFromCatalog(first, restored.entry()))
+        restored.apply(Grant(ID, READ, true))
+        restored.apply(Enable(ID, true))
+        val old = restored.plugin()
+        assertTrue(open().plugin().enabled)
+        old.settingsOrigin.validate()
+        assertFalse(old.settingsOrigin.accepts(SettingsOrigin(old.pkg.source, old.pkg.sha256)))
+        restored.reject(plainIndex(2, second))
+        restored.reject(plainIndex(2, second, "https://example.org/other.json"))
+        restored.reject(index(2, row(second)).copy(indexUrl = url))
+        restored.apply(plainIndex(2, second, url))
+        restored.apply(InstallFromCatalog(second, restored.entry(), old.pkg.sha256))
+        assertFalse(restored.plugin().settingsOrigin.accepts(old.settingsOrigin))
+        assertFalse(restored.plugin().enabled)
+        val afterUpdate = open()
+        afterUpdate.apply(Rollback(ID))
+        assertEquals(old.settingsOrigin, afterUpdate.plugin().settingsOrigin)
+        assertTrue(afterUpdate.plugin().grants.isEmpty())
+        afterUpdate.apply(Remove(ID))
+        afterUpdate.apply(PluginChange.ForgetDirectory(CatalogKind.Community))
+        afterUpdate.apply(initial)
+        afterUpdate.apply(InstallFromCatalog(first, afterUpdate.entry()))
+        assertFalse(afterUpdate.plugin().settingsOrigin.accepts(old.settingsOrigin))
+    }
+
+    @Test fun signedCommunityCannotDowngradeAndFileUpdatesKeepTrustedUrl() {
+        val store = open()
+        val url = "https://example.org/catalog/index.json"
+        store.apply(index(1).copy(indexUrl = url))
+        store.reject(plainIndex(2, second, url))
+        store.reject(index(2).copy(indexUrl = "https://example.org/other.json"))
+        store.apply(index(2, row(second)))
+        assertEquals(url, open().state().directory(CatalogKind.Community).indexUrl)
     }
 
     @Test fun communityChoicesDoNotFallThroughToTheOfficialDirectory() {
@@ -350,6 +402,16 @@ class PluginCatalogStoreTest {
         return b64(signature.sign())
     }
 
+    private fun plainIndex(sequence: Int, bytes: ByteArray, url: String? = null): ImportCatalog {
+        val entry = row(bytes, signer = null)
+        val body = """
+            {"schema":1,"source":"test.source","contact":"Test","review":"Test","sequence":$sequence,
+             "issuedAtMillis":"$NOW","expiresAtMillis":"$EXPIRES","entries":[$entry]}
+        """.trimIndent().toByteArray()
+        val snapshot = CatalogVerifier.verify(body, nowMillis = now, allowUnsigned = true)
+        return ImportCatalog(body, snapshot.fingerprint, sequence, indexUrl = url)
+    }
+
     private fun index(
         sequence: Int,
         entries: String = row(first),
@@ -373,18 +435,21 @@ class PluginCatalogStoreTest {
 
     private fun row(
         bytes: ByteArray,
-        signer: KeyPair = this.signer,
+        signer: KeyPair? = this.signer,
         permissions: String = """["$READ"]""",
         channel: String = "stable",
         status: String = "active",
         minimum: String = "1.0.0",
-    ): String = """
-        {"id":"$ID","name":"$ID","author":"Publisher","version":"${PluginCodec.parse(bytes).version}",
-         "file":"$channel.sdplugin","sha256":"${hash(bytes)}","signature":"${signature(signer, "plugin", bytes)}",
-         "channel":"$channel","minSafeVersion":"$minimum","status":"$status","reason":"Details",
-         "category":"Study","dataUse":"Exams","changes":"Update","apiMin":1,"apiMax":1,
-         "size":${bytes.size},"updatedAtMillis":"$NOW","permissions":$permissions,"revokedVersions":[]}
-    """.trimIndent()
+    ): String {
+        val proof = signer?.let { ""","signature":"${signature(it, "plugin", bytes)}"""" }.orEmpty()
+        return """
+            {"id":"$ID","name":"$ID","author":"Publisher","version":"${PluginCodec.parse(bytes).version}",
+             "file":"$channel.sdplugin","sha256":"${hash(bytes)}"$proof,
+             "channel":"$channel","minSafeVersion":"$minimum","status":"$status","reason":"Details",
+             "category":"Study","dataUse":"Exams","changes":"Update","apiMin":1,"apiMax":1,
+             "size":${bytes.size},"updatedAtMillis":"$NOW","permissions":$permissions,"revokedVersions":[]}
+        """.trimIndent()
+    }
 
     private fun archive(major: Int, id: String = ID, source: String = "test.source"): ByteArray {
         val manifest = """

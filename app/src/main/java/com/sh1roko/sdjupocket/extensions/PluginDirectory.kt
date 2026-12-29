@@ -1,7 +1,9 @@
 package com.sh1roko.sdjupocket.extensions
 
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogRemote
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogSnapshot
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 
 /** The host chooses the trust domain before opening the file. A manifest cannot choose it. */
 internal enum class CatalogKind { Community, Official }
@@ -12,40 +14,39 @@ internal data class PluginDirectory(
     val catalogImportedAtMillis: Long? = null,
     val channel: String = "stable",
     private val skipped: Set<String> = emptySet(),
+    val indexUrl: String? = null,
 ) {
-    fun isSkipped(entry: CatalogEntry) = entry.source == catalog?.source && entry.skipKey in skipped
-}
+    fun isSkipped(entry: CatalogEntry) = entry.skipKey in skipped && entry in catalog?.entries.orEmpty()
 
-private fun reserved(value: String) = value == OfficialCatalog.SOURCE || value.startsWith(OfficialCatalog.PREFIX)
+    fun matchesIndex(bytes: ByteArray) =
+        catalog != null && bytes.size <= CatalogVerifier.MAX_INDEX_BYTES && CatalogVerifier.digest(bytes) == catalog.contentHash
 
-/** Called only after signature verification, both on import and when restoring a saved snapshot. */
-internal fun checkCatalogKind(kind: CatalogKind, index: CatalogSnapshot) {
-    when (kind) {
-        CatalogKind.Official -> {
-            require(index.source == OfficialCatalog.SOURCE && index.fingerprint == OfficialCatalog.FINGERPRINT &&
-                index.previousFingerprint == null && index.retiredKeys.isEmpty()) {
-                "官方组件目录与应用内置的发布身份不符"
-            }
-            require(index.entries.all { it.id.startsWith(OfficialCatalog.PREFIX) }) {
-                "官方组件目录包含非官方标识"
-            }
+    /** The user, never the index itself, chooses the URL. Bind unsigned sources to a single delivery path. */
+    fun checkIndexUrl(kind: CatalogKind, index: CatalogSnapshot, indexUrl: String?): String? {
+        if (kind == CatalogKind.Official) {
+            require(indexUrl == null) { "官方目录地址由应用提供" }
+            return null
         }
-        CatalogKind.Community -> {
-            require(!reserved(index.source) && index.entries.none { reserved(it.id) } &&
-                index.fingerprint != OfficialCatalog.FINGERPRINT && OfficialCatalog.FINGERPRINT !in index.retiredKeys) {
-                "社区目录不能使用官方组件的发布身份或保留标识"
-            }
+        val incoming = indexUrl?.let(CatalogRemote::validateIndexUrl)
+        val current = this.indexUrl
+        if (catalog != null && !index.signed) {
+            require(current == incoming) { "未签名目录只能通过原方式更新。更换来源前请先解除绑定。" }
         }
+        require(current == null || incoming == null || current == incoming) { "请先解除原社区目录绑定再更换地址" }
+        return incoming ?: current
     }
 }
 
-/** Namespace check only. Official installs also require a verified entry and archive signature. */
-internal fun checkPackageKind(kind: CatalogKind?, pkg: PluginPackage) {
-    if (kind == CatalogKind.Official) {
-        require(pkg.source == OfficialCatalog.SOURCE && pkg.id.startsWith(OfficialCatalog.PREFIX)) {
-            "组件来源或标识与官方目录不符"
+/** Only the pinned publisher's signature confers official status. IDs and source names are labels. */
+internal fun checkCatalogKind(kind: CatalogKind, index: CatalogSnapshot) {
+    when (kind) {
+        CatalogKind.Official -> require(index.signed && index.fingerprint == OfficialCatalog.FINGERPRINT) {
+            "官方组件目录与应用内置的发布身份不符"
         }
-    } else {
-        require(!reserved(pkg.source) && !reserved(pkg.id)) { "官方组件只能从官方目录安装" }
+        CatalogKind.Community -> require(
+            index.fingerprint != OfficialCatalog.FINGERPRINT && index.previousFingerprint != OfficialCatalog.FINGERPRINT,
+        ) {
+            "官方签名目录请从官方组件入口导入"
+        }
     }
 }

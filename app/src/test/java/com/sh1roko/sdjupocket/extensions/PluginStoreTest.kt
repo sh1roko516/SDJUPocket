@@ -273,6 +273,12 @@ class PluginStoreTest {
             null, PluginRecord(pkg, enabled = true, grants = pkg.permissions), bytes,
         ) { it() }
 
+        val pointer = directory.resolve("p-${pkg.id}.ptr")
+        val payload = pointer.readText().substringBeforeLast(" ")
+        val binding = "${directory.name} ${pkg.id} $payload".toByteArray()
+        val checksum = MessageDigest.getInstance("SHA-256").digest(binding).toHexString()
+        pointer.writeText("$payload $checksum")
+
         val store = open()
         assertTrue(store.state().plugins.isEmpty())
         assertEquals(setOf(pkg.id), store.state().quarantined)

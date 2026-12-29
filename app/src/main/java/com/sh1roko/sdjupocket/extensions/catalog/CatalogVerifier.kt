@@ -34,18 +34,21 @@ internal object CatalogVerifier {
         }
     }
 
-    /** No previous snapshot means preview only. The user must confirm the fingerprint out of band. */
+    /** Signed by default. Only a community import can opt in to a plain JSON index. */
     fun verify(
         bytes: ByteArray,
         previous: CatalogSnapshot? = null,
         nowMillis: Long = System.currentTimeMillis(),
-    ): CatalogSnapshot = decode(bytes).also {
+        allowUnsigned: Boolean = false,
+    ): CatalogSnapshot = decode(bytes, allowUnsigned).also {
         require(it.isFresh(nowMillis)) { "目录尚未生效或已经过期，请检查系统时间或选择最新目录" }
         if (previous != null) it.requireSuccessorOf(previous)
     }
 
     /** Only for the previously committed local record, never for importing a new index. */
-    fun restore(bytes: ByteArray, fingerprint: String, sequence: Int): CatalogSnapshot = decode(bytes).also {
+    fun restore(
+        bytes: ByteArray, fingerprint: String, sequence: Int, allowUnsigned: Boolean = false,
+    ): CatalogSnapshot = decode(bytes, allowUnsigned).also {
         require(it.fingerprint == fingerprint && it.sequence == sequence) { "已保存的目录身份或序号不符" }
     }
 
@@ -62,17 +65,22 @@ internal object CatalogVerifier {
         require(bytes.size == entry.size && bytes.size <= PluginCodec.MAX_ARCHIVE_BYTES) { "插件包大小与目录不符" }
         val archive = bytes.copyOf()
         require(digest(archive) == entry.sha256) { "插件包摘要与目录不符" }
-        checkSignature(snapshot.key, "plugin", archive, entry.signature)
+        snapshot.key?.let { checkSignature(it, "plugin", archive, entry.signature) }
         val pkg = PluginCodec.parse(archive)
         require(pkg.id == entry.id && pkg.version == entry.version && pkg.name == entry.name &&
-            pkg.source == snapshot.source && pkg.permissions == entry.permissions) { "插件清单与签名目录不符" }
+            pkg.source == snapshot.source && pkg.permissions == entry.permissions) { "扩展清单与目录不符" }
         require(pkg.apiMin == entry.apiMin && pkg.apiMax == entry.apiMax) { "插件宿主 API 区间与目录不符" }
         return pkg
     }
 
-    private fun decode(bytes: ByteArray): CatalogSnapshot {
+    private fun decode(bytes: ByteArray, allowUnsigned: Boolean): CatalogSnapshot {
         require(bytes.size in 1..MAX_INDEX_BYTES) { "目录为空或超过 256 KiB" }
         val envelope = PluginJson(bytes.pluginUtf8()).parse()
+        val contentHash = digest(bytes)
+        // Never retry a broken signed envelope as an unsigned index. The two formats are disjoint.
+        if (allowUnsigned && "schema" in envelope) {
+            return CatalogMetadata.parse(envelope, null, "unsigned-$contentHash", null, contentHash)
+        }
         envelope.only("payload", "signature", "rotation")
         // Chunking preserves the existing strict parser's 512-character limit on every string.
         val chunks = envelope.list("payload")
@@ -92,7 +100,7 @@ internal object CatalogVerifier {
             checkSignature(old, "catalog rotation", payload, envelope.string("rotation"))
             digest(old.encoded)
         } else null
-        return CatalogMetadata.parse(body, key, digest(key.encoded), previous)
+        return CatalogMetadata.parse(body, key, digest(key.encoded), previous, contentHash)
     }
 
     private fun publicKey(value: String): PublicKey = jca {
@@ -131,5 +139,5 @@ internal object CatalogVerifier {
         return bytes
     }
 
-    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+    internal fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 }
