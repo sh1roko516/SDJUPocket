@@ -34,6 +34,7 @@ class AcademicSessionsTest {
     private val stores = mutableListOf<AcademicAccount>()
     private var waitForExam: suspend () -> Unit = {}
     private var examCalls = 0
+    private var remoteGrades = listOf(GradeTerm("学期", emptyList(), "17", "未更新"))
 
     private fun school(id: SchoolId) = SchoolSource(id, AcademicAdapter { account ->
         assertEquals(id, account.school)
@@ -44,7 +45,7 @@ class AcademicSessionsTest {
                 waitForExam()
                 return listOf(ExamGroup(false, emptyList(), listOf(id.value)))
             }
-            override suspend fun grades() = listOf(GradeTerm("学期", emptyList(), "17", "未更新"))
+            override suspend fun grades() = remoteGrades
             override suspend fun plan(): TrainingPlan = error("unexpected online read")
         }
     })
@@ -95,6 +96,22 @@ class AcademicSessionsTest {
         assertEquals(a.value, last.read { grades.cached()!!.data.single().entries.single().title })
         assertEquals(listOf(a, b), opened)
         assertEquals(listOf(a, b, a), stores.map { it.school })
+        accounts.rotate(0L) {}
+        Unit
+    }
+
+    @Test fun invalidSemesterKeysNeverReachTheUiOrReplaceTheReadableSnapshot() = runBlocking {
+        val window = host.current()
+        val first = window.read { grades.cached()!! }
+        val second = host.current()
+        for (ids in listOf(listOf("17", "17"), listOf("bad"), (0..128).map(Int::toString))) {
+            remoteGrades = ids.map { GradeTerm("学期", emptyList(), it) }
+            val failure = runCatching { window.read { grades.refresh() } }.exceptionOrNull()
+            assertTrue(failure is AcademicError)
+            assertSame(first, second.read { grades.cached() })
+        }
+        remoteGrades = listOf(GradeTerm("同名", emptyList(), "17"), GradeTerm("同名", emptyList(), "18"))
+        assertEquals(2, second.read { grades.refresh()!!.data.size })
         accounts.rotate(0L) {}
         Unit
     }

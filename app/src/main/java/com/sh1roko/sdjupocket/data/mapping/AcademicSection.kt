@@ -19,6 +19,9 @@ import java.io.DataOutputStream
 // The persisted grade index and the per-semester key must use the same stable, bounded ID.
 private val semesterId = Regex("[0-9]{1,20}")
 
+internal fun List<GradeTerm>.hasValidSemesterKeys() =
+    size <= 128 && all { semesterId.matches(it.semester) } && mapTo(hashSetOf()) { it.semester }.size == size
+
 internal fun AcademicRow.validate() {
     require(fetchedAt > 0 && payload.size in 1..AcademicRow.MAX_BYTES)
     when (key) {
@@ -174,9 +177,7 @@ internal class AcademicSection<T : Any>(
 
         // Keep the official order, even for an empty sheet. A failed term never advances its timestamp.
         val Grades = AcademicSection<List<GradeTerm>>("grades", { terms, now ->
-            require(terms.size <= 128)
-            require(terms.all { semesterId.matches(it.semester) })
-            require(terms.mapTo(hashSetOf()) { it.semester }.size == terms.size)
+            require(terms.hasValidSemesterKeys())
             buildList {
                 add(row("grades", now) {
                     list(terms) {

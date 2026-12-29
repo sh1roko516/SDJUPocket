@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.di
 
 import com.sh1roko.sdjupocket.adapters.sdju.academic.SdjuAcademicSource
+import com.sh1roko.sdjupocket.contracts.academic.AcademicError
 import com.sh1roko.sdjupocket.contracts.academic.AcademicService
 import com.sh1roko.sdjupocket.contracts.academic.AcademicSource
 import com.sh1roko.sdjupocket.contracts.academic.AcademicStorage
@@ -8,6 +9,7 @@ import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.local.db.AcademicRestores
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
+import com.sh1roko.sdjupocket.data.mapping.hasValidSemesterKeys
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglWeb
 import com.sh1roko.sdjupocket.data.session.AcademicAccount
 import com.sh1roko.sdjupocket.data.session.AccountLifetime
@@ -35,15 +37,23 @@ internal class AcademicAdapter(private val open: ((AcademicAccount) -> AcademicS
         return object : AcademicSource {
             private val source by lazy { factory(account) }
 
-            private suspend fun online(): AcademicSource {
+            private suspend fun <T> online(fetch: suspend AcademicSource.() -> T): T {
                 val context = currentCoroutineContext()
                 account.check(context)
-                return source.also { account.check(context) }
+                val provider = source
+                account.check(context)
+                return provider.fetch().also { account.check(context) }
             }
 
-            override suspend fun exams() = online().exams()
-            override suspend fun grades() = online().grades()
-            override suspend fun plan() = online().plan()
+            override suspend fun exams() = online { exams() }
+            override suspend fun plan() = online { plan() }
+            override suspend fun grades() = online {
+                // Rejected cache saves still permit an in-memory result. Reject ambiguous
+                // list keys here, before the reader can publish or reuse the response.
+                grades().also {
+                    if (!it.hasValidSemesterKeys()) throw AcademicError("成绩目录中的学期编号异常，请稍后刷新")
+                }
+            }
         }
     }
 }
