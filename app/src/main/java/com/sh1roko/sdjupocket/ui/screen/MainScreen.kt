@@ -237,17 +237,19 @@ private fun SignedInScreen(
     }
     // Only the notice store is retired on a school change. Its retained WebView, pending
     // loads and article selection must not be rebound to a different directory.
-    val noticeVisit by ServiceLocator.notices.schools.state.collectAsState()
+    val noticeBinding = if (modules.enabled(Builtin.Notice)) {
+        rememberNoticeBinding(ServiceLocator.notices, modules.activation(Builtin.Notice))
+    } else null
     // Academic columns consume per-section restore versions. Preserve the version they saw
     // before import, or returning from backup would issue a new online refresh over the restore.
     val owners = Builtin.entries.map { owner ->
         val revision = if (owner == Builtin.Academic) 0 else dataRevision
         val activation = modules.activation(owner)
         val creator = if (owner == Builtin.ScheduleView) rememberScheduleFactory(activation, revision) else factory
-        val identity = if (owner == Builtin.Notice) noticeVisit to activation else activation
+        val identity = if (owner == Builtin.Notice) noticeBinding ?: activation else activation
         rememberStore(creator, revision, identity)
     }
-    val stores = remember(factory, dataRevision, modules, noticeVisit) {
+    val stores = remember(factory, dataRevision, modules, noticeBinding) {
         Builtin.entries.associateWith { owners[it.ordinal] }
     }
     val overviewActivation = remember(
@@ -409,6 +411,7 @@ private fun SignedInScreen(
     CompositionLocalProvider(
         LocalViewModelStoreOwner provides sessionOwner,
         LocalModuleStores provides stores,
+        LocalNoticeBinding provides noticeBinding,
         LocalPlugins provides extensions,
         LocalPluginControls provides controls,
         LocalOverviewStore provides overviewStore,

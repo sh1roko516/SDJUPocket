@@ -26,6 +26,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private val updatedFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
 private val categories = NoticeCategory.entries.map { it.label }
 
+// Reference identity distinguishes two opens while an outgoing detail is still animating.
+private class Reading(val category: NoticeCategory, val item: Headline)
+
 @Composable
 fun NoticeScreen(
     active: Boolean,
@@ -45,7 +48,7 @@ fun NoticeScreen(
     key(model, schoolKey) {
         val feed = model.feed
         val state by feed.ui.collectAsState()
-        var selected by remember { mutableStateOf<Headline?>(null) }
+        var selected by remember { mutableStateOf<Reading?>(null) }
         val category = state.category
         LaunchedEffect(active, feed) {
             if (active) feed.open(position.category)
@@ -53,7 +56,7 @@ fun NoticeScreen(
         LaunchedEffect(active, category, state.list, state.loading) {
             if (!active || selected != null || category != position.category) return@LaunchedEffect
             val list = state.list ?: return@LaunchedEffect
-            selected = position.find(list)
+            selected = position.find(list)?.let { Reading(category, it) }
             if (selected == null && !state.loading) position.close()
         }
         fun closeArticle() {
@@ -65,9 +68,13 @@ fun NoticeScreen(
             previousPage = { null }, active = active, retainBase = true, onBack = ::closeArticle,
         ) { entry ->
             if (entry != null) {
-                val reading = active && selected == entry
-                NoticeDetail(entry, category, model.reader, reading, ::closeArticle) { url ->
-                    if (active && selected == entry) open(url)
+                fun reading() = active && selected === entry
+                key(entry) {
+                    NoticeDetail(
+                        entry.item, entry.category, model.reader, reading(),
+                        back = { if (reading()) closeArticle() },
+                        open = { url -> if (reading()) open(url) },
+                    )
                 }
             } else {
                 InkScaffold(NoticeRegistration.inbox.title, onBack = onBack, actions = {
@@ -125,7 +132,7 @@ fun NoticeScreen(
                                     }
                                 }
                             }
-                            items(list?.items.orEmpty(), key = { it.url }) { item ->
+                            items(list?.items.orEmpty(), key = { "${category.name}/${it.url}" }) { item ->
                                 AppCard(
                                     Modifier.fillMaxWidth().animateItem(
                                         fadeInSpec = tween(180), placementSpec = tween(245), fadeOutSpec = null,
@@ -136,7 +143,7 @@ fun NoticeScreen(
                                         .filter(String::isNotBlank).joinToString("  ·  ").ifBlank { null }) {
                                         if (active && category == feed.ui.value.category) {
                                             position.open(item)
-                                            selected = item
+                                            selected = Reading(category, item)
                                         }
                                     }
                                 }
