@@ -119,9 +119,10 @@ internal class ScheduleRepository(
             }
         }
 
-        suspend fun inventory(term: AcademicTerm): ScheduleInventory {
+        suspend fun inventory(term: AcademicTerm) = sourceChanges.readTerm(term) {
+            checkAccess(currentCoroutineContext())
             val local = snapshot(term)
-            return ScheduleInventory(local.revision, local.data, offline(term)?.schedule)
+            ScheduleInventory(local.revision, local.data, offline(term)?.schedule)
         }
 
         suspend fun changeSources(
@@ -184,13 +185,10 @@ internal class ScheduleRepository(
             recordOwner()?.let(db::courseCacheTerms).orEmpty()
                 .map { it.removePrefix(LocalSchedulesCodec.PREFIX) }.distinct()
 
-        override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? {
-            // Do not migrate an old preference for a widget or a retired request. Both paths
-            // return the revision of the local selector they actually read, including SCHOOL.
-            while (true) {
+        override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? =
+            sourceChanges.readTerm(term) {
                 checkAccess(currentCoroutineContext())
-                val version = changes.value[term]
-                val selected = try {
+                try {
                     val local = snapshot(term)
                     local.result ?: (if (readOnly) offline(term) else loadSchool(term))
                         ?.copy(sourceRevision = local.revision)
@@ -201,9 +199,7 @@ internal class ScheduleRepository(
                     if (!readOnly) throw error
                     null
                 }
-                if (version === changes.value[term]) return selected
             }
-        }
 
         fun refresher(scope: CoroutineScope, committed: (AcademicTerm) -> Unit): ScheduleRefresh {
             // Sleep also consumes the short hand-off window between the overview and week page.
@@ -215,10 +211,19 @@ internal class ScheduleRepository(
                 val issued = checkNotNull(context[ScheduleRevisions.Issued])
                 val entry = publish(context) {
                     if (issued.current(changes.value, term)) memory.entry(owner, term.key) else null
-                } ?: return@ScheduleRefresh cached(term, readOnly = true) ?: error("课表来源已变更，请重新读取")
-                snapshot(term).result ?: refreshSchool(term, entry, requests, issued.automatic, committed)
+                } ?: return@ScheduleRefresh reloaded(term)
+                val local = sourceChanges.readTerm(term) {
+                    checkAccess(context)
+                    snapshot(term).result
+                }
+                // A manual or ICS index may have taken longer to build than a concurrent restore.
+                if (!entry.current) return@ScheduleRefresh reloaded(term)
+                local ?: refreshSchool(term, entry, requests, issued.automatic, committed)
             }
         }
+
+        private suspend fun reloaded(term: AcademicTerm) =
+            cached(term, readOnly = true) ?: error("课表来源已变更，请重新读取")
 
         private suspend fun refreshSchool(
             term: AcademicTerm,
@@ -254,9 +259,11 @@ internal class ScheduleRepository(
                 if (fallback.origin != ScheduleOrigin.SCHOOL || !entry.current) return fallback
                 return fallback.copy(error = ErrorMessages.friendly(error, cached = true))
             }
-            val local = snapshot(term)
-            if (fresh != null && entry.current) return fresh.copy(sourceRevision = local.revision)
-            return cached(term, readOnly = false) ?: error("课表来源已变更，请重新读取")
+            if (fresh != null && entry.current) {
+                val local = sourceChanges.readTerm(term) { snapshot(term) }
+                if (entry.current) return fresh.copy(sourceRevision = local.revision)
+            }
+            return reloaded(term)
         }
 
         private fun offline(term: AcademicTerm) = memory.peek(owner, term.key) ?: stored(term)?.data
