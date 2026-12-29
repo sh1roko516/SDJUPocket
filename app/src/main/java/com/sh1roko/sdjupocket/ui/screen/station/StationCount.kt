@@ -92,9 +92,11 @@ internal fun PendingDocument(
         ticket = update
         onDispose { update.abandon() }
     }
-    val pending = ticket ?: return@key
-    StationDocument(StationPage.Pending, profile, modifier) {
-        pending.complete(it.toStationSummary())
-        onResult(it)
+    val pending = ticket
+    if (pending != null) {
+        StationDocument(StationPage.Pending, profile, modifier) {
+            pending.complete(it.toStationSummary())
+            onResult(it)
+        }
     }
 }
