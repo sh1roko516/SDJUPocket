@@ -564,7 +564,11 @@ git diff
 
 [PluginStore](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginStore.kt) 按账号保存两份目录。导入或安装时由用户选择来源，预览和提交分别校验索引、制品与适用的签名。提交前检查账号、状态快照、递增序号、版本、摘要、权限与有效期。退出文件选择或发生重建时不把目录安装降级为手动安装。更新渠道与跳过版本互不影响。
 
-[CatalogRemote](../app/src/main/java/com/sh1roko/sdjupocket/extensions/catalog/CatalogRemote.kt) 只在用户操作时下载。官方预览地址固定为组件仓 `preview-v1` 分支的 `catalog/index.json`。社区用户可输入公开 HTTPS 索引直链。安装包路径由宿主按索引所在目录和文件名构造。独立客户端不携带校园会话、Cookie 或自定义授权头，拒绝重定向，限制索引 256 KiB、单包 4 MiB。主机名和解析结果均经检查。仅为固定 GitHub 下载域名接受 VPN 的合成地址，仍核对 HTTPS 证书。下载取消或失败不会覆盖旧安装。
+[CatalogRemote](../app/src/main/java/com/sh1roko/sdjupocket/extensions/catalog/CatalogRemote.kt) 只在用户操作时下载。独立客户端不携带校园会话、Cookie 或自定义授权头，限制索引 256 KiB、单包 4 MiB。主机名和解析结果均经检查。仅为固定 GitHub 下载域名接受 VPN 的合成地址，仍核对 HTTPS 证书。社区用户可输入公开 HTTPS 索引直链，包与索引同目录，拒绝重定向。
+
+[OfficialReleases](../app/src/main/java/com/sh1roko/sdjupocket/extensions/catalog/OfficialReleases.kt) 从官方组件仓 `releases/latest/download/index.json` 发现新版。序号从 3 起，下载包固定到已验签的 `catalog-<序号>`，避免检查和安装之间产生版本混用。仅允许固定仓库的发行标签与对应仓库编号的 GitHub 制品地址跳转，不持久化临时下载链接。只有首次请求直接返回 404 才尝试 `preview-v1` 的序号 1–2，旧序号的包沿用预览地址。验签失败、过期或下载中断不触发回退。
+
+[BundledOfficial](../app/src/main/java/com/sh1roko/sdjupocket/extensions/BundledOfficial.kt) 固定 APK 中目录与课业速览 0.1.1 的摘要，核对官方签名、版本和包内容。只有这份内置副本可在原索引过期后离线安装。网络和文件导入照常检查有效期。显式恢复保留较新目录及其撤回记录，拒绝已撤回、已下架或与同序号目录冲突的内置版。恢复会清除授权、停用组件，避免把已替换的新版当作旧版回滚目标。源码、复现样本和发行流程见[组件指南](../sdk/components/README.md)。
 
 索引地址由用户选定，索引内容不能更改它。免签目录的续订必须沿用首次导入的在线地址或离线途径。已签名目录不能直接降级为免签。免签来源按绑定和文件摘要隔离设置，撤销绑定、更换安装包后不会自动带入私人备忘。相同索引再次检查时提示已是最新，同序号内容变化或更早序号会被拒绝。
 

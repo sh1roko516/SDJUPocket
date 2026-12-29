@@ -2,10 +2,13 @@ package com.sh1roko.sdjupocket.extensions.catalog
 
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.core.network.NetworkAccessDenied
+import com.sh1roko.sdjupocket.core.network.Reply
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.Transport
 import com.sh1roko.sdjupocket.core.network.handleNetworkDenial
+import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.PluginCodec
+import com.sh1roko.sdjupocket.extensions.checkCatalogKind
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.InetAddress
@@ -22,26 +25,27 @@ import okhttp3.Request
 
 /** Host-initiated only. No session interceptors, shared cookies, disk cache, or plugin-provided headers. */
 internal object CatalogRemote {
-    const val OFFICIAL_INDEX = "https://raw.githubusercontent.com/sh1roko516/SDJUPocket-Components/preview-v1/catalog/index.json"
+    const val OFFICIAL_INDEX = OfficialReleases.LATEST
     const val MAX_URL_LENGTH = 2048
     private val archiveName = Regex("""[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}\.sdplugin""")
     private val domainLabel = Regex("""[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?""")
-    private val transport by lazy {
-        BoundedTransport(
-            OkHttpClient.Builder()
-                .cookieJar(CookieJar.NO_COOKIES)
-                .proxy(Proxy.NO_PROXY) // A proxy could resolve the hostname without our DNS policy.
-                .dns(CatalogDns())
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(35, TimeUnit.SECONDS)
-                .handleNetworkDenial()
-                .build(),
-        )
-    }
+    private val transport by lazy { createTransport(CatalogDns()) }
+    private val official by lazy { OfficialReleases(createTransport(CatalogDns(official = true))) }
+
+    private fun createTransport(dns: Dns) = BoundedTransport(
+        OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .proxy(Proxy.NO_PROXY) // A proxy could resolve the hostname without our DNS policy.
+            .dns(dns)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
+            .handleNetworkDenial()
+            .build(),
+    )
 
     fun validateIndexUrl(url: String): String = checkedIndex(url).toString()
 
@@ -82,17 +86,41 @@ internal object CatalogRemote {
 
     suspend fun download(indexUrl: String, entry: CatalogEntry): ByteArray = fetch(indexUrl, entry, transport)
 
+    suspend fun officialIndex(): ByteArray {
+        val result = official.index()
+        val index = CatalogVerifier.verify(result.bytes)
+        checkCatalogKind(CatalogKind.Official, index)
+        result.checkSequence(index.sequence)
+        return result.bytes
+    }
+
+    suspend fun officialDownload(index: CatalogSnapshot, entry: CatalogEntry): ByteArray {
+        checkCatalogKind(CatalogKind.Official, index)
+        require(index.isFresh() && entry in index.entries && !index.blocks(entry.id, entry.version)) {
+            "官方目录已失效或条目已变化，请先更新目录"
+        }
+        return official.download(index.sequence, entry)
+    }
+
     /** Returned bytes must go through the same preview and commit checks as a local file. */
     internal suspend fun fetch(indexUrl: String, entry: CatalogEntry?, source: Transport): ByteArray {
         val index = checkedIndex(indexUrl)
         val target = if (entry == null) index else {
-            require(entry.installable && entry.size in 1..PluginCodec.MAX_ARCHIVE_BYTES &&
-                archiveName.matches(entry.file) && ".." !in entry.file) { "该扩展包不可下载" }
+            checkDownload(entry)
             index.newBuilder().setPathSegment(index.pathSize - 1, entry.file).build()
         }
+        return body(request(source, target, entry), entry)
+    }
+
+    internal fun checkDownload(entry: CatalogEntry) {
+        require(entry.installable && entry.size in 1..PluginCodec.MAX_ARCHIVE_BYTES &&
+            archiveName.matches(entry.file) && ".." !in entry.file) { "该扩展包不可下载" }
+    }
+
+    internal suspend fun request(source: Transport, target: HttpUrl, entry: CatalogEntry?): Reply {
         val request = Request.Builder().url(target).header("Cache-Control", "no-cache").build()
         val limit = entry?.size ?: CatalogVerifier.MAX_INDEX_BYTES
-        val reply = try {
+        return try {
             source.fetch(request, limit)
         } catch (error: IOException) {
             val message = when (error) {
@@ -106,6 +134,10 @@ internal object CatalogRemote {
             }
             throw IllegalArgumentException(message)
         }
+    }
+
+    internal fun body(reply: Reply, entry: CatalogEntry?): ByteArray {
+        val limit = entry?.size ?: CatalogVerifier.MAX_INDEX_BYTES
         require(!reply.redirect && reply.status !in 300..399) { "目录不支持跳转，请使用文件直链" }
         require(reply.status == 200) { "下载失败（HTTP ${reply.status}），请检查发布地址" }
         require(reply.bytes.size in 1..limit && (entry == null || reply.bytes.size == entry.size)) {
@@ -118,11 +150,12 @@ internal object CatalogRemote {
 private class NonPublicHost : IOException()
 
 /** Check the answers OkHttp will actually connect to, not a separate preflight DNS lookup. */
-internal class CatalogDns(private val resolver: Dns = Dns.SYSTEM) : Dns {
+internal class CatalogDns(private val resolver: Dns = Dns.SYSTEM, private val official: Boolean = false) : Dns {
     override fun lookup(hostname: String): List<InetAddress> = resolver.lookup(hostname).also { answers ->
-        // VPNs can route GitHub via synthetic DNS. Limit that exception to the fixed HTTPS
-        // distribution host (including community feeds there), never a URL supplied IP literal.
-        val syntheticGitHub = hostname == "raw.githubusercontent.com" && answers.all {
+        // Keep VPN synthetic DNS restricted to raw feeds and the official release client.
+        val github = hostname == "raw.githubusercontent.com" ||
+            official && (hostname == "github.com" || hostname in OfficialReleases.ASSET_HOSTS)
+        val syntheticGitHub = github && answers.all {
             val ip = it.address
             ip.size == 4 && (ip[0].toInt() and 255) == 198 && (ip[1].toInt() and 255) in 18..19
         }

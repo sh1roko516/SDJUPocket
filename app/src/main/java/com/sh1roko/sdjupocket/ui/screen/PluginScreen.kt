@@ -102,7 +102,8 @@ internal fun PluginScreen(
         derivedStateOf { snapshot?.isFresh(clock.value.toEpochMilli()) == true }
     }
     // Never carry a confirmation across a concurrent package change or catalogue expiry.
-    var pending by remember(active, state, section, fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
+    val expiryMatters = (target as? PluginPage.Preview)?.bundle == null
+    var pending by remember(active, state, section, expiryMatters && fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
 
     val picker = rememberLauncherForActivityResult(OpenPluginDocument) { uri ->
         // If a recreation discarded the requested mode, never reinterpret a catalog pick as local.
@@ -149,6 +150,7 @@ internal fun PluginScreen(
         } catch (_: Exception) {
             if (reading === job) problem = when {
                 remote != null -> PluginProblem("下载未完成，请检查网络后重试。已安装的扩展不受影响。", document, remote)
+                job == PluginRead.OfficialBundle -> PluginProblem("无法读取内置组件，请从官方目录获取。")
                 document == null -> PluginProblem("暂时无法打开此示例，请尝试其他示例。")
                 else -> PluginProblem("无法打开文件，请检查文件权限后重新选择。", document)
             }
@@ -220,6 +222,9 @@ internal fun PluginScreen(
                                     reading = PluginRead.Bundled(it)
                                 }
                             },
+                            onBundle = {
+                                if (enabled && choice == null && reading == null) reading = PluginRead.OfficialBundle
+                            },
                             onBrowse = { if (enabled && source != null) browsing = true },
                             onSelect = { if (enabled) selectedId = it },
                             request = request,
@@ -241,6 +246,7 @@ internal fun PluginScreen(
                 val current = state.plugins.find { it.pkg.id == page.pkg.id }
                 val title = when {
                     page.example != null -> "示例预览"
+                    page.bundle != null -> "内置版预览"
                     current == null -> "安装预览"
                     else -> "升级预览"
                 }
@@ -256,8 +262,13 @@ internal fun PluginScreen(
                     ) { title, message, action ->
                         candidate?.takeIf { it.page === page }?.let {
                             val digest = current?.pkg?.sha256
-                            val change = if (page.entry == null) PluginChange.Install(it.bytes, digest)
-                            else PluginChange.InstallFromCatalog(it.bytes, page.entry, digest, requireNotNull(page.kind))
+                            val change = when {
+                                page.bundle != null -> PluginChange.InstallBundled(page.bundle, digest)
+                                page.entry != null -> PluginChange.InstallFromCatalog(
+                                    it.bytes, page.entry, digest, requireNotNull(page.kind),
+                                )
+                                else -> PluginChange.Install(it.bytes, digest)
+                            }
                             request(PluginPrompt(title, message, action, change))
                         }
                     }
@@ -327,7 +338,7 @@ internal fun PluginScreen(
                     check(prompt is PluginPrompt)
                     applyChange(prompt.change)
                     when (prompt.change) {
-                        is PluginChange.Install, is PluginChange.InstallFromCatalog -> {
+                        is PluginChange.Install, is PluginChange.InstallFromCatalog, is PluginChange.InstallBundled -> {
                             selectedId = installId
                             candidate = null
                         }

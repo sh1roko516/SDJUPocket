@@ -78,6 +78,8 @@ internal data class PluginRecord(
 /** Only the small pointer commits a change. No backup pointer can resurrect an old grant. */
 internal class PluginFiles(private val dir: File, private val quotaBytes: Long) {
     private val staging = File(dir, "staging")
+    // Installing an APK-supplied component may also need to initialize its official catalog.
+    private val catalogStaging = File(dir, "catalog-staging")
     private val pauseMarker = File(dir, "paused")
     // Keep the exact v1 file name and checksum domain for previously trusted community catalogs.
     private fun catalog(kind: CatalogKind) = when (kind) {
@@ -88,7 +90,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     val paused: Boolean get() = pauseMarker.exists()
 
     fun setPaused(value: Boolean, publish: PluginCommit) {
-        if (value) write(pauseMarker, byteArrayOf(), publish) else publish { Files.deleteIfExists(pauseMarker.toPath()) }
+        if (value) write(pauseMarker, byteArrayOf(), publish = publish) else publish { Files.deleteIfExists(pauseMarker.toPath()) }
     }
 
     private val officialMirror = File(dir, "catalog-official-recovery-v1.bin")
@@ -123,7 +125,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             val bytes = ByteArray(length).also { input.readFully(it) }
             val index = CatalogVerifier.restore(bytes, fingerprint, sequence, allowUnsigned = kind == CatalogKind.Community)
             checkCatalogKind(kind, index)
-            require(index.isFresh(importedAt))
+            require(index.isFresh(importedAt) || kind == CatalogKind.Official && BundledOfficial.isEmbeddedIndex(index))
             val skipped = index.entries.filter { input.readBoolean() }.map { it.skipKey }.toSet()
             val publisher = if (index.signed) index.fingerprint else input.readUTF().also {
                 require(UNSIGNED_PUBLISHER.matches(it))
@@ -153,8 +155,8 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     fun saveCatalog(kind: CatalogKind, old: CatalogRecord?, next: CatalogRecord, publish: PluginCommit) {
         checkCatalog(kind, old)
         val bytes = encodeCatalog(kind, next)
-        if (kind == CatalogKind.Community) return write(catalog(kind), bytes, publish)
-        write(catalog(kind), bytes) { commit ->
+        if (kind == CatalogKind.Community) return write(catalog(kind), bytes, publish = publish)
+        write(catalog(kind), bytes, temp = catalogStaging) { commit ->
             publish {
                 // A crash can leave at most one good copy, never a fallback to an older revocation list.
                 Files.deleteIfExists(officialMirror.toPath())
@@ -214,6 +216,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         }
         // Keep quarantined packages intact until the user chooses to remove them.
         staging.delete()
+        catalogStaging.delete()
         for (file in children) {
             val match = ARCHIVE.matchEntire(file.name) ?: continue
             val id = match.groupValues[1]
@@ -236,15 +239,19 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
                 }
             }
         }
-        val added = bytes?.let { archiveFile(id, next.pkg.sha256) }
-        if (added != null) {
+        // An explicit restore may target the very archive already retained for rollback.
+        // Reuse those verified bytes. On cancellation we must not delete the old rollback slot.
+        val retained = bytes != null && next.pkg.sha256 == old?.previousDigest &&
+            readOrNull { archive(id, next.pkg.sha256) } == next.pkg
+        val added = if (bytes != null && !retained) archiveFile(id, next.pkg.sha256) else null
+        if (added != null && bytes != null) {
             val existing = if (!dir.exists()) emptyArray() else dir.listFiles() ?: throw IOException()
             val total = existing.sumOf { if (ARCHIVE.matches(it.name)) it.length() else 0L }
             require(total + bytes.size <= quotaBytes) { "扩展存储空间不足，请移除不需要的扩展后重试" }
             write(added, bytes)
         }
         try {
-            write(target, encode(next).toByteArray(), publish)
+            write(target, encode(next).toByteArray(), publish = publish)
         } catch (failure: Throwable) {
             added?.delete()
             throw failure
@@ -386,16 +393,16 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         null
     }
 
-    private fun write(target: File, bytes: ByteArray, publish: PluginCommit = { it() }) {
+    private fun write(target: File, bytes: ByteArray, temp: File = staging, publish: PluginCommit = { it() }) {
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException()
         try {
-            staging.outputStream().use {
+            temp.outputStream().use {
                 it.write(bytes)
                 it.fd.sync()
             }
-            publish { Files.move(staging.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING) }
+            publish { Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING) }
         } finally {
-            staging.delete()
+            temp.delete()
         }
     }
 

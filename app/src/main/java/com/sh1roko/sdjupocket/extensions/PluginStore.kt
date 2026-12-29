@@ -63,6 +63,7 @@ internal data class PluginState(
 internal sealed interface PluginChange {
     /** A local replacement must be confirmed against the exact package shown to the user. */
     data class Install(val bytes: ByteArray, val replaceDigest: String? = null) : PluginChange
+    data class InstallBundled(val bundle: BundledOfficial, val replaceDigest: String? = null) : PluginChange
     data class ImportCatalog(
         val bytes: ByteArray, val fingerprint: String, val sequence: Int,
         val kind: CatalogKind = CatalogKind.Community,
@@ -180,6 +181,7 @@ internal class PluginStore(
         fun applyChange(change: PluginChange, publish: PluginCommit) {
             when (change) {
                 is PluginChange.Install -> install(change.bytes, change.replaceDigest, null, publish)
+                is PluginChange.InstallBundled -> installBundled(change, publish)
                 is PluginChange.InstallFromCatalog -> install(change.bytes, change.replaceDigest, change, publish)
                 is PluginChange.ImportCatalog -> importCatalog(change, publish)
                 PluginChange.ForgetCatalog -> forget(CatalogKind.Community, publish)
@@ -301,6 +303,50 @@ internal class PluginStore(
             publish {
                 require(index.isFresh(nowMillis())) { "目录已失效，请先导入最新目录" }
                 commit()
+            }
+        }
+
+        /** A built-in copy is a separate, explicit choice, never an automatic recovery on network error. */
+        private fun installBundled(change: PluginChange.InstallBundled, publish: PluginCommit) {
+            val bundle = change.bundle
+            val kind = CatalogKind.Official
+            val pkg = bundle.pkg
+            bundle.restriction(flow.value)?.let { throw IllegalArgumentException(it) }
+            val old = records[pkg.id]
+            require(old?.pkg?.sha256 == change.replaceDigest) { "请核对已安装版本后重试" }
+            require(old != null || records.size < MAX_PLUGINS) { "当前账号最多安装 16 个扩展" }
+            val current = catalogs[kind]
+            files.checkCatalog(kind, current)
+            val seed = if (current == null || current.index.sequence < bundle.index.sequence) {
+                bundle.seed(nowMillis(), current)
+            } else null
+            val origin = CatalogOrigin(kind, bundle.entry.channel, bundle.index.sequence, bundle.index.fingerprint)
+            require(!origin.blocks(seed ?: current, pkg)) { "内置版不可用，请检查官方目录" }
+            // Explicitly restoring a lower version drops the newer rollback pointer and all grants.
+            val previous = old?.takeIf { PluginCodec.version(it.pkg.version) < PluginCodec.version(pkg.version) }
+            val next = PluginRecord(
+                pkg, origin = origin, previousPackage = previous?.pkg,
+                previousDigest = previous?.pkg?.sha256, previousOrigin = previous?.origin,
+            )
+            if (seed == null) {
+                save(next, publish, bundle.bytes)
+            } else {
+                // Both pointers are staged before the account guard. If the second rename fails,
+                // keep the verified catalog (including revocations), never a partially granted install.
+                try {
+                    files.saveCatalog(kind, current, seed, publish = { seedCommit ->
+                        save(next, { installCommit ->
+                            publish {
+                                seedCommit()
+                                catalogs[kind] = seed
+                                installCommit()
+                            }
+                        }, bundle.bytes)
+                    })
+                } catch (failure: Exception) {
+                    if (catalogs[kind] === seed) flow.value = snapshot(flow.value.paused)
+                    throw failure
+                }
             }
         }
 
