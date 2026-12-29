@@ -64,9 +64,13 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:contracts:notice`](../contracts/notice/build.gradle.kts) | 纯 Kotlin/JVM 的栏目、地址规则、标题索引、受限附件和读取接口 |
 | [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) | 课表、显示规则、学期快照与本地读取契约 |
 | [`:contracts:study`](../contracts/study/build.gradle.kts) | 作业、考试、截止时间、只读会话和提醒摘要接口 |
+| [`:contracts:station`](../contracts/station/build.gradle.kts) | 待取件数、读取状态、一次性查询和单调时钟，不含包裹明细 |
+| [`:adapters:chaoxing`](../adapters/chaoxing/build.gradle.kts) | 课程目录、作业、考试页面解析与备用入口 |
+| [`:adapters:taobao`](../adapters/taobao/build.gradle.kts) | 淘宝页面地址与运单号约束、待取件数校验 |
 | [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、课表查询月份、资讯栏目、网页结构及字段映射。依赖三组业务契约，由宿主提供各自的会话 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
-| [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示，合并失效信号，协调续期和可选的本地提醒 |
+| [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示、排序与临期摘要、续期与本地提醒，独立登记学习页面 |
+| [`:features:station`](../features/station/build.gradle.kts) | 待取摘要读取和跨窗口复用，独立登记驿站入口与件数卡片 |
 | [`:features:academic`](../features/academic/build.gradle.kts) | 分栏快照、重复刷新合并、成绩回填及恢复版本检查 |
 | [`:features:schedule`](../features/schedule/build.gradle.kts) | 账号级课表服务，装配本地来源和可选的联网刷新，按实际教学周读取相邻学期 |
 | [`:features:notice`](../features/notice/build.gradle.kts) | 资讯能力注册、账号级分页服务、列表与正文阅读器，校内来源可选 |
@@ -111,7 +115,7 @@ flowchart LR
     Study --> Web[学习通官方会话与只读列表]
 ```
 
-Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查询](FOUNDATION.md#学习通与教务的账号服务)通过各自的契约读取数据。其他页面可直接使用宿主仓库。网页认证与加密凭据留在宿主，学习通网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
+Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查询](FOUNDATION.md#学习通与教务的账号服务)、[驿站件数](FOUNDATION.md#驿站只共享件数)通过各自的契约读取数据。其他页面可直接使用宿主仓库。网页认证与加密凭据留在宿主，学习通网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
 
 ### 网络、存储与备份的边界
 
@@ -161,7 +165,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 
 - `OverviewLayout` 保留旧版布局的读取与备份兼容性。每个校园账号首次进入时由 `WorkspaceState.migrate` 生成默认方案，之后由本账号工作区维护其顺序和实例参数。编辑仅修改草稿，点保存后写入。全部隐藏时仍提供进入设置的入口。
 - `OverviewScreen` 只为已启用的卡片触发刷新。平板上仅在用电和校园卡相邻时并排，保留用户排序。时钟按本机时间显示，教学周遵循课表的 `Semester`，考试时间按上海时区比较。考试与培养方案通过 [AcademicBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/AcademicBindings.kt) 绑定 `SummaryContent`。同类卡只绑定一次栏目，每个实例独立传递展示选项。固定和悬浮顶栏使用同一组刷新操作，点击时重新核对账号、工作区、启用状态和插件权限。没有教务卡或授权投影时，概览不创建教务模型。概览不会查询成绩单。
-- 菜鸟卡片进入可见区域并在前台停留 450 毫秒后才会创建待取列表的短时 WebView。与驿站详情共享按淘宝档案隔离的数量摘要，3 分钟内复用。概览不请求身份码，不保留运单或取件信息。界面离开或应用暂停时释放查询页面。
+- 菜鸟卡片进入可见区域并在前台停留 450 毫秒后才会创建待取列表的短时 WebView。与驿站详情共享按淘宝关联隔离的件数。成功结果最多复用 3 分钟，失败提示保留 30 秒。重复卡片和多个窗口只领取一次概览查询。概览不请求身份码，不保留运单或取件信息。界面离开或应用暂停时释放查询页面。
 - `OverviewViewModel` 并行刷新概览中的用电和校园卡数据。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定，点击直接打开作业栏。各卡片独立呈现错误或缓存。调整入口时同时检查内容溢出、玻璃底栏和从详情返回后的状态。
 - [课表模块登记](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleRegistration.kt) 集中声明共享读者、概览卡、三种小组件、周视图标签和二级入口。[ScheduleBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/ScheduleBindings.kt) 按窗口绑定内容。`ScheduleOverviewViewModel` 负责合并日期、观察本地变更并按学期刷新，`ScheduleViewModel` 只在课表页面及其子页使用。同类课程卡保留各自的日期和显示选项。确认调用方仍在前台且工作区有效后才发起刷新，已启动的请求可交给周课表继续等待。
 - 教务课表由 `SdjuScheduleSource` 选择月份，宿主经 `JwglClient` 完成认证请求，`SdjuScheduleFormat` 将学校响应转换成学期索引，按学校、账号和学期先读内存或 SQLite 再更新网络数据。[课表服务](FOUNDATION.md#课表的来源服务和使用者)统一管理读取。`:app` 负责教务异常、`ScheduleRuleCodec`、缓存、备份和界面。`:contracts:schedule` 定义学校查询和离线格式接口，按日期展开课程并应用显示规则。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
@@ -205,26 +209,28 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 
 ### 学习通
 
+- [数据服务与页面](FOUNDATION.md#学习通与驿站的独立开关)可分开停用。停用学习页后，作业卡不再提供跳转。作业卡、提醒及授权插件继续依赖数据模块。插件单独发起的同步必须持续核对权限，原生页面的主动刷新独立判断。
 - 从学习页或登录信息进入同一个 `StudyAccountScreen`。账号密码使用非持久化输入状态。手动网页登录沿用默认 WebView 配置。多个窗口共享一个网页登录入口，旧页面释放并完成 Cookie 清理后才能由其他窗口接手。两个入口都打开 `StudyLoginPage` 的标准表单，只有指定的 HTTPS 路径可以提交或触发回站验证。窄屏另测账号密码、短信验证码和二维码滚动区域。
 - 密码登录由 `StudyLogin` 选择隔离方式。优先使用命名 WebView 配置，否则由未导出的 `:studyLogin` 进程在加载 WebView 前配置 `study_login` 数据目录。禁止在主进程默认配置上尝试密码登录。两种方式均不可用时保留手动网页登录。独立进程不初始化业务服务，目录不参与系统备份和迁移。
 - 两条路径共用 `StudyForm`，串行清理 Cookie、加载官方 HTTPS 登录页、检查地址与表单，再通过限定来源的消息端口一次性填写，调用官网按钮。表单 25 秒超时，跨进程等待上限为 32 秒。应用私有 IPC 在表单就绪后复核登录归属，仅传递当次输入和结果，不放入 Intent。成功、取消和异常都会销毁页面。不要记录账号、密码、回跳地址或 Cookie。
 - `StudyViewModel` 用课程目录验证候选会话，通过 `StudyAccountAccess` 校验归属后提交给 `SessionStore`。只保存验证过的会话快照。两者分开使用 Android Keystore，附加认证数据为校园登录名。退出、换号时清除并拒绝旧请求写回。网页登录成功会移除保存的密码，避免凭据与新账号不一致。
 - `StudyService` 通过 `loadStudyBatch` 合并三个读接口的失效信号，作业与考试分批展示，先到的列表无需等待另一项。已有会话先读取，仅明确失效才重登一次并重读。刚恢复账号密码时先登录再读取，同轮不再重试。验证码、密码错误、重复失效会暂停自动提交。部分接口仍失效时保留另一列表。普通网络和解析错误不触发重登。重新绑定学习通账号或导入其凭据后，即使校园账号不变，也要丢弃上一次绑定的结果。
-- `StudyWebClient` 分别读取课程目录、作业和考试，限定读取时的 HTTPS 主机及重定向。课程目录用来补齐列表中的课程名。作业或考试解析失败可以与另一部分独立显示。
-- `StudyWebParser` 识别作业的状态、真实截止时间及可用的倒计时。倒计时推算的日期标注「预计截止」。已提交、已截止、缺少截止与倒计时的条目从待交视图剔除。考试读取网页已有的标题、课程、时间和状态。
+- `ChaoxingStudyRequests` 选择课程目录、作业和考试入口，宿主 `StudyWebClient` 限定 HTTPS 主机及重定向。课程目录用来补齐列表中的课程名。作业或考试解析失败可以与另一部分独立显示。
+- `:adapters:chaoxing` 中的 `StudyWebParser` 识别作业的状态、真实截止时间及可用的倒计时。倒计时推算的日期标注「预计截止」。已提交、已截止、缺少截止与倒计时的条目从待交视图剔除。考试读取网页已有的标题、课程、时间和状态。
 - 列表当前只保留在登录周期内的内存状态。已连接账号启动后仍需重新读取列表，网络失败时可保留本次进程内上一次成功结果。底部按钮优先启动学习通 Android 应用，失败时尝试打开官方网页版。
 
 ### 菜鸟驿站与淘宝账号
 
+- `official.station.view` 提供驿站详情、添加包裹与跳转入口。`official.station` 提供待取摘要和概览卡。模块设置和淘宝关联分别管理。添加成功或结果未确认会使其他可见窗口的列表失效。普通刷新不触发跨窗口重复读取。
 - 「更多 → 生活服务 → 菜鸟驿站」和「更多 → 登录信息 → 淘宝账号」通过同一个 `TaobaoAccountScreen` 管理会话。参考 HandyCode 的 [网页入口](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/java/com/fairycrane/handycode/UrlPolicy.java) 和 [身份码及包裹的读取方式](https://github.com/xianhe51920/handycode/blob/303897d43b6fa410f9a494afd1357b11b7f03bdf/app/src/main/assets/taobao.html)。本项目自行解析字段，由 Compose 和 Miuix 显示身份码、列表、运单号输入框与查询结果。
 - `StationProfiles` 使用 AndroidX WebKit 的 [多配置接口](https://developer.android.com/reference/androidx/webkit/WebViewCompat) 隔离淘宝与学习通。缺少 `MULTI_PROFILE` 时提示升级系统 WebView。新登录创建随机的 `pickup-` 配置，淘宝会话由 WebView 管理。登录页面不注入脚本。登录回跳或手动验证后，只有成功读取身份码才能关联。校园会话保存配置名和关联状态，取消、退出、失效或切换校园账号时解除关联并清理该配置；退出校园账号清除全部 `pickup-` 配置。WebView 仍持有的旧配置会延后重试，并在后续加载时再次尝试删除。
 - 隐私页面通过 `SecureWindow()` 声明保护范围。`ScreenshotHost` 统一管理当前窗口，默认在最后一个受保护页面退出后才释放由应用添加的 `FLAG_SECURE`。关闭保护后仅在 Android 14 及以上、隐私页可见时监听系统截屏事件。系统不会把图片交给回调，ADB 截图不能用于验证提醒。身份码和列表保存在页面内存，退出或切到后台后重新获取。系统备份规则排除 `app_webview` 和会话偏好，手动导出也不包含淘宝会话和包裹数据。调试时请使用虚构数据，避免记录网页、运单、条码或登录凭据。
-- `StationPage` 校验 HTTPS 来源和路径。`StationDocument` 在短生命周期 WebView 中加载对应页面，通过 [station.js](../app/src/main/assets/station.js) 读取指定字段。结束后销毁 WebView。登录跳转和可见登录框按会话失效处理，超时、未知结构与明确空列表分开处理。采样和超时只在页面处于前台（`RESUMED`）时推进，退到后台暂停并在返回后从原阶段继续；待取页内嵌框架跨域跳转到登录页时由宿主页面标记，同样按会话失效处理。
+- `:adapters:taobao` 中的 `StationPage` 校验 HTTPS 来源和路径。`StationDocument` 在短生命周期 WebView 中加载对应页面，通过 [station.js](../app/src/main/assets/station.js) 读取指定字段。结束后销毁 WebView。仅在前台采样。身份码页面确认登录失效时可解除当前关联。待取页含有跨域框架，单独遇到登录跳转时提示核对账号并允许重试，保留已有的淘宝关联。系统 WebView 不可用、超时、未知结构与明确空列表分开处理。
 
 | 页面 | 解析与刷新 |
 | --- | --- |
 | `identity-code` | 仅接受已加载的内嵌 PNG 条码，解码前限制大小和尺寸。前台展示 150 秒后重新获取，可手动刷新 |
-| `m-end-school-tab/home` | 在同源框架中打开「待取件」，读取站点、包裹标题、快递描述。兼容新旧包裹卡片，以及无包裹、单个或多个手机号均未查到的提示。最多展示前 100 件 |
+| `m-end-school-tab/home` | 在同源框架中打开「待取件」，读取站点、包裹标题、快递描述。兼容新旧包裹卡片，以及无包裹、单个或多个手机号均未查到的提示。待取总数与当前已解析的行数不匹配时继续等待，最多展示前 100 件 |
 | `school-search-ssr` 或 `school-search` | 用户点「搜索并添加」后填写运单号，核对页面显示的号码后提交一次。收件人核验交给用户完成。已添加、未到站、未查到和提交后超时应分别处理；提交后登录失效或解析失败同样按结果不明提示返回刷新。首次提交等待期间忽略返回，进入收件人核验后可返回 |
 
 真机上发现淘宝首页有时只显示菜单，待取区域停留在加载占位。若页面就绪后连续五次采样仍未得到结果，`station.js` 通过该页自带的 `lib.mtop` 发起一次 `queryMultiStaPackages4Xy` 只读查询。由淘宝客户端库携带同一 WebView 的会话，应用不复制 Cookie。仅解析成功响应中的待取分组，按页面的第一、三行展示，省略收件人行。空结果需要同时满足待取数量为零和存在 `noPackage` 标志。查询失败或结构不明时继续等待页面，不用超时推断空列表。
@@ -325,7 +331,7 @@ v6 新增独立的课表规则表，不改写原始课表。v5 仅新增教务�
 
 根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
 
-课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test` 独立验证。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
+课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 

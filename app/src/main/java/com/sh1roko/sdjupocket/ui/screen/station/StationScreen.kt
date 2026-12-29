@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -33,10 +34,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.stationReader
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
@@ -53,11 +55,14 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.sh1roko.sdjupocket.ui.screen.moduleOwner
 
 private enum class Detail { Account, Add }
 
+// A paused window can miss a full disable/re-enable cycle. Retire the form with its
+// original view owner so it cannot re-submit a waybill to a replacement WebView.
 @Composable
-internal fun StationScreen(onBack: () -> Unit, active: Boolean) {
+internal fun StationScreen(onBack: () -> Unit, active: Boolean) = key(moduleOwner(Builtin.StationView)) {
     SecureWindow()
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var submitting by remember { mutableStateOf(false) }
@@ -91,17 +96,21 @@ internal fun expireStation(profile: String) {
 @Composable
 private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> Unit, addParcel: () -> Unit) {
     val session = ServiceLocator.sessionStore
-    val counts: StationCountModel = viewModel()
     var resumed by remember { mutableStateOf(false) }
+    val account = session.stationAccounts.collectAsState().value
     var expired by remember(active) { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         resumed = true
         onPauseOrDispose { resumed = false }
     }
-    val profile = if (expired) null else session.stationProfile?.takeIf { session.stationLinked }
+    val profile = account.activeProfile
     // A backgrounded or hidden page must discard its expired identity barcode.
     var identity by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
-    var packages by remember(profile, active, resumed) { mutableStateOf<PickupResult?>(null) }
+    val reader = if (active && resumed) stationReader(account) else null
+    // A submission from another window discards just this list, not the identity barcode.
+    // Ordinary reads must not cause each window to trigger a new read in the other.
+    val revision = key(reader) { reader?.state?.collectAsState()?.value?.parcelRevision }
+    var packages by remember(account, reader, revision) { mutableStateOf<PickupResult?>(null) }
     InkScaffold(
         title = "菜鸟驿站",
         onBack = onBack,
@@ -128,7 +137,7 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
             }
             return@InkScaffold
         }
-        key(profile) {
+        key(account) {
             fun expire() {
                 expired = true
                 expireStation(profile)
@@ -145,10 +154,13 @@ private fun StationHome(active: Boolean, onBack: () -> Unit, openAccount: () -> 
                         if (it == PickupResult.LoginRequired) expire() else identity = it
                     }
                 }
-                if (packages == null) {
-                    StationDocument(StationPage.Pending, profile, Modifier.fillMaxSize()) {
-                        counts.accept(profile, it)
-                        if (it == PickupResult.LoginRequired) expire() else packages = it
+                if (packages == null && reader != null) key(revision) {
+                    PendingDocument(reader, profile, Modifier.fillMaxSize()) {
+                        // A cross-origin frame can look like an authentication redirect. Only
+                        // the identity document can expire the account, never a late list.
+                        packages = if (it == PickupResult.LoginRequired) {
+                            PickupResult.Error("无法验证待取列表，请重试或在账号页核对淘宝登录状态")
+                        } else it
                     }
                 }
                 val list = packages

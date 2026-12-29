@@ -1,18 +1,18 @@
-package com.sh1roko.sdjupocket.data.remote.study
+package com.sh1roko.sdjupocket.adapters.chaoxing
 
+import com.sh1roko.sdjupocket.adapters.chaoxing.ChaoxingStudyRequests.Companion.timeZone
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.contracts.study.StudyExam
 import com.sh1roko.sdjupocket.contracts.study.StudyPageChangedException
+import com.sh1roko.sdjupocket.contracts.study.StudySignInRequired
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import java.net.URLDecoder
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
 import okhttp3.HttpUrl
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
-
-internal val studyTimeZone: ZoneId = ZoneId.of("Asia/Shanghai")
 
 internal object StudyWebParser {
     private val dueStatus = Regex("待提交|未提交|待交|未交|待完成|待做|未完成|未做|进行中|作答中|待作答|未作答|待重做|打回重做")
@@ -25,6 +25,31 @@ internal object StudyWebParser {
     private val actionUrl = Regex("""\bgo\(\s*['"]([^'"]+)['"]""")
     private val emptyAssignment = Regex("暂无(?:待办|相关)?作业|没有作业|还没有作业|暂无数据|暂无记录")
     private val emptyExam = Regex("暂无(?:相关)?考试|没有考试|暂无数据|暂无记录")
+
+    fun courses(body: String): Map<String, String> {
+        val json = try {
+            boundedJsonObject(body, maxDepth = 32)
+        } catch (_: IllegalArgumentException) {
+            throw StudyPageChangedException()
+        }
+        if (json.optString("msg") == "请重新登录" || json.optString("errorMsg") == "请重新登录") {
+            throw StudySignInRequired()
+        }
+        val channels = json.optJSONArray("channelList") ?: throw StudyPageChangedException()
+        return buildMap {
+            for (index in 0 until channels.length()) {
+                // The channel list also contains non-course entries.
+                val course = channels.optJSONObject(index)?.optJSONObject("content")
+                    ?.optJSONObject("course")?.optJSONArray("data")?.optJSONObject(0) ?: continue
+                val id = when (val value = course.opt("id")) {
+                    is Number, is String -> value.toString().trim()
+                    else -> continue
+                }
+                val name = (course.opt("name") as? String)?.trim() ?: continue
+                if (id.isNotBlank() && name.isNotBlank()) put(id, name)
+            }
+        }
+    }
 
     fun assignments(html: String, url: HttpUrl, now: Instant): List<StudyAssignment> {
         val document = Jsoup.parse(html)
@@ -127,7 +152,7 @@ internal object StudyWebParser {
         runCatching { Instant.parse(value) }.getOrNull()?.let { return it }
         val match = absoluteDate.find(value) ?: return null
         val year = match.groups[1]?.value?.toInt()
-        val thisYear = now.atZone(studyTimeZone).year
+        val thisYear = now.atZone(timeZone).year
         val candidates = if (year == null) (thisYear - 1..thisYear + 1).toList() else listOf(year)
         return candidates.mapNotNull {
             runCatching {
@@ -135,7 +160,7 @@ internal object StudyWebParser {
                     it, match.groupValues[2].toInt(), match.groupValues[3].toInt(),
                     match.groupValues[4].toInt(), match.groupValues[5].toInt(),
                     match.groups[6]?.value?.toInt() ?: 0,
-                ).atZone(studyTimeZone).toInstant()
+                ).atZone(timeZone).toInstant()
             }.getOrNull()
         }.minByOrNull { Duration.between(now, it).abs() }
     }

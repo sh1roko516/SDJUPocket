@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.adapters.chaoxing.ChaoxingStudyRequests
+import com.sh1roko.sdjupocket.adapters.chaoxing.StudyPage
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
@@ -13,7 +15,6 @@ import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
-import com.sh1roko.sdjupocket.data.remote.study.StudyWebParser
 import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
 import com.sh1roko.sdjupocket.data.repository.asSchedule
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
@@ -22,7 +23,6 @@ import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -160,7 +160,6 @@ class ReminderSourcesTest {
     }
 
     @Test fun persistsOnlyConfirmedPendingAssignmentsAndScopesThemToAnOwnerAndFreshSnapshot() {
-        val url = "https://example.invalid/work".toHttpUrl()
         fun row(work: Int, status: String, deadline: String) = """
             <li data="/work?workId=$work&amp;courseId=52"><div role="option">
               <p>同名作业</p><span class="status">$status</span><span>课程甲</span>
@@ -173,7 +172,9 @@ class ReminderSourcesTest {
             row(4, "", exact), row(5, "未交", "剩余 10 小时"), row(6, "未交", "--"),
             row(7, "未交", "2026-09-20 15:00"), row(8, "未交", "2026-10-10 09:00"),
         ).joinToString("") + "</ul>"
-        val assignments = StudyWebParser.assignments(html, url, Instant.ofEpochMilli(now))
+        val assignments = runBlocking {
+            ChaoxingStudyRequests { StudyPage(html, Instant.ofEpochMilli(now)) }.assignments()
+        }
         val raw = encodeStudyReminders(owner, assignments, now)
         assertFalse(raw.contains("同名作业") || raw.contains("课程甲") || raw.contains(owner))
         val items = requireNotNull(studyReminders(owner, raw, now))

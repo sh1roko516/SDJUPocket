@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.ui.screen.station
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -13,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 
@@ -33,7 +35,8 @@ internal fun WebView.configureStation(profile: String): Boolean {
     return true
 }
 
-internal fun releaseBrowser(view: WebView) {
+internal fun releaseBrowser(view: View) {
+    if (view !is WebView) return
     view.stopLoading()
     view.webViewClient = WebViewClient()
     view.webChromeClient = null
@@ -62,7 +65,12 @@ internal fun TaobaoLogin(
     AndroidView(
         modifier = modifier,
         factory = { context ->
-            WebView(context).apply {
+            val browser = webViewComponentOrNull { WebView(context) }
+            if (browser == null) {
+                onFailure()
+                return@AndroidView View(context)
+            }
+            browser.apply {
                 if (configureStation(profile)) {
                     webViewClient = object : StationClient(onFailure) {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

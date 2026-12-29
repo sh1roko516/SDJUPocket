@@ -141,9 +141,12 @@ object ServiceLocator {
 
     internal fun seatClient() = SeatClient(sessionStore, credentialStore)
 
+    private val stationServices by lazy { stationReaders(sessionStore, modules) }
+    internal val station get() = stationServices.current()
+
     private val studyReaders by lazy {
         AccountServices(sessionStore.accounts, modules, Builtin.Study, StudyCapabilities.reader, sessionStore.studyRevisions) {
-            studyRuntime(sessionStore, modules)
+            studyRuntime(sessionStore, modules, checkCurrent = it)
         }
     }
     internal val study get() = studyReaders.current()

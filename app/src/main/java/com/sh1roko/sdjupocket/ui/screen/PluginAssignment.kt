@@ -9,8 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
+import com.sh1roko.sdjupocket.features.study.assignmentSummary
 import com.sh1roko.sdjupocket.ui.screen.study.DeadlineCountdown
 import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.screen.study.remainingLabel
@@ -62,18 +62,12 @@ internal fun StudyUiState.assignmentFrame(now: Instant): AssignmentFrame {
         return AssignmentFrame(display, refreshing, canRefresh)
     }
 
-    // Preserve source order on ties. Recompute even stale counts as deadlines pass.
-    var first: StudyAssignment? = null
-    var count = 0
-    for (item in assignments) {
-        if (!item.isDue(now)) continue
-        count++
-        if (first == null || item.deadline < first.deadline) first = item
-    }
+    val summary = assignmentSummary(assignments, now)
+    val first = summary.nearest.firstOrNull()
     val next = first?.let {
         PendingAssignment(
             visibleCourseName(it.title).ifEmpty { "未命名作业" }, visibleCourseName(it.course),
-            it.deadlineLabel(), it.remainingLabel(now), it.isUrgent(now), count,
+            it.deadlineLabel(), it.remainingLabel(now), it.isUrgent(now), summary.pendingCount,
         )
     }
     val notice = when {

@@ -7,6 +7,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,8 +20,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
 import com.sh1roko.sdjupocket.data.remote.station.StationPage
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.modules.Builtin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -33,12 +36,17 @@ private suspend fun WebView.project(script: String): String? = suspendCancellabl
     evaluateJavascript(script) { if (continuation.isActive) continuation.resume(it) }
 }
 
+internal enum class StationUse(val module: Builtin) {
+    Account(Builtin.Host), Summary(Builtin.Station), Page(Builtin.StationView),
+}
+
 /** A short-lived renderer for one exact document. Authentication redirects are rejected. */
 @Composable
 internal fun StationDocument(
     page: StationPage,
     profile: String,
     modifier: Modifier,
+    use: StationUse = StationUse.Page,
     waybill: String = "",
     onVerification: () -> Unit = {},
     onResult: (PickupResult) -> Unit,
@@ -52,15 +60,41 @@ internal fun StationDocument(
     var verifying by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<PickupResult?>(null) }
     val session = ServiceLocator.sessionStore
+    val account = session.stationAccounts.collectAsState().value
+    val current = remember(use, profile, page) {
+        val generation = session.generation
+        val modules = ServiceLocator.modules
+        val activation = modules.current.activation(use.module)
+        val matches = when (use) {
+            StationUse.Account -> !account.linked && page == StationPage.Identity
+            StationUse.Summary -> account.linked && page == StationPage.Pending
+            StationUse.Page -> account.linked
+        }
+        val allowed = {
+            matches && profile == account.profile && session.stationAccounts.value === account &&
+                session.generation == generation && modules.current.let {
+                    it.enabled(use.module) && it.activation(use.module) === activation
+                }
+        }
+        allowed
+    }
+    if (!current()) return
     val lifecycleOwner = LocalLifecycleOwner.current
     AndroidView(
         modifier = if (verifying) modifier else modifier.alpha(0f).clearAndSetSemantics { },
         factory = { context ->
             // Only an explicit recipient verification may receive touch input.
-            object : WebView(context) {
-                override fun dispatchTouchEvent(event: MotionEvent): Boolean =
-                    isEnabled && super.dispatchTouchEvent(event)
-            }.apply {
+            val web = webViewComponentOrNull {
+                object : WebView(context) {
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                        isEnabled && super.dispatchTouchEvent(event)
+                }
+            }
+            if (web == null) {
+                failure = PickupResult.Error("系统 WebView 不可用，请启用或更新后重试")
+                return@AndroidView View(context)
+            }
+            web.apply {
                 if (configureStation(profile)) {
                     browser = this
                     webViewClient = object : StationClient({ failure = loadError }) {
@@ -128,7 +162,7 @@ internal fun StationDocument(
             // Once a parcel submission was sent, losing the session or page must not be
             // reported as a plain login/parse failure; the add may already have succeeded.
             val uncertain = (submitted || awaitingSubmitCallback) && (it is PickupResult.Error || it is PickupResult.LoginRequired)
-            if (session.stationProfile == profile) {
+            if (current()) {
                 deliver(if (uncertain) PickupResult.Unconfirmed else it)
             }
             return@LaunchedEffect
@@ -145,7 +179,7 @@ internal fun StationDocument(
         // Pause sampling and timeouts while the app is in the background; resume the
         // same page and phase when the activity is visible again.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (session.stationProfile == profile) {
+            while (current()) {
                 // Pausing can cancel the callback after the page already handled the click.
                 if (awaitingSubmitCallback) {
                     deliver(PickupResult.Unconfirmed)
@@ -156,6 +190,7 @@ internal fun StationDocument(
                     break
                 }
                 delay(if (verifying) 750 else 400)
+                if (!current()) break
                 if (!ready || !page.matches(view.url.orEmpty())) continue
                 // Allow one retry via the official refresh control when the code is slow to appear.
                 documentPolls++
@@ -167,14 +202,15 @@ internal fun StationDocument(
                 val script = scripts.getOrPut(action) {
                     "$extractor(${JSONObject.quote(page.path)},${JSONObject.quote(waybill)},'$action')"
                 }
+                if (!current()) break
                 awaitingSubmitCallback = page == StationPage.Add && action == "filled"
                 val raw = withTimeoutOrNull(3000) { view.project(script) }
-                if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
+                if (!ready || !page.matches(view.url.orEmpty()) || !current()) continue
                 // WebView can return "null" after a script exception, even after a click.
                 // Only an explicit no-click response is safe to retry.
                 if (raw == null || raw == "null") continue
                 val fields = withContext(Dispatchers.Default) { runCatching { JSONObject(raw) }.getOrNull() } ?: continue
-                if (!ready || !page.matches(view.url.orEmpty()) || session.stationProfile != profile) continue
+                if (!ready || !page.matches(view.url.orEmpty()) || !current()) continue
                 when (val kind = fields.optString("kind")) {
                     "selecting", "filled" -> phase = kind
                     "waitingForSubmit" -> awaitingSubmitCallback = false
@@ -189,7 +225,7 @@ internal fun StationDocument(
                     }
                     else -> {
                         val result = withContext(Dispatchers.Default) { decodePickup(page, fields) }
-                        if (session.stationProfile != profile) break
+                        if (!current()) break
                         if (!ready || !page.matches(view.url.orEmpty())) continue
                         deliver(result.afterSubmission(submitted))
                         break

@@ -4,7 +4,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -34,22 +34,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.sh1roko.sdjupocket.modules.ModuleSnapshot
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.SummaryInput
-import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
 import com.sh1roko.sdjupocket.data.local.OverviewItem
-import com.sh1roko.sdjupocket.workspace.WorkspaceCard
-import com.sh1roko.sdjupocket.ui.component.TopBarAction
-import androidx.compose.foundation.lazy.LazyRow
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.features.study.assignmentSummary
+import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.SummaryInput
+import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
-import com.sh1roko.sdjupocket.ui.screen.station.StationCount
 import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
 import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
@@ -57,7 +54,7 @@ import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
-import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
+import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
@@ -87,12 +84,11 @@ internal fun OverviewScreen(
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: (LocalDate) -> Unit = {},
-    onOpenHomework: () -> Unit = {},
+    onOpenTab: (String) -> Unit,
     onOpenElectricity: () -> Unit = {},
     onOpenCard: () -> Unit = {},
     scrollUnderTopBar: Boolean = false,
     viewModel: OverviewViewModel = viewModel(LocalOverviewStore.current),
-    studyViewModel: StudyViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val visible = sources
@@ -107,22 +103,13 @@ internal fun OverviewScreen(
     val renderers = summaries.associateWith { summary -> key(summary) { summary.bind(active) } }
     val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
     val clock = rememberCampusClock(active && (data.examVisible || visible.any {
-        it == OverviewItem.Homework || modules.summary(it)?.usesClock == true
+        modules.summary(it)?.usesClock == true
     }))
     if (active) LifecycleResumeEffect(viewModel, visible) {
         viewModel.onScreenShown(visible)
         onPauseOrDispose { viewModel.onScreenHidden() }
     }
-    if (active && OverviewItem.Homework in visible) LaunchedEffect(studyViewModel) {
-        studyViewModel.linkChanges.collect { studyViewModel.loadIfNeeded() }
-    }
     val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
-    // A single visible instance owns the WebView. All copies observe the same count.
-    val stationLeader by remember(cards, scroll) {
-        val candidates = cards.filter { it.item == OverviewItem.Station && it.options[OverviewOption.ParcelCount] }
-            .map { it.instance }.toSet()
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key in candidates }?.key }
-    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
         val rows = remember(cards, wide) { overviewRows(cards, wide) { it.item } }
@@ -198,22 +185,14 @@ internal fun OverviewScreen(
                             else CampusCardSummary(Modifier.weight(1f), state, it.options, onOpenCard)
                         }
                     }
-                    card == OverviewItem.Homework -> HomeworkSummary(studyViewModel.state.collectAsState().value, clock, options, onOpenHomework)
                     card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
                     card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
-                    card == OverviewItem.Station -> Box(Modifier.fillMaxWidth()) {
-                        val open = { onOpen(Destination.Station) }
-                        if (options[OverviewOption.ParcelCount]) {
-                            StationCount(active && stationLeader == instance.instance, model = androidx.lifecycle.viewmodel.compose.viewModel(moduleOwner(Builtin.Station))) { count, hint ->
-                                StationSummary(options, count, hint, open)
-                            }
-                        } else StationSummary(options, null, "查看身份码与包裹详情", open)
-                    }
                     else -> {
                         val summary = modules.summary(card)
                         val render = renderers[summary]
                         if (summary != null && render != null) {
-                            val open = summary.destination?.let { target -> { onOpen(target) } }
+                            val open: (() -> Unit)? = summary.destination?.takeIf(modules::allows)?.let { target -> { onOpen(target) } }
+                                ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
                             render(SummaryInput(active && inView, courses, instance.offset, clock, options, open))
                         } else OverviewDetail("暂时无法展示该卡片")
                     }
@@ -246,33 +225,31 @@ internal fun StationSummary(options: OverviewOptions, count: String?, hint: Stri
             if (count == null) LoadingHint("正在查询待取包裹")
             else MetricText(count, style = MiuixTheme.textStyles.title3)
         }
-        if (options[OverviewOption.StationHint]) OverviewDetail(hint)
+        if (options[OverviewOption.StationHint] || (onOpen == null && !options[OverviewOption.ParcelCount])) OverviewDetail(hint)
     }
 }
 
 @Composable
 internal fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
     val now by clock
-    val pending = state.pendingAssignments(now)
+    val summary = state.assignments?.let { assignmentSummary(it, now, if (options[OverviewOption.MoreHomework]) 3 else 1) }
     OverviewCard("作业", MiuixIcons.Tasks, onOpen) {
         when {
             !state.connected -> OverviewDetail(state.accountMessage ?: "登录学习通后查看待交作业")
-            !pending.isNullOrEmpty() -> {
-                val shown = if (options[OverviewOption.MoreHomework]) pending.sortedBy { it.deadline }.take(3)
-                    else listOf(pending.minBy { it.deadline })
-                shown.forEachIndexed { i, next ->
+            summary != null && summary.pendingCount > 0 -> {
+                summary.nearest.forEachIndexed { i, next ->
                     if (i > 0) Spacer(Modifier.height(4.dp))
                     MetricText(next.title, style = MiuixTheme.textStyles.title3)
                     if (options[OverviewOption.Course] && next.course.isNotBlank()) OverviewDetail(next.course)
                     AssignmentCountdown(next, now)
                     if (options[OverviewOption.Deadline]) OverviewDetail(next.deadlineLabel())
                 }
-                val urgent = if (options[OverviewOption.UrgentCount]) " · 24 小时内到期 ${pending.count { it.isUrgent(now) }} 项" else ""
-                OverviewDetail("${pending.size} 项待交$urgent")
+                val urgent = if (options[OverviewOption.UrgentCount]) " · 24 小时内到期 ${summary.urgentCount} 项" else ""
+                OverviewDetail("${summary.pendingCount} 项待交$urgent")
                 state.assignmentError?.let { OverviewDetail(it) }
             }
             state.assignmentError != null -> OverviewDetail(state.assignmentError)
-            pending != null -> OverviewDetail("暂无待交作业")
+            summary != null -> OverviewDetail("暂无待交作业")
             else -> LoadingHint("正在读取作业")
         }
     }

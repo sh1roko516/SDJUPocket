@@ -14,18 +14,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.modules.studyModel
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
-import com.sh1roko.sdjupocket.ui.viewmodel.StudyViewModel
 import java.time.Instant
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
@@ -33,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
@@ -116,26 +115,26 @@ private fun rememberVisibleAssignments(
         derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] } }
     }
     val owner = visible ?: return null
-    val study = viewModel<StudyViewModel>(moduleOwner(Builtin.Study))
+    val study = studyModel()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val epoch = study.bindingRevisions.collectAsState().value
     return key(study, epoch) {
         // Only retain a display snapshot during transitions. A hidden tab does not
         // observe the full study state. A relink immediately drops this snapshot.
         val frame = remember { mutableStateOf<AssignmentFrame?>(null) }
-        val current by rememberUpdatedState(newValue = {
-            study.ownsBinding(epoch) && surface.readsAssignments(owner, modules)
+        val grant by rememberUpdatedState(remember(surface, owner, modules) {
+            { surface.readsAssignments(owner, modules) }
         })
+        val current by rememberUpdatedState(newValue = { study.ownsBinding(epoch) && grant() })
         val foreground by rememberUpdatedState(active)
         // A refresh can finish between catalog publication and recomposition. Restart
         // on each new surface to replay any final state rejected by the old guard.
         if (active) LaunchedEffect(surface, lifecycle, automatic, modules.activation(Builtin.Study)) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                // Account changes in another window can leave equal UI values. Recheck
-                // when the model acknowledges the new binding as well as on UI updates.
-                study.state.combine(study.linkChanges) { ui, _ -> ui }.collectLatest { ui ->
-                    if (!current() || study.state.value !== ui) return@collectLatest
-                    if (automatic && ui.needsAssignments()) study.loadIfNeeded()
+                // Each frame identifies the revision it belongs to, even across two empty accounts.
+                study.state.collectLatest { ui ->
+                    if (ui.bindingRevision != epoch || !current() || study.state.value !== ui) return@collectLatest
+                    if (automatic && ui.needsAssignments()) study.loadIfNeeded(grant)
                     while (current() && study.state.value === ui) {
                         val next = ui.assignmentFrame(Instant.now())
                         frame.value = next
@@ -147,7 +146,7 @@ private fun rememberVisibleAssignments(
         remember {
             AssignmentReader(
                 frame = { if (current()) frame.value else null },
-                refreshNow = { if (foreground && current()) study.refresh() },
+                refreshNow = { if (foreground && current()) study.refreshIf(grant) },
             )
         }
     }

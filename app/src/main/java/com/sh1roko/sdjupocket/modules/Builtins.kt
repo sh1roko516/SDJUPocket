@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.modules
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
@@ -8,14 +7,15 @@ import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration.View as WeekView
-import com.sh1roko.sdjupocket.features.study.StudyCapabilities
-import com.sh1roko.sdjupocket.features.study.StudyModule
+import com.sh1roko.sdjupocket.features.station.StationRegistration
+import com.sh1roko.sdjupocket.features.station.StationRegistration.View as StationPage
+import com.sh1roko.sdjupocket.features.study.StudyRegistration
+import com.sh1roko.sdjupocket.features.study.StudyRegistration.View as StudyViewRegistration
 import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
 import com.sh1roko.sdjupocket.platform.api.Scope
 import com.sh1roko.sdjupocket.ui.screen.Destination
-import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.SeatScreen
 import com.sh1roko.sdjupocket.ui.screen.campus.CampusMapScreen
 import com.sh1roko.sdjupocket.ui.screen.card.CardScreen
@@ -46,7 +46,6 @@ import top.yukonga.miuix.kmp.icon.extended.Theme
 // Typed native adapters are registered alongside metadata. They receive the current screen
 // inputs only when composed, never during startup, enumeration or dependency checks.
 internal typealias DetailContent = @Composable (active: Boolean, back: () -> Unit) -> Unit
-internal typealias TabContent = @Composable (Boolean, PaddingValues, () -> Unit, (String) -> Unit) -> Unit
 
 /** Metadata only. Inspecting the catalog must not start a service, create a screen or read an account. */
 internal enum class Builtin(
@@ -62,11 +61,14 @@ internal enum class Builtin(
     Notice(NoticeRegistration.inbox),
     ScheduleData(ScheduleRegistration.id, ScheduleRegistration.title, ScheduleRegistration.description, { TabStudyIcon }),
     ScheduleView(WeekView.id, WeekView.title, WeekView.description, { TabScheduleIcon }, requires = listOf(ScheduleData)),
-    Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要", { MiuixIcons.Tasks }),
+    Study(StudyRegistration.id, StudyRegistration.title, StudyRegistration.description, { MiuixIcons.Tasks }),
+    StudyView(StudyViewRegistration.id, StudyViewRegistration.title, StudyViewRegistration.description,
+        { TabStudyIcon }, requires = listOf(Study)),
     Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
     Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
-    Station("official.station", "菜鸟驿站", "身份码、待取包裹与取件摘要", { MiuixIcons.Store }),
+    Station(StationRegistration.id, StationRegistration.title, StationRegistration.description, { MiuixIcons.Store }),
+    StationView(StationPage.id, StationPage.title, StationPage.description, { MiuixIcons.Store }, requires = listOf(Station)),
     Map("official.map", "校园地图", "校区切换、定位与离线底图", { MiuixIcons.Location }),
     Seats("official.seats", "座位预约", "图书馆座位、研讨室与预约记录", { MiuixIcons.GridView });
 
@@ -157,19 +159,23 @@ private class Catalog {
         subtitle: String = "",
         action: String? = null,
         icon: () -> ImageVector = this.icon,
+        namespace: Builtin = this,
         content: DetailContent? = null,
     ) {
         if (content != null) details[destination] = content
-        val page = Contribution(this, "$id/$key", title, destination.name)
+        // A view split must not invalidate earlier workspace, backup or shortcut identifiers.
+        require(namespace == this || namespace in requires)
+        val prefix = namespace.id
+        val page = Contribution(this, "$prefix/$key", title, destination.name)
         require(destinations.put(destination, page) == null)
         this@Catalog.pages += page
         if (group != null) {
-            val setting = Contribution(this, "$id/entry.$key", title, destination.name)
+            val setting = Contribution(this, "$prefix/entry.$key", title, destination.name)
             this@Catalog.settings += setting
             rows += Row(group, position, MoreEntry(setting.id, title, subtitle, destination, icon))
         }
         // Actions only open a known destination. Editing credentials and making payments stay with the host.
-        if (action != null) this@Catalog.actions += Contribution(this, "$id/$action", title, destination.name)
+        if (action != null) this@Catalog.actions += Contribution(this, "$prefix/$action", title, destination.name)
     }
 
     /** The registry holds a provider, never a particular page's session or callbacks. */
@@ -188,7 +194,10 @@ private class Catalog {
 
     fun Builtin.card(key: String, item: OverviewItem, content: SummaryContent? = null) {
         if (content != null) {
-            content.destination?.let { require(destinations[it]?.owner == this) }
+            content.destination?.let {
+                val page = destinations.getValue(it).owner
+                require(this == page || this in page.requires)
+            }
             summaries[item] = content
         }
         val card = Contribution(this, "$id/$key", item.title, item.id)
@@ -202,6 +211,12 @@ private class Catalog {
         require(Builtin.entries.map { it.id }.distinct().size == Builtin.entries.size)
         require(destinations.keys == Destination.entries.toSet())
         require(overview.keys == OverviewItem.entries.toSet())
+        for ((item, content) in summaries) {
+            val target = content.tab ?: continue
+            val owner = overview.getValue(item).owner
+            val view = tabs.single { it.id == target }.owner
+            require(content.destination == null && (owner == view || owner in view.requires))
+        }
         val all = pages + cards + settings + actions + tasks + services
         require(all.distinctBy { it.id }.size == all.size)
         val order = compareBy<Contribution>({ positions.getValue(it.id) }, { it.id })
@@ -238,9 +253,7 @@ private val catalog: Catalog = Catalog().apply {
         service(reader.module, reader.offer, reader.title)
     }
     with(Builtin.ScheduleView) {
-        tab(WeekView.tab, WeekView.tabTitle, "Schedule", WeekView.position) { active, padding, calendar, cell ->
-            ScheduleScreen(calendar, cell, contentPadding = padding, active = active)
-        }
+        tab(WeekView.tab, WeekView.tabTitle, "Schedule", WeekView.position, scheduleTab())
         for (entry in WeekView.Page.entries) {
             val destination = when (entry) {
                 WeekView.Page.Calendar -> Destination.ScheduleCalendar
@@ -250,9 +263,12 @@ private val catalog: Catalog = Catalog().apply {
         }
     }
     with(Builtin.Study) {
-        tab("$id/home", "学习", "Study", 20)
-        card("homework", OverviewItem.Homework)
-        service(StudyModule(), StudyCapabilities.reader, "作业与考试查询")
+        val reader = StudyRegistration.reader
+        card(StudyRegistration.homework, OverviewItem.Homework, homeworkSummary())
+        service(reader.module, reader.offer, reader.title)
+    }
+    with(StudyViewRegistration) {
+        Builtin.StudyView.tab(tab, tabTitle, "Study", position, studyTab())
     }
     with(Builtin.Academic) {
         val reader = AcademicRegistration.reader
@@ -260,7 +276,7 @@ private val catalog: Catalog = Catalog().apply {
         for (route in AcademicRegistration.Page.entries) {
             val entry = route.binding(icon)
             page(entry.key, route.destination, entry.title, Section.School, entry.position,
-                entry.subtitle, entry.action, entry.icon, entry.content)
+                entry.subtitle, entry.action, entry.icon, content = entry.content)
         }
         for (summary in AcademicRegistration.Summary.entries) card(summary.key, summary.item, summary.content())
     }
@@ -280,11 +296,16 @@ private val catalog: Catalog = Catalog().apply {
         page("style", Destination.DadaStyle, "自定义达达码")
         card("balance", OverviewItem.Card)
     }
+    with(Builtin.StationView) {
+        page(
+            StationPage.page, Destination.Station, StationPage.title, Section.Life,
+            StationPage.position, StationPage.description, StationPage.action, namespace = Builtin.Station,
+        ) { active, back -> StationScreen(onBack = back, active = active) }
+    }
     with(Builtin.Station) {
-        page("parcels", Destination.Station, title, Section.Life, 40, "身份码与待取包裹", "open") {
-            active, back -> StationScreen(onBack = back, active = active)
-        }
-        card("summary", OverviewItem.Station)
+        val reader = StationRegistration.reader
+        service(reader.module, reader.offer, reader.title)
+        card(StationRegistration.summary, OverviewItem.Station, stationSummary())
     }
     Builtin.Map.page("campus", Destination.CampusMap, "校园地图", Section.Life, 30, "校区切换、定位与离线底图", "open") {
         active, back -> CampusMapScreen(onBack = back, active = active)
