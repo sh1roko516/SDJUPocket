@@ -7,22 +7,46 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.TodayScheduleCard
 import com.sh1roko.sdjupocket.ui.screen.moduleOwner
 import com.sh1roko.sdjupocket.ui.viewmodel.CourseDays
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleOverviewViewModel
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
+
+private val windowTermSaver = Saver<ScheduleViewModel.WindowTerm, String>(
+    save = { it.selected?.key },
+    restore = { ScheduleViewModel.WindowTerm(AcademicTerm.parseKey(it)) },
+)
+
+/** Restore the editor's term before the first composition, without opening an unused week page. */
+@Composable
+internal fun rememberScheduleFactory(activation: Any?, revision: Int): ViewModelProvider.Factory {
+    val term = rememberSaveable(activation, revision, saver = windowTermSaver) { ScheduleViewModel.WindowTerm() }
+    return remember(term) {
+        viewModelFactory {
+            initializer { ScheduleViewModel(ServiceLocator.schedule, term) }
+        }
+    }
+}
 
 internal data class CourseDemand(val offsets: Set<Int>, val clockWeek: Boolean) {
     companion object {

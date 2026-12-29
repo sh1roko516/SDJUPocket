@@ -88,12 +88,20 @@ data class ScheduleUiState(
  * - 随后后台刷新，成功静默替换；失败保留缓存并显示「离线数据 · 更新于 xx」；
  * - 会话过期由 SessionManager 静默续期，用户无感。
  */
-class ScheduleViewModel internal constructor(private val schedule: ScheduleHost) : ViewModel() {
+class ScheduleViewModel internal constructor(
+    private val schedule: ScheduleHost,
+    private val window: WindowTerm = WindowTerm(),
+) : ViewModel() {
+    // Local to this saved task. A different window may legitimately change the account default.
+    internal class WindowTerm(var selected: AcademicTerm? = null)
+
     constructor() : this(ServiceLocator.schedule)
 
     private val editor = schedule.Editor()
     private val restoredTerms = ScheduleRevisions.RestoredTerms()
-    private val _uiState = MutableStateFlow(ScheduleUiState(term = schedule.selectedTerm()))
+    private val _uiState = MutableStateFlow(
+        ScheduleUiState(term = window.selected ?: schedule.selectedTerm().also { window.selected = it }),
+    )
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
     private var allRules: List<ScheduleRule>? = null
     private var schoolRuleError: String? = null
@@ -360,6 +368,7 @@ class ScheduleViewModel internal constructor(private val schedule: ScheduleHost)
         if (term == _uiState.value.term) return
         request?.cancel()
         visibleWeek = 1
+        window.selected = term
         _uiState.value = ScheduleUiState(
             term = term, rulesReady = allRules != null, rulesError = schoolRuleError,
             cachedTermKeys = _uiState.value.cachedTermKeys,

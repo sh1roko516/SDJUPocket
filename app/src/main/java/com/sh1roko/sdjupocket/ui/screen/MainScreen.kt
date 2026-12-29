@@ -53,6 +53,7 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.rememberScheduleFactory
 import com.sh1roko.sdjupocket.modules.summarySource
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.LocalBarGravity
@@ -238,7 +239,9 @@ private fun SignedInScreen(
     // before import, or returning from backup would issue a new online refresh over the restore.
     val owners = Builtin.entries.map { owner ->
         val revision = if (owner == Builtin.Academic) 0 else dataRevision
-        rememberStore(factory, revision, modules.activation(owner))
+        val activation = modules.activation(owner)
+        val creator = if (owner == Builtin.ScheduleView) rememberScheduleFactory(activation, revision) else factory
+        rememberStore(creator, revision, activation)
     }
     val stores = remember(factory, dataRevision, modules) {
         Builtin.entries.associateWith { owners[it.ordinal] }
