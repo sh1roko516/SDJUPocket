@@ -69,7 +69,7 @@ class ElecHistoryBackfill<T>(
     }
 
     companion object {
-        const val RECENT_MONTHS = 3L
+        const val RECENT_MONTHS = ElectricityHistory.recentMonths
         const val ERROR_LIMIT = 3
     }
 }

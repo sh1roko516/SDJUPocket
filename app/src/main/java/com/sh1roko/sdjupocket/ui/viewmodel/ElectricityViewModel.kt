@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
@@ -14,14 +15,18 @@ import com.sh1roko.sdjupocket.data.repository.HeatmapWindow
 import com.sh1roko.sdjupocket.data.repository.TrendWindow
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import com.sh1roko.sdjupocket.modules.Builtin
 
 internal fun validatedRoomNumber(input: String): String? =
     input.trim().takeIf { value -> value.length == 6 && value.all { it in '0'..'9' } }
@@ -78,6 +83,13 @@ data class ElectricityUiState(
 class ElectricityViewModel : ViewModel() {
 
     private val accountGeneration = ServiceLocator.sessionStore.generation
+    private val editor = ServiceLocator.modules.admission(Builtin.ElectricityView)
+
+    private fun current(): Boolean = try {
+        accountGeneration == ServiceLocator.sessionStore.generation && editor?.commit { true } == true
+    } catch (_: CancellationException) {
+        false
+    }
     private val repository = ServiceLocator.electricityRepository
     private val tokenStore = ServiceLocator.elecTokenStore
 
@@ -85,20 +97,27 @@ class ElectricityViewModel : ViewModel() {
     val uiState: StateFlow<ElectricityUiState> = _uiState.asStateFlow()
     private var loadJob: Job? = null
     private var loadGeneration = 0L
+    private val day = MutableStateFlow(ElectricityHistory.today())
 
     init {
         val savedRoom = repository.roomNo
         _uiState.update { it.copy(roomNo = savedRoom) }
         syncModuleState()
         observeModuleBroadcasts()
+        viewModelScope.launch {
+            CampusDataChanges.events.collect {
+                if (_uiState.subscriptionCount.value > 0 && current() && syncRoom(repository.roomNo)) load()
+            }
+        }
         observeHistoryBackfill()
         load()
     }
 
     /** 从存储同步模块/令牌状态（页面 onResume 时也调用） */
     fun syncModuleState() {
-        if (accountGeneration != ServiceLocator.sessionStore.generation) return
+        if (!current()) return
         if (syncRoom(repository.roomNo)) load()
+        day.value = ElectricityHistory.today()
         _uiState.update {
             it.copy(
                 moduleActive = tokenStore.isModuleActive(),
@@ -132,41 +151,50 @@ class ElectricityViewModel : ViewModel() {
             }
         }
         viewModelScope.launch {
-            repository.historyUpdates.drop(1).collect {
+            repository.historyUpdates.combine(day) { revision, today -> revision to today }.collect { (revision, today) ->
                 val generation = loadGeneration
                 loadJob?.join()
-                if (generation != loadGeneration || accountGeneration != ServiceLocator.sessionStore.generation) return@collect
-                val fresh = runCatching { repository.load(localOnly = true) }.getOrNull() ?: return@collect
-                if (!fresh.available || generation != loadGeneration) return@collect
+                if (generation != loadGeneration || !current()) return@collect
+                val applied = _uiState.value.data
+                if (revision <= applied.revision && (applied.asOf == null || applied.asOf == today)) return@collect
+                val fresh = try {
+                    repository.load(localOnly = true)
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    return@collect
+                } catch (_: Exception) {
+                    return@collect
+                }
+                if (!fresh.available || generation != loadGeneration || !current()) return@collect
                 _uiState.update { state ->
                     if (fresh.roomId != state.roomNo) return@update state
-                    state.copy(
-                        data = state.data.copy(
-                            available = true,
-                            message = if (state.data.available && state.data.updatedAt == fresh.updatedAt)
-                                state.data.message else fresh.message,
-                            roomId = fresh.roomId,
-                            updatedAt = fresh.updatedAt,
-                            remainingKwh = fresh.remainingKwh,
-                            yesterdayUsage = fresh.yesterdayUsage,
-                            yesterdayCost = fresh.yesterdayCost,
-                            estimatedDays = fresh.estimatedDays,
-                            usageByDate = fresh.usageByDate,
-                            earliestDate = fresh.earliestDate,
-                            balanceSeries = fresh.balanceSeries,
-                        ),
-                    ).withCharts()
+                    val sameReading = state.data.available && state.data.updatedAt == fresh.updatedAt &&
+                        state.data.remainingKwh == fresh.remainingKwh && state.data.asOf == fresh.asOf
+                    val next = if (sameReading) {
+                        // Additional history must not relabel a current live reading as a cache hit.
+                        state.copy(data = fresh.copy(
+                            source = state.source, message = state.data.message, elecError = state.elecError,
+                        ))
+                    } else {
+                        state.copy(data = fresh, error = null, source = fresh.source, elecError = fresh.elecError)
+                    }
+                    next.withCharts()
                 }
             }
         }
     }
 
     /** Validate the very same text the user confirmed, never an old ViewModel draft. */
-    fun saveRoomNo(input: String): Boolean {
+    fun saveRoomNo(input: String, expectedRoom: String): Boolean {
         if (ServiceLocator.sessionStore.generation != accountGeneration) return false
         val value = validatedRoomNumber(input) ?: return false
         // A second window may have saved another room since this form was opened.
-        if (!repository.saveRoomNo(value, accountGeneration)) return false
+        val saved = try {
+            repository.saveRoomNo(value, accountGeneration, expectedRoom, editor ?: return false)
+        } catch (_: CancellationException) {
+            return false
+        }
+        if (!saved) return false
         syncRoom(value)
         load(force = true)
         return true
@@ -191,14 +219,14 @@ class ElectricityViewModel : ViewModel() {
     }
 
     fun load(force: Boolean = false) {
-        if (accountGeneration != ServiceLocator.sessionStore.generation) return
+        if (!current()) return
         syncRoom(repository.roomNo)
         if (_uiState.value.loading) return
         val generation = ++loadGeneration
         _uiState.update { it.copy(loading = true, refreshing = force, error = null) }
         loadJob = viewModelScope.launch {
             fun stillCurrent(): Boolean {
-                if (generation != loadGeneration || accountGeneration != ServiceLocator.sessionStore.generation) return false
+                if (generation != loadGeneration || !current()) return false
                 if (!syncRoom(repository.roomNo)) return true
                 load()
                 return false

@@ -211,6 +211,8 @@ internal fun AppDatabase.merge(
         checkActive()
         val changedTerms = mutableSetOf<String>()
         var rulesModified = false
+        var cardModified = false
+        var meterModified = false
         val academicModified = mutableSetOf<String>()
         writeTransaction { db ->
             val id = findAccount(owner)?.id ?: upsertAccount(owner, name)
@@ -230,6 +232,8 @@ internal fun AppDatabase.merge(
                     put("balance", row.balance)
                 })
             }
+            val cardInserts = inserted
+            cardModified = cardInserts > 0
             data.readings.forEach { row ->
                 val values = ContentValues().apply {
                     put("roomId", row.roomId)
@@ -250,6 +254,7 @@ internal fun AppDatabase.merge(
                     if (missing.size() > 0) updated += db.update("elec_reading", missing, key, args)
                 }
             }
+            meterModified = inserted > cardInserts || updated > 0
             fun mergeNewer(
                 table: String, values: ContentValues, condition: String, args: Array<String>,
             ): Boolean {
@@ -289,6 +294,8 @@ internal fun AppDatabase.merge(
                 invalidRuleTimes = data.rules.size - plan.rules.size,
             )
         }.also {
+            if (cardModified) cardChanged()
+            if (meterModified) readingsChanged()
             if (academicModified.isNotEmpty()) academicRestores.record(schedule.school, owner, academicModified)
             if (changedTerms.isNotEmpty()) invalidateSchedule(changedTerms)
             if (rulesModified) rulesChanged(schedule.school)

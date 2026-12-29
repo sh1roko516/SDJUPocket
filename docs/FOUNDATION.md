@@ -14,6 +14,8 @@
                    ├─ implementation ──▶ :contracts:study
                    ├─ implementation ──▶ :contracts:station
                    ├─ implementation ──▶ :contracts:academic
+                   ├─ implementation ──▶ :contracts:electricity
+                   ├─ implementation ──▶ :contracts:card
                    ├─ implementation ──▶ :contracts:notice
                    ├─ implementation ──▶ :core:common
                    ├─ implementation ──▶ :core:designsystem
@@ -24,10 +26,14 @@
                    ├─ implementation ──▶ :features:study
                    ├─ implementation ──▶ :features:station
                    ├─ implementation ──▶ :features:academic
+                   ├─ implementation ──▶ :features:electricity
+                   ├─ implementation ──▶ :features:card
                    └─ implementation ──▶ :features:schedule
 :adapters:sdju     ── api ─────────────▶ :contracts:academic
                    ├─ api ─────────────▶ :contracts:notice
                    ├─ api ─────────────▶ :contracts:schedule
+                   ├─ api ─────────────▶ :contracts:electricity
+                   ├─ api ─────────────▶ :contracts:card
                    └─ implementation ──▶ :core:common
 :adapters:chaoxing ── api ─────────────▶ :contracts:study
                    └─ implementation ──▶ :core:common
@@ -38,6 +44,10 @@
                    └─ api ─────────────▶ :platform:api
 :features:academic ── api ─────────────▶ :contracts:academic
                    └─ api ─────────────▶ :platform:api
+:features:electricity ─ api ───────────▶ :contracts:electricity
+                   └─ api ─────────────▶ :platform:api
+:features:card     ── api ─────────────▶ :contracts:card
+                   └─ api ─────────────▶ :platform:api
 :features:schedule ── api ─────────────▶ :contracts:schedule
                    └─ api ─────────────▶ :platform:api
 :platform:runtime  ── api ─────────────▶ :platform:api
@@ -47,7 +57,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站和资讯各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。前四个服务是 JVM 工程，资讯服务与 Compose 阅读页同属一个 Android 库。`:adapters:sdju` 实现教务查询、课表月份选择和学校资讯解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡和资讯各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。`:adapters:sdju` 实现教务查询、课表月份选择、学校资讯解析、抄表记录校验和一卡通流水转换。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -109,16 +119,19 @@
 
 名义学期不覆盖当天时，在可能跨学期的月份尝试相邻学期。最多 30 周的本地学期可能延续至 5 月或 11 月。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
 
-[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。[内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt)登记课表、资讯、学习通、驿站与教务查询时核对模块 ID、账号作用域和实际提供的接口。
+[ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。[内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt)登记各账号服务时核对模块 ID、账号作用域和实际提供的接口。
 
-## 学习通与驿站的独立开关
+## 页面与数据的独立开关
 
 | 功能 | 数据服务 | 依赖它的页面 | 只停用页面后仍可用 |
 | --- | --- | --- | --- |
 | [学习通](../features/study/src/main/kotlin/com/sh1roko/sdjupocket/features/study/StudyRegistration.kt) | `official.study` | `official.study.view` | 作业卡、已授权的作业摘要和本地提醒 |
 | [驿站](../features/station/src/main/kotlin/com/sh1roko/sdjupocket/features/station/StationRegistration.kt) | `official.station` | `official.station.view` | 用户已开启的概览待取件数 |
+| [宿舍用电](../features/electricity/src/main/kotlin/com/sh1roko/sdjupocket/features/electricity/ElectricityRegistration.kt) | `official.electricity` | `official.electricity.view` | 概览电量、桌面小组件、低电量提醒和后台续期 |
+| [校园卡](../features/card/src/main/kotlin/com/sh1roko/sdjupocket/features/card/CardRegistration.kt) | `official.card` | `official.card.view` | 概览余额、消费统计和达达码 |
+| 达达码 | `official.card` | `official.card.payment` | 校园卡详情、流水和概览余额 |
 
-开关控制内置功能的生命周期。目录只声明能力、依赖与入口，打开目录无需创建网页或查询账号。页面的所有者可以变，已有工作区和快捷方式使用的标识必须保持不变。关闭数据会一并停止依赖它的页面，重新打开数据后仍保留用户之前对页面的选择。两个账号管理入口都由宿主持有。
+开关控制内置功能的生命周期。目录只声明能力、依赖与入口，打开目录无需创建网页或查询账号。页面的所有者可以变，已有工作区和快捷方式使用的标识必须保持不变。关闭数据会一并停止依赖它的页面，重新打开数据后仍保留用户之前对页面的选择。学习通、淘宝和微信小程序的账号管理入口由宿主持有。
 
 ### 超星只读来源
 
@@ -133,7 +146,7 @@
 3. [淘宝适配器](../adapters/taobao/src/main/kotlin/com/sh1roko/sdjupocket/adapters/taobao/PendingSummary.kt) 约束可发布的摘要。[驿站服务](../features/station/src/main/kotlin/com/sh1roko/sdjupocket/features/station/StationModule.kt) 在内存中保留成功结果 3 分钟、错误提示 30 秒。过期由可见页面处理，空闲时不轮询。
 4. 添加包裹成功或结果未确认时，宿主清除件数并递增列表变更序号。其他窗口重新读取待取详情，身份码维持自己的刷新周期。件数到期和普通读取不递增序号。换号或停用数据后旧任务失效。
 
-## 学习通与教务的账号服务
+## 账号服务的装配
 
 [AccountServices](../app/src/main/java/com/sh1roko/sdjupocket/di/AccountServices.kt) 按校园登录代次和模块启用周期惰性创建服务。同一作用域内的页面共享实例。学习通额外跟踪绑定版本，同一校园账号下切换学习通账号或恢复凭据也会淘汰旧实例。停用后再启用会重新装配。入口名称、模块 ID 和接口版本是不同的标识，下面的内部接口均为 `1.0.0`，依赖方接受 `1.x`。
 
@@ -141,6 +154,15 @@
 | --- | --- | --- | --- |
 | [official.study](../features/study/src/main/kotlin/com/sh1roko/sdjupocket/features/study/StudyModule.kt) | `campus.study.source` 打开只读查询会话 | `campus.study.reminders` 读写本地截止时间摘要 | [campus.study.read](../contracts/study/src/main/kotlin/com/sh1roko/sdjupocket/contracts/study/StudyService.kt) |
 | [official.academic](../features/academic/src/main/kotlin/com/sh1roko/sdjupocket/features/academic/AcademicModule.kt) | `campus.academic.storage` 读取与提交分栏快照 | `campus.academic.source` 查询教务网页 | [campus.academic.read](../contracts/academic/src/main/kotlin/com/sh1roko/sdjupocket/contracts/academic/AcademicService.kt) |
+| [official.electricity](../features/electricity/src/main/kotlin/com/sh1roko/sdjupocket/features/electricity/ElectricityModule.kt) | `campus.electricity.local` 读取房间快照，`campus.electricity.source` 打开一次查询 | 无 | [campus.electricity.read](../contracts/electricity/src/main/kotlin/com/sh1roko/sdjupocket/contracts/electricity/ElectricityService.kt) |
+| [official.card](../features/card/src/main/kotlin/com/sh1roko/sdjupocket/features/card/CardModule.kt) | `campus.card.ledger` 同步、统计和分页读账 | 无 | [campus.card.read](../contracts/card/src/main/kotlin/com/sh1roko/sdjupocket/contracts/card/CardService.kt) |
+
+### 用电、校园卡与付款码
+
+- 用电的两个输入都要注册。桌面小组件使用 `latest` 和 `recent`，低电量提醒只调 `latest`。宿主的 `LocalMeterReadings` 从本机数据库读取当前房间。仅在概览或详情调用 `load` 时，来源才会打开对应房间的查询，联网、存储和续期由宿主处理。[SdjuMeter](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/electricity/SdjuMeter.kt) 检查抄表月份，同一天取最后一次抄表。`ElectricityReader` 汇总实际用电日和预计可用天数。
+- 校园卡由 `CardRepository` 提供 `CardLedger`。[SdjuCardSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSource.kt) 通过宿主提供的余额、流水回调读取一卡通，负责交易字段转换。`CardQueries` 合并同时发起的在线同步，再分别读取概览统计或详情数据。分页游标只在原账本内使用。
+- [BalanceBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/BalanceBindings.kt) 将两种概览卡分别绑定到数据模块。停用页面时，摘要仍可更新，移除跳转。停用宿舍用电数据还会取消后台续期和网络恢复监听。微信小程序授权仍可在登录信息中管理。
+- 达达码与校园卡详情分别依赖校园卡数据。付款码、亮度调整、消费通知和二维码样式留在宿主。达达码需要时可以独立续期当前账号的小程序授权。关闭达达码不影响校园卡同步，关闭校园卡数据会使旧付款操作失效。两种账号服务都不向声明式插件公开。
 
 ### 学习通
 
@@ -226,13 +248,13 @@ try {
 | --- | --- | --- |
 | 进程启动 | `PocketMotorApp` | 应用入口能按进程初始化依赖，且兼容 Provider 先启动 |
 | 身份与导航 | `ui/screen/` 下的 `MainScreen`、`MoreScreen`、`account/AccountInfoScreen` | 入口集中提供账号状态与退出操作，退出后释放旧页面模型 |
-| 页面模型 | `ui/viewmodel/` 下的 `LoginViewModel`、`OverviewViewModel`、`ScheduleViewModel`、`AcademicViewModel`、`CardViewModel`、`DadaViewModel`、`StudyViewModel`、`ElectricityViewModel`、`ElectricityLoginViewModel` | 由模型工厂注入所需仓库或登录接口，保留延迟创建和账号校验 |
-| 页面装配 | `NoticeRoute`、`SeatScreen`、`BackupScreen` | 宿主为停用状态的模块说明提供栏目描述，进入其他页面时提供预约客户端或绑定当前账号和设置的备份仓库 |
+| 页面模型 | `ui/viewmodel/` 下的 `LoginViewModel`、`OverviewViewModel`、`ScheduleViewModel`、`AcademicViewModel`、`CardViewModel`、`CardSummaryViewModel`、`DadaViewModel`、`StudyViewModel`、`ElectricityViewModel`、`ElectricitySummaryViewModel`、`ElectricityLoginViewModel` | 由模型工厂注入所需仓库或登录接口，保留延迟创建和账号校验 |
+| 页面装配 | `NoticeRoute`、`SeatScreen`、`BackupScreen`、`DadaStyleScreen` | 宿主为停用状态的模块说明提供栏目描述，进入其他页面时提供预约客户端、绑定当前账号和设置的备份仓库，或绑定达达码启用周期的样式编辑操作 |
 | 驿站会话 | `ui/screen/station/` 下的 `StationScreen`、`StationCount`、`StationDocument`、`AddParcelScreen`、`TaobaoAccountScreen` | 宿主管理淘宝档案和受保护页面，仅件数及其状态进入账号服务，旧页面无法更新或解绑新会话 |
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
 | 课程插件 | `di/PluginSchedule` 中的 `nextLocalCourse` | 将受当前账号保护的读取函数直接交由插件展示层使用，保持授权检查和最小展示范围 |
-| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 课表与学习通通过对应账号服务读取本地快照，用电仍由宿主读取。投递受账号和模块快照保护 |
+| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 课表、学习通与用电通过各自的账号服务读取本地快照。投递受账号和模块快照保护 |
 | 桌面小组件 | `widget/CampusWidget` | 系统独立唤起时可按当前账号读取本地快照 |
 
 复查时在仓库根目录执行 `rg -l '\bServiceLocator\b' app/src/main core contracts features platform`，排除对象声明，再检查新增调用是否能通过构造参数或宿主回调传入。
@@ -245,7 +267,7 @@ try {
 - `Builtin.icon` 和 `MoreEntry.icon` 都是延迟调用的图标工厂。入口默认沿用所属模块的图标。若入口语义不同，在登记页面时覆盖，参见[图标对应关系测试](../app/src/test/java/com/sh1roko/sdjupocket/modules/BuiltinIconsTest.kt)。
 - 描述符只提供元数据和工厂引用。枚举清单不读取账号、构建 ViewModel 或请求网络。重复 ID、别名冲突、默认次序变化由内置清单测试和编译期校验拦截。普通快捷动作只能解析到已启用的已知页面。
 - [模块存储](../app/src/main/java/com/sh1roko/sdjupocket/modules/ModuleStore.kt) 按安装保存手动停用集合。内置模块配置损坏时仅开放内置基础功能。确认操作携带用户预览时的快照，拒绝覆盖其他窗口刚保存的变更。先原子保存，再关闭准入、通知停止、发布可见快照并重新协调微件与续期。
-- 异步操作在启动前取得所属模块的激活标识。其他模块变化不使标识失效，先停后启会使旧标识失效。需要写缓存时先取得账号写入许可，再进入模块发布区。仅在最后一步同步写入，网络和解析留在锁外。已登录的界面按模块分配模型，概览汇总由课程数据、用电和校园卡三个数据源共同决定生命周期。
+- 异步操作在启动前取得所属模块的激活标识。其他模块变化不使标识失效，先停后启会使旧标识失效。需要写缓存时先取得账号写入许可，再进入模块发布区。仅在最后一步同步写入，网络和解析留在锁外。已登录的界面按模块分配模型，概览各类摘要独立绑定数据模块，停用其中一个不会重建其他摘要。
 - [来源选择器](../app/src/main/java/com/sh1roko/sdjupocket/modules/SourceSelection.kt) 以测试课表来源覆盖候选校验、试读、失败保留与缓存隔离。课表页按学期切换教务、手动和 ICS 数据，由宿主选择对应快照。当前没有面向所有能力的通用提供方切换菜单。
 
 ## 声明式插件页面

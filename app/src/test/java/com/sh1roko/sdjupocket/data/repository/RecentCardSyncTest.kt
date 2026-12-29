@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.contracts.card.CardData
 import com.sh1roko.sdjupocket.data.model.CardPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,7 +13,7 @@ class RecentCardSyncTest {
     private val pending = mutableMapOf<String, Boolean>()
     private fun reader() = RecentCardSync({ pending[it] == true }) { account, retry -> pending[account] = retry }
     private val partial = CardPayload(15.0, "2026-11-02", emptyList(), transactionsUpdated = false)
-    private val data = CardRepository.CardData(available = true, balance = partial.balance)
+    private val data = CardData(available = true, balance = partial.balance)
 
     @Test fun partialResultSurvivesBackfillAndRestartWithoutAffectingAnotherAccount() {
         assertTrue(reader().record("A", partial))

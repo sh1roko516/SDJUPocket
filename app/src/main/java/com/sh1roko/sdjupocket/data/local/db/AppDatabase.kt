@@ -45,6 +45,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     internal val academicRestores = AcademicRestores()
 
+    // These reads also change when another window imports a backup, outside the live repositories.
+    private val meterRevision = MutableStateFlow(0L)
+    private val cardRevision = MutableStateFlow(0L)
+    internal val meterChanges: StateFlow<Long> get() = meterRevision
+    internal val cardChanges: StateFlow<Long> get() = cardRevision
+    internal fun readingsChanged() = meterRevision.update { it + 1 }
+    internal fun cardChanged() = cardRevision.update { it + 1 }
+
     // The active account is managed by ScheduleHost. Subscribing never opens the database.
     private val ruleRevisions = ConcurrentHashMap<SchoolId, MutableStateFlow<Long>>()
     private fun ruleRevision(school: SchoolId) = ruleRevisions.getOrPut(school) { MutableStateFlow(0L) }

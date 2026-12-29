@@ -263,10 +263,6 @@ private fun SignedInScreen(
     val stores = remember(factory, dataRevision, modules, noticeBinding, school) {
         Builtin.entries.associateWith { owners[it.ordinal] }
     }
-    val overviewActivation = remember(
-        modules.activation(Builtin.Electricity), modules.activation(Builtin.Card),
-    ) { Any() }
-    val overviewStore = rememberStore(factory, dataRevision, overviewActivation)
     val sessionOwner = stores.getValue(Builtin.Host)
     val scheduleOwner = stores.getValue(Builtin.ScheduleView)
 
@@ -427,7 +423,6 @@ private fun SignedInScreen(
         LocalNoticeBinding provides noticeBinding,
         LocalPlugins provides extensions,
         LocalPluginControls provides controls,
-        LocalOverviewStore provides overviewStore,
     ) {
         AnimatedDetailPage(
             target = route,
@@ -511,7 +506,6 @@ private fun SignedInScreen(
                             }
                         }
                     }
-                    Destination.DadaStyle -> DadaStyleScreen(back)
                     Destination.Plugins, Destination.PluginPage -> when {
                         page == Destination.PluginPage && recovery -> if (active) LaunchedEffect(Unit) { back() }
                         catalog != null && page == Destination.PluginPage -> key(pageId, pageDigest) {
@@ -593,7 +587,6 @@ private fun SignedInScreen(
 }
 
 private val LocalModuleStores = androidx.compose.runtime.compositionLocalOf<Map<Builtin, ViewModelStoreOwner>> { emptyMap() }
-internal val LocalOverviewStore = androidx.compose.runtime.compositionLocalOf<ViewModelStoreOwner> { error("Overview owner missing") }
 
 @Composable
 internal fun moduleOwner(module: Builtin) = LocalModuleStores.current[module] ?: checkNotNull(LocalViewModelStoreOwner.current)
@@ -802,8 +795,6 @@ private fun HomeScreen(
                                                     sections.getValue(target).value = null
                                                     onSelect(target)
                                                 },
-                                                onOpenElectricity = { onOpen(Destination.Electricity) },
-                                                onOpenCard = { onOpen(Destination.Card) },
                                             ) }
                                             MainTab.Payment -> DadaCodeScreen(
                                                 custom = settings.dada,
@@ -856,7 +847,7 @@ private fun RowScope.TopBarActions(
     when (page) {
         MainTab.Overview -> {
             val cards = remember(refreshSources) { refreshSources().orEmpty() }
-            val overview: OverviewViewModel = viewModel(LocalOverviewStore.current)
+            val overview: OverviewViewModel = viewModel(moduleOwner(Builtin.Host))
             val state by overview.uiState.collectAsState()
             val summaries = cards.mapNotNull { item ->
                 val manual = modules.summary(item)?.manual ?: return@mapNotNull null
@@ -867,7 +858,7 @@ private fun RowScope.TopBarActions(
             RefreshAction(refreshing) {
                 // A second window can hide the last consumer, revoke a grant or change accounts.
                 val current = refreshSources() ?: return@RefreshAction
-                overview.refresh(current)
+                overview.refresh()
                 for ((item, handle) in summaries) {
                     if (item in current) handle.request { refreshSources()?.contains(item) == true }
                 }

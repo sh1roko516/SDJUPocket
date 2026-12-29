@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -26,18 +27,19 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.features.study.assignmentSummary
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.SummaryInput
 import com.sh1roko.sdjupocket.modules.rememberCourseSummaries
@@ -51,7 +53,8 @@ import com.sh1roko.sdjupocket.ui.screen.study.AssignmentCountdown
 import com.sh1roko.sdjupocket.ui.screen.study.deadlineLabel
 import com.sh1roko.sdjupocket.ui.theme.ElectricityIcon
 import com.sh1roko.sdjupocket.ui.theme.TabOverviewIcon
-import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
+import com.sh1roko.sdjupocket.ui.viewmodel.CardSummaryState
+import com.sh1roko.sdjupocket.ui.viewmodel.ElectricitySummaryState
 import com.sh1roko.sdjupocket.ui.viewmodel.OverviewViewModel
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
@@ -85,10 +88,8 @@ internal fun OverviewScreen(
     contentPadding: PaddingValues = PaddingValues(),
     onOpenSchedule: (LocalDate) -> Unit = {},
     onOpenTab: (String) -> Unit,
-    onOpenElectricity: () -> Unit = {},
-    onOpenCard: () -> Unit = {},
     scrollUnderTopBar: Boolean = false,
-    viewModel: OverviewViewModel = viewModel(LocalOverviewStore.current),
+    viewModel: OverviewViewModel = viewModel(moduleOwner(Builtin.Host)),
 ) {
     val state by viewModel.uiState.collectAsState()
     val visible = sources
@@ -105,10 +106,6 @@ internal fun OverviewScreen(
     val clock = rememberCampusClock(active && (data.examVisible || visible.any {
         modules.summary(it)?.usesClock == true
     }))
-    if (active) LifecycleResumeEffect(viewModel, visible) {
-        viewModel.onScreenShown(visible)
-        onPauseOrDispose { viewModel.onScreenHidden() }
-    }
     val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
@@ -174,29 +171,28 @@ internal fun OverviewScreen(
                     )
                     return@items
                 }
-                val options = instance.options
                 val inView by remember(instance.instance) {
                     derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == instance.instance } }
                 }
-                when {
-                    row.size == 2 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach {
-                            if (it.item == OverviewItem.Electricity) ElectricitySummary(Modifier.weight(1f), state, it.options, onOpenElectricity)
-                            else CampusCardSummary(Modifier.weight(1f), state, it.options, onOpenCard)
-                        }
+                @Composable
+                fun renderCard(entry: WorkspaceCard) {
+                    val summary = entry.item?.let(modules::summary)
+                    val render = renderers[summary]
+                    if (summary == null || render == null) {
+                        OverviewDetail("暂时无法展示该卡片")
+                        return
                     }
-                    card == OverviewItem.Electricity -> ElectricitySummary(Modifier, state, options, onOpenElectricity)
-                    card == OverviewItem.Card -> CampusCardSummary(Modifier, state, options, onOpenCard)
-                    else -> {
-                        val summary = modules.summary(card)
-                        val render = renderers[summary]
-                        if (summary != null && render != null) {
-                            val open: (() -> Unit)? = summary.destination?.takeIf(modules::allows)?.let { target -> { onOpen(target) } }
-                                ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
-                            render(SummaryInput(active && inView, courses, instance.offset, clock, options, open))
-                        } else OverviewDetail("暂时无法展示该卡片")
-                    }
+                    val open: (() -> Unit)? = summary.destination?.takeIf(modules::allows)?.let { target -> { onOpen(target) } }
+                        ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
+                    render(SummaryInput(active && inView, courses, entry.offset, clock, entry.options, open))
                 }
+                if (row.size == 2) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { entry -> key(entry.instance) {
+                            Box(Modifier.weight(1f)) { renderCard(entry) }
+                        } }
+                    }
+                } else renderCard(instance)
             }
         }
     }
@@ -256,12 +252,12 @@ internal fun HomeworkSummary(state: StudyUiState, clock: State<Instant>, options
 }
 
 @Composable
-internal fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: (() -> Unit)?) {
+internal fun ElectricitySummary(modifier: Modifier, state: ElectricitySummaryState, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard("宿舍电量", ElectricityIcon, onOpen, modifier) {
         when {
             state.roomNo.isBlank() -> {
-                Text("填写房间号", style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.primary)
-                OverviewDetail("配置后查看剩余电量与可用天数")
+                Text(if (onOpen == null) "尚未设置房间号" else "填写房间号", style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.primary)
+                OverviewDetail(if (onOpen == null && !LocalOverviewPreview.current) "在模块管理中启用宿舍用电页后配置" else "配置后查看剩余电量与可用天数")
             }
             state.electricityAvailable -> {
                 fun energy(kwh: Double) = if (options[OverviewOption.PrecisePower]) format2(kwh) else format1(kwh)
@@ -271,10 +267,11 @@ internal fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, opti
                 }
                 if (options[OverviewOption.PowerDate] && state.powerDate.isNotBlank()) OverviewDetail("抄表日期 ${state.powerDate}")
                 if (options[OverviewOption.Estimate]) OverviewDetail(state.estimatedDays?.let { "按历史用量预计还能用 ${format1(it)} 天" } ?: "数据不足，无法估算可用天数")
+                state.electricityError?.let { OverviewDetail(it) }
             }
             else -> {
                 if (state.loading) LoadingHint("正在读取用电数据") else Text("暂无用电数据", style = MiuixTheme.textStyles.title3)
-                if (!state.loading) OverviewDetail(state.electricityError ?: "点开详情或刷新重试")
+                if (!state.loading) OverviewDetail(state.electricityError ?: if (onOpen != null) "点开详情或刷新重试" else "请刷新重试")
             }
         }
         if (options[OverviewOption.Room] && state.roomNo.isNotBlank()) OverviewDetail("房间号 ${state.roomNo}")
@@ -282,7 +279,7 @@ internal fun ElectricitySummary(modifier: Modifier, state: OverviewUiState, opti
 }
 
 @Composable
-internal fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, options: OverviewOptions, onOpen: (() -> Unit)?) {
+internal fun CampusCardSummary(modifier: Modifier, state: CardSummaryState, options: OverviewOptions, onOpen: (() -> Unit)?) {
     OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
             if (options[OverviewOption.Balance]) {
@@ -300,7 +297,7 @@ internal fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, optio
                 periods.forEach { (label, amount) -> OverviewDetail("${label}消费 ¥${format2(amount)}") }
                 if (state.cardError == null) OverviewDetail("基于本地流水，可能不完整")
             } else if (!options[OverviewOption.Balance]) {
-                OverviewDetail("金额已隐藏 · 点按查看详情")
+                OverviewDetail(if (onOpen == null) "金额已隐藏" else "金额已隐藏 · 点按查看详情")
             }
             state.cardError?.let { OverviewDetail(it) }
         } else {
@@ -309,6 +306,8 @@ internal fun CampusCardSummary(modifier: Modifier, state: OverviewUiState, optio
         }
     }
 }
+
+internal val LocalOverviewPreview = staticCompositionLocalOf { false }
 
 @Composable
 internal fun OverviewCard(
@@ -319,7 +318,7 @@ internal fun OverviewCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Settings uses the same content without a navigation target or an extra card surface.
-    if (onOpen == null) {
+    if (LocalOverviewPreview.current) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
             content()
@@ -327,11 +326,11 @@ internal fun OverviewCard(
         return
     }
     AppCard(
-        modifier = modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen),
+        modifier = modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onOpen)),
         insideMargin = PaddingValues(16.dp),
     ) {
         Column(Modifier.fillMaxWidth().animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FeatureCardHeader(title, icon, navigates = true)
+            FeatureCardHeader(title, icon, navigates = onOpen != null)
             Spacer(Modifier.height(2.dp))
             content()
         }

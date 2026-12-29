@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
-import com.sh1roko.sdjupocket.data.repository.CardRange
-import com.sh1roko.sdjupocket.data.repository.CardRepository
+import com.sh1roko.sdjupocket.contracts.card.CardRange
+import com.sh1roko.sdjupocket.contracts.card.TransactionPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,7 +19,7 @@ class PageInteractionTest {
 
     @Test
     fun paginationWaitsForTheCurrentReadAndRequiresExplicitRetryAfterFailure() {
-        val ready = CardUiState(transactions = CardRepository.TransactionPage(CardRange.ThisWeek, total = 1))
+        val ready = CardUiState(transactions = TransactionPage(CardRange.ThisWeek, total = 1))
         assertTrue(ready.canLoadMore)
         assertFalse(ready.copy(loading = true).canLoadMore)
         assertFalse(ready.copy(readingTransactions = true).canLoadMore)

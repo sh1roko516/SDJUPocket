@@ -129,8 +129,6 @@ internal object WidgetUpdates {
         )
         val data = privacyMessage()?.let { WidgetData(hidden = it) } ?: runCatching {
             if (active.isEmpty()) return@runCatching WidgetData()
-            val db = ServiceLocator.appDatabase
-            val accountId = if (WidgetKind.Power in active) db.findAccount(owner)?.id else null
             val agenda = if (active.any { it != WidgetKind.Power } && modules.current === snapshot) runCatching {
                 val date = now.toLocalDate()
                 val wholeWeek = WidgetKind.Week in active
@@ -141,14 +139,12 @@ internal object WidgetUpdates {
                     else host.localWindow(date, includeTomorrow)
                 WidgetAgenda.from(window, now, wholeWeek, includeTomorrow)
             }.getOrNull() else null
-            val power = if (WidgetKind.Power in active && accountId != null && room.isNotBlank() &&
+            val power = if (WidgetKind.Power in active && room.isNotBlank() &&
                 modules.current === snapshot) runCatching {
                 val date = now.toLocalDate()
-                WidgetPower.from(
-                    db.latestElecReading(accountId, room, date.toString()),
-                    db.elecReadings(accountId, room, date.minusDays(1).toString(), date.toString()),
-                    date,
-                )
+                ServiceLocator.electricity.read {
+                    WidgetPower.from(latest(room, date), recent(room, date), date)
+                }
             }.getOrNull() else null
             WidgetData(agenda, power, room.isNotBlank())
         }.getOrElse { WidgetData(hidden = "点击重新加载") }
@@ -161,6 +157,8 @@ internal object WidgetUpdates {
             val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
                 else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, WEEK_MIN_DP)
             val hidden = privacyMessage() ?: kind.disabledMessage(snapshot)
+                ?: if (kind == WidgetKind.Power && data.hidden == null && data.power == null &&
+                    !snapshot.enabled(Builtin.ElectricityView)) "点按前往模块管理" else null
             fun build(content: WidgetData) = kind.build(context, content, height, appearance, width = width)
             val views = build(hidden?.let { WidgetData(hidden = it) } ?: data)
             runCatching {

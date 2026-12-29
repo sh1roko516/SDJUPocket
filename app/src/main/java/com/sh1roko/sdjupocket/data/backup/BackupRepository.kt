@@ -191,7 +191,7 @@ internal class BackupRepository(
                 }
                 if (data.room.isNotBlank()) report.step("房间号") {
                     publish {
-                        if (electricity.roomNo.isBlank()) check(electricity.saveRoomNo(data.room, generation))
+                        if (electricity.roomNo.isBlank()) check(electricity.saveRoomNo(data.room, generation, expectedRoom = ""))
                     }
                     ""
                 }

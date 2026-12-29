@@ -36,7 +36,11 @@ class ElecCredentialReceiver : BroadcastReceiver() {
                     intent.getStringExtra(EXTRA_SIG),
                 ) ?: flatCredential(intent)
                 if (credential == null) {
-                    store.lastError = "广播内容为空"
+                    admission.commit {
+                        synchronized(store) {
+                            if (generation == store.generation()) store.lastError = "广播内容为空"
+                        }
+                    }
                     DebugTrace.log("ELEC broadcast empty payload action=" + action)
                     return@launchFor
                 }

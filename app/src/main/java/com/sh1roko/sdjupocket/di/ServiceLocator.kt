@@ -51,6 +51,13 @@ import com.sh1roko.sdjupocket.school.SchoolId
 import com.sh1roko.sdjupocket.school.SchoolSource
 import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlinx.coroutines.flow.StateFlow
+import com.sh1roko.sdjupocket.contracts.card.CardService
+import com.sh1roko.sdjupocket.contracts.electricity.ElectricityService
+import com.sh1roko.sdjupocket.contracts.electricity.ElectricitySource
+import com.sh1roko.sdjupocket.features.card.CardCapabilities
+import com.sh1roko.sdjupocket.features.card.CardRegistration
+import com.sh1roko.sdjupocket.features.electricity.ElectricityCapabilities
+import com.sh1roko.sdjupocket.features.electricity.ElectricityRegistration
 
 /**
  * 极简手动 DI（暂不引入 Hilt，减少构建风险）。
@@ -196,11 +203,11 @@ object ServiceLocator {
             .build())
     }
 
-    internal fun dadaRepository() = DadaRepository(
+    internal fun dadaRepository(operation: AccountOperation) = DadaRepository(
         mportalClient, sessionManager, sessionStore, { epayClient },
-        elecTokenStore, miniCardClient, { appDatabase },
+        elecTokenStore, miniCardClient, { appDatabase }, operation,
     ) { owner, generation ->
-        electricityRenewal.renewToken(owner, generation, AccountOperation(sessionStore.accounts, modules, Builtin.Card))
+        electricityRenewal.renewToken(owner, generation, operation)
     }
 
     private val sessionManager: SessionManager by lazy {
@@ -269,8 +276,29 @@ object ServiceLocator {
         ElectricityTokenRenewal(sessionStore, elecTokenStore, elecWxClient) { ImportedElectricityRuntime(appContext) }
     }
 
-    val electricityRepository: ElectricityRepository by lazy {
+    private val electricityReaders by lazy {
+        AccountServices(sessionStore.accounts, modules, Builtin.Electricity, ElectricityRegistration.reader.offer) { check ->
+            assembleModules(listOf(
+                ElectricityRegistration.reader.module,
+                provider(ElectricityCapabilities.local) {
+                    LocalMeterReadings(sessionStore, { appDatabase }, { electricityRoom }, check)
+                },
+                provider(ElectricityCapabilities.source) {
+                    // Reminders and widgets can resolve this graph without setting up online clients.
+                    ElectricitySource { room, localOnly ->
+                        check()
+                        electricityRepository.source(check).open(room, localOnly)
+                    }
+                },
+            ))
+        }
+    }
+
+    internal val electricity: AccountServices<ElectricityService>.Binding get() = electricityReaders.current()
+
+    internal val electricityRepository: ElectricityRepository by lazy {
         ElectricityRepository(
+            services = { electricity },
             modules = modules,
             db = appDatabase,
             elecApiDataSource = elecApiDataSource,
@@ -286,7 +314,17 @@ object ServiceLocator {
         ) { sessionManager }
     }
 
-    val cardRepository: CardRepository by lazy {
-        CardRepository(appDatabase, cardDataSource, sessionStore, historySyncStore, modules = modules) { sessionManager }
+    private val cardReaders by lazy {
+        AccountServices(sessionStore.accounts, modules, Builtin.Card, CardRegistration.reader.offer) { check ->
+            assembleModules(listOf(
+                CardRegistration.reader.module,
+                provider(CardCapabilities.ledger) {
+                    check()
+                    CardRepository(appDatabase, { cardDataSource }, sessionStore, historySyncStore, modules = modules) { sessionManager }
+                },
+            ))
+        }
     }
+
+    internal val card: AccountServices<CardService>.Binding get() = cardReaders.current()
 }

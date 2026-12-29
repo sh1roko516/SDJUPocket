@@ -9,7 +9,7 @@ private const val RECENCY_WINDOW_DAYS = 30.0
 private const val MAX_RECENCY_BONUS = 0.30
 
 /** Give every recorded day a vote, with a small linear boost for the latest 30 calendar days. */
-internal fun estimateElectricityDays(
+fun estimateElectricityDays(
     remainingKwh: Double,
     usageByDate: Map<String, Double>,
     today: LocalDate,

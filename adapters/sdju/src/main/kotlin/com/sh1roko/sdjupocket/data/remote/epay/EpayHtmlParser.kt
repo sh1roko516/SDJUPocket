@@ -36,13 +36,7 @@ object EpayHtmlParser {
             throw EpayException("校园卡会话已过期")
         }
         val match = BALANCE_REGEX.find(html)
-            ?: run {
-                android.util.Log.w(
-                    "EpayParse",
-                    "balance not found len=" + html.length,
-                )
-                throw EpayException("未找到校园卡余额字段（页面结构可能变化）")
-            }
+            ?: throw EpayException("未找到校园卡余额字段（页面结构可能变化）")
         val account = ACCOUNT_REGEX.find(html)?.groupValues?.get(1).orEmpty()
         return EpayBalance(
             account = account,
@@ -132,7 +126,6 @@ object EpayHtmlParser {
             throw EpayException("电费查询失败（错误码 $retCode），请核对房间号后重试")
         }
         // retcode=0：房间号格式通过。但接口可能不返回 elecRoomData/restElecDegree
-        // （实测 122214 / 236428 就是 retcode=0 + retmsg=成功，但没有电量字段），
         // 这种情况返回 restDegree=null，由数据源转成「查不到数据」的友好提示。
         val room = root.optJSONArray("elecRoomData")
         val first = if (room != null && room.length() > 0) room.optJSONObject(0) else null
@@ -146,7 +139,7 @@ object EpayHtmlParser {
         )
     }
 
-    internal fun isSessionChallenge(html: String): Boolean =
+    fun isSessionChallenge(html: String): Boolean =
         html.contains("sdp", true) && html.contains("verify", true) &&
             html.contains("session", true) && html.contains("<script", true) &&
             org.jsoup.Jsoup.parse(html).body().text().isBlank()

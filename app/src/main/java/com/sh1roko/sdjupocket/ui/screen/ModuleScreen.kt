@@ -204,6 +204,12 @@ internal fun ModuleSnapshot.previewMessage(module: Builtin, enable: Boolean): St
             add("上课提醒仍按原有规则运行。点按通知可前往模块管理。")
         } else if (!enable && module == Builtin.StudyView) {
             add("作业卡片和截止提醒仍按原有设置运行。点按通知可前往模块管理。")
+        } else if (!enable && module == Builtin.ElectricityView) {
+            add("概览电量、桌面小组件、低电量提醒和后台续期仍按原有设置运行。要暂停这些功能，请停用宿舍用电数据。")
+        } else if (!enable && module == Builtin.CardView) {
+            add("概览余额和达达码仍按原有设置运行。要暂停查询和付款码，请停用校园卡数据。")
+        } else if (!enable && module == Builtin.Payment) {
+            add("停止显示付款码和接收付款提示。保留二维码样式，校园卡查询不受影响。")
         } else if (!enable && module == Builtin.StationView) {
             add("概览中的待取件数仍按原有设置更新。要暂停查询，请停用驿站数据。")
         }

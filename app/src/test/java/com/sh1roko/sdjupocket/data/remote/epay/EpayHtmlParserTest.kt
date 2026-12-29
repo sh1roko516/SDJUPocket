@@ -1,8 +1,8 @@
 package com.sh1roko.sdjupocket.data.remote.epay
 
 import com.sh1roko.sdjupocket.data.model.EpayException
-import com.sh1roko.sdjupocket.data.repository.CardHistoryBackfill
-import com.sh1roko.sdjupocket.data.repository.CardHistoryCursor
+import com.sh1roko.sdjupocket.features.card.CardHistoryBackfill
+import com.sh1roko.sdjupocket.features.card.CardHistoryCursor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

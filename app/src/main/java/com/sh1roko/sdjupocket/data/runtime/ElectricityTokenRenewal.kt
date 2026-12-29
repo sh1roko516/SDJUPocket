@@ -28,8 +28,11 @@ internal class ElectricityTokenRenewal(
         if (operation.generation != sessionGeneration) return
         operation.check(context)
         val tokenGeneration = tokenStore.generation()
-        fun current() = !stopped() && sessionStore.generation == sessionGeneration &&
-            sessionStore.loginName == account && tokenStore.generation() == tokenGeneration
+        fun current(): Boolean {
+            operation.check(context)
+            return !stopped() && sessionStore.generation == sessionGeneration &&
+                sessionStore.loginName == account && tokenStore.generation() == tokenGeneration
+        }
 
         renewalMutex.withLock {
             if (!current()) return

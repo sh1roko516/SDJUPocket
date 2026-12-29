@@ -9,11 +9,11 @@ import com.sh1roko.sdjupocket.data.remote.elec.CodeNotice
 import com.sh1roko.sdjupocket.data.remote.elec.ElecWxClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.data.session.SessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Only a mini program code carries a notification query, bound to its exact code and login. */
@@ -39,14 +39,16 @@ internal class DadaRepository(
     private val tokens: ElecTokenStore,
     private val mini: ElecWxClient,
     private val database: () -> AppDatabase,
+    private val operation: AccountOperation,
     private val renew: suspend (String, Long) -> Unit,
 ) : DadaSource {
     private val owner = session.loginName
-    private val generation = session.generation
+    private val generation = operation.generation
 
     override suspend fun renewIfNeeded() = withContext(Dispatchers.IO) {
         checkOwner()
         if (tokens.authorizedAccount == owner && tokens.authorizedToken(owner) == null) {
+            checkOwner()
             renew(owner, generation)
         }
     }
@@ -55,6 +57,7 @@ internal class DadaRepository(
         checkOwner()
         var amount: Double? = null
         val token = tokens.authorizedToken(owner)
+        checkOwner()
         if (token != null) {
             try {
                 amount = mini.cardBalance(token, owner)
@@ -74,12 +77,17 @@ internal class DadaRepository(
                 checkOwner()
             }
         }
-        request(SessionManager.Scope.MPORTAL) { PaymentCode(mportalClient.fetchDadaCode().qrcode, amount) }
+        request(SessionManager.Scope.MPORTAL) {
+            val code = mportalClient.fetchDadaCode().qrcode
+            val balance = amount?.takeIf { token != null && tokens.authorizedToken(owner) == token }
+            PaymentCode(code, balance)
+        }
     }
 
     override suspend fun balance(): Double = withContext(Dispatchers.IO) {
         checkOwner()
         val token = tokens.authorizedToken(owner)
+        checkOwner()
         if (token != null) {
             try {
                 return@withContext mini.cardBalance(token, owner).also { checkToken(token) }
@@ -116,7 +124,7 @@ internal class DadaRepository(
     }
 
     private suspend fun checkOwner() {
-        currentCoroutineContext().ensureActive()
+        operation.check(currentCoroutineContext())
         check(owner.isNotBlank() && owner == session.loginName && generation == session.generation) { "登录账号已更改" }
     }
 }

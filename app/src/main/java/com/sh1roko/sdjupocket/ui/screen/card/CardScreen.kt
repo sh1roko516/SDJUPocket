@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,11 +30,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sh1roko.sdjupocket.contracts.card.CardData
+import com.sh1roko.sdjupocket.contracts.card.CardDay
+import com.sh1roko.sdjupocket.contracts.card.CardRange
+import com.sh1roko.sdjupocket.contracts.card.isSpend
 import com.sh1roko.sdjupocket.data.model.CardTx
-import com.sh1roko.sdjupocket.data.repository.CardDay
-import com.sh1roko.sdjupocket.data.repository.CardRange
-import com.sh1roko.sdjupocket.data.repository.CardRepository
-import com.sh1roko.sdjupocket.data.repository.isSpend
 import com.sh1roko.sdjupocket.ui.component.AnimatedReading
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.FeatureCardHeader
@@ -82,10 +83,10 @@ fun CardScreen(
     viewModel: CardViewModel = viewModel(),
     active: Boolean = true,
 ) {
-    var preview by remember { mutableStateOf<CardUiState?>(null) }
+    var preview by remember(viewModel) { mutableStateOf<CardUiState?>(null) }
     // Only the live, resumed page subscribes to database backfill updates.
     val state = preview ?: if (active) {
-        viewModel.uiState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED).value
+        key(viewModel) { viewModel.uiState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED) }.value
     } else remember(viewModel) { viewModel.uiState.value }
     val data = state.data
     val transactions = state.transactions
@@ -185,7 +186,7 @@ fun CardScreen(
 }
 
 @Composable
-private fun BalanceCard(data: CardRepository.CardData, error: String?) {
+private fun BalanceCard(data: CardData, error: String?) {
     error?.let {
         Text(
             text = it,
@@ -250,7 +251,7 @@ private fun StatisticsCard(state: CardUiState, preview: Boolean) {
 }
 
 @Composable
-private fun MerchantsCard(data: CardRepository.CardData) {
+private fun MerchantsCard(data: CardData) {
     AppCard(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
         FeatureCardHeader("常消费商户", MiuixIcons.Store)
         Spacer(modifier = Modifier.height(10.dp))

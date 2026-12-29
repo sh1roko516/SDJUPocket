@@ -1,6 +1,6 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
-import com.sh1roko.sdjupocket.data.repository.CardRange
+import com.sh1roko.sdjupocket.contracts.card.CardRange
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

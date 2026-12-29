@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.ui.viewmodel.CardSummaryState
 import com.sh1roko.sdjupocket.ui.viewmodel.CourseDay
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
@@ -35,7 +37,7 @@ import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.resultEntrance
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
-import com.sh1roko.sdjupocket.ui.viewmodel.OverviewUiState
+import com.sh1roko.sdjupocket.ui.viewmodel.ElectricitySummaryState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import java.time.LocalDate
 import top.yukonga.miuix.kmp.basic.Card
@@ -121,12 +123,23 @@ internal fun OverviewOptionsDialog(
 // Fixed lesson time makes the finished-course switch visible even in the evening.
 @Composable
 internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean = false) {
+    CompositionLocalProvider(LocalOverviewPreview provides true) {
+        PreviewContent(card, options, tomorrow)
+    }
+}
+
+@Composable
+private fun PreviewContent(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean) {
     val date = remember { LocalDate.now(campusTimeZone) }
     val now = remember { mutableStateOf(date.atTime(9, 50).atZone(campusTimeZone).toInstant()) }
-    val sample = remember {
-        OverviewUiState(
+    val power = remember {
+        ElectricitySummaryState(
             roomNo = "示例宿舍", electricityAvailable = true, remainingKwh = 86.54, estimatedDays = 14.7,
             yesterdayUsage = 4.26, powerDate = date.toString(),
+        )
+    }
+    val balance = remember {
+        CardSummaryState(
             cardAvailable = true, cardBalance = 56.8, balanceDate = date.toString(),
             todaySpend = 12.5, weekSpend = 63.2, monthSpend = 246.3,
         )
@@ -139,8 +152,8 @@ internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomor
                 ScheduleEntry(date.toString(), "高等数学", "教学楼 C203", "10:00", "11:30", 5, 2, teacher = "陈老师", note = "带上习题册"),
             ),
         ), now, options, null, tomorrow)
-        OverviewItem.Card -> CampusCardSummary(Modifier, sample, options, null)
-        OverviewItem.Electricity -> ElectricitySummary(Modifier, sample, options, null)
+        OverviewItem.Card -> CampusCardSummary(Modifier, balance, options, null)
+        OverviewItem.Electricity -> ElectricitySummary(Modifier, power, options, null)
         OverviewItem.Station -> StationSummary(options, "2 件待取", "查看身份码与包裹详情", null)
         OverviewItem.Homework -> {
             val state = remember {

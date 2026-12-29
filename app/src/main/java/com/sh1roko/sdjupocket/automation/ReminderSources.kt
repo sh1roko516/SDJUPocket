@@ -43,8 +43,6 @@ internal suspend fun reminderInputs(
     currentCoroutineContext().ensureActive()
     if (!current()) return ReminderInputs()
 
-    // A learning-only rule does not need a local SQLite account or an initialized network client.
-    val accountId by lazy { readLocal { ServiceLocator.appDatabase.findAccount(owner)?.id } }
     val courses = if (settings.shouldRead(ReminderKind.COURSE, modules)) readLocal {
         val host = ServiceLocator.schedule
         if (host.visit.key !== school) return@readLocal null
@@ -54,8 +52,7 @@ internal suspend fun reminderInputs(
         readLocal { ServiceLocator.readElectricityRoom().takeIf(String::isNotBlank) }
     } else null
     val power = if (room != null) readLocal {
-        val id = accountId ?: return@readLocal null
-        val reading = ServiceLocator.appDatabase.latestElecReading(id, room, campusDate(now).toString())
+        val reading = ServiceLocator.electricity.read { latest(room, campusDate(now)) }
         powerReading(room, reading)
     } else null
     val homework = if (settings.shouldRead(ReminderKind.HOMEWORK, modules) && current()) {
