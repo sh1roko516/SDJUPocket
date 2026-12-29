@@ -55,6 +55,60 @@ class PluginCatalogStoreTest {
         apply(Enable(ID, true))
     }
 
+    @Test fun officialNamespaceRequiresTrustedSignerAndAnOfficialImport() {
+        val store = open()
+        val id = OfficialCatalog.PREFIX + "exams"
+        val fakePackage = archive(1, id, OfficialCatalog.SOURCE)
+        val fakeRow = row(fakePackage).replace(ID, id)
+        val fakeIndex = index(1, fakeRow, OfficialCatalog.SOURCE)
+        store.reject(fakeIndex.copy(kind = CatalogKind.Official))
+        store.reject(fakeIndex)
+        store.reject(index(1, fakeRow))
+        store.reject(index(1, source = OfficialCatalog.SOURCE))
+        store.reject(Install(archive(1, id)))
+        store.reject(Install(archive(1, source = OfficialCatalog.SOURCE)))
+        store.reject(Install(fakePackage))
+        assertTrue(open().state().plugins.isEmpty())
+    }
+
+    @Test fun communityChoicesDoNotFallThroughToTheOfficialDirectory() {
+        val store = open()
+        val official = CatalogKind.Official
+        store.installEnabled()
+        store.apply(index(2, row(first) + "," + row(second, channel = "preview")))
+        store.apply(SelectChannel("preview"))
+        val preview = store.entry()
+        store.apply(SkipVersion(preview, true))
+        val restored = open()
+        assertEquals(CatalogKind.Community, restored.plugin().catalogKind)
+        assertEquals("preview", restored.state().directory(CatalogKind.Community).channel)
+        assertTrue(restored.state().isSkipped(preview))
+        assertEquals(PluginDirectory(), restored.state().directory(official))
+        restored.reject(SelectChannel("preview", official))
+        restored.reject(SkipVersion(preview, false, official))
+        restored.reject(InstallFromCatalog(second, preview, restored.plugin().pkg.sha256, official))
+        restored.reject(PluginChange.ForgetDirectory(official))
+    }
+
+    @Test fun copiedCatalogIsIsolatedAndDoesNotBreakRollbackInItsOriginalDirectory() {
+        val store = open()
+        store.installEnabled()
+        store.apply(index(2, row(second)))
+        store.apply(InstallFromCatalog(second, store.entry(), store.plugin().pkg.sha256))
+        cache.copyTo(accountDir.resolve("catalog-official-v1.bin"))
+        val restored = open()
+        val official = CatalogKind.Official
+        assertTrue(restored.state().directory(official).catalogDamaged)
+        assertNull(restored.state().directory(official).catalog)
+        assertFalse(restored.state("other").directory(official).catalogDamaged)
+        assertFalse(restored.state().catalogDamaged)
+        restored.reject(PluginChange.ForgetDirectory(official))
+        assertEquals("1.0.0", restored.plugin().rollbackVersion)
+        restored.apply(Rollback(ID))
+        assertEquals(CatalogKind.Community, open().plugin().catalogKind)
+        assertEquals("1.0.0", open().plugin().pkg.version)
+    }
+
     @Test fun pinsOneSourcePerAccountAndRetainsRotationAndSequenceAfterRestart() {
         val store = open()
         val draft = index(1)
@@ -332,9 +386,9 @@ class PluginCatalogStoreTest {
          "size":${bytes.size},"updatedAtMillis":"$NOW","permissions":$permissions,"revokedVersions":[]}
     """.trimIndent()
 
-    private fun archive(major: Int, id: String = ID): ByteArray {
+    private fun archive(major: Int, id: String = ID, source: String = "test.source"): ByteArray {
         val manifest = """
-            {"id":"$id","version":"$major.0.0","source":"test.source","kind":"declarative","api":{"min":1,"max":1},
+            {"id":"$id","version":"$major.0.0","source":"$source","kind":"declarative","api":{"min":1,"max":1},
              "requires":{"academic.exams":">=1.0.0 <2.0.0"},"permissions":["$READ"],"network":[],
              "cards":[{"id":"one","view":"views/one.json"}]}
         """.trimIndent()
