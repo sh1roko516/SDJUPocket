@@ -8,9 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import com.sh1roko.sdjupocket.contracts.notice.NoticeDirectory
-import com.sh1roko.sdjupocket.contracts.notice.NoticeReaderService
-import com.sh1roko.sdjupocket.di.AccountServices
+import com.sh1roko.sdjupocket.di.NoticeBinding
+import com.sh1roko.sdjupocket.di.NoticeBindings
 import com.sh1roko.sdjupocket.di.NoticeHost
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
@@ -18,14 +17,17 @@ import com.sh1roko.sdjupocket.features.notice.NoticeWindow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun noticeWindow(active: Boolean): NoticeWindow {
+internal fun noticeWindow(
+    active: Boolean,
+    notices: NoticeBindings = ServiceLocator.notices,
+): NoticeWindow {
     val context = LocalContext.current
     val owner = checkNotNull(LocalViewModelStoreOwner.current)
     // Capture once for this store. Looking up a reader on click could admit a different login.
-    val binding = remember(owner) { ServiceLocator.notice }
+    val binding = remember(owner, notices) { notices.current() }
     val route = remember(context, binding, active) {
         NoticeRoute(
-            binding, ServiceLocator.noticeDirectory, active,
+            binding, active,
             launch = { context.startActivity(Intent(Intent.ACTION_VIEW, it.toUri())) },
             unavailable = { Toast.makeText(context, "未找到可打开该链接的应用", Toast.LENGTH_SHORT).show() },
         )
@@ -35,8 +37,7 @@ internal fun noticeWindow(active: Boolean): NoticeWindow {
 }
 
 internal class NoticeRoute(
-    private val binding: AccountServices<NoticeReaderService>.Binding,
-    private val directory: NoticeDirectory,
+    private val binding: NoticeBinding,
     private val active: Boolean,
     private val launch: (String) -> Unit,
     private val unavailable: () -> Unit,
@@ -44,16 +45,18 @@ internal class NoticeRoute(
     // The model belongs to the ViewModelStore. A shorter-lived route owns only its click callbacks.
     @Volatile private var closed = false
 
+    private val directory = binding.directory
+
     val window = NoticeWindow(
         createModel = {
-            val host = NoticeHost(binding)
+            val host = NoticeHost(binding.reader)
             NoticeViewModel(host, host::close)
         },
         openCategory = { category -> open { directory.categoryUrl(category) } },
         open = { url -> open { url } },
     )
 
-    private fun current() = active && !closed && binding.current()
+    private fun current() = active && !closed && binding.reader.current()
 
     private inline fun open(url: () -> String) {
         if (!current()) return

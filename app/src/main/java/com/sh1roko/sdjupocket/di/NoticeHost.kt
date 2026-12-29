@@ -1,24 +1,8 @@
 package com.sh1roko.sdjupocket.di
 
-import android.content.Context
-import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuCampusNotices
-import com.sh1roko.sdjupocket.adapters.sdju.notice.SdjuPublicNotices
 import com.sh1roko.sdjupocket.contracts.notice.*
-import com.sh1roko.sdjupocket.data.local.CredentialStore
-import com.sh1roko.sdjupocket.data.local.NoticeCache
-import com.sh1roko.sdjupocket.data.local.NoticeIndexOwner
-import com.sh1roko.sdjupocket.data.local.SessionStore
-import com.sh1roko.sdjupocket.data.mapping.NoticeIndexAdapter
-import com.sh1roko.sdjupocket.data.remote.notices.NoticeWeb
-import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.features.notice.NoticeCapabilities
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
-import com.sh1roko.sdjupocket.platform.runtime.ModuleRuntime
-import com.sh1roko.sdjupocket.school.SchoolId
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -34,28 +18,6 @@ internal fun noticeRuntime(
     add(provider(NoticeCapabilities.indexStore, index))
     if (campusSource != null) add(provider(NoticeCapabilities.campusSource, campusSource))
 })
-
-internal fun noticeRuntime(
-    context: Context,
-    session: SessionStore,
-    modules: ModuleStore,
-    directory: NoticeDirectory,
-    campusEnabled: Boolean = true,
-    credentials: () -> CredentialStore,
-): ModuleRuntime {
-    val operation = AccountOperation(session.accounts, modules, Builtin.Notice)
-    val owner = session.loginName
-    fun checkAccess() {
-        operation.check(EmptyCoroutineContext)
-        if (owner.isBlank() || owner != session.loginName) throw CancellationException("校园账号已变更")
-    }
-    val web by lazy { NoticeWeb(session, credentials, operation.generation, campusEnabled, ::checkAccess) }
-    return noticeRuntime(
-        publicSource = { SdjuPublicNotices(web) },
-        campusSource = if (campusEnabled) ({ SdjuCampusNotices(web) }) else null,
-        index = { NoticeIndexAdapter(NoticeCache(context, NoticeIndexOwner(SchoolId.Sdju, owner)), directory, ::checkAccess, operation::commit) },
-    )
-}
 
 /**
  * Each window has its own lifetime, including image/PDF reads from detached WebView threads.

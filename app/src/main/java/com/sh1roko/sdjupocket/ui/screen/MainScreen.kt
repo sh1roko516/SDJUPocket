@@ -235,15 +235,19 @@ private fun SignedInScreen(
         if (extra == null || extra in configured || !modules.allowsTab(extra.name)) configured
         else configured + extra
     }
+    // Only the notice store is retired on a school change. Its retained WebView, pending
+    // loads and article selection must not be rebound to a different directory.
+    val noticeVisit by ServiceLocator.notices.schools.state.collectAsState()
     // Academic columns consume per-section restore versions. Preserve the version they saw
     // before import, or returning from backup would issue a new online refresh over the restore.
     val owners = Builtin.entries.map { owner ->
         val revision = if (owner == Builtin.Academic) 0 else dataRevision
         val activation = modules.activation(owner)
         val creator = if (owner == Builtin.ScheduleView) rememberScheduleFactory(activation, revision) else factory
-        rememberStore(creator, revision, activation)
+        val identity = if (owner == Builtin.Notice) noticeVisit to activation else activation
+        rememberStore(creator, revision, identity)
     }
-    val stores = remember(factory, dataRevision, modules) {
+    val stores = remember(factory, dataRevision, modules, noticeVisit) {
         Builtin.entries.associateWith { owners[it.ordinal] }
     }
     val overviewActivation = remember(
