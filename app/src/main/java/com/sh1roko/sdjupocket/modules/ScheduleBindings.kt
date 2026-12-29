@@ -22,6 +22,7 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
+import com.sh1roko.sdjupocket.school.SchoolSources
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.TodayScheduleCard
 import com.sh1roko.sdjupocket.ui.screen.moduleOwner
@@ -31,6 +32,40 @@ import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
+
+/** Compose restores saved values before it compares inputs. A destroyed window can miss a
+ * whole A → B → A cycle. Only compare the visit sequence within the process that issued it. */
+internal class SchoolWindowKey(
+    visit: SchoolSources.Visit<*>,
+    private val process: String = processId,
+) {
+    private val school = visit.source.id.value
+    private val sequence = visit.sequence
+
+    fun save(key: String) = "$school/$process/$sequence/$key"
+
+    fun restore(saved: String): String? {
+        val parts = saved.split('/', limit = 4)
+        if (parts.size != 4 || parts[0] != school || parts[1].isEmpty()) return null
+        val previous = parts[2].toLongOrNull() ?: return null
+        if (parts[1] == process && previous != sequence) return null
+        return parts[3].takeIf { it.isNotEmpty() }
+    }
+
+    private companion object {
+        val processId = UUID.randomUUID().toString()
+    }
+}
+
+@Composable
+internal fun rememberSchoolKey(visit: SchoolSources.Visit<*>): String {
+    val saver = remember(visit) {
+        val keys = SchoolWindowKey(visit)
+        Saver<String, String>(save = { keys.save(it) }, restore = keys::restore)
+    }
+    return rememberSaveable(visit, saver = saver) { UUID.randomUUID().toString() }
+}
 
 private val windowTermSaver = Saver<ScheduleViewModel.WindowTerm, String>(
     save = { it.selected?.key },

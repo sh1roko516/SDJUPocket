@@ -10,11 +10,11 @@ class SessionWarmUpTest {
     private fun ModuleSnapshot.targets(now: ModuleSnapshot = this) =
         Scope.entries.filter { needsWarmUp(it, now) }.toSet()
 
-    @Test fun followsScheduleDataAndEitherEpayConsumerIndependently() {
+    @Test fun timetableAccessAloneNeverWarmsTheSchoolSession() {
         val all = ModuleSnapshot()
         val noTable = all.changed(Builtin.ScheduleView, false)
-        assertEquals(setOf(Scope.JWGL, Scope.EPAY), noTable.targets())
-        assertEquals(setOf(Scope.JWGL, Scope.EPAY), noTable.changed(Builtin.Academic, false).targets())
+        assertEquals(setOf(Scope.EPAY), noTable.targets())
+        assertEquals(setOf(Scope.EPAY), noTable.changed(Builtin.Academic, false).targets())
 
         val noData = all.changed(Builtin.ScheduleData, false)
         assertEquals(setOf(Scope.EPAY), noData.targets())
@@ -22,7 +22,7 @@ class SessionWarmUpTest {
         assertEquals(setOf(Scope.EPAY), noData.changed(Builtin.Electricity, false).targets())
 
         val neither = all.changed(Builtin.Card, false).changed(Builtin.Electricity, false)
-        assertEquals(setOf(Scope.JWGL), neither.targets())
+        assertEquals(emptySet<Scope>(), neither.targets())
         assertEquals(emptySet<Scope>(), neither.changed(Builtin.ScheduleData, false).targets())
     }
 
@@ -33,6 +33,6 @@ class SessionWarmUpTest {
         assertEquals(setOf(Scope.EPAY), login.targets(changed))
         val newCard = changed.changed(Builtin.Electricity, false).changed(Builtin.Card, true)
         assertEquals(emptySet<Scope>(), login.targets(newCard))
-        assertEquals(setOf(Scope.JWGL, Scope.EPAY), newCard.targets())
+        assertEquals(setOf(Scope.EPAY), newCard.targets())
     }
 }

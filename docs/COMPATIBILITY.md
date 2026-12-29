@@ -11,7 +11,9 @@
 | 校园账号、独立服务和受保护页面 | 宿主专有。锁屏和登录仍受系统与设备密钥约束。切号或重新登录使此前操作失效 | 账号与安全维护者检查会话代次和离线退出。异常时停止相关操作，要求重新验证 | AccountLifetimeTest、ModuleRecoveryTest |
 | 内置模块与入口 | 保持已存入布局的 ID 可解释。概览和更多始终保留。模块开关按安装保存 | 宿主维护者为改名提供别名，停用时保留数据。配置不可读时先开放基础功能 | BuiltinsTest、ResolutionTest、ModuleRuntimeTest |
 | 私有工作区 v1、v2 与公开模板 v1 | 工作区按校园账号保存，含插件配置时采用 v2。模板只带布局及内置选项，不安装组件，不包含插件配置或备注。未知组件保留位置。外部非法配置拒绝导入 | 工作区维护者检查上一份可读快照、恢复默认、重试保存。变更字段时迁移旧实例 | WorkspaceCodecTest、WorkspaceStoreTest、WorkspaceRecoveryTest |
-| 加密备份 v1–v12 | 读取历史格式，输出版本随内容决定。[各代字段与限制](../README.md#备份与恢复)。不迁移系统授权、目录信任和插件包 | 数据维护者复核归属、重复导入和更新顺序。无法识别的版本先停止导入，保留原文件 | BackupCodecTest、ScheduleArchiveTest、RestoreReportTest |
+| 离线课表数据库 v7 | 按学校、账号和学期保存课程，按学校、账号和规则标识保存修改。v2 起的课程行和 v6 起的规则均迁入原校。保留旧偏好 | 使用旧包写入并覆盖升级，复核两账号、手动与 ICS 来源、原始数据和大行。迁移中断后先重试，避免直接降级打开新库 | [迁移代码](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/ScheduleTables.kt)、ScheduleArchiveTest |
+| 加密备份 v1–v12 | 均归上海电机学院，继续按所选内容输出最低可用版本。[各代字段与限制](../README.md#备份与恢复)。不迁移系统授权、目录信任和插件包 | 数据维护者复核归属、重复导入和更新顺序。无法识别的版本先停止导入，保留原文件 | BackupCodecTest、ScheduleArchiveTest、RestoreReportTest |
+| 分校课表备份 v13 | 仅供原校以外的适配器使用，正式包未登记第二所学校。仅允许该校课表、来源选择与规则，不能包含凭据和附件 | 只接受同校同账号，验证在附件处理和数据库合并前拒绝不匹配文件。旧客户端不能读取此格式 | SchoolBackupCodecTest、ScheduleArchiveTest |
 | 应用内示例与概览快捷操作 | 随身便签、下一节课和作业便签复用 API 4、2 和 5。宿主升级不自动安装或启用示例，工作区格式不变 | 已安装的本地包按整包摘要识别。同标识不同包和目录安装均不会被示例覆盖。移除重装保留卡位，授权需要重新确认 | PluginExampleTest、PluginPlacementTest、PluginStoreTest |
 | 本地声明式插件 API 1 | [稳定契约候选](../sdk/COMPATIBILITY.md)。静态视图和经授权的考试摘要。宿主校验、渲染与导航 | 插件和 SDK 维护者负责双端兼容。可停用、撤权、回滚到可接受的上一版或移除 | Api1StabilityTest、Api1ExamContractTest、SdkCompatibilityTest、PluginStoreTest、PluginRecoveryTest |
 | 本地声明式插件 API 2 | 保留 API 1，增加 [下一节课](../sdk/examples/next-course)。包含此节点的包要求最低 API 2，单独申请 `schedule.next.read` | 仅前台可见且已授权的卡片可使用本地投影。旧版两位授权记录不会自动获得课程权限 | PluginSurfaceTest、SdkCompatibilityTest、PluginStoreTest、[SDK 课程测试](../sdk/tests/test_api2_course.py) |

@@ -1,21 +1,26 @@
 package com.sh1roko.sdjupocket.data.local.db
 
-import com.sh1roko.sdjupocket.data.model.SchedulePayload
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
-import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import android.database.sqlite.SQLiteOpenHelper
+import com.sh1roko.sdjupocket.core.storage.writeTransaction
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ElectricityHistory
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
+import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * 本地库（手写 SQLite）。
@@ -28,6 +33,7 @@ import java.time.LocalDate
  * - elec_reading(accountId, roomId, date, usage, balance) UNIQUE(accountId, roomId, date)，usage 为抄表日前一天用量
  * - card_tx(accountId, txId, time, merchant, amount, type) UNIQUE(accountId, txId)
  * - balance_snapshot(accountId, date, balance) UNIQUE(accountId, date)
+ * - course_cache、schedule_rule 的建表与历史迁移见 [createScheduleTables]。
  */
 class AppDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -38,15 +44,16 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     internal val academicRestores = AcademicRestores()
 
-    private val ruleRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
-    internal val ruleChanges: kotlinx.coroutines.flow.StateFlow<Long> = ruleRevision
-    internal fun rulesChanged() {
-        ruleRevision.value++
+    // The active account is managed by ScheduleHost. Subscribing never opens the database.
+    private val ruleRevisions = ConcurrentHashMap<SchoolId, MutableStateFlow<Long>>()
+    private fun ruleRevision(school: SchoolId) = ruleRevisions.getOrPut(school) { MutableStateFlow(0L) }
+    internal fun ruleChanges(school: SchoolId): StateFlow<Long> = ruleRevision(school)
+    internal fun rulesChanged(school: SchoolId) {
+        ruleRevision(school).update { it + 1 }
         CampusDataChanges.notifyChanged()
     }
 
     override fun onCreate(db: SQLiteDatabase) {
-        createScheduleRules(db)
         db.execSQL(
             """
             CREATE TABLE account (
@@ -97,7 +104,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
         db.execSQL("CREATE INDEX idx_card_account_time ON card_tx(accountId, time)")
         db.execSQL("CREATE INDEX idx_balance_account_date ON balance_snapshot(accountId, date)")
-        createCourseCacheTable(db)
+        createScheduleTables(db)
         createAcademicCache(db)
     }
 
@@ -106,11 +113,11 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      * v3：用电记录按房间区分。
      * v4：沿用 v3 表结构。历史查询起点由读写条件控制，升级时保留更早的本地记录。
      * v5：新增教务缓存。v6：新增账号隔离的课表规则，保留原始教务课表。
+     * v7：按学校与账号隔离课表、来源和课程规则。旧数据归上海电机学院。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 6) createScheduleRules(db)
+        if (oldVersion < 7) createScheduleTables(db, oldVersion)
         if (oldVersion < 5) createAcademicCache(db)
-        if (oldVersion < 2) createCourseCacheTable(db)
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE elec_reading RENAME TO elec_reading_old")
             db.execSQL("""
@@ -142,39 +149,22 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    private fun createCourseCacheTable(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS course_cache (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                accountId INTEGER NOT NULL,
-                term TEXT NOT NULL DEFAULT '',
-                fetchedAt INTEGER NOT NULL DEFAULT 0,
-                payloadJson TEXT NOT NULL,
-                UNIQUE(accountId, term)
-            )
-            """.trimIndent(),
-        )
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_course_account ON course_cache(accountId, fetchedAt)")
-    }
-
     // ---------------- course_cache（课表离线缓存） ----------------
 
-    data class CourseCacheRow(
-        val accountId: Long,
+    internal data class CourseCacheRow(
+        val owner: ScheduleOwner,
         val term: String,
         val fetchedAt: Long,
         val payloadJson: String,
     )
 
-    /** 按 accountId+term 覆盖写入 */
+    /** 按账号、学校和学期覆盖写入。迁移旧缓存时保留已有数据。 */
     @Synchronized
-    fun saveCourseCache(
-        accountId: Long, term: String, payloadJson: String, legacyTimestamp: Long? = null,
+    internal fun saveCourseCache(
+        owner: ScheduleOwner, term: String, payloadJson: String, legacyTimestamp: Long? = null,
     ): Boolean {
-        if (accountId < 0L || payloadJson.isBlank()) return false
-        val values = ContentValues().apply {
-            put("accountId", accountId)
+        if (owner.accountId < 0L || payloadJson.isBlank()) return false
+        val values = owner.bind(ContentValues()).apply {
             put("term", term)
             put("fetchedAt", legacyTimestamp ?: System.currentTimeMillis())
             put("payloadJson", payloadJson)
@@ -189,19 +179,19 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /** Compare the revision without copying the full calendar while holding the account commit lock. */
     @Synchronized
-    internal fun checkCalendarRevision(accountId: Long, key: String, expected: Long) {
+    internal fun checkCalendarRevision(owner: ScheduleOwner, key: String, expected: Long) {
+        require(owner.accountId >= 0L)
         val revision = readableDatabase.query(
-            "course_cache", arrayOf("fetchedAt"), "accountId = ? AND term = ?",
-            arrayOf(accountId.toString(), key), null, null, null,
+            "course_cache", arrayOf("fetchedAt"), "${ScheduleOwner.WHERE} AND term = ?",
+            owner.args(key), null, null, null,
         ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
         require(revision == expected) { "课表来源已变更，请重新读取后再操作" }
     }
 
     @Synchronized
-    internal fun replaceCalendar(accountId: Long, key: String, expected: Long, payload: String) {
-        checkCalendarRevision(accountId, key, expected)
-        writableDatabase.replaceOrThrow("course_cache", null, ContentValues().apply {
-            put("accountId", accountId)
+    internal fun replaceCalendar(owner: ScheduleOwner, key: String, expected: Long, payload: String) {
+        checkCalendarRevision(owner, key, expected)
+        writableDatabase.replaceOrThrow("course_cache", null, owner.bind(ContentValues()).apply {
             put("term", key)
             put("fetchedAt", ScheduleTimestamps.next(expected))
             put("payloadJson", payload)
@@ -210,59 +200,62 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     /** The semester picker needs only the indexed keys, not the schedule payloads. */
     @Synchronized
-    fun courseCacheTerms(accountId: Long): List<String> =
-        readableDatabase.query(
-            "course_cache", arrayOf("term"), "accountId = ?", arrayOf(accountId.toString()), null, null, null,
+    internal fun courseCacheTerms(owner: ScheduleOwner): List<String> {
+        if (owner.accountId < 0L) return emptyList()
+        return readableDatabase.query(
+            "course_cache", arrayOf("term"), ScheduleOwner.WHERE, owner.args(), null, null, null,
         ).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
+    }
 
     /** Only the requested semester may be used as an offline fallback. */
-    fun loadCourseCache(accountId: Long, term: String): CourseCacheRow? =
-        courseRows(accountId, term, limit = 1).singleOrNull()
+    internal fun loadCourseCache(owner: ScheduleOwner, term: String): CourseCacheRow? =
+        courseRows(owner, term, limit = 1).singleOrNull()
 
     /**
      * Older builds stored the full, unbounded reply. Keep normal rows in the same query,
      * but never ask a CursorWindow to hold a multi-megabyte legacy TEXT value. A scalar
-     * statement avoids that window and is bound to both the local account and row ID.
+     * statement avoids that window and is bound to the account, school and row ID.
      */
     @Synchronized
-    internal fun courseRows(accountId: Long, term: String? = null, limit: Int): List<CourseCacheRow> {
-        if (accountId < 0L) return emptyList()
+    internal fun courseRows(owner: ScheduleOwner, term: String? = null, limit: Int): List<CourseCacheRow> {
+        if (owner.accountId < 0L) return emptyList()
         require(limit > 0)
         val db = readableDatabase
         val clause = if (term == null) "" else " AND term = ?"
-        val args = listOfNotNull(accountId.toString(), term, limit.toString()).toTypedArray()
+        val args = if (term == null) owner.args(limit.toString()) else owner.args(term, limit.toString())
         val sql = """
             SELECT id, term, fetchedAt, CASE WHEN length(CAST(payloadJson AS BLOB)) <= ${SchedulePayload.MAX_BYTES / 2}
                 THEN payloadJson END
-            FROM course_cache WHERE accountId = ?$clause ORDER BY id LIMIT ?
+            FROM course_cache WHERE ${ScheduleOwner.WHERE}$clause ORDER BY id LIMIT ?
         """.trimIndent()
         return db.rawQuery(sql, args).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     val payload = if (!cursor.isNull(3)) cursor.getString(3) else {
                         db.compileStatement(
-                            "SELECT payloadJson FROM course_cache WHERE accountId = ? AND id = ? " +
+                            "SELECT payloadJson FROM course_cache WHERE ${ScheduleOwner.WHERE} AND id = ? " +
                                 "AND length(CAST(payloadJson AS BLOB)) <= ?",
                         ).use { statement ->
-                            statement.bindLong(1, accountId)
-                            statement.bindLong(2, cursor.getLong(0))
-                            statement.bindLong(3, 16L * SchedulePayload.MAX_BYTES)
+                            statement.bindLong(1, owner.accountId)
+                            statement.bindString(2, owner.school.value)
+                            statement.bindLong(3, cursor.getLong(0))
+                            statement.bindLong(4, 16L * SchedulePayload.MAX_BYTES)
                             statement.simpleQueryForString()
                                 ?: throw android.database.sqlite.SQLiteException("旧课表过大，请刷新后重试")
                         }
                     }
-                    add(CourseCacheRow(accountId, cursor.getString(1), cursor.getLong(2), payload))
+                    add(CourseCacheRow(owner, cursor.getString(1), cursor.getLong(2), payload))
                 }
             }
         }
     }
 
     @Synchronized
-    fun clearCourseCache(accountId: Long) {
-        if (accountId < 0L) return
-        writableDatabase.delete("course_cache", "accountId = ?", arrayOf(accountId.toString()))
+    internal fun clearCourseCache(owner: ScheduleOwner) {
+        if (owner.accountId < 0L) return
+        writableDatabase.delete("course_cache", ScheduleOwner.WHERE, owner.args())
         CampusDataChanges.notifyChanged()
     }
 
@@ -624,7 +617,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
     }
 }
 

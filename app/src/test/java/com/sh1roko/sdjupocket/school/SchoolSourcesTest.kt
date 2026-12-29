@@ -21,6 +21,39 @@ class SchoolSourcesTest {
         assertSame(b, schools.state.value.source)
     }
 
+    @Test fun onlyAMoveNotifiesAndRetiresThePreviousConsumer() {
+        var changes = 0
+        val selection = SchoolSources(a, b, onChange = { changes++ })
+        val old = selection.state.value
+        assertTrue(old.current())
+        assertTrue(selection.select(old, a.id))
+        assertFalse(selection.select(old, SchoolId("unknown")))
+        assertEquals(0, changes)
+        assertTrue(selection.select(old, b.id))
+        assertFalse(selection.select(old, a.id))
+        assertFalse(old.current())
+        assertThrows(CancellationException::class.java) { old.commit { fail("stale widget") } }
+        assertEquals(1, changes)
+    }
+
+    @Test fun projectionsCaptureTheSameVisitAndCannotCommitAfterAChange() {
+        val names = schools.project { it.lowercase() }
+        val numbers = schools.project { it.first().code }
+        val name = names.capture()
+        val number = numbers.capture()
+        assertSame(name.key, number.key)
+        assertSame(names.state, numbers.state)
+        assertEquals("a", name.adapter)
+        assertEquals('A'.code, number.commit { number.adapter })
+        assertTrue(schools.select(schools.state.value, b.id))
+        assertFalse(number.current())
+        assertEquals("b", names.capture().adapter)
+        assertTrue(schools.select(schools.state.value, a.id))
+        assertThrows(CancellationException::class.java) { name.check() }
+        assertThrows(CancellationException::class.java) { number.commit { fail("old visit") } }
+        assertTrue(names.capture().current())
+    }
+
     @Test fun revisitingTheSameSchoolCannotPublishWorkFromItsPreviousVisit() {
         val old = schools.state.value
         assertTrue(schools.select(old, b.id))

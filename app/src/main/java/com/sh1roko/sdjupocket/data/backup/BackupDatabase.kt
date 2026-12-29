@@ -1,7 +1,5 @@
 package com.sh1roko.sdjupocket.data.backup
 
-import com.sh1roko.sdjupocket.data.model.ScheduleRule
-import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -9,15 +7,19 @@ import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
+import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
+import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
 import com.sh1roko.sdjupocket.data.local.db.academicRows
-import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
+import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.mapping.AcademicSection
 import com.sh1roko.sdjupocket.data.mapping.validate
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.school.SchoolId
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import java.io.IOException
 
@@ -46,8 +48,11 @@ internal fun AppDatabase.snapshot(
     val rules: List<ScheduleRule>
     synchronized(this) {
         val id = findAccount(owner)?.id ?: -1L
+        val source = ScheduleOwner(schedule.school, id)
+        val original = schedule.school == SchoolId.Sdju
         var remaining = BackupCodec.MAX_ROWS
         fun <T> read(table: String, columns: String, row: Cursor.() -> T): List<T> {
+            if (!original) return emptyList()
             val sql = "SELECT $columns FROM $table WHERE accountId = ? ORDER BY id LIMIT " + (remaining + 1)
             return readableDatabase.rawQuery(sql, arrayOf(id.toString())).use { cursor ->
                 buildList {
@@ -66,11 +71,11 @@ internal fun AppDatabase.snapshot(
         }
         balances = read("balance_snapshot", "date,balance") { BalanceSnapshot(getString(0), getDouble(1)) }
         val allowed = minOf(remaining, BackupCodec.MAX_COURSES)
-        val raw = courseRows(id, limit = allowed + 1)
+        val raw = courseRows(source, limit = allowed + 1)
         if (raw.size > allowed) throw BackupFailure("课表记录过多，已超出备份上限")
         courses = raw.map(schedule::readCourse)
-        academic = academicRows(id)
-        rules = scheduleRules(id)
+        academic = if (original) academicRows(id) else emptyList()
+        rules = scheduleRules(source)
     }
     // Prepare oversized snapshots only after releasing the database lock.
     val exported = academicForExport(academic)
@@ -88,7 +93,8 @@ internal fun AppDatabase.snapshot(
         workspace = workspace,
         reminders = reminders,
         study = study,
-    )
+        school = schedule.school,
+    ).also { it.checkContents() }
 }
 
 /** Merges retain older semesters that may fill gaps in another device's newer index. */
@@ -115,25 +121,39 @@ internal fun academicForExport(rows: List<AcademicRow>): List<AcademicRow> {
         .take(remaining)
 }
 
-/** Snapshot ids never travel across devices. Bind all inserts to the local account and its unique keys. */
-internal fun AppDatabase.merge(
-    owner: String,
-    name: String,
-    data: AccountBackup,
-    schedule: ScheduleArchive,
-    invalidateSchedule: (String, Set<String>) -> Unit = { _, _ -> },
-    checkActive: () -> Unit,
-): MergeResult {
-    data.checkOwner(owner)
+/** Parse and normalize outside the account, school and database locks. */
+internal class BackupMerge(
+    val owner: String,
+    val data: AccountBackup,
+    val schedule: ScheduleArchive,
+) {
+    init {
+        data.checkOwner(owner, schedule.school)
+        data.checkContents()
+    }
+
     val courses = schedule.preflight(data.courses)
     val rules = schedule.preflightRules(data.rules)
+}
+
+/** Snapshot IDs never travel across devices. Bind all inserts to the local owner. */
+internal fun AppDatabase.merge(
+    plan: BackupMerge,
+    name: String,
+    invalidateSchedule: (Set<String>) -> Unit,
+    checkActive: () -> Unit,
+): MergeResult {
+    val owner = plan.owner
+    val data = plan.data
+    val schedule = plan.schedule
     return synchronized(this) {
         checkActive()
         val changedTerms = mutableSetOf<String>()
         var rulesModified = false
         val academicModified = mutableSetOf<String>()
         writeTransaction { db ->
-            val id = upsertAccount(owner, name)
+            val id = findAccount(owner)?.id ?: upsertAccount(owner, name)
+            val source = ScheduleOwner(schedule.school, id)
             check(id >= 0)
             var inserted = insertCardTx(id, data.transactions)
             var updated = 0
@@ -170,44 +190,46 @@ internal fun AppDatabase.merge(
                 }
             }
             fun mergeNewer(
-                table: String, values: ContentValues, condition: String, key: String, timestamp: Long,
+                table: String, values: ContentValues, condition: String, args: Array<String>,
             ): Boolean {
                 if (add(table, values)) return true
-                val count = db.update(table, values, condition, arrayOf(id.toString(), key, timestamp.toString()))
+                val count = db.update(table, values, condition, args)
                 updated += count
                 return count > 0
             }
-            courses.forEach { course ->
+            plan.courses.forEach { course ->
                 val changed = mergeNewer(
-                    "course_cache", schedule.courseValues(course), "accountId = ? AND term = ? AND fetchedAt < ?",
-                    course.term, course.fetchedAt,
+                    "course_cache", source.bind(schedule.courseValues(course)),
+                    "${ScheduleOwner.WHERE} AND term = ? AND fetchedAt < ?",
+                    source.args(course.term, course.fetchedAt.toString()),
                 )
                 if (changed) changedTerms.add(course.term)
             }
-            rules.forEach { rule ->
+            plan.rules.forEach { rule ->
                 val changed = mergeNewer(
-                    "schedule_rule", schedule.ruleValues(rule), "accountId = ? AND ruleId = ? AND updatedAt < ?",
-                    rule.id, rule.updatedAt,
+                    "schedule_rule", source.bind(schedule.ruleValues(rule)),
+                    "${ScheduleOwner.WHERE} AND ruleId = ? AND updatedAt < ?",
+                    source.args(rule.id, rule.updatedAt.toString()),
                 )
                 if (changed) rulesModified = true
             }
             data.academic.forEach { row ->
                 val changed = mergeNewer(
                     "academic_cache", row.values(id), "accountId = ? AND kind = ? AND fetchedAt < ?",
-                    row.key, row.fetchedAt,
+                    arrayOf(id.toString(), row.key, row.fetchedAt.toString()),
                 )
                 if (changed) academicModified.add(row.key)
             }
             checkActive()
             MergeResult(
                 inserted, updated, data.size - inserted - updated,
-                unreadableTerms = data.courses.size - courses.size,
-                invalidRuleTimes = data.rules.size - rules.size,
+                unreadableTerms = data.courses.size - plan.courses.size,
+                invalidRuleTimes = data.rules.size - plan.rules.size,
             )
         }.also {
             if (academicModified.isNotEmpty()) academicRestores.record(owner, academicModified)
-            if (changedTerms.isNotEmpty()) invalidateSchedule(owner, changedTerms)
-            if (rulesModified) rulesChanged()
+            if (changedTerms.isNotEmpty()) invalidateSchedule(changedTerms)
+            if (rulesModified) rulesChanged(schedule.school)
         }
     }
 }

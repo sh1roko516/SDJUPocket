@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.school.SchoolId
 import java.security.MessageDigest
 
 /** Closed catalog. A rule can only send a local notification for its official source. */
@@ -110,7 +111,12 @@ internal data class ReminderState(
     val evaluatedAt: Long = 0,
     val deliveries: Map<String, ReminderDelivery> = emptyMap(),
     val power: PowerCursor? = null,
-)
+    val courseSchool: SchoolId = SchoolId.Sdju,
+) {
+    // Settings and daily budgets are account-wide. Only the last course projection is school-specific.
+    fun forSchool(school: SchoolId) =
+        if (courseSchool == school) this else copy(courseSchool = school, last = last - ReminderKind.COURSE)
+}
 
 internal data class ReminderResult(
     val state: ReminderState,

@@ -1,28 +1,22 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.school.SchoolSources
+import android.content.Context
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
-import com.sh1roko.sdjupocket.features.study.StudyCapabilities
-import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
-import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
 import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
-import com.sh1roko.sdjupocket.data.local.SettingsStore
-import android.content.Context
-import com.sh1roko.sdjupocket.data.session.AccountOperation
-import com.sh1roko.sdjupocket.modules.Builtin
-import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.HistorySyncStore
 import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
-import com.sh1roko.sdjupocket.data.remote.buildATrustClient
 import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
+import com.sh1roko.sdjupocket.data.remote.buildATrustClient
 import com.sh1roko.sdjupocket.data.remote.buildHttpClient
 import com.sh1roko.sdjupocket.data.remote.card.CardDataSource
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
@@ -34,19 +28,29 @@ import com.sh1roko.sdjupocket.data.remote.epay.EpayClient
 import com.sh1roko.sdjupocket.data.remote.epay.EpayElectricityDataSource
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
-import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import com.sh1roko.sdjupocket.data.remote.study.StudyLogin
 import com.sh1roko.sdjupocket.data.repository.AuthRepository
 import com.sh1roko.sdjupocket.data.repository.CardRepository
 import com.sh1roko.sdjupocket.data.repository.DadaRepository
 import com.sh1roko.sdjupocket.data.repository.ElectricityRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
-import com.sh1roko.sdjupocket.data.session.SessionManager
-import com.sh1roko.sdjupocket.data.session.CachedJwglSession
 import com.sh1roko.sdjupocket.data.runtime.ElectricityTokenRenewal
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
+import com.sh1roko.sdjupocket.data.session.AccountOperation
+import com.sh1roko.sdjupocket.data.session.CachedJwglSession
+import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
+import com.sh1roko.sdjupocket.features.study.StudyCapabilities
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.school.ScheduleAdapter
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolSource
+import com.sh1roko.sdjupocket.school.SchoolSources
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * 极简手动 DI（暂不引入 Hilt，减少构建风险）。
@@ -92,16 +96,39 @@ object ServiceLocator {
 
     private val jwglSession by lazy { CachedJwglSession(sessionStore, jwglCacheStore, jwglClient) }
 
-    internal fun backupRepository(settings: SettingsStore) = BackupRepository(
-        appContext, sessionStore, settings, appDatabase, electricityRepository,
-        LocalWallpaperArchive(settings.wallpaper), LocalScheduleArchive(SdjuScheduleFormat),
-        scheduleRepository::invalidateSchedule,
-        sessionStore.loginName, sessionStore.generation, workspaces,
-    )
+    private class SchoolAdapters(val notices: NoticeAdapter, val schedule: ScheduleAdapter)
+
+    // Register a single family. Neither inspecting the directory nor reading a local timetable
+    // resolves a credential, opens a network client or requests an authenticated session.
+    private val schools by lazy {
+        val sdju = SchoolAdapters(
+            sdjuNotices(sessionStore) { credentialStore },
+            ScheduleAdapter(SdjuScheduleFormat) { generation, checkAccess ->
+                SdjuScheduleSource { month ->
+                    checkAccess()
+                    sessionManager.run(SessionManager.Scope.JWGL, generation) {
+                        checkAccess()
+                        jwglClient.fetchSchedulesRaw(jwglSession.token(generation), month)
+                    }.also { checkAccess() }
+                }
+            },
+        )
+        SchoolSources(SchoolSource(SchoolId.Sdju, sdju), onChange = CampusDataChanges::notifyChanged)
+    }
+    internal val schoolChanges: StateFlow<SchoolSources.Visit<*>> get() = schools.state
+
+    internal fun backupRepository(settings: SettingsStore): BackupRepository {
+        val repository = schedules.repository()
+        return BackupRepository(
+            appContext, sessionStore, settings, appDatabase, electricityRepository,
+            LocalWallpaperArchive(settings.wallpaper), repository.visit, repository::invalidateSchedule,
+            repository.owner, repository.generation, workspaces,
+        )
+    }
 
     internal val notices by lazy {
         NoticeBindings(
-            sessionStore.accounts, modules, SchoolSources(sdjuNotices(sessionStore) { credentialStore }),
+            sessionStore.accounts, modules, schools.project { it.notices },
             account = { sessionStore.loginName },
             index = { it.index(appContext) },
         )
@@ -124,17 +151,12 @@ object ServiceLocator {
     internal val academic get() = academics.current()
     internal val academicUpdates get() = AcademicUpdates(sessionStore.loginName) { appDatabase.academicRestores }
 
-    private val scheduleRepository by lazy {
-        ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules, SdjuScheduleFormat) { generation ->
-            SdjuScheduleSource { month ->
-                sessionManager.run(SessionManager.Scope.JWGL, generation) {
-                    jwglClient.fetchSchedulesRaw(jwglSession.token(generation), month)
-                }
-            }
+    private val schedules by lazy {
+        val adapters = schools.project { it.schedule }
+        ScheduleSessions(sessionStore, modules) {
+            ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules, adapters.capture())
         }
     }
-
-    private val schedules by lazy { ScheduleSessions(sessionStore, modules, scheduleRepository) }
     internal val schedule get() = schedules.current()
     internal fun openCalendar(uri: android.net.Uri): java.io.InputStream {
         require(uri.scheme == "content") { "请从系统文件选择器选择日历文件" }

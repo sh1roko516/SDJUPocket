@@ -6,6 +6,8 @@ import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolSources
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -29,6 +31,7 @@ internal fun ReminderSettings.shouldRead(kind: ReminderKind, modules: ModuleSnap
 internal suspend fun reminderInputs(
     owner: String,
     generation: Long,
+    school: SchoolSources.Visit<*>,
     modules: ModuleSnapshot,
     now: Long,
     settings: ReminderSettings,
@@ -36,14 +39,16 @@ internal suspend fun reminderInputs(
     if (!settings.active || owner.isBlank() || now <= 0L) return ReminderInputs()
     val session = ServiceLocator.sessionStore
     fun current() = session.generation == generation && session.isLoggedIn && session.loginName == owner &&
-        ServiceLocator.modules.current === modules
+        school.current() && ServiceLocator.modules.current === modules
     currentCoroutineContext().ensureActive()
     if (!current()) return ReminderInputs()
 
     // A learning-only rule does not need a local SQLite account or an initialized network client.
     val accountId by lazy { readLocal { ServiceLocator.appDatabase.findAccount(owner)?.id } }
     val courses = if (settings.shouldRead(ReminderKind.COURSE, modules)) readLocal {
-        courseReminders(now, ServiceLocator.schedule.localWindow(campusDate(now)))
+        val host = ServiceLocator.schedule
+        if (host.visit.key !== school) return@readLocal null
+        courseReminders(now, host.localWindow(campusDate(now)), school.source.id)
     } else null
     val room = if (settings.shouldRead(ReminderKind.ELECTRICITY, modules) && current()) {
         readLocal { ServiceLocator.readElectricityRoom().takeIf(String::isNotBlank) }
@@ -77,7 +82,9 @@ private inline fun <T> readLocal(block: () -> T?): T? = try {
     null
 }
 
-internal fun courseReminders(now: Long, window: ScheduleWindow): List<ReminderItem>? {
+internal fun courseReminders(
+    now: Long, window: ScheduleWindow, school: SchoolId = SchoolId.Sdju,
+): List<ReminderItem>? {
     val today = campusDate(now)
     val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
         val projection = window[date] ?: return@mapNotNull null
@@ -93,7 +100,8 @@ internal fun courseReminders(now: Long, window: ScheduleWindow): List<ReminderIt
             // Renaming a lesson or correcting its room should not create a second occurrence.
             val id = entry.customId?.let { reminderDigest("custom", it) }
                 ?: reminderDigest("lesson", entry.originalName)
-            ReminderItem(id, at)
+            // Preserve the original school's sent tokens across upgrades.
+            ReminderItem(if (school == SchoolId.Sdju) id else reminderDigest("school", school.value, id), at)
         }
     }
     return if (days.isEmpty()) null else days.flatten().distinct()

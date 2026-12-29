@@ -1,17 +1,17 @@
 package com.sh1roko.sdjupocket.di
 
-import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
-import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
-import com.sh1roko.sdjupocket.data.model.ScheduleWindow
-import com.sh1roko.sdjupocket.data.repository.LocalSchedules
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleRefresh
-import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleService
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
+import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
+import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -41,16 +42,24 @@ internal fun scheduleRuntime(source: ScheduleSource, refresh: ScheduleRefresh? =
 internal class ScheduleSessions(
     private val session: SessionStore,
     private val modules: ModuleStore,
-    private val repository: ScheduleRepository,
+    private val create: () -> ScheduleRepository,
 ) {
+    @Volatile private var active: ScheduleRepository? = null
     @Volatile private var binding: ScheduleHost? = null
 
     init {
-        session.onIdentityChanged { binding = null }
+        session.onIdentityChanged {
+            binding = null
+            active = null
+        }
     }
 
+    // A restore must also work when both the viewer and the data module are disabled.
+    @Synchronized fun repository(): ScheduleRepository =
+        active?.takeIf { it.current() } ?: create().also { active = it }
+
     @Synchronized fun current(): ScheduleHost =
-        binding?.takeIf { it.current() } ?: ScheduleHost(session, modules, repository).also { binding = it }
+        binding?.takeIf { it.current() } ?: ScheduleHost(session, modules, repository()).also { binding = it }
 }
 
 internal class ScheduleHost(
@@ -58,22 +67,21 @@ internal class ScheduleHost(
     private val modules: ModuleStore,
     private val repository: ScheduleRepository,
 ) {
-    private val generation = session.generation
-    private val owner = session.loginName
+    val visit get() = repository.visit
     private val activation = modules.current.activation(Builtin.ScheduleData)
 
-    fun current() = owner.isNotBlank() && owner == session.loginName && generation == session.generation &&
+    fun current() = repository.current() &&
         modules.current.let { it.enabled(Builtin.ScheduleData) && it.activation(Builtin.ScheduleData) === activation }
 
     private fun checkActive() {
-        if (!current()) throw CancellationException("课程数据已停用或账号已切换")
+        if (!current()) throw CancellationException("课程数据已停用，或学校、账号已切换")
     }
 
-    private val source by lazy { repository.Source(owner).also { checkActive() } }
+    private val source by lazy { repository.Source().also { checkActive() } }
 
     // Build the graph on the first IO read, never in a ViewModel constructor or during application startup.
     private val account by lazy {
-        val parent = session.accounts.scope(generation).coroutineContext.job
+        val parent = session.accounts.scope(repository.generation).coroutineContext.job
         val lifetime = SupervisorJob(parent)
         val refresh = source.refresher(CoroutineScope(lifetime + Dispatchers.IO)) { term ->
             writes.update { it.record(setOf(term.key)) }
@@ -81,6 +89,10 @@ internal class ScheduleHost(
         val runtime = scheduleRuntime(source, refresh)
         val handle = runtime.app.child()
         val registration = modules.watch(Builtin.ScheduleData) { lifetime.cancel() }
+        CoroutineScope(Dispatchers.Default + lifetime).launch {
+            visit.changes.first { it !== visit.key }
+            lifetime.cancel()
+        }
         lifetime.invokeOnCompletion {
             registration.close()
             CoroutineScope(Dispatchers.Default).launch { runtime.app.close() }
@@ -104,7 +116,7 @@ internal class ScheduleHost(
     suspend fun loadCached(term: AcademicTerm) = read { loadCached(term) }
     // A refresh started on a previous visit may publish after a new overview has read its cache.
     // Keep this independent of sourceChanges, which may itself trigger a foreground refresh.
-    private val writes = MutableStateFlow(ScheduleRevisions.Empty)
+    private val writes = MutableStateFlow(ScheduleRevisions.start())
     val schoolWrites = writes.asStateFlow()
 
     suspend fun refresh(
@@ -158,7 +170,7 @@ internal class ScheduleHost(
     }.flowOn(Dispatchers.IO)
 
     // These mutations are deliberately outside the read capability.
-    fun selectedTerm() = if (current()) repository.selectedTerm(owner) else AcademicTerm.current()
+    fun selectedTerm() = if (current()) repository.selectedTerm() else AcademicTerm.current()
 
     // User gestures are ordered on the main thread, before asynchronous date lookup or cache reads.
     private var latestChoice: Any? = null

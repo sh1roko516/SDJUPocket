@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.school.SchoolId
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -71,6 +72,7 @@ internal object ReminderCodec {
             put("settings", encodeSettings(state.settings))
             put("evaluatedAt", state.evaluatedAt)
             put("last", last)
+            if (state.courseSchool != SchoolId.Sdju) put("courseSchool", state.courseSchool.value)
             put("sent", sent)
             state.power?.let { cursor ->
                 require(cursor.sourceKey.matches(digest))
@@ -119,7 +121,10 @@ internal object ReminderCodec {
             require(pending == null || (!armed && crossings > 0 && pending in 1L..measured))
             PowerCursor(key, measured, armed, pending, crossings)
         } else null
-        ReminderState(readSettings(json.getJSONObject("settings"), restoring = false), records, scope, through, deliveries, power)
+        val school = if (json.has("courseSchool")) {
+            SchoolId(requireNotNull(json.opt("courseSchool") as? String))
+        } else SchoolId.Sdju
+        ReminderState(readSettings(json.getJSONObject("settings"), restoring = false), records, scope, through, deliveries, power, school)
     }
 
     // Android's getInt and getBoolean silently coerce strings and fractional values.

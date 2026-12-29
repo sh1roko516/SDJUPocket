@@ -15,6 +15,7 @@ import com.sh1roko.sdjupocket.data.model.CardTx
 import com.sh1roko.sdjupocket.data.model.ElecReading
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleRuleCodec
+import com.sh1roko.sdjupocket.school.SchoolId
 import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import java.io.ByteArrayInputStream
@@ -61,6 +62,7 @@ internal class AccountBackup(
     val reminders: ReminderSettings? = null,
     /** Local export summary only. Never serialized into the archive. */
     val omittedGradeTerms: Int = 0,
+    val school: SchoolId = SchoolId.Sdju,
 ) {
     val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
 
@@ -68,9 +70,22 @@ internal class AccountBackup(
     fun workspaceForRestore(): WorkspaceState? =
         workspace ?: appearance?.let { WorkspaceState.migrate(it.overview) }
 
-    fun checkOwner(current: String) {
-        if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
+    fun checkOwner(current: String, school: SchoolId = SchoolId.Sdju) =
+        checkBackupOwner(owner, this.school, current, school)
+
+    /** Other domains still belong exclusively to the original school. Also check direct merges. */
+    fun checkContents() {
+        if (school == SchoolId.Sdju) return
+        if (room.isNotEmpty() || readings.isNotEmpty() || transactions.isNotEmpty() || balances.isNotEmpty() ||
+            study != null || legacyStudy || academic.isNotEmpty() || omittedGradeTerms != 0 ||
+            appearance != null || workspace != null || reminders != null
+        ) throw BackupFailure("当前学校仅支持备份和恢复课表及课程规则")
     }
+}
+
+private fun checkBackupOwner(owner: String, school: SchoolId, current: String, expectedSchool: SchoolId) {
+    if (school != expectedSchool) throw BackupFailure("备份属于其他学校，未导入任何数据")
+    if (current.isBlank() || current != owner) throw BackupFailure("备份属于其他校园账号，未导入任何数据")
 }
 
 internal class BackupFailure(message: String) : Exception(message)
@@ -90,14 +105,18 @@ internal object BackupCodec {
     private val withWorkspace = "SDJUPKT\u000a".toByteArray()
     private val withReminders = "SDJUPKT\u000b".toByteArray()
     private val withPluginSettings = "SDJUPKT\u000c".toByteArray()
+    // v13 has a closed, schedule-only record layout. Versions 1–12 always belong to SDJU.
+    private val schoolSchedule = "SDJUPKT\u000d".toByteArray()
     private fun ByteArray.hasWorkspace() =
         contentEquals(withWorkspace) || contentEquals(withReminders) || contentEquals(withPluginSettings)
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
+    private fun ByteArray.hasLengthPrefix() = contentEquals(withImages) || hasRules() || contentEquals(schoolSchedule)
 
     // Use the earliest format that can preserve all selected settings.
     private fun AccountBackup.version(images: Boolean) = when {
+        school != SchoolId.Sdju -> schoolSchedule
         workspace?.hasPluginSettings == true -> withPluginSettings
         reminders != null -> withReminders
         workspace != null -> withWorkspace
@@ -114,6 +133,7 @@ internal object BackupCodec {
     private const val MAX_BYTES = 16 * 1024 * 1024
     const val MAX_ROWS = 100_000
     private const val MAX_REMINDER_SETTINGS = 4 * 1024
+    private const val MAX_SCHOOL_BYTES = 64
     private val roomNumber = Regex("[0-9]{6}")
 
     private class LimitedBytes : ByteArrayOutputStream() {
@@ -171,13 +191,14 @@ internal object BackupCodec {
         checkActive: () -> Unit,
         open: () -> OutputStream,
     ) {
+        if (data.school != SchoolId.Sdju && files != null) throw BackupFailure("当前学校不支持备份壁纸")
         files?.let(WallpaperAttachment::create).use { images ->
             val version = data.version(images != null)
             val records = encodeData(data, password, images, version)
             checkActive()
             DataOutputStream(open()).use { output ->
                 checkActive()
-                if (images != null || version.hasRules()) {
+                if (version.hasLengthPrefix()) {
                     output.write(records, 0, magic.size)
                     output.writeInt(records.size)
                     output.write(records, magic.size, records.size - magic.size)
@@ -195,6 +216,13 @@ internal object BackupCodec {
         try {
             validate(data)
             DataOutputStream(buffer).apply {
+                if (version.contentEquals(schoolSchedule)) {
+                    field(data.school.value, MAX_SCHOOL_BYTES)
+                    field(data.owner)
+                    writeCourses(data.courses)
+                    writeRules(data.rules)
+                    return@apply
+                }
                 writeData(data)
                 if (version.hasWidgets()) {
                     val appearance = requireNotNull(data.appearance)
@@ -204,12 +232,7 @@ internal object BackupCodec {
                     if (version.hasWidgetContent()) writeUTF(appearance.widgets.encode())
                 } else data.appearance?.dada?.let { writeUTF(it.encode()) }
                 if (version.hasRules()) {
-                    writeInt(data.rules.size)
-                    for (rule in data.rules) {
-                        val bytes = ScheduleRuleCodec.encode(rule)
-                        writeInt(bytes.size)
-                        write(bytes)
-                    }
+                    writeRules(data.rules)
                     data.workspace?.let { field(WorkspaceCodec.encode(it), WorkspaceCodec.MAX_BYTES) }
                     if (version.contentEquals(withPluginSettings)) writeBoolean(data.reminders != null)
                     data.reminders?.let { field(ReminderCodec.encodeSettings(it).toString(), MAX_REMINDER_SETTINGS) }
@@ -256,12 +279,7 @@ internal object BackupCodec {
             field(it.date)
             writeDouble(it.balance)
         }
-        writeInt(data.courses.size)
-        data.courses.forEach {
-            field(it.term)
-            writeLong(it.fetchedAt)
-            field(it.payload, SchedulePayload.MAX_BYTES)
-        }
+        writeCourses(data.courses)
         writeInt(if (data.study == null) 0 else 2)
         data.study?.let {
             field(it.account)
@@ -277,6 +295,24 @@ internal object BackupCodec {
         writeAppearance(data.appearance)
     }
 
+    private fun DataOutputStream.writeCourses(courses: List<CourseBackup>) {
+        writeInt(courses.size)
+        courses.forEach {
+            field(it.term)
+            writeLong(it.fetchedAt)
+            field(it.payload, SchedulePayload.MAX_BYTES)
+        }
+    }
+
+    private fun DataOutputStream.writeRules(rules: List<ScheduleRule>) {
+        writeInt(rules.size)
+        for (rule in rules) {
+            val bytes = ScheduleRuleCodec.encode(rule)
+            writeInt(bytes.size)
+            write(bytes)
+        }
+    }
+
     fun decode(
         source: InputStream,
         password: CharArray,
@@ -284,11 +320,21 @@ internal object BackupCodec {
         destination: File? = null,
         checkActive: () -> Unit = {},
         onImages: (WallpaperFiles) -> Unit = {},
+    ) = decodeForSchool(source, password, owner, SchoolId.Sdju, destination, checkActive, onImages)
+
+    fun decodeForSchool(
+        source: InputStream,
+        password: CharArray,
+        owner: String,
+        school: SchoolId,
+        destination: File? = null,
+        checkActive: () -> Unit = {},
+        onImages: (WallpaperFiles) -> Unit = {},
     ): AccountBackup {
         val input = DataInputStream(source)
         try {
             val version = ByteArray(magic.size).also { input.readFully(it) }
-            val bytes = if (version.contentEquals(withImages) || version.hasRules()) {
+            val bytes = if (version.hasLengthPrefix()) {
                 val size = input.readInt()
                 if (size !in (magic.size + SALT + NONCE + TAG + 1)..MAX_BYTES) {
                     throw BackupFailure("备份数据长度无效")
@@ -298,10 +344,10 @@ internal object BackupCodec {
                 it.write(version)
                 input.copyTo(it)
             }.toByteArray()
-            val (data, attachment) = decodeData(bytes, password, owner)
+            val (data, attachment) = decodeData(bytes, password, owner, school)
             if (attachment != null) {
                 attachment.use { it.read(input, destination, checkActive)?.let(onImages) }
-            } else if (version.hasRules() && input.read() != -1) {
+            } else if (version.hasLengthPrefix() && input.read() != -1) {
                 throw BackupFailure("备份末尾包含多余数据")
             }
             return data
@@ -314,15 +360,17 @@ internal object BackupCodec {
         bytes: ByteArray,
         password: CharArray,
         owner: String,
+        school: SchoolId,
     ): Pair<AccountBackup, WallpaperAttachment?> {
         val offset = magic.size + SALT + NONCE
         val version = bytes.copyOf(magic.size)
+        val scheduleOnly = version.contentEquals(schoolSchedule)
         val old = version.contentEquals(legacy)
         val hasImages = version.contentEquals(withImages)
         val hasRules = version.hasRules()
         val hasAppearance = hasRules || hasImages || version.contentEquals(magic)
         val hasAcademic = hasAppearance || version.contentEquals(v3)
-        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic)) {
+        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic && !scheduleOnly)) {
             throw BackupFailure("文件不完整或备份版本不支持")
         }
         val salt = bytes.copyOfRange(magic.size, magic.size + SALT)
@@ -331,13 +379,23 @@ internal object BackupCodec {
             .doFinal(bytes, offset, bytes.size - offset)
         try {
             return DataInputStream(ByteArrayInputStream(plain)).run {
-                val data = AccountBackup(
-                    owner = field(),
+                // Authenticate first, then verify both identifiers before reading any other account data.
+                val savedSchool = if (scheduleOnly) {
+                    SchoolId(field(MAX_SCHOOL_BYTES)).also { require(it != SchoolId.Sdju) }
+                } else SchoolId.Sdju
+                val savedOwner = field()
+                checkBackupOwner(savedOwner, savedSchool, owner, school)
+                val data = if (scheduleOnly) AccountBackup(
+                    owner = savedOwner, school = savedSchool,
+                    room = "", readings = emptyList(), transactions = emptyList(), balances = emptyList(),
+                    courses = readCourses(), rules = readRules(),
+                ) else AccountBackup(
+                    owner = savedOwner,
                     room = field(),
                     readings = rows { ElecReading(field(), field(), readDouble(), if (readBoolean()) readDouble() else null) },
                     transactions = rows { CardTx(field(), field(), field(), readDouble(), field()) },
                     balances = rows { BalanceSnapshot(field(), readDouble()) },
-                    courses = rows(MAX_COURSES) { CourseBackup(field(), readLong(), field(SchedulePayload.MAX_BYTES)) },
+                    courses = readCourses(),
                     study = if (old) null else when (readInt()) {
                         0 -> null
                         2 -> StudyCredentials(field(), field())
@@ -367,11 +425,7 @@ internal object BackupCodec {
                         hasAppearance -> readAppearance()
                         else -> null
                     },
-                    rules = if (hasRules) rows {
-                        val length = readInt()
-                        require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
-                        ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
-                    } else emptyList(),
+                    rules = if (hasRules) readRules() else emptyList(),
                     workspace = if (version.hasWorkspace()) {
                         WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES)).also {
                             require(it.hasPluginSettings == version.contentEquals(withPluginSettings))
@@ -383,7 +437,6 @@ internal object BackupCodec {
                         else -> null
                     },
                 )
-                data.checkOwner(owner)
                 validate(data)
                 val attachment = if (hasImages || (hasRules && readBoolean())) WallpaperAttachment.parse(this) else null
                 require(available() == 0)
@@ -396,6 +449,16 @@ internal object BackupCodec {
         } finally {
             plain.fill(0)
         }
+    }
+
+    private fun DataInputStream.readCourses() = rows(MAX_COURSES) {
+        CourseBackup(field(), readLong(), field(SchedulePayload.MAX_BYTES))
+    }
+
+    private fun DataInputStream.readRules() = rows {
+        val length = readInt()
+        require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
+        ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
     }
 
     private fun DataInputStream.readReminders(): ReminderSettings {
@@ -428,6 +491,7 @@ internal object BackupCodec {
     }
 
     private fun validate(data: AccountBackup) {
+        data.checkContents()
         require(data.owner.isNotBlank() && data.size <= MAX_ROWS && data.courses.size <= MAX_COURSES)
         require(data.room.isEmpty() || (roomNumber.matches(data.room) && data.readings.any { it.roomId == data.room }))
         data.readings.forEach {

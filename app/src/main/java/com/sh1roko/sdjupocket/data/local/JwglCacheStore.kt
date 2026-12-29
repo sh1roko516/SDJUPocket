@@ -2,11 +2,9 @@ package com.sh1roko.sdjupocket.data.local
 
 import android.content.Context
 import androidx.core.content.edit
+import com.sh1roko.sdjupocket.school.SchoolId
 
-/**
- * 教务侧缓存：idToken（含过期时间）+ 原始课表 JSON（按账号缓存）。
- * 读写都在 SharedPreferences，避免引入新依赖。
- */
+/** Current SDJU session, per-school term preferences and the read-only pre-SQLite timetable. */
 class JwglCacheStore(context: Context) {
 
     private val prefs = context.applicationContext
@@ -20,50 +18,40 @@ class JwglCacheStore(context: Context) {
     val idTokenExpiresAt: Long
         get() = prefs.getLong(KEY_TOKEN_EXPIRES_AT, 0L)
 
-    var scheduleRaw: String
-        get() = prefs.getString(KEY_SCHEDULE_RAW, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_SCHEDULE_RAW, value).apply()
+    // Only the original school may migrate these values. All new schedules live in SQLite.
+    val scheduleRaw: String get() = prefs.getString(KEY_SCHEDULE_RAW, "").orEmpty()
+    val scheduleAccount: String get() = prefs.getString(KEY_SCHEDULE_ACCOUNT, "").orEmpty()
+    val scheduleSavedAt: Long get() = prefs.getLong(KEY_SCHEDULE_SAVED_AT, 0L)
 
-    var scheduleAccount: String
-        get() = prefs.getString(KEY_SCHEDULE_ACCOUNT, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_SCHEDULE_ACCOUNT, value).apply()
-
-    var scheduleSavedAt: Long
-        get() = prefs.getLong(KEY_SCHEDULE_SAVED_AT, 0L)
-        set(value) = prefs.edit().putLong(KEY_SCHEDULE_SAVED_AT, value).apply()
+    // Keep the original name byte for byte. The other namespace starts outside the
+    // legacy prefix, even if a campus login contains slashes or underscores.
+    private fun termKey(school: SchoolId, owner: String) =
+        if (school == SchoolId.Sdju) "selected_term_$owner" else "school/${school.value}/selected_term_$owner"
 
     // An explicit preview survives a restart, but never carries over into the next term.
-    fun selectedTerm(owner: String, current: String): String =
-        prefs.getString("selected_term_$owner", null).orEmpty()
+    internal fun selectedTerm(school: SchoolId, owner: String, current: String): String =
+        prefs.getString(termKey(school, owner), null).orEmpty()
             .takeIf { it.startsWith("$current/") }?.substringAfter('/').orEmpty()
 
-    fun selectTerm(owner: String, current: String, selection: String) {
-        prefs.edit { putString("selected_term_$owner", "$current/$selection") }
+    internal fun selectTerm(school: SchoolId, owner: String, current: String, selection: String) {
+        prefs.edit { putString(termKey(school, owner), "$current/$selection") }
     }
 
     fun saveToken(token: String, expiresAtMillis: Long, owner: String) {
-        prefs.edit()
-            .putString(KEY_OWNER, owner)
-            .putString(KEY_TOKEN, token)
-            .putLong(KEY_TOKEN_EXPIRES_AT, expiresAtMillis)
-            .apply()
+        prefs.edit {
+            putString(KEY_OWNER, owner)
+            putString(KEY_TOKEN, token)
+            putLong(KEY_TOKEN_EXPIRES_AT, expiresAtMillis)
+        }
     }
 
-    fun saveSchedule(account: String, raw: String) {
-        prefs.edit()
-            .putString(KEY_SCHEDULE_ACCOUNT, account)
-            .putString(KEY_SCHEDULE_RAW, raw)
-            .putLong(KEY_SCHEDULE_SAVED_AT, System.currentTimeMillis())
-            .apply()
-    }
-
-    /** 只清 idToken（退出登录用；课表缓存保留） */
+    /** Clearing the login must leave cached lessons and term preferences intact. */
     fun clearToken() {
-        prefs.edit().remove(KEY_OWNER).remove(KEY_TOKEN).remove(KEY_TOKEN_EXPIRES_AT).apply()
-    }
-
-    fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit {
+            remove(KEY_OWNER)
+            remove(KEY_TOKEN)
+            remove(KEY_TOKEN_EXPIRES_AT)
+        }
     }
 
     private companion object {

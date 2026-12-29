@@ -1,17 +1,19 @@
 package com.sh1roko.sdjupocket.data.backup
 
-import com.sh1roko.sdjupocket.data.model.SchedulePayload
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import android.content.ContentValues
+import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.local.db.values
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
+import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
 import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
+import com.sh1roko.sdjupocket.school.SchoolId
 
 /** Mapping only. The caller owns account checks, row limits, conflict handling and the transaction. */
 internal interface ScheduleArchive {
+    val school: SchoolId
     fun readCourse(row: CourseCacheRow): CourseBackup
     fun forExport(course: CourseBackup): CourseBackup
     fun preflight(courses: List<CourseBackup>): List<CourseBackup>
@@ -20,8 +22,14 @@ internal interface ScheduleArchive {
     fun ruleValues(rule: ScheduleRule): ContentValues
 }
 
-internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : ScheduleArchive {
-    override fun readCourse(row: CourseCacheRow) = CourseBackup(row.term, row.fetchedAt, row.payloadJson)
+internal class LocalScheduleArchive(
+    override val school: SchoolId,
+    private val format: SchoolScheduleFormat,
+) : ScheduleArchive {
+    override fun readCourse(row: CourseCacheRow): CourseBackup {
+        require(row.owner.school == school)
+        return CourseBackup(row.term, row.fetchedAt, row.payloadJson)
+    }
 
     override fun forExport(course: CourseBackup): CourseBackup {
         // Short strings fit even at three UTF-8 bytes per UTF-16 unit. Local records have
@@ -30,7 +38,7 @@ internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : 
         val term = AcademicTerm.parseKey(course.term)
             ?: throw BackupFailure("旧课表超过单项备份上限，原始数据仍保留在本机")
         val compacted = try {
-            school.compactLegacy(term, course.payload)
+            format.compactLegacy(term, course.payload)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -49,7 +57,9 @@ internal class LocalScheduleArchive(private val school: SchoolScheduleFormat) : 
             if (course.term.startsWith(LocalSchedulesCodec.PREFIX)) {
                 return@mapNotNull localCourse(course, latest)
             }
-            course.takeIf { school.acceptsBackup(AcademicTerm.parseKey(it.term), it.payload) }
+            val term = AcademicTerm.parseKey(course.term)
+            if (term == null && school != SchoolId.Sdju) return@mapNotNull null
+            course.takeIf { format.acceptsBackup(term, it.payload) }
         }
     }
 
