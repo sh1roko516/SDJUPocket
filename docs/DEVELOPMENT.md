@@ -65,12 +65,16 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:contracts:schedule`](../contracts/schedule/build.gradle.kts) | 课表、显示规则、学期快照与本地读取契约 |
 | [`:contracts:study`](../contracts/study/build.gradle.kts) | 作业、考试、截止时间、只读会话和提醒摘要接口 |
 | [`:contracts:station`](../contracts/station/build.gradle.kts) | 待取件数、读取状态、一次性查询和单调时钟，不含包裹明细 |
+| [`:contracts:electricity`](../contracts/electricity/build.gradle.kts) | 抄表记录、当前房间本地读取、用电查询和结果模型 |
+| [`:contracts:card`](../contracts/card/build.gradle.kts) | 校园卡余额、交易和分页模型，账本与查询接口 |
 | [`:adapters:chaoxing`](../adapters/chaoxing/build.gradle.kts) | 课程目录、作业、考试页面解析与备用入口 |
 | [`:adapters:taobao`](../adapters/taobao/build.gradle.kts) | 淘宝页面地址与运单号约束、待取件数校验 |
-| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、课表查询月份、资讯栏目、网页结构及字段映射。依赖三组业务契约，由宿主提供各自的会话 |
+| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院教务菜单、课表查询月份、资讯栏目、抄表记录、epay 网页解析和一卡通流水字段映射。依赖对应的五组契约，由宿主提供会话 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示、排序与临期摘要、续期与本地提醒，独立登记学习页面 |
 | [`:features:station`](../features/station/build.gradle.kts) | 待取摘要读取和跨窗口复用，独立登记驿站入口与件数卡片 |
+| [`:features:electricity`](../features/electricity/build.gradle.kts) | 电表与备用来源选择、每日用量和预计天数、历史补录、详情页与电量卡片登记 |
+| [`:features:card`](../features/card/build.gradle.kts) | 合并在线同步请求、流水分组与分页、历史补录、详情页与余额卡片登记 |
 | [`:features:academic`](../features/academic/build.gradle.kts) | 分栏快照、重复刷新合并、成绩回填及恢复版本检查 |
 | [`:features:schedule`](../features/schedule/build.gradle.kts) | 账号级课表服务，装配本地来源和可选的联网刷新，按实际教学周读取相邻学期 |
 | [`:features:notice`](../features/notice/build.gradle.kts) | 资讯能力注册、账号级分页服务、列表与正文阅读器，校内来源可选 |
@@ -111,11 +115,21 @@ flowchart LR
     VM --> Learning[学习通查询服务]
     Learning --> Study[学习通网页客户端]
     Learning --> Reminders[本地作业提醒摘要]
-    VM --> Runtime[可选的用电运行时接口]
+    VM --> Power[宿舍用电查询]
+    Power --> Meter[宿主房间查询与本地读数]
+    Meter --> DB
+    Meter --> SDJU[学校抄表与一卡通适配器]
+    VM --> Card[校园卡查询]
+    Card --> Ledger[宿主账本]
+    Ledger --> SDJU
+    Ledger --> DB
+    VM --> Payment[宿主达达码与通知]
+    Payment --> Runtime[可选的微信小程序授权与续期]
+    Meter --> Runtime
     Study --> Web[学习通官方会话与只读列表]
 ```
 
-Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查询](FOUNDATION.md#学习通与教务的账号服务)、[驿站件数](FOUNDATION.md#驿站只共享件数)通过各自的契约读取数据。其他页面可直接使用宿主仓库。网页认证与加密凭据留在宿主，学习通网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
+Compose 负责收集并渲染状态。课表、资讯、[学习通、教务、用电和校园卡](FOUNDATION.md#账号服务的装配)、[驿站件数](FOUNDATION.md#驿站只共享件数)通过各自的契约读取数据。其他页面可直接使用宿主仓库。网页认证与加密凭据留在宿主，学习通网页字段和校验逻辑集中在 `StudyWebParser`。应用通过 `ServiceLocator` 组装主要依赖，登录周期内的页面 ViewModel 在校园退出时释放。二级页面关闭后回到打开它的标签。
 
 ### 网络、存储与备份的边界
 
@@ -144,7 +158,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 ### 校园登录与应用锁
 
 - `LoginViewModel` 通过 `AuthRepository.login` 发起登录。`SessionManager.authenticate` 用独立的 Cookie 容器完成 CAS 换票与用户查询，登录尝试限时 60 秒。只有仍属于本次尝试的成功结果才能替换正式会话。`SessionStore` 保存门户会话和身份，`CredentialStore` 使用 Android Keystore 保护供续期使用的凭据。
-- 校园登录后，只有校园卡或宿舍用电在本次登录前后持续启用，`SessionManager` 才预热 epay。教务课表的票据按在线刷新需求获取。`Renewals` 按登录代次和 `MPORTAL`、`JWGL`、`EPAY` 三个域分别共享进行中的续期。请求遇到认证失效时根据发起时的续期序号决定是否再次续期，业务请求最多重试一次。`JwglSession` 管理课表的 idToken，考试与成绩、培养方案仍使用 `JwglWeb` 独立的网页会话。未标记账号的旧教务和 epay 票据需重新获取。
+- 校园登录后，只有校园卡数据或宿舍用电数据在本次登录前后持续启用，`SessionManager` 才预热 epay。教务课表的票据按在线刷新需求获取。`Renewals` 按登录代次和 `MPORTAL`、`JWGL`、`EPAY` 三个域分别共享进行中的续期。请求遇到认证失效时根据发起时的续期序号决定是否再次续期，业务请求最多重试一次。`JwglSession` 管理课表的 idToken，考试与成绩、培养方案仍使用 `JwglWeb` 独立的网页会话。未标记账号的旧教务和 epay 票据需重新获取。
 - `AuthRepository.logout` 先标记小程序会话待清理，撤销账号代次、取消旧任务，再逐项清除各域凭据、默认 WebView Cookie、菜鸟隔离资料及导入运行时会话。退出期间移除登录页面树并释放对应 ViewModel。单项清理失败时保留其余步骤，账号绑定的业务缓存留在本机。
 - `SdjupocketTheme` 解析明暗模式、壁纸与卡片偏好，向 `PocketTheme` 传入位图、主题色、`CardStyle`、`BarStyle` 和手势选项。共享组件仍在 `ui.component`、`ui.theme` 和 `ui.util` 包中。独立页面可直接使用 `PocketTheme(isDark = false)`，不需要初始化应用。桌面小组件继续独立配色。
 - `AppLockGate`、`SettingsStore`、`ui/component/lock/` 和 `ui/screen/security/` 负责 PIN 和生物识别。应用锁保护本机界面，校园和学习通的会话有各自独立的生命周期。
@@ -166,7 +180,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 - `OverviewLayout` 保留旧版布局的读取与备份兼容性。每个校园账号首次进入时由 `WorkspaceState.migrate` 生成默认方案，之后由本账号工作区维护其顺序和实例参数。编辑仅修改草稿，点保存后写入。全部隐藏时仍提供进入设置的入口。
 - `OverviewScreen` 只为已启用的卡片触发刷新。平板上仅在用电和校园卡相邻时并排，保留用户排序。时钟按本机时间显示，教学周遵循课表的 `Semester`，考试时间按上海时区比较。考试与培养方案通过 [AcademicBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/AcademicBindings.kt) 绑定 `SummaryContent`。同类卡只绑定一次栏目，每个实例独立传递展示选项。固定和悬浮顶栏使用同一组刷新操作，点击时重新核对账号、工作区、启用状态和插件权限。没有教务卡或授权投影时，概览不创建教务模型。概览不会查询成绩单。
 - 菜鸟卡片进入可见区域并在前台停留 450 毫秒后才会创建待取列表的短时 WebView。与驿站详情共享按淘宝关联隔离的件数。成功结果最多复用 3 分钟，失败提示保留 30 秒。重复卡片和多个窗口只领取一次概览查询。概览不请求身份码，不保留运单或取件信息。界面离开或应用暂停时释放查询页面。
-- `OverviewViewModel` 并行刷新概览中的用电和校园卡数据。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定，点击直接打开作业栏。各卡片独立呈现错误或缓存。调整入口时同时检查内容溢出、玻璃底栏和从详情返回后的状态。
+- `OverviewViewModel` 只负责问候区的校园账号信息。[BalanceBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/BalanceBindings.kt) 为用电和校园卡分别取得数据模块的 `ElectricitySummaryViewModel` 和 `CardSummaryViewModel`。同一窗口重复放置同类卡片时，共享读取和手动刷新，每份卡片单独使用自己的显示选项。关闭详情页后继续显示摘要，去掉跳转和箭头。作业卡与学习页共用 `StudyViewModel` 的待交列表和截止判定。
 - [课表模块登记](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleRegistration.kt) 集中声明共享读者、概览卡、三种小组件、周视图标签和二级入口。[ScheduleBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/ScheduleBindings.kt) 按窗口绑定内容。`ScheduleOverviewViewModel` 负责合并日期、观察本地变更并按学期刷新，`ScheduleViewModel` 只在课表页面及其子页使用。同类课程卡保留各自的日期和显示选项。确认调用方仍在前台且工作区有效后才发起刷新，已启动的请求可交给周课表继续等待。
 - 教务课表由 `SdjuScheduleSource` 选择月份，宿主经 `JwglClient` 完成认证请求，`SdjuScheduleFormat` 将学校响应转换成学期索引，按学校、账号和学期先读内存或 SQLite 再更新网络数据。[课表服务](FOUNDATION.md#课表的来源服务和使用者)统一管理读取。`:app` 负责教务异常、`ScheduleRuleCodec`、缓存、备份和界面。`:contracts:schedule` 定义学校查询和离线格式接口，按日期展开课程并应用显示规则。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
 - 学校选择由 `ServiceLocator.schools` 统一持有。`schools.project { it.schedule }` 和 `schools.project { it.notices }` 只提供各自的适配器。`ScheduleSessions` 按学校访问期和登录代次复用仓库，按课程数据模块启用周期创建读者。只有课程视图当前仍有效的 `Editor` 能改来源、规则及上次浏览的学期。
@@ -181,7 +195,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 - 从底栏进入课表时，`LocalTabSettled` 标识标签转场是否完成。转场内优先绘制可见周，转场结束后再分帧准备相邻两周。若用户立即横滑或从日历跳转，目标周直接参与布局，预取范围仍限三周。
 - 普通拖动和松手后的惯性滑动共用原来的三周，`isScrollInProgress` 变为 false 后再补齐相邻页。连续跨页时优先覆盖屏幕上可见的两周。回归时检查反向拖回、快速连续切换、周次按钮、跨多周回到本周、学期首尾、跨年、连堂和刷新后的内容。
 - 开启卡片模糊时，`ScheduleBackdrop` 在整个视口复用一层模糊壁纸。高斯模糊和毛玻璃由 `CourseBlur` 按周裁剪到有课的区域。液态玻璃只为有课的单元格单独折射，沿用同一张模糊底图。修改行列尺寸、间距或圆角时同步检查遮罩。用高对比度壁纸核对空格、跨节次和左右滑动中的背景位置。
-- `DadaRepository` 优先使用电机一卡通已核对的授权，失败时使用门户会话读取付款码，`DadaViewModel` 管理轮询与失效，`DadaCodeScreen` 在可见且已恢复时启用屏幕常亮与亮度增强。修改任何轮询或页面生命周期时，验证离开、后台恢复和请求失败后旧码的状态。
+- `official.card.payment` 控制付款码、消费提示和样式编辑，依赖 `official.card`，可与校园卡详情页分别开关。`DadaRepository` 优先使用电机一卡通已核对的授权，失败时使用门户会话读取付款码。`DadaViewModel` 管理轮询与失效，`DadaCodeScreen` 在可见且已恢复时启用屏幕常亮与亮度增强。付款码由宿主独立管理。停用达达码后应停止轮询、清空旧码并归还屏幕策略，保留已经保存的样式。
 
 ### 桌面小组件
 
@@ -209,7 +223,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 
 ### 学习通
 
-- [数据服务与页面](FOUNDATION.md#学习通与驿站的独立开关)可分开停用。停用学习页后，作业卡不再提供跳转。作业卡、提醒及授权插件继续依赖数据模块。插件单独发起的同步必须持续核对权限，原生页面的主动刷新独立判断。
+- [数据服务与页面](FOUNDATION.md#页面与数据的独立开关)可分开停用。停用学习页后，作业卡不再提供跳转。作业卡、提醒及授权插件继续依赖数据模块。插件单独发起的同步必须持续核对权限，原生页面的主动刷新独立判断。
 - 从学习页或登录信息进入同一个 `StudyAccountScreen`。账号密码使用非持久化输入状态。手动网页登录沿用默认 WebView 配置。多个窗口共享一个网页登录入口，旧页面释放并完成 Cookie 清理后才能由其他窗口接手。两个入口都打开 `StudyLoginPage` 的标准表单，只有指定的 HTTPS 路径可以提交或触发回站验证。窄屏另测账号密码、短信验证码和二维码滚动区域。
 - 密码登录由 `StudyLogin` 选择隔离方式。优先使用命名 WebView 配置，否则由未导出的 `:studyLogin` 进程在加载 WebView 前配置 `study_login` 数据目录。禁止在主进程默认配置上尝试密码登录。两种方式均不可用时保留手动网页登录。独立进程不初始化业务服务，目录不参与系统备份和迁移。
 - 两条路径共用 `StudyForm`，串行清理 Cookie、加载官方 HTTPS 登录页、检查地址与表单，再通过限定来源的消息端口一次性填写，调用官网按钮。表单 25 秒超时，跨进程等待上限为 32 秒。应用私有 IPC 在表单就绪后复核登录归属，仅传递当次输入和结果，不放入 Intent。成功、取消和异常都会销毁页面。不要记录账号、密码、回跳地址或 Cookie。
@@ -239,13 +253,15 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通和教务查�
 
 ### 校园卡与宿舍用电
 
-- 校园卡由 `CardRepository`、`EpayCardDataSource` 和 `EpaySession` 访问学校一卡通，经 aTrust 建立会话。每次刷新取余额和最前面两页流水；历史流水由 `CardHistoryBackfill` 在后台逐页补全，全部保存在 `card_tx`，消费统计以本机保存的全部流水为准。概览用 `EXISTS` 判断是否有流水，按账号和时间索引从本周一与本月一日中较早的一天查到今天结束，一次汇总今日、本周和本月消费，排除充值。概览不统计全部笔数或商户排行。流水列表按本周、上周、本月、上月、全部切换（`CardRange`），条数多时分批显示。
+- `ServiceLocator.card` 按校园登录和校园卡数据模块启用周期提供 `CardService`。概览和详情可合并同时发起的在线同步，分别读取轻量统计和详细账单。`CardRepository` 实现 `CardLedger`，通过 `EpayCardDataSource` 将经 aTrust 认证的余额和流水查询交给 `SdjuCardSource`。每次在线同步先查余额，第一页流水满页时再查第二页。流水请求失败时保留余额，标记近期流水待重试。成功返回空列表可以清除这一提示。
+- 历史流水由 `CardHistoryBackfill` 在后台逐页补全，全部保存在 `card_tx`，消费统计以本机保存的全部流水为准。概览用 `EXISTS` 判断是否有流水，按账号和时间索引从本周一与本月一日中较早的一天查到今天结束，一次汇总今日、本周和本月消费，排除充值。概览不统计全部笔数或商户排行。流水列表按本周、上周、本月、上月、全部切换（`CardRange`），条数多时分批显示。
 - 流水按时间倒序分页。每页入库后记录下一页，旧版缺少页码的进度会重新核对。若前两页全是新交易，旧流水前面可能存在缺口，从第三页继续补录。短页表示结束，连续返回同一整页时暂停并保留重试位置。
-- 宿舍用电的读取入口是 `ElectricityRepository`。概览和独立详情可先读当前账号与房间的缓存。远端优先使用可用的电费接口会话，失败或不可用时回落 epay，最终仍可显示同一账号与房间的本地记录。微信查看为独立回落入口。
+- 概览和详情通过 `ElectricityRepository` 按账号、当前房间与房间修订号管理查询和写入。内置 `ElectricityService` 优先使用可用的电表会话，查询失败时回落 epay。没有电表会话时，强制刷新、优先联网或缺少缓存才访问备用来源。两者都失败时保留当前房间缓存。微信查看为独立回落入口。
+- 小组件和低电量提醒通过 `ServiceLocator.electricity` 读本地快照。关闭宿舍用电页面不影响这些读取。关闭用电数据会暂停小组件内容、低电量提醒和用电后台续期，不清除微信小程序授权。达达码仍可按自身的启用状态请求前台续期。
 - 用电首屏查询最近三个月，`ElecHistoryBackfill` 使用同次查询核验的房间和凭据，逐月向前补到 2026 年 9 月。空列表表示空月，缺失列表或请求失败时保留断点。换房、退出或取消任务后，未写入的月份留到下次重试。趋势图按 14 天、8 周或 6 个月显示，余额曲线按校园时区的自然日筛选，缺失日期不会用更早的读数补足。
 - `RuntimeApkImporter` 和 `ElectricityRuntime` 界定用户自备组件的导入与生命周期。`ElectricityLoginViewModel` 管理扫码、等待、取消和清除会话，取得电费凭据后通过校园账号核对再关联。配置页与查询页分开，退出用电登录与移除运行时是两个操作。
 - WeAppDev 2.4.0（`STABLE_240`，versionCode 240）的 Rust bridge 新增登录渠道接口；`RustCore` 同时声明 1.1.0、2.0.2 与 2.4.0 的 native 方法并集（81 个，2.4.0 实际注册 79 个）。导入成功时在 staging 目录写入 `identity`，后续运行时进程据此选择桥接路径；旧导入没有该标记，仍走 2.0.2 的旧入口。2.4.0 初始化前会调用账号迁移入口，并使用会话目录内的 `weappdev_accounts.db` 保存账号、渠道与续期配置。旧安装沿用 `electricity-runtime-session`。新导入按 `runtime-v2-<uuid>/session` 隔离，候选包校验成功且工作进程已退出后才替换活动标记并清除旧授权。重新导入成功后需重新扫码。
-- 2.4.0 登录通过 `wmpf_login_channels` 的 `default_channel` 和 `channels` 选择一个已启用且可用的渠道（默认渠道优先，支持自动续期的优先），逐个用渠道专用入口生成二维码；渠道不可用时自动尝试下一个。自动续期请求 code 失败时调用当前账号的 native 重登，native 会按账号保存的渠道和 `all_switch_channel_on_fail`／`all_switch_channel` 配置尝试其他已启用渠道，成功后重试取码一次。刚完成扫码确认的取码不触发重登。后台任务和前台续期统一在主进程调用 `ElectricityRepository.renewToken`，只有原生操作通过 IPC 交给 `RuntimeService`。续期使用当前校园账号绑定凭据的到期时间，退出或清除授权后丢弃在途结果。
+- 2.4.0 登录通过 `wmpf_login_channels` 的 `default_channel` 和 `channels` 选择一个已启用且可用的渠道（默认渠道优先，支持自动续期的优先），逐个用渠道专用入口生成二维码；渠道不可用时自动尝试下一个。自动续期请求 code 失败时调用当前账号的 native 重登，native 会按账号保存的渠道和 `all_switch_channel_on_fail`／`all_switch_channel` 配置尝试其他已启用渠道，成功后重试取码一次。刚完成扫码确认的取码不触发重登。后台任务和前台续期统一在主进程调用 `ElectricityTokenRenewal.renewToken`，只有原生操作通过 IPC 交给 `RuntimeService`。续期使用当前校园账号绑定凭据的到期时间，退出或清除授权后丢弃在途结果。
 - M12 已在 Android 15 模拟器完成导入、扫码、查电量和冷启动刷新。用户也在 MEIZU 20（Android 16、arm64）验证了运行时导入和电量查询。普通 Release 包通过构建，Release 页内登录、升级回滚、双账号和双房间并发、真实历史流水对照与 24／48／72 小时会话状态仍待补测。2026-12-24 以 MEIZU 20 独立探针验证 WeAppDev 2.4.0 的 gate 解密、旧账号库迁移与新初始化、pcmgr 和 qbbrowser 的渠道二维码；用户随后在主应用中完成了 2.4.0 真机导入和扫码登录验证。跨渠道续登及长时间后台续期仍待验证。详情见 [M12 实施与审阅记录](M12-REVIEW.md)。
 
 ### 同账号备份与合并
@@ -384,7 +400,7 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ### 校园卡本地查询
 
-概览用 `idx_card_account_time` 统计当天消费，在详情页才计算各时段汇总与前五名商户。流水明细按时间、主键倒序并使用 SQL `LIMIT`，区间合计和总数覆盖完整区间。修改 `CardTx.isSpend()` 或充值口径时同步检查 `AppDatabase.cardStats`、`cardPage` 和 `CardTotals`。
+概览用 `idx_card_account_time` 汇总今日、本周和本月消费，在详情页才计算各时段汇总与前五名商户。流水明细按时间、主键倒序并使用 SQL `LIMIT`，区间合计和总数覆盖完整区间。修改 `CardTx.isSpend()` 或充值口径时同步检查 `AppDatabase.cardStats`、`cardPage` 和 `CardTotals`。
 
 在 MEIZU 20 的隔离 Debug 包中用 1 万笔虚构流水测试，每天 20 笔，共 50 个商户，每 10 笔含一笔充值。预热 2 次后取 9 次中位数。读取全部记录、计算今日消费和商户排行的基准用时 54.60 ms。新概览查询 0.41 ms，详情汇总与商户统计 16.70 ms，读取前 50 条及全区间合计 2.66 ms。仅计本地查询和相应计算，未计网络和绘制。
 
