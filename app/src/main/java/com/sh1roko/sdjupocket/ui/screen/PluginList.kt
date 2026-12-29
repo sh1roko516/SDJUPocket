@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,7 +65,7 @@ internal fun ExtensionScaffold(
     onBack: () -> Unit,
     content: @Composable (ExtensionSection, Boolean) -> Unit,
 ) {
-    InkScaffold("扩展管理", onBack) { insets ->
+    InkScaffold("扩展管理", onBack, Modifier.imePadding()) { insets ->
         InkScrollPane(insets, Modifier.pageWidth(), header = {
             SegmentedTextSwitch(
                 options = ExtensionSection.entries.map { it.label },
@@ -100,6 +101,7 @@ internal fun PluginList(
     fresh: Boolean,
     pick: (PluginDocument) -> Unit,
     section: ExtensionSection,
+    onOnline: (PluginDocument, String) -> Unit,
     onExample: (PluginExample) -> Unit,
     onBrowse: () -> Unit,
     onSelect: (String) -> Unit,
@@ -150,7 +152,7 @@ internal fun PluginList(
         }
         PluginExamples(installed.isEmpty(), (reading as? PluginRead.Bundled)?.example, interactive, onExample)
     } else {
-        CatalogSummary(state, fresh, document is PluginDocument.Index, interactive, pick, onBrowse, request, kind)
+        CatalogSummary(state, fresh, document is PluginDocument.Index, interactive, pick, onBrowse, request, kind, onOnline)
     }
     if (state.quarantined.isNotEmpty()) {
         SettingsSection("当前账号 · 无法验证的扩展") {

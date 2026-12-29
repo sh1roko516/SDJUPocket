@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.extensions.catalog
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import java.security.PublicKey
 
-/** Only persist after explicit confirmation of the first source and SHA-256 fingerprint. */
+/** Persist only after confirming the chosen directory and its signing status. */
 internal class CatalogSnapshot(
     val source: String,
     val fingerprint: String,
@@ -13,10 +13,13 @@ internal class CatalogSnapshot(
     val issuedAtMillis: Long,
     val expiresAtMillis: Long,
     val entries: List<CatalogEntry>,
-    internal val key: PublicKey,
+    internal val key: PublicKey?,
     internal val retiredKeys: Set<String>,
     internal val previousFingerprint: String?,
+    internal val contentHash: String,
 ) {
+    val signed get() = key != null
+
     fun isFresh(nowMillis: Long = System.currentTimeMillis()) =
         nowMillis >= issuedAtMillis && nowMillis < expiresAtMillis
 
@@ -33,10 +36,11 @@ internal class CatalogSnapshot(
     }
 
     internal fun requireSuccessorOf(old: CatalogSnapshot) {
+        require(signed == old.signed) { "目录签名方式已变化，请先核对来源并解除原绑定" }
         require(source == old.source) { "来源与已信任的目录不同" }
         require(sequence > old.sequence && issuedAtMillis >= old.issuedAtMillis) { "目录序号或签发时间已回退" }
         require(retiredKeys.containsAll(old.retiredKeys)) { "目录遗漏了已撤销的签名密钥" }
-        if (fingerprint != old.fingerprint) {
+        if (signed && fingerprint != old.fingerprint) {
             require(previousFingerprint == old.fingerprint) { "新签名密钥缺少已信任来源的轮换授权" }
         }
         for (prior in old.entries) {
@@ -55,7 +59,7 @@ internal class CatalogSnapshot(
     }
 }
 
-/** One publisher per source. The signing key establishes identity, author is a display label. */
+/** Author and source are display labels. Only a signing key can establish a publisher identity. */
 internal data class CatalogEntry(
     val id: String,
     val name: String,

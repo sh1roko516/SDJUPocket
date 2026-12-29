@@ -5,7 +5,7 @@ import com.sh1roko.sdjupocket.extensions.PluginObject
 import java.security.PublicKey
 import java.util.Collections
 
-/** Parse only authenticated metadata. No file name in the index is opened by the host. */
+/** Common metadata and compatibility rules for both signed envelopes and plain community JSON. */
 internal object CatalogMetadata {
     private const val MAX_LIFETIME = 31L * 24 * 60 * 60 * 1000
     private val hash = Regex("[a-f0-9]{64}")
@@ -14,7 +14,9 @@ internal object CatalogMetadata {
     private val filename = Regex("""[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}\.sdplugin""")
     private val timestamp = Regex("[1-9][0-9]{12}")
 
-    fun parse(body: PluginObject, key: PublicKey, fingerprint: String, previous: String?): CatalogSnapshot {
+    fun parse(
+        body: PluginObject, key: PublicKey?, fingerprint: String, previous: String?, contentHash: String,
+    ): CatalogSnapshot {
         body.only("schema", "publicKey", "previousKey", "retiredKeys", "source", "contact", "review",
             "sequence", "issuedAtMillis", "expiresAtMillis", "entries")
         val source = body.string("source")
@@ -24,18 +26,23 @@ internal object CatalogMetadata {
         val issued = body.time("issuedAtMillis")
         val expires = body.time("expiresAtMillis")
         require(expires - issued in 1L..MAX_LIFETIME) { "目录有效期须在 31 天以内" }
-        val retired = body.strings("retiredKeys", 64)
+        val retired = if (key != null) body.strings("retiredKeys", 64) else {
+            require("publicKey" !in body && "previousKey" !in body && "retiredKeys" !in body) {
+                "未签名目录不能包含签名身份或轮换记录"
+            }
+            emptySet()
+        }
         require(retired.all(hash::matches) && fingerprint !in retired &&
             (previous == null || previous in retired)) { "签名密钥已撤销或轮换记录不完整" }
         val items = body.list("entries")
         require(items.size <= 64) { "目录条目超过 64 项" }
         val entries = items.map {
             require(it is PluginObject) { "目录条目格式错误" }
-            entry(it, source, issued)
+            entry(it, source, issued, signed = key != null)
         }
         val snapshot = CatalogSnapshot(
             source, fingerprint, body.label("contact", 128), body.label("review", 256),
-            sequence, issued, expires, Collections.unmodifiableList(entries), key, retired, previous,
+            sequence, issued, expires, Collections.unmodifiableList(entries), key, retired, previous, contentHash,
         )
         val channels = mutableSetOf<Pair<String, String>>()
         val authors = mutableMapOf<String, String>()
@@ -50,7 +57,7 @@ internal object CatalogMetadata {
         return snapshot
     }
 
-    private fun entry(item: PluginObject, source: String, issued: Long): CatalogEntry {
+    private fun entry(item: PluginObject, source: String, issued: Long, signed: Boolean): CatalogEntry {
         item.only("id", "name", "author", "version", "file", "sha256", "signature", "channel",
             "minSafeVersion", "status", "reason", "category", "dataUse", "changes", "apiMin", "apiMax",
             "size", "updatedAtMillis", "permissions", "revokedVersions")
@@ -58,9 +65,10 @@ internal object CatalogMetadata {
         require(id.length <= 96 && pluginId.matches(id) && !reserved(id)) { "插件标识无效或为保留名称" }
         val file = item.string("file")
         val digest = item.string("sha256")
-        val signature = item.string("signature")
+        require(("signature" in item) == signed) { "扩展包签名与目录签名方式不一致" }
+        val signature = if (signed) item.string("signature") else ""
         require(filename.matches(file) && ".." !in file && hash.matches(digest) &&
-            CatalogVerifier.base64(signature).size in 8..72) { "插件文件名、摘要或签名格式无效" }
+            (!signed || CatalogVerifier.base64(signature).size in 8..72)) { "插件文件名、摘要或签名格式无效" }
         val channel = item.string("channel")
         val status = item.string("status")
         require(channel == "stable" || channel == "preview") { "插件渠道不支持" }

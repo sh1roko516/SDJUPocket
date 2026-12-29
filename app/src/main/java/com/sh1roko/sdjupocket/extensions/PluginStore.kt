@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +66,7 @@ internal sealed interface PluginChange {
     data class ImportCatalog(
         val bytes: ByteArray, val fingerprint: String, val sequence: Int,
         val kind: CatalogKind = CatalogKind.Community,
+        val indexUrl: String? = null,
     ) : PluginChange
     data class InstallFromCatalog(
         val bytes: ByteArray, val entry: CatalogEntry, val replaceDigest: String? = null,
@@ -145,12 +147,13 @@ internal class PluginStore(
                 catalogImportedAtMillis = current?.importedAt,
                 channel = current?.channel ?: "stable",
                 skipped = current?.skipped.orEmpty(),
+                indexUrl = current?.indexUrl,
             )
         }
 
         private fun snapshot(paused: Boolean) = PluginState(
             plugins = records.values.filterNotNull().map { record ->
-                record.installed(record.origin?.let { catalogs[it.kind]?.index })
+                record.installed(record.origin?.let { catalogs[it.kind] })
             },
             paused = paused,
             quarantined = records.filterValues { it == null }.keys,
@@ -250,13 +253,13 @@ internal class PluginStore(
         }
 
         private fun currentCatalog(kind: CatalogKind) =
-            requireNotNull(catalogs[kind]) { "签名目录不可用，请检查目录记录" }
+            requireNotNull(catalogs[kind]) { "扩展目录不可用，请检查目录记录" }
 
         private fun checkAllowed(pkg: PluginPackage, origin: CatalogOrigin?) {
             if (origin == null) return
             val current = currentCatalog(origin.kind)
             files.checkCatalog(origin.kind, current)
-            require(!origin.blocks(current.index, pkg)) { "该版本已撤回或来源无法确认，请安装安全版本" }
+            require(!origin.blocks(current, pkg)) { "该版本已撤回或来源无法确认，请安装安全版本" }
         }
 
         private fun importCatalog(change: PluginChange.ImportCatalog, publish: PluginCommit) {
@@ -266,8 +269,9 @@ internal class PluginStore(
             val bytes = change.bytes.copyOf()
             val old = catalogs[kind]
             val now = nowMillis()
-            val index = CatalogVerifier.verify(bytes, old?.index, now)
+            val index = CatalogVerifier.verify(bytes, old?.index, now, allowUnsigned = kind == CatalogKind.Community)
             checkCatalogKind(kind, index)
+            val indexUrl = flow.value.directory(kind).checkIndexUrl(kind, index, change.indexUrl)
             for (record in records.values.filterNotNull()) {
                 if (record.origin?.kind != kind) continue
                 for (pkg in listOfNotNull(record.pkg, record.previousPackage)) {
@@ -275,10 +279,15 @@ internal class PluginStore(
                 }
             }
             require(change.fingerprint == index.fingerprint && change.sequence == index.sequence) {
-                "目录签名身份或序号已变化，请重新确认"
+                "目录身份、内容或序号已变化，请重新确认"
             }
             val skipped = old?.skipped.orEmpty().intersect(index.entries.map { it.skipKey }.toSet())
-            val next = CatalogRecord(index, bytes, now, old?.channel ?: "stable", skipped)
+            val publisher = when {
+                index.signed -> index.fingerprint
+                old != null -> old.publisher
+                else -> "unsigned-" + ByteArray(32).also(SecureRandom()::nextBytes).toHexString()
+            }
+            val next = CatalogRecord(index, bytes, now, old?.channel ?: "stable", skipped, indexUrl, publisher)
             saveCatalog(kind, next, whileFresh(index, publish))
         }
 
@@ -300,18 +309,18 @@ internal class PluginStore(
         ) {
             require(input.size <= PluginCodec.MAX_ARCHIVE_BYTES) { "扩展包超过大小限制" }
             val bytes = input.copyOf()
-            val index = request?.let {
+            val directory = request?.let {
                 val current = currentCatalog(it.kind)
                 require(current.channel == it.entry.channel) { "请先切换到所选渠道" }
                 files.checkCatalog(it.kind, current)
-                current.index
+                current
             }
+            val index = directory?.index
             val pkg = if (index == null) PluginCodec.parse(bytes) else {
                 CatalogVerifier.verifyPackage(index, requireNotNull(request).entry, bytes, nowMillis())
             }
-            checkPackageKind(request?.kind, pkg)
-            val origin = if (request == null || index == null) null else {
-                CatalogOrigin(request.kind, request.entry.channel, index.sequence, index.fingerprint)
+            val origin = if (request == null || directory == null) null else {
+                CatalogOrigin(request.kind, request.entry.channel, directory.index.sequence, directory.publisher)
             }
             val old = if (pkg.id in records) record(pkg.id) else null
             require(old?.pkg?.sha256 == replaceDigest) { "请核对当前扩展后确认重新安装" }

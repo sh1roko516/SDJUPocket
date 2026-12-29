@@ -2,6 +2,8 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -10,9 +12,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.extensions.CatalogKind
@@ -21,6 +26,8 @@ import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogRemote
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.SettingChoiceRow
 import com.sh1roko.sdjupocket.ui.component.SettingNavRow
@@ -43,11 +50,17 @@ internal val CatalogKind.title get() = when (this) {
 
 internal val CatalogKind.itemName get() = if (this == CatalogKind.Official) "组件" else "插件"
 
+internal fun CatalogKind.verificationLabel(signed: Boolean) = when {
+    !signed -> "未签名 · 请自行核对来源"
+    this == CatalogKind.Official -> "已验证官方签名"
+    else -> "已验证社区签名"
+}
+
 // Older signed installs had a channel but no explicit directory. Never infer official status from package labels.
 internal val InstalledPlugin.installKind get() = catalogKind ?: channel?.let { CatalogKind.Community }
 internal val InstalledPlugin.originLabel get() = installKind?.title ?: "本地安装"
 
-private const val STALE = "仅供查看。请检查设备时间或导入有效的新索引。既有安全撤回仍生效。"
+private const val STALE = "仅供查看。请检查设备时间或更新索引。既有安全撤回仍生效。"
 private const val DAMAGED = "无法确认已保存的来源和历史撤回。该目录下的安装项已隔离，其他来源不受影响。"
 
 private class Listing(val entry: CatalogEntry, val kind: CatalogKind, state: PluginState) {
@@ -110,7 +123,7 @@ internal fun InstalledCatalogRelease(
     val listing = state.listingFor(plugin)
     val channel = channelName(directory.channel)
     val status = when {
-        !fresh -> "索引已失效，请导入有效的新索引。"
+        !fresh -> "索引已失效，请到目录更新。"
         listing == null -> "此渠道暂无发布记录。"
         listing.upgrade -> "${plugin.pkg.version} → ${listing.entry.version} · ${listing.label}\n${listing.entry.changes}"
         else -> "${listing.label} · ${listing.entry.version}"
@@ -138,14 +151,11 @@ internal fun CatalogSummary(
     onBrowse: () -> Unit,
     request: (PluginPrompt) -> Unit,
     kind: CatalogKind = CatalogKind.Community,
+    onOnline: (PluginDocument, String) -> Unit,
 ) {
     val directory = state.directory(kind)
     val snapshot = directory.catalog
-    val description = when (kind) {
-        CatalogKind.Official -> "仅接受口袋电机官方签名。先导入离线索引，再从目录选择组件包。"
-        CatalogKind.Community -> "第三方提供。先核对来源和完整公钥指纹，再从目录选择插件包。"
-    }
-    SettingsSection("${kind.title} · 离线目录") {
+    SettingsSection("${kind.title}目录") {
         when {
             directory.catalogDamaged -> SettingsRow(
                 "目录无法验证",
@@ -159,14 +169,29 @@ internal fun CatalogSummary(
                     else -> "查看"
                 }
                 val info = if (fresh) "有效至 ${catalogTime(snapshot.expiresAtMillis)}" else STALE
+                val source = kind.verificationLabel(snapshot.signed)
                 SettingNavRow(
-                    "浏览目录 · ${channelName(directory.channel)}", "${snapshot.source}\n$info", status,
+                    "浏览目录 · ${channelName(directory.channel)}", "$source · ${snapshot.source}\n$info", status,
                     onClick = { if (interactive) onBrowse() },
                 )
             }
             reading -> CheckingDocument()
-            else -> SettingNavRow("导入${kind.title}索引", description) {
-                if (interactive) pick(PluginDocument.Index(kind))
+            else -> {
+                val document = PluginDocument.Index(kind)
+                when (kind) {
+                    CatalogKind.Official -> SettingNavRow(
+                        "在线获取目录", "从 GitHub 获取索引，验证官方签名后可预览组件。",
+                    ) {
+                        if (interactive) onOnline(document, CatalogRemote.OFFICIAL_INDEX)
+                    }
+                    CatalogKind.Community -> CommunityCatalogAddress(interactive) { onOnline(document, it) }
+                }
+                SettingsRowDivider()
+                val hint = if (kind == CatalogKind.Official) "选择带官方签名的索引文件。"
+                    else "支持签名与未签名目录。离线导入后需手动选择插件包和更新索引。"
+                SettingNavRow("从文件导入索引", hint) {
+                    if (interactive) pick(document)
+                }
             }
         }
         if (kind == CatalogKind.Community && (snapshot != null || directory.catalogDamaged)) {
@@ -178,7 +203,7 @@ internal fun CatalogSummary(
                 SettingNavRow("解除社区目录绑定", "忘记社区来源和更新记录。官方组件和本地安装不受影响。") {
                     if (interactive) request(PluginPrompt(
                         "解除社区目录绑定？",
-                        "本机将清除该社区来源的公钥指纹、目录序号、历史撤回和跳过记录。再次导入时请从可信渠道获取最新索引并重新核对指纹。",
+                        "本机将清除该社区来源的绑定信息、目录序号、历史撤回和跳过记录。再次导入时请从可信渠道获取最新索引并核对来源。",
                         "解除绑定", PluginChange.ForgetDirectory(kind),
                     ))
                 }
@@ -188,8 +213,70 @@ internal fun CatalogSummary(
 }
 
 @Composable
+private fun CommunityCatalogAddress(interactive: Boolean, fetch: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    SettingsRow(
+        "添加在线目录",
+        subtitle = "输入维护者提供的 HTTPS 索引地址。社区插件与官方组件使用同一套权限。",
+        trailing = { ExpandLabel(expanded) },
+        onClick = { if (interactive) expanded = !expanded },
+    )
+    SettingsReveal(expanded) {
+        val focus = LocalFocusManager.current
+        // Discard an unconfirmed address when leaving this editor. Never put it in saved state.
+        var address by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+        fun submit() {
+            if (!interactive || !expanded || address.isBlank() || error != null) return
+            val url = try {
+                CatalogRemote.validateIndexUrl(address.trim())
+            } catch (failure: IllegalArgumentException) {
+                error = failure.message ?: "请填写完整的 HTTPS 索引地址。"
+                return
+            }
+            focus.clearFocus()
+            fetch(url)
+        }
+        TextField(
+            value = address,
+            onValueChange = {
+                if (it.length <= CatalogRemote.MAX_URL_LENGTH) {
+                    address = it
+                    error = null
+                } else {
+                    error = "地址过长，最多 ${CatalogRemote.MAX_URL_LENGTH} 个字符。"
+                }
+            },
+            label = "https://example.org/index.json",
+            useLabelAsPlaceholder = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            enabled = interactive,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Go,
+            ),
+            keyboardActions = KeyboardActions(onGo = { submit() }),
+        )
+        val issue = error
+        SettingsRow(
+            issue ?: "仅访问你信任的站点",
+            subtitle = "对方可见你的 IP 地址。请勿填写凭据或查询参数。确认导入后，地址将保存在本机当前账号下。",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Button(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            enabled = interactive && address.isNotBlank() && issue == null,
+            onClick = { submit() },
+        ) { Text("获取并预览") }
+    }
+}
+
+@Composable
 private fun CheckingDocument() {
-    SettingsRow("正在检查文件和签名…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    LoadingHint(
+        "正在读取并检查文件",
+        Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 @Composable
@@ -201,6 +288,7 @@ internal fun CatalogBrowser(
     pick: (PluginDocument) -> Unit,
     request: (PluginPrompt) -> Unit,
     kind: CatalogKind = CatalogKind.Community,
+    onOnline: (PluginDocument, String) -> Unit,
 ) {
     val directory = state.directory(kind)
     val snapshot = directory.catalog
@@ -211,16 +299,43 @@ internal fun CatalogBrowser(
         return
     }
     var showIdentity by remember(snapshot) { mutableStateOf(false) }
+    val indexUrl = if (kind == CatalogKind.Official) CatalogRemote.OFFICIAL_INDEX else directory.indexUrl
+    val trust = kind.verificationLabel(snapshot.signed)
     SettingsSection("${kind.title} · ${snapshot.source}") {
-        val imported = directory.catalogImportedAtMillis?.let { "导入于 ${catalogTime(it)}\n" }.orEmpty()
+        val host = indexUrl?.substringAfter("://")?.substringBefore('/') ?: "本地文件"
         val expiry = if (fresh) "有效至 ${catalogTime(snapshot.expiresAtMillis)}" else "索引已失效。$STALE"
-        SettingNavRow("来源与审核信息", "$imported$expiry", if (showIdentity) "收起" else "查看") {
+        SettingNavRow("来源与审核信息", "$trust\n$host\n$expiry", if (showIdentity) "收起" else "查看") {
             showIdentity = !showIdentity
         }
-        SettingsReveal(showIdentity) { CatalogIdentity(snapshot, kind) }
+        SettingsReveal(showIdentity) {
+            CatalogIdentity(snapshot, kind)
+            directory.catalogImportedAtMillis?.let {
+                SettingsRowDivider()
+                SettingsRow("上次导入", subtitle = catalogTime(it))
+            }
+            if (indexUrl != null) {
+                SettingsRowDivider()
+                SelectionContainer { SettingsRow("在线索引地址", subtitle = indexUrl) }
+            }
+        }
         SettingsRowDivider()
-        if (reading) CheckingDocument() else SettingNavRow("更新签名索引", "从文件导入新索引，不会自动安装或升级${kind.itemName}。") {
-            if (interactive) pick(PluginDocument.Index(kind))
+        if (reading) CheckingDocument() else {
+            val document = PluginDocument.Index(kind)
+            if (indexUrl != null) {
+                val hint = if (snapshot.signed) "仅获取目录，确认后才会更新本机索引。"
+                    else "未签名的在线目录只能从原地址更新。请先核对来源，再确认更新。"
+                SettingNavRow("检查更新", hint) {
+                    if (interactive) onOnline(document, indexUrl)
+                }
+            }
+            if (indexUrl == null || snapshot.signed) {
+                if (indexUrl != null) SettingsRowDivider()
+                val hint = if (indexUrl == null) "当前为离线目录。如需改用在线地址，请返回社区插件页并解除目录绑定。"
+                    else "保留在线地址，不会自动安装或升级${kind.itemName}。"
+                SettingNavRow("从文件更新索引", hint) {
+                    if (interactive) pick(document)
+                }
+            }
         }
     }
     // Keep an expanded update in place when the user skips or restores its reminder.
@@ -301,7 +416,7 @@ internal fun CatalogBrowser(
                     if (!fresh && item.restriction == null) "仅供查看" else item.label,
                 ) { expanded = if (open) null else entry.id }
                 SettingsReveal(open) {
-                    CatalogRelease(item, fresh, interactive, pick, request)
+                    CatalogRelease(item, fresh, interactive && open, pick, request, indexUrl, onOnline, reading)
                 }
             }
         }
@@ -315,6 +430,9 @@ private fun CatalogRelease(
     interactive: Boolean,
     pick: (PluginDocument) -> Unit,
     request: (PluginPrompt) -> Unit,
+    indexUrl: String?,
+    onOnline: (PluginDocument, String) -> Unit,
+    reading: Boolean,
 ) {
     val entry = item.entry
     val old = item.installed?.pkg
@@ -339,13 +457,26 @@ private fun CatalogRelease(
     if (item.upgrade && fresh) {
         UpdateReminder(item, interactive, request)
     }
-    if (status == null) {
-        if (!fresh) SettingsRow("索引已失效", subtitle = STALE)
-        else Button(
+    if (status != null) return
+    if (!fresh) {
+        SettingsRow("索引已失效", subtitle = STALE)
+    } else if (reading) {
+        CheckingDocument()
+    } else {
+        val document = PluginDocument.Archive(entry, item.kind)
+        val selectFile = if (item.upgrade) "从文件选择升级包" else "从文件选择安装包"
+        if (indexUrl != null) {
+            Button(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                enabled = interactive,
+                onClick = { onOnline(document, indexUrl) },
+            ) { Text(if (item.upgrade) "下载并预览升级" else "下载并预览") }
+            SettingNavRow(selectFile) { if (interactive) pick(document) }
+        } else Button(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             enabled = interactive,
-            onClick = { pick(PluginDocument.Signed(entry, item.kind)) },
-        ) { Text(if (item.upgrade) "选择升级包并验证" else "选择安装包并验证") }
+            onClick = { pick(document) },
+        ) { Text(selectFile) }
     }
 }
 

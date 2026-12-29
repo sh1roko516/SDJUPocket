@@ -15,7 +15,8 @@ internal data class SettingValue(val kind: SettingKind, val value: String) {
 }
 
 /** An author label alone cannot identify an installation. A file update keeps the first
- * settings-capable digest through confirmed upgrades. A catalog uses its signing identity. */
+ * settings-capable digest through confirmed upgrades. A signed catalog uses its signing identity. An unsigned
+ * catalog scopes preferences to the exact package and current subscription. */
 internal data class SettingsOrigin(val source: String, val digest: String, val issuer: String = "file:$digest") {
     fun accepts(other: SettingsOrigin): Boolean =
         source == other.source && (issuer == other.issuer ||

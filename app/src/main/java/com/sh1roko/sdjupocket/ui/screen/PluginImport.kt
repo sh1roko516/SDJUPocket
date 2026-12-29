@@ -16,10 +16,10 @@ import com.sh1roko.sdjupocket.extensions.PluginExample
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogRemote
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogSnapshot
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 import com.sh1roko.sdjupocket.extensions.checkCatalogKind
-import com.sh1roko.sdjupocket.extensions.checkPackageKind
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
@@ -34,7 +34,7 @@ import top.yukonga.miuix.kmp.basic.Text
 internal sealed interface PluginDocument {
     data object Local : PluginDocument
     data class Index(val kind: CatalogKind = CatalogKind.Community) : PluginDocument
-    class Signed(val entry: CatalogEntry, val kind: CatalogKind = CatalogKind.Community) : PluginDocument
+    class Archive(val entry: CatalogEntry, val kind: CatalogKind = CatalogKind.Community) : PluginDocument
 }
 
 internal sealed interface PluginPage {
@@ -44,6 +44,7 @@ internal sealed interface PluginPage {
         val entry: CatalogEntry?,
         val example: PluginExample? = null,
         val kind: CatalogKind? = if (entry == null) null else CatalogKind.Community,
+        val signed: Boolean = false,
     ) : PluginPage {
         init {
             require(entry == null || example == null)
@@ -66,19 +67,25 @@ internal sealed interface PluginPage {
             else -> null
         }
     }
-    class Import(val snapshot: CatalogSnapshot, val kind: CatalogKind = CatalogKind.Community) : PluginPage
+    class Import(
+        val snapshot: CatalogSnapshot,
+        val kind: CatalogKind = CatalogKind.Community,
+        val indexUrl: String? = null,
+    ) : PluginPage
 }
 
 // Never use file contents, a provider URI or a pending trust decision as a navigation key.
 internal class PluginCandidate(val page: PluginPage, val bytes: ByteArray)
 
-// Keep asset reads, local imports and signed picks disjoint across retries and recreation.
+// Never reinterpret a download or a catalog pick as an ordinary file after cancellation or retry.
 internal sealed interface PluginRead {
     class Picked(val document: PluginDocument, val uri: Uri) : PluginRead
     class Bundled(val example: PluginExample) : PluginRead
+    class Online(val document: PluginDocument, val indexUrl: String) : PluginRead
 }
 
-internal suspend fun PluginRead.read(context: Context, state: PluginState): PluginCandidate =
+/** Null means an identical, still valid index. No import or confirmation is needed. */
+internal suspend fun PluginRead.read(context: Context, state: PluginState): PluginCandidate? =
     withContext(Dispatchers.IO) {
         when (val job = this@read) {
             is PluginRead.Bundled -> {
@@ -86,18 +93,45 @@ internal suspend fun PluginRead.read(context: Context, state: PluginState): Plug
                 val pkg = job.example.preview(bytes)
                 PluginCandidate(PluginPage.Preview(pkg, null, job.example), bytes)
             }
-            is PluginRead.Picked -> readPluginDocument(context.contentResolver, job.uri, job.document, state)
+            is PluginRead.Picked -> previewDocument(
+                job.document, state, readPluginDocument(context.contentResolver, job.uri, job.document),
+            )
+            is PluginRead.Online -> job.fetch(state)
         }
     }
+
+private suspend fun PluginRead.Online.fetch(state: PluginState): PluginCandidate? {
+    val url = CatalogRemote.validateIndexUrl(indexUrl)
+    val kind = when (val doc = document) {
+        is PluginDocument.Index -> doc.kind
+        is PluginDocument.Archive -> doc.kind
+        PluginDocument.Local -> error("Local files cannot initiate downloads")
+    }
+    val directory = state.directory(kind)
+    val bound = if (kind == CatalogKind.Official) CatalogRemote.OFFICIAL_INDEX else directory.indexUrl
+    require(!directory.catalogDamaged && (bound == url || bound == null && directory.catalog == null)) {
+        "来源已变化，请重新打开目录。"
+    }
+    val bytes = when (val doc = document) {
+        is PluginDocument.Index -> CatalogRemote.index(url)
+        is PluginDocument.Archive -> {
+            val index = requireNotNull(directory.catalog) { "请先获取目录。" }
+            require(index.isFresh() && doc.entry in index.entries && doc.entry.channel == directory.channel &&
+                doc.entry.installable && !index.blocks(doc.entry.id, doc.entry.version)) { "版本不可用，请先更新目录。" }
+            CatalogRemote.download(url, doc.entry)
+        }
+        PluginDocument.Local -> error("Unexpected local file")
+    }
+    return previewDocument(document, state, bytes, url.takeIf { kind == CatalogKind.Community })
+}
 
 private fun readPluginDocument(
     resolver: ContentResolver,
     uri: Uri,
     document: PluginDocument,
-    state: PluginState,
-): PluginCandidate {
+): ByteArray {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请通过系统文件选择器打开文件。" }
-    val bytes = try {
+    return try {
         resolver.openInputStream(uri)?.use {
             if (document is PluginDocument.Index) CatalogVerifier.read(it) else PluginCodec.read(it)
         }
@@ -108,26 +142,35 @@ private fun readPluginDocument(
         if (document is PluginDocument.Index) "无法读取索引，请检查文件可用且未超过 256 KiB。"
         else "无法读取安装包，请检查文件可用且未超过 4 MiB。",
     )
+}
+
+/** Picked files and downloads share the exact same parser, checks and confirmation flow. */
+internal fun previewDocument(
+    document: PluginDocument,
+    state: PluginState,
+    bytes: ByteArray,
+    indexUrl: String? = null,
+): PluginCandidate? {
     val preview = when (document) {
-        PluginDocument.Local -> {
-            val pkg = PluginCodec.parse(bytes)
-            checkPackageKind(null, pkg)
-            PluginPage.Preview(pkg, null)
-        }
+        PluginDocument.Local -> PluginPage.Preview(PluginCodec.parse(bytes), null)
         is PluginDocument.Index -> {
             val directory = state.directory(document.kind)
             require(!directory.catalogDamaged) { "保存的${document.kind.title}目录无法验证，不能重新绑定来源。" }
-            val catalog = CatalogVerifier.verify(bytes, directory.catalog)
+            val unchanged = directory.matchesIndex(bytes)
+            val catalog = CatalogVerifier.verify(
+                bytes, directory.catalog.takeUnless { unchanged }, allowUnsigned = document.kind == CatalogKind.Community,
+            )
             checkCatalogKind(document.kind, catalog)
-            PluginPage.Import(catalog, document.kind)
+            val source = directory.checkIndexUrl(document.kind, catalog, indexUrl)
+            if (unchanged) return null
+            PluginPage.Import(catalog, document.kind, source)
         }
-        is PluginDocument.Signed -> {
+        is PluginDocument.Archive -> {
             val directory = state.directory(document.kind)
             val catalog = requireNotNull(directory.catalog) { "目录已变化，请重新选择安装包。" }
             require(!directory.catalogDamaged && document.entry.channel == directory.channel) { "请重新选择目录和更新渠道。" }
             val pkg = CatalogVerifier.verifyPackage(catalog, document.entry, bytes)
-            checkPackageKind(document.kind, pkg)
-            PluginPage.Preview(pkg, document.entry, kind = document.kind)
+            PluginPage.Preview(pkg, document.entry, kind = document.kind, signed = catalog.signed)
         }
     }
     return PluginCandidate(preview, bytes)
@@ -142,7 +185,11 @@ internal fun catalogTime(millis: Long): String =
 internal fun CatalogIdentity(snapshot: CatalogSnapshot, kind: CatalogKind = CatalogKind.Community) {
     SettingsRow("${kind.title} · ${snapshot.source}", subtitle = "序号 ${snapshot.sequence} · ${snapshot.entries.size} 条发布记录")
     SettingsRowDivider()
-    SelectionContainer { SettingsRow("公钥指纹 · SHA-256", subtitle = snapshot.fingerprint) }
+    if (snapshot.signed) {
+        SelectionContainer { SettingsRow("公钥指纹 · SHA-256", subtitle = snapshot.fingerprint) }
+    } else {
+        SettingsRow("社区自发布 · 未签名", subtitle = "仅检查安装包是否与索引一致，无法验证发布者身份。")
+    }
     SettingsRowDivider()
     SettingsRow(
         "有效期 · 设备当地时间",
@@ -161,11 +208,12 @@ internal fun CatalogImportPreview(
     fresh: Boolean,
     interactive: Boolean,
     kind: CatalogKind = CatalogKind.Community,
+    indexUrl: String? = null,
     confirm: (title: String, message: String, action: String) -> Unit,
 ) {
     val previous = state.directory(kind).catalog
     val official = kind == CatalogKind.Official
-    val rotating = previous != null && previous.fingerprint != snapshot.fingerprint
+    val rotating = snapshot.signed && previous != null && previous.fingerprint != snapshot.fingerprint
     val installed = state.plugins.filter { it.installKind == kind }
     val blocked = installed.filter { !it.blocked && snapshot.blocks(it.pkg.id, it.pkg.version) }
     val lostRollbacks = installed.filter { plugin ->
@@ -173,18 +221,29 @@ internal fun CatalogImportPreview(
     }
     val action = when {
         official && previous == null -> "导入官方目录"
+        previous == null && !snapshot.signed -> "导入社区目录"
         previous == null -> "信任并导入"
         rotating -> "更换密钥"
         else -> "更新目录"
     }
     val notice = when {
         official -> "来源与口袋电机内置的官方公钥匹配。只更新官方组件目录，安装和升级仍需逐个确认。"
+        !snapshot.signed -> "目录未经签名，名称与审核说明由发布者自行填写。请核对来源，只有确认可信时才继续。"
         previous == null -> "请通过独立可信渠道核对完整指纹。签名有效不能证明作者身份。确认后，当前账号的目录只接受该来源的签名更新。"
         rotating -> "原密钥已签名授权轮换。请独立核对新指纹，确认后旧密钥将失效。"
         else -> "已用当前信任的密钥验签。目录更新不会自动安装或升级插件。"
     }
-    SettingsSection(if (official) "官方组件 · 已验证官方签名" else "社区插件 · 已验签，请核对来源") {
+    val identity = when {
+        official -> "官方组件 · 已验证官方签名"
+        snapshot.signed -> "社区插件 · 已验签，请核对来源"
+        else -> "社区插件 · 未签名"
+    }
+    SettingsSection(identity) {
         SettingsRow("核对来源", subtitle = notice)
+        if (indexUrl != null) {
+            SettingsRowDivider()
+            SelectionContainer { SettingsRow("在线目录地址", subtitle = indexUrl) }
+        }
         if (rotating) {
             SettingsRowDivider()
             SelectionContainer { SettingsRow("原公钥指纹 · SHA-256", subtitle = previous.fingerprint) }
@@ -210,7 +269,7 @@ internal fun CatalogImportPreview(
         if (!fresh) {
             SettingsRow("目录已失效", subtitle = "请检查系统时间，或返回并选择有效期内的索引。")
         } else {
-            SettingsRow("仅导入索引", subtitle = "包文件须另行选择和验证。普通下架不影响已安装版本，安全撤回会立即生效。")
+            SettingsRow("仅导入索引", subtitle = "安装包需另行选择或下载。普通下架不影响已安装版本，安全撤回会立即生效。")
             Button(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 enabled = interactive,
@@ -222,7 +281,8 @@ internal fun CatalogImportPreview(
                     confirm(
                         "${action}？",
                         "${kind.title} · ${snapshot.source} · 序号 ${snapshot.sequence}\n\n" +
-                            "公钥 SHA-256\n${snapshot.fingerprint}\n\n$notice$effect",
+                            (if (snapshot.signed) "公钥 SHA-256\n${snapshot.fingerprint}" else indexUrl ?: "本地文件") +
+                            "\n\n$notice$effect",
                         action,
                     )
                 },

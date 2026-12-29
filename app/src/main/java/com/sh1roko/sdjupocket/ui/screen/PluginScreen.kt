@@ -33,6 +33,7 @@ import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.ui.component.ActionDialog
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
+import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.SubPageScaffold
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.component.rememberCampusClock
@@ -48,7 +49,11 @@ internal class PluginPrompt(
     title: String, message: String, action: String, val change: PluginChange,
 ) : PluginConfirmation(title, message, action)
 
-private class PluginProblem(val message: String, val retry: PluginDocument? = null)
+private class PluginProblem(
+    val message: String,
+    val retry: PluginDocument? = null,
+    val network: PluginRead.Online? = null,
+)
 
 private object OpenPluginDocument : ActivityResultContracts.OpenDocument() {
     override fun createIntent(context: Context, input: Array<String>): Intent =
@@ -100,7 +105,7 @@ internal fun PluginScreen(
     var pending by remember(active, state, section, fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
 
     val picker = rememberLauncherForActivityResult(OpenPluginDocument) { uri ->
-        // If a recreation discarded the requested mode, never reinterpret a signed pick as local.
+        // If a recreation discarded the requested mode, never reinterpret a catalog pick as local.
         val document = choice ?: return@rememberLauncherForActivityResult
         choice = null
         if (uri != null && active && !saving && target == null) reading = PluginRead.Picked(document, uri)
@@ -116,12 +121,22 @@ internal fun PluginScreen(
             }
         }
     }
-    LaunchedEffect(reading) {
+    val online: (PluginDocument, String) -> Unit = { document, url ->
+        if (available && target == null && pending == null && reading == null && choice == null) {
+            reading = PluginRead.Online(document, url)
+        }
+    }
+    LaunchedEffect(reading, state, active) {
         val job = reading ?: return@LaunchedEffect
-        val document = (job as? PluginRead.Picked)?.document
+        val remote = job as? PluginRead.Online
+        val document = (job as? PluginRead.Picked)?.document ?: remote?.document
         try {
             val result = job.read(context, state)
             if (reading !== job) return@LaunchedEffect
+            if (result == null) {
+                Toast.makeText(context, "目录已是最新", Toast.LENGTH_SHORT).show()
+                return@LaunchedEffect
+            }
             val preview = result.page as? PluginPage.Preview
             val current = state.plugins.find { it.pkg.id == preview?.pkg?.id }
             if (preview != null && preview.matchesExample(current)) {
@@ -130,10 +145,13 @@ internal fun PluginScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: IllegalArgumentException) {
-            if (reading === job) problem = PluginProblem(failure.message ?: "无法识别扩展，请检查文件。", document)
+            if (reading === job) problem = PluginProblem(failure.message ?: "无法识别扩展，请检查文件。", document, remote)
         } catch (_: Exception) {
-            if (reading === job) problem = if (document == null) PluginProblem("暂时无法打开此示例，请尝试其他示例。")
-            else PluginProblem("无法打开文件，请检查文件权限后重新选择。", document)
+            if (reading === job) problem = when {
+                remote != null -> PluginProblem("下载未完成，请检查网络后重试。已安装的扩展不受影响。", document, remote)
+                document == null -> PluginProblem("暂时无法打开此示例，请尝试其他示例。")
+                else -> PluginProblem("无法打开文件，请检查文件权限后重新选择。", document)
+            }
         } finally {
             if (reading === job) reading = null
         }
@@ -184,7 +202,10 @@ internal fun PluginScreen(
                 val source = section.kind
                 if (catalog && source != null) {
                     SubPageScaffold("${source.title}目录", back, Modifier.imePadding()) {
-                        CatalogBrowser(state, fresh, reading != null, interactive && browsing, pick, request, kind = source)
+                        CatalogBrowser(
+                            state, fresh, reading is PluginRead.Picked, interactive && browsing, pick, request,
+                            kind = source, onOnline = online,
+                        )
                     }
                 } else {
                     ExtensionScaffold(
@@ -193,7 +214,7 @@ internal fun PluginScreen(
                     ) { tab, enabled ->
                         PluginList(
                             state, reading, enabled, fresh && section == tab, pick,
-                            section = tab,
+                            section = tab, onOnline = online,
                             onExample = {
                                 if (enabled && choice == null && reading == null) {
                                     reading = PluginRead.Bundled(it)
@@ -207,9 +228,11 @@ internal fun PluginScreen(
                 }
             }
             is PluginPage.Import -> SubPageScaffold("导入目录", back) {
-                CatalogImportPreview(page.snapshot, state, fresh, interactive, kind = page.kind) { title, message, action ->
+                CatalogImportPreview(page.snapshot, state, fresh, interactive, page.kind, page.indexUrl) { title, message, action ->
                     candidate?.takeIf { it.page === page }?.let {
-                        val change = PluginChange.ImportCatalog(it.bytes, page.snapshot.fingerprint, page.snapshot.sequence, page.kind)
+                        val change = PluginChange.ImportCatalog(
+                            it.bytes, page.snapshot.fingerprint, page.snapshot.sequence, page.kind, page.indexUrl,
+                        )
                         request(PluginPrompt(title, message, action, change))
                     }
                 }
@@ -259,13 +282,24 @@ internal fun PluginScreen(
 
     BackHandler(enabled = active && (saving || reading != null), onBack = back)
     if (!active) return
+    (reading as? PluginRead.Online)?.let { job ->
+        val cancel = { if (reading === job) reading = null }
+        Dialog(onDismissRequest = cancel) {
+            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+                LoadingHint(if (job.document is PluginDocument.Index) "正在检查目录" else "正在下载并校验安装包")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TopBarAction("取消", onClick = cancel)
+                }
+            }
+        }
+    }
     problem?.let { issue ->
-        val mode = issue.retry?.takeIf { it !is PluginDocument.Signed || fresh }
-        PluginError(issue.message, onDismiss = { problem = null }, retry = mode?.let { document ->
+        val mode = issue.retry?.takeIf { it !is PluginDocument.Archive || fresh }
+        PluginError(issue.message, issue.network != null, onDismiss = { problem = null }, retry = mode?.let { document ->
             {
                 if (problem === issue) {
                     problem = null
-                    pick(document)
+                    if (issue.network != null) online(document, issue.network.indexUrl) else pick(document)
                 }
             }
         })
@@ -320,7 +354,7 @@ internal fun PluginScreen(
 }
 
 @Composable
-private fun PluginError(message: String, onDismiss: () -> Unit, retry: (() -> Unit)?) {
+private fun PluginError(message: String, remote: Boolean, onDismiss: () -> Unit, retry: (() -> Unit)?) {
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -329,7 +363,7 @@ private fun PluginError(message: String, onDismiss: () -> Unit, retry: (() -> Un
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TopBarAction(if (retry == null) "知道了" else "取消", onClick = onDismiss)
-                if (retry != null) TopBarAction("重新选择", onClick = retry)
+                if (retry != null) TopBarAction(if (remote) "重试" else "重新选择", onClick = retry)
             }
         }
     }

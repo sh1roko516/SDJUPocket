@@ -71,13 +71,14 @@ internal fun PluginDetails(
     val entry = directory?.catalog?.entries?.find { it.id == id && it.channel == plugin.channel }
     val missing = pkg.permissions - plugin.grants
     SettingsSection("${kind?.title ?: "本地安装"} · 当前账号") {
-        SettingsRow(pkg.name, subtitle = "$id · ${pkg.version}")
+        val verification = if (kind != null && directory?.catalog != null) kind.verificationLabel(directory.catalog.signed) else null
+        SettingsRow(pkg.name, subtitle = listOfNotNull("$id · ${pkg.version}", verification).joinToString("\n"))
         when {
             plugin.blocked -> {
                 val reason = when {
                     directory?.catalogDamaged == true -> "目录记录损坏，来源和历史撤回无法确认。"
                     directory?.catalog?.blocks(id, pkg.version) == true -> "当前版本已撤回或低于最低安全版本。"
-                    else -> "无法确认此版本的签名来源。"
+                    else -> "无法确认此版本的来源或目录记录。"
                 }
                 val recovery = when {
                     directory?.catalogDamaged == true -> "可在下方移除此$itemName。"
@@ -171,7 +172,7 @@ internal fun PluginDetails(
             TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id, itemName)) }
         })
     }
-    PluginManifest(pkg, previous = null, installed = true, channel = plugin.channel, kind = kind)
+    PluginManifest(pkg, previous = null, installed = true, channel = plugin.channel, kind = kind, signed = directory?.catalog?.signed)
     PluginCards(pkg, expandFirst = false, itemName = itemName)
 }
 
@@ -220,7 +221,7 @@ internal fun PluginInstallPreview(
             SettingsRow(pkg.name, subtitle = "版本 ${pkg.version}")
             pkg.cards.forEach { PluginCardPreview(pkg, it) }
         }
-    } else PluginManifest(pkg, previous, installed = false, channel = entry?.channel, kind = kind)
+    } else PluginManifest(pkg, previous, installed = false, channel = entry?.channel, kind = kind, signed = page.signed)
     if (entry != null && kind != null) {
         SettingsSection("${kind.title} · ${entry.author}") {
             SettingsRow("变更说明", subtitle = entry.changes)
@@ -257,7 +258,8 @@ internal fun PluginInstallPreview(
                     val permission = pkg.accessNotice()
                     val origin = when {
                         bundled -> "内置示例 · 随口袋电机提供"
-                        entry != null && kind != null -> "${kind.title} · ${pkg.source} · ${channelName(entry.channel)}，包签名已验证。"
+                        entry != null && kind != null -> "${kind.title} · ${pkg.source} · ${channelName(entry.channel)}\n" +
+                            kind.verificationLabel(page.signed)
                         else -> "手动安装 · 声明来源 ${pkg.source}，发布者身份未经验证。"
                     }
                     confirm(
@@ -281,6 +283,7 @@ private fun PluginManifest(
     installed: Boolean,
     channel: String?,
     kind: CatalogKind?,
+    signed: Boolean?,
 ) {
     SettingsSection("${kind?.itemName ?: "插件"}信息") {
         if (!installed) {
@@ -295,9 +298,11 @@ private fun PluginManifest(
         } else {
             SettingsRow(
                 "${kind.title} · ${channelName(channel)} · ${pkg.source}",
-                subtitle = when (kind) {
-                    CatalogKind.Official -> "导入时已通过官方目录验证签名和摘要。组件可单独升级，无需重新安装口袋电机。"
-                    CatalogKind.Community -> "导入时已通过社区目录验证签名和摘要。作者信息由第三方提供。"
+                subtitle = when {
+                    signed == null -> "目录暂不可用，无法确认来源。"
+                    !signed -> "文件摘要与未签名的目录一致，发布者身份未经验证。请自行核对安装包来源及权限。"
+                    kind == CatalogKind.Official -> "已验证官方签名和文件摘要。所需权限由你逐项授予。"
+                    else -> "已通过社区目录验证签名和文件摘要。作者信息由第三方提供。"
                 },
             )
         }
