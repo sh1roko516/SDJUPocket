@@ -1,12 +1,13 @@
 package com.sh1roko.sdjupocket.automation
 
+import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.school.SchoolId
 import java.security.MessageDigest
 
 /** Closed catalog. A rule can only send a local notification for its official source. */
 internal enum class ReminderKind(val topic: String, val source: String) {
     COURSE("course.upcoming", "official.schedule"),
-    HOMEWORK("homework.due", "official.study"),
+    HOMEWORK(StudyRegistration.Reminder.topic, StudyRegistration.id),
     ELECTRICITY("electricity.low", "official.electricity"),
 }
 

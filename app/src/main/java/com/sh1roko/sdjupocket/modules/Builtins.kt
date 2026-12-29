@@ -8,8 +8,7 @@ import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration
 import com.sh1roko.sdjupocket.features.schedule.ScheduleRegistration.View as WeekView
-import com.sh1roko.sdjupocket.features.study.StudyCapabilities
-import com.sh1roko.sdjupocket.features.study.StudyModule
+import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.platform.api.Offer
 import com.sh1roko.sdjupocket.platform.api.PocketModule
 import com.sh1roko.sdjupocket.platform.api.ReaderPage
@@ -62,7 +61,7 @@ internal enum class Builtin(
     Notice(NoticeRegistration.inbox),
     ScheduleData(ScheduleRegistration.id, ScheduleRegistration.title, ScheduleRegistration.description, { TabStudyIcon }),
     ScheduleView(WeekView.id, WeekView.title, WeekView.description, { TabScheduleIcon }, requires = listOf(ScheduleData)),
-    Study(StudyCapabilities.MODULE_ID, "学习通", "作业、考试和待交作业摘要", { MiuixIcons.Tasks }),
+    Study(StudyRegistration.id, StudyRegistration.title, StudyRegistration.description, { MiuixIcons.Tasks }),
     Academic(AcademicRegistration.id, AcademicRegistration.title, AcademicRegistration.description, { MiuixIcons.Notes }),
     Electricity("official.electricity", "宿舍用电", "剩余电量、用电趋势与后台续期", { ElectricityIcon }),
     Card("official.card", "校园卡与达达码", "校园卡余额、消费记录和达达码入口", { MiuixIcons.BankCards }),
@@ -250,9 +249,10 @@ private val catalog: Catalog = Catalog().apply {
         }
     }
     with(Builtin.Study) {
-        tab("$id/home", "学习", "Study", 20)
-        card("homework", OverviewItem.Homework)
-        service(StudyModule(), StudyCapabilities.reader, "作业与考试查询")
+        val reader = StudyRegistration.reader
+        tab(StudyRegistration.View.tab, StudyRegistration.View.tabTitle, "Study", StudyRegistration.View.position)
+        card(StudyRegistration.homework, OverviewItem.Homework)
+        service(reader.module, reader.offer, reader.title)
     }
     with(Builtin.Academic) {
         val reader = AcademicRegistration.reader

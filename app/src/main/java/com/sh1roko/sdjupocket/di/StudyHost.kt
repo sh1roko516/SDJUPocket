@@ -8,7 +8,7 @@ import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.remote.study.StudyWebClient
 import com.sh1roko.sdjupocket.data.session.AccountOperation
 import com.sh1roko.sdjupocket.features.study.StudyCapabilities
-import com.sh1roko.sdjupocket.features.study.StudyModule
+import com.sh1roko.sdjupocket.features.study.StudyRegistration
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import kotlinx.coroutines.CancellationException
@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 
 internal fun studyRuntime(source: StudySource, reminders: StudyReminderStore? = null) =
     assembleModules(buildList {
-        add(StudyModule())
+        add(StudyRegistration.reader.module)
         add(provider(StudyCapabilities.source) { source })
         if (reminders != null) add(provider(StudyCapabilities.reminders) { reminders })
     })
