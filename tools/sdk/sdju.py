@@ -68,6 +68,10 @@ class Module:
 
 
 MODULES = {
+    "seats": Module("seats", ("data/remote/seat/SdjuSeatSource", "data/remote/seat/SeatParser"),
+                    ("data/remote/seat/SeatParserTest", "data/remote/seat/SdjuSeatSourceTest"), uses_json=False),
+    "map": Module("map", ("SdjuMapSource", "data/map/Campus", "data/map/SdjuGeometry", "data/map/MapJson"),
+                  ("SdjuMapSourceTest", "data/map/CampusMapCoordinatesTest")),
     "notice": Module("notice", ("NoticeParser", "SdjuNoticeDirectory", "SdjuNoticeSources"),
                      ("NoticeParserTest", "SdjuNoticeSourcesTest")),
     "schedule": Module("schedule", ("SdjuScheduleSource",), ("SdjuScheduleSourceTest",)),

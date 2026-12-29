@@ -10,6 +10,7 @@ import com.sh1roko.sdjupocket.data.remote.defaultCookiesOrNull
 import com.sh1roko.sdjupocket.data.remote.epay.EpaySession
 import com.sh1roko.sdjupocket.data.remote.mportal.MportalClient
 import com.sh1roko.sdjupocket.data.remote.mportal.PersistentCookieJar
+import com.sh1roko.sdjupocket.data.remote.seat.BookingProfiles
 import com.sh1roko.sdjupocket.data.remote.station.StationProfiles
 import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
@@ -130,6 +131,7 @@ class AuthRepository internal constructor(
                 }
             },
             { withContext(Dispatchers.Main.immediate) { StationProfiles.clearAll() } },
+            { withContext(Dispatchers.Main.immediate) { BookingProfiles.clearAll() } },
             {
                 withTimeout(8_000) {
                     ImportedElectricityRuntime.operations.withLock {

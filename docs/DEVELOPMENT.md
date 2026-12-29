@@ -77,7 +77,8 @@ Android 发布模块 `:app` 组装各业务契约、内置服务和 [`:platform:
 | [`:adapters:sdju-card`](../adapters/sdju-card/build.gradle.kts) | 校园卡成功交易、金额方向、分页与部分成功处理 |
 | [`:adapters:sdju-epay`](../adapters/sdju-epay/build.gradle.kts) | 解析 epay 的余额、交易记录与电费查询响应，不依赖 SDK |
 | [`:adapters:sdju-electricity`](../adapters/sdju-electricity/build.gradle.kts) | 房间识别、抄表流水分页与用电读数归并 |
-| [`:adapters:sdju`](../adapters/sdju/build.gradle.kts) | 上海电机学院空间预约查询和校区地图解析。需要认证时由宿主提供会话 |
+| [`:adapters:sdju-seats`](../adapters/sdju-seats/build.gradle.kts) | 座位与研讨室只读查询、开放时段、预约与违约记录 |
+| [`:adapters:sdju-map`](../adapters/sdju-map/build.gradle.kts) | 公开校园底图、校园地点与旧缓存格式解析 |
 | [`:contracts:academic`](../contracts/academic/build.gradle.kts) | 教务考试、成绩、学期绩点与培养方案模型，分栏缓存和在线来源接口 |
 | [`:features:study`](../features/study/build.gradle.kts) | 并发查询与分批展示、排序与临期摘要、续期与本地提醒，独立登记学习页面 |
 | [`:features:station`](../features/station/build.gradle.kts) | 待取摘要读取和跨窗口复用，独立登记驿站入口与件数卡片 |
@@ -374,7 +375,7 @@ v6 新增独立的课表规则表，不改写原始课表。v5 仅新增教务�
 
 根任务 `:foundationCheck` 在生成任务图时检查项目依赖，在所有 Kotlin/JVM 模块运行 `test`，在 Android 应用与库运行 `testDebugUnitTest` 和 `lintDebug`。可单独运行 `:checkModuleBoundaries` 检查跨模块引用。检查覆盖不同配置的直接项目依赖和通过 `api` 暴露的路径。
 
-课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju:test :adapters:sdju-card:test :adapters:sdju-epay:test :adapters:sdju-electricity:test :adapters:sdju-academic:test :adapters:sdju-notice:test :adapters:sdju-schedule:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
+课表纯计算用 `./gradlew :contracts:schedule:test :contracts:schedule:jar` 独立验证。学校解析用 `./gradlew :adapters:sdju-seats:test :adapters:sdju-map:test :adapters:sdju-card:test :adapters:sdju-epay:test :adapters:sdju-electricity:test :adapters:sdju-academic:test :adapters:sdju-notice:test :adapters:sdju-schedule:test` 独立验证。学习通与驿站可运行 `./gradlew :adapters:chaoxing:test :adapters:taobao:test :features:study:test :features:station:test`，分别检查来源解析、作业展示和件数复用。应用侧保留周视图、日历、小组件与备份集成测试。`ScheduleContractIntegrationTest` 读取 [旧版合成备份](../app/src/test/resources/schedule-v6.b64)，该样本由拆分前的 `5bc15f4` 使用虚构账号和课程生成。保留原样本以验证旧档兼容，新增格式应另加样本。
 
 新增模块时在 `settings.gradle.kts` 注册项目，并在子工程应用 [build-logic](../build-logic/build.gradle.kts) 的约定。纯 Kotlin 库使用 `sdjupocket.jvm.library`，Android 库使用 `sdjupocket.android.library` 并声明自己的 namespace。需要 Compose 时在 Android 约定后追加 `sdjupocket.android.compose`。应用身份、版本及发布配置继续由 `:app` 管理。项目依赖允许范围见 [FoundationPlugin](../build-logic/src/main/java/pocket/conventions/FoundationPlugin.java)。
 
@@ -532,10 +533,12 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ## 上海电机学院数据适配器
 
-[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/30654a12862ef05ca622c131414e96d4fce2be64) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
+[SDJUPocket-Adapter-SDJU](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/9ad0d78787e894d25b44a8eaccd20ecd552931a4) 独立维护以下实现。主仓编译审核过的源码快照，复用同一份 SDK 契约和 `:core:common` 的 JSON 读取函数。只开发 Android 应用时无需检出另外两个仓库。原生适配器更新随 APK 交付。
 
 | 独立仓库 | 主应用快照 | 用途 |
 | --- | --- | --- |
+| `:seats` | [空间预约 0.1.0](../adapters/sdju-seats/lock.json) | 只读查询参数、预约状态、日期和时间段 |
+| `:map` | [校园地图 0.1.0](../adapters/sdju-map/lock.json) | 校区、GeoJSON、校园地点和兼容格式 |
 | `:card` | [校园卡 0.1.0](../adapters/sdju-card/lock.json) | 校园卡余额与流水组合、交易类型及金额映射 |
 | `:epay` | [epay 0.1.0](../adapters/sdju-epay/lock.json) | 交易表格、会话提示、校园卡余额与房间电费响应 |
 | `:electricity` | [用电 0.1.0](../adapters/sdju-electricity/lock.json) | 房间核对、抄表分页、同日读数和余额可信度 |
@@ -546,8 +549,8 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 ### 更新学校实现
 
-1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/30654a12862ef05ca622c131414e96d4fce2be64/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。
-2. 在主仓运行以下命令。以下以单独更新教务为例。课表使用 `--module schedule`，资讯使用 `--module notice`，用电使用 `--module electricity`。`--module card` 和 `--module epay` 都会同步校园卡与 epay 两个模块。省略模块参数时处理全部模块。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
+1. 在独立仓库按 [SDK 版本记录](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/blob/9ad0d78787e894d25b44a8eaccd20ecd552931a4/gradle.properties) 执行 `python -B tools/prepare_sdk.py`。修改实现与合成样本，用 `./gradlew check publish` 检查全部模块，或用 `./gradlew :academic:publish` 单独生成教务模块及其依赖。提交后再同步。
+2. 在主仓运行以下命令。以下以单独更新教务为例。课表使用 `--module schedule`，资讯使用 `--module notice`，用电使用 `--module electricity`，空间预约使用 `--module seats`，地图使用 `--module map`。`--module card` 和 `--module epay` 都会同步校园卡与 epay 两个模块。省略模块参数时处理全部模块。同步器只读取指定仓库的当前提交，不执行其中的构建脚本。多模块更新先检查所有目标，再写入源码和锁文件。若有本地改动会停止覆盖。中断后可使用同一提交重试。
 
 ```shell
 python -B tools/sdk/sdju.py --module academic --from ../SDJUPocket-Adapter-SDJU
@@ -558,9 +561,17 @@ python -B -m unittest discover -s tools/sdk
 ```
 
 3. 审阅锁文件中的实现版本、提交、SDK 版本、契约和文件摘要。应用依赖由宿主维护。新增源码时先审阅[导入清单](../tools/sdk/sdju.py)。适配器压缩合并后，把快照和文档链接更新到正式提交。
-4. [编译前检查](../gradle/sdju-adapter.gradle.kts)核对课表的四份接口文件、资讯、教务、校园卡与用电各三份接口文件。使用公共 JSON 解析器的模块还须核对共用函数。只升级无关 SDK 工具无需同步这些模块。
+4. [编译前检查](../gradle/sdju-adapter.gradle.kts)核对课表的四份接口文件、资讯、教务、校园卡与用电各三份接口文件、空间预约与地图各两份接口文件。使用公共 JSON 解析器的模块还须核对共用函数。只升级无关 SDK 工具无需同步这些模块。
 
-### 校园卡与宿舍用电
+### 空间预约与校园地图
+
+[空间预约](../adapters/sdju-seats/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SdjuSeatSource.kt)通过 `read(path, params)` 查询。主应用在 [SeatAccess](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/seat/SeatAccess.kt) 限定只读路径，[SeatSession](../app/src/main/java/com/sh1roko/sdjupocket/data/remote/seat/SeatSession.kt) 负责登录、身份核对、响应大小与 JSON 校验。适配器接收成功响应的 `data`。增加查询项时同时评审宿主允许的路径、返回类型和对应的异常用例。预约操作只从已获准的表单入口发起，关闭预约写入能力不影响浏览。
+
+[校园地图](../adapters/sdju-map/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/map/SdjuMapSource.kt)对临港和闵行分别请求底图与地点。宿主在 [MapAccess](../app/src/main/java/com/sh1roko/sdjupocket/data/map/MapAccess.kt) 限定公开服务的地址、查询参数和字节上限。底图上限 8 MiB，地点上限 512 KiB。下载无需学校会话，设备位置和朝向不传给适配器。
+
+[MapQueries](../features/map/src/main/kotlin/com/sh1roko/sdjupocket/features/map/MapModule.kt)先尝试读取已解码图层，再读离线文件。文件缺失或损坏时只重新请求对应图层。解码通过后才替换文件，写入失败仍可展示本次结果。保留 `zone-{mapId}.geojson` 和 `zone-{mapId}-places.json` 两种旧文件，旧版地点裸数组可直接读取。验证时应覆盖两校区离线重开、地点损坏、撤销权限及账号切换。
+
+### 校园卡与用电适配器
 
 [校园卡](../adapters/sdju-card/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/card/SdjuCardSource.kt)通过宿主回调读取成功交易页（`tabNo=3`）。[epay](../adapters/sdju-epay/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/epay/EpayHtmlParser.kt) 提供交易类型，因此两份快照必须来自同一提交。宿主按原始页长判断是否到达末页，写库时按账号和单号去重。无法识别的页面和非成功状态会中断整页，不推进进度。`transactionsUpdated=false` 表示继续显示原有流水，已取得的新余额仍可用。
 

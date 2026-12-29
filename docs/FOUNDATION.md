@@ -7,7 +7,8 @@
 下图只画[工程配置](../settings.gradle.kts)中的直接项目依赖。箭头从调用方指向依赖方，`api` 表示下游也可使用该契约。`build-logic` 是独立的构建逻辑，不随应用分发。
 
 ```text
-:app               ── implementation ──▶ :adapters:sdju
+:app               ── implementation ──▶ :adapters:sdju-seats
+                   ├─ implementation ──▶ :adapters:sdju-map
                    ├─ implementation ──▶ :adapters:sdju-notice
                    ├─ implementation ──▶ :adapters:sdju-schedule
                    ├─ implementation ──▶ :adapters:sdju-academic
@@ -49,8 +50,9 @@
 :adapters:sdju-card ── api ────────────▶ :contracts:card
                    └─ api ─────────────▶ :adapters:sdju-epay
 :adapters:sdju-epay ── implementation ─▶ :core:common
-:adapters:sdju     ── api ─────────────▶ :contracts:seats
-                   └─ api ─────────────▶ :contracts:map
+:adapters:sdju-seats ─ api ────────────▶ :contracts:seats
+:adapters:sdju-map ── api ─────────────▶ :contracts:map
+                   └─ implementation ──▶ :core:common
 :adapters:chaoxing ── api ─────────────▶ :contracts:study
                    └─ implementation ──▶ :core:common
 :adapters:taobao   ── api ─────────────▶ :contracts:station
@@ -77,7 +79,7 @@
                    └─ implementation ──▶ :core:designsystem
 ```
 
-课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju-academic` 负责考试、成绩和培养方案的教务查询与解析。`:adapters:sdju-electricity` 校验房间和抄表记录。`:adapters:sdju-card` 使用 `:adapters:sdju-epay` 的交易类型，这一条单向依赖由构建规则单独检查。`:adapters:sdju` 实现空间预约查询和校区地图解析。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
+课表、学习通、教务、驿站、用电、校园卡、资讯、座位预约和校园地图各有一个纯 JVM 契约。能力键与注册逻辑在对应的 `:features:*` 工程。资讯服务与 Compose 阅读页同属一个 Android 库，其余服务都是 JVM 工程。[`:adapters:sdju-notice`](DEVELOPMENT.md#上海电机学院数据适配器) 实现学校资讯解析。`:adapters:sdju-schedule` 负责课表取数月份、校历和旧缓存。`:adapters:sdju-academic` 负责考试、成绩和培养方案的教务查询与解析。`:adapters:sdju-electricity` 校验房间和抄表记录。`:adapters:sdju-card` 使用 `:adapters:sdju-epay` 的交易类型，这一条单向依赖由构建规则单独检查。`:adapters:sdju-seats` 负责空间预约的只读请求和解析，`:adapters:sdju-map` 负责两校区公开地图图层。`:app` 持有凭据、已认证的传输、数据库和应用级页面。`:core:common` 提供跨模块的 JSON 检查和通用组件初始化保护，不持有业务状态。
 
 依赖检查会跟随公开的 `api`。例如，若把 `NoticeCapabilities` 放回 `:contracts:notice`，同时公开 `:platform:api`，学校适配器就会间接引用平台注册表。这样的依赖会被 `:checkModuleBoundaries` 拒绝。下文的内部能力仅用于随应用编译的 Kotlin 实现，用户导入的声明式插件无法直接解析这些接口。
 
@@ -183,8 +185,8 @@
 
 ### 校园地图和座位预约
 
-- [SeatHost](../app/src/main/java/com/sh1roko/sdjupocket/di/SeatHost.kt) 在一个账号启用周期内共享查询服务。[SdjuSeatSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SdjuSeatSource.kt) 构造学校的只读请求，宿主负责认证、取消和身份核对。`official.seats.booking` 依赖座位预约页。关闭它可以继续查询，不能从应用进入预约与取消表单。
-- [MapHost](../app/src/main/java/com/sh1roko/sdjupocket/di/MapHost.kt) 按账号生命周期管理读取任务，公开离线文件可在同一设备复用。[SdjuMapSource](../adapters/sdju/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/map/SdjuMapSource.kt) 只接收校区与图层，宿主的独立网络客户端不携带校园凭据。`official.map.location` 依赖地图页，停用时仍能浏览和保存地图。位置与朝向仅供宿主在前台绘制。
+- [SeatHost](../app/src/main/java/com/sh1roko/sdjupocket/di/SeatHost.kt) 在一个账号启用周期内共享查询服务。[SdjuSeatSource](../adapters/sdju-seats/src/main/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SdjuSeatSource.kt) 构造学校的只读请求，宿主核对请求路径、认证回调、当前身份和表单目标。`official.seats.booking` 依赖座位预约页。关闭它可以继续查询，不能从应用进入预约与取消表单。
+- [MapHost](../app/src/main/java/com/sh1roko/sdjupocket/di/MapHost.kt) 按账号生命周期管理读取任务，公开离线文件可在同一设备复用。[SdjuMapSource](../adapters/sdju-map/src/main/kotlin/com/sh1roko/sdjupocket/adapters/sdju/map/SdjuMapSource.kt) 只接收校区与图层，宿主限制可下载的公开图层和大小，独立网络客户端不携带校园凭据。`official.map.location` 依赖地图页，停用时仍能浏览和保存地图。位置与朝向仅供宿主在前台绘制。
 - 学校预约表单和地图定位默认开启。它们都不属于只读服务的能力，启用数据或页面不能绕过用户对这两个开关的单独选择。
 
 ### 用电、校园卡与付款码

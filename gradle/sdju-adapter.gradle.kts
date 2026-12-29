@@ -16,7 +16,7 @@ val common = rootProject.layout.projectDirectory.file(
 val sources = layout.projectDirectory.dir("src")
 val snapshot = JsonSlurper().parse(lock.asFile) as Map<*, *>
 val usesSdk = module != "epay"
-val usesReader = module != "electricity" && module != "card"
+val usesReader = module in setOf("academic", "epay", "map", "notice", "schedule")
 val epayLock = rootProject.layout.projectDirectory.file("adapters/sdju-epay/lock.json")
 group = "com.sh1roko.sdjupocket.adapters"
 version = requireNotNull(snapshot["version"])

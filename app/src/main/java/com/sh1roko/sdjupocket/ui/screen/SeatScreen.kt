@@ -81,8 +81,17 @@ private fun SeatContent(client: SeatClient, approval: ModuleStore.Admission?, ac
     var selection by remember { mutableStateOf<Selection?>(null) }
     var form by remember { mutableStateOf<FormRequest?>(null) }
     var revision by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
     val open: ((String) -> Unit)? = approval?.let { ticket ->
-        { route -> if (active && form == null && client.permits(ticket)) form = FormRequest(route, ticket) }
+        { route ->
+            if (active && form == null && client.permits(ticket)) {
+                if (SeatAccess.acceptsForm(route)) {
+                    form = FormRequest(route, ticket)
+                } else {
+                    Toast.makeText(context, "预约入口无效，请刷新后重试", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
     AnimatedDetailPage(
         target = selection, isDetail = { it != null }, label = "seat selection",
@@ -342,6 +351,15 @@ private fun BookingHome(
                             Box(Modifier.animateItem()) {
                                 val retry = if (open == null) "点击重试" else "点击重试，或从右上角进入学校页"
                                 Link(shownResult.error.orEmpty(), retry) { refresh++ }
+                            }
+                        }
+                        if (!shownResult.loading && shownQuery.page > 1) item(key = "pageRecovery") {
+                            Row(Modifier.fillMaxWidth().animateItem(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                TopBarAction("上一页") { change(shownQuery.copy(page = shownQuery.page - 1)) }
+                                Hint("第 ${shownQuery.page} 页")
+                                if (shownQuery.page > 2) {
+                                    TopBarAction("回到第一页") { change(shownQuery.copy(page = 1)) }
+                                }
                             }
                         }
                         return@LazyColumn

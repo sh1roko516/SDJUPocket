@@ -13,13 +13,11 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.sh1roko.sdjupocket.core.common.webViewComponentOrNull
-import com.sh1roko.sdjupocket.data.remote.IsolatedProfiles
+import com.sh1roko.sdjupocket.data.remote.seat.BookingProfiles
 import com.sh1roko.sdjupocket.data.remote.seat.SeatClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.ByteArrayInputStream
 import java.util.UUID
-
-private val bookingProfiles by lazy { IsolatedProfiles("booking-") }
 
 /** A new isolated browser per form. Only the official app sees its web session and handles submission. */
 internal class SeatForm(
@@ -30,7 +28,7 @@ internal class SeatForm(
     companion object {
         // Each window owns a distinct form. Attaching a second one must not clear the first.
         private val mounted = mutableSetOf<String>()
-        fun supported() = bookingProfiles.supported()
+        fun supported() = BookingProfiles.supported()
     }
 
     private val profile = "booking-" + UUID.randomUUID()
@@ -44,7 +42,7 @@ internal class SeatForm(
     fun open(context: Context, url: String): View {
         if (!valid()) return View(context)
         val web = webViewComponentOrNull { WebView(context) }
-        if (web == null || runCatching { bookingProfiles.attach(web, profile, mounted) }.isFailure) {
+        if (web == null || runCatching { BookingProfiles.attach(web, profile, mounted) }.isFailure) {
             failure("请升级系统 WebView，或在浏览器中打开学校预约页")
             return web ?: View(context)
         }
@@ -127,7 +125,7 @@ internal class SeatForm(
                 web.webViewClient = WebViewClient()
                 web.destroy()
             } finally {
-                bookingProfiles.clear(profile)
+                BookingProfiles.clear(profile)
             }
         }
     }

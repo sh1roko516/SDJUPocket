@@ -1,0 +1,16 @@
+{
+  "revision": "9ad0d78787e894d25b44a8eaccd20ecd552931a4",
+  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
+  "adapterApi": "0.1.0",
+  "version": "0.1.0",
+  "contracts": {
+    "SeatService.kt": "b17dfbf65ad793ed72898b2345ce85a4d3d3bfaa3cb5373f858d0382a0d0588d",
+    "SeatModels.kt": "cc012ded0a6e0ccde8e67bebcd45affc81d2fea45d9f75c6918952e260556a16"
+  },
+  "sha256": {
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SdjuSeatSource.kt": "945bea9d1462ced90564cdd7be8a240a5f35695c0758ecacfd51201dd3511f10",
+    "main/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SeatParser.kt": "6a6f710a4be1d4813ffd9eba615726e0a1c2782062db620231390f9537b43a23",
+    "test/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SdjuSeatSourceTest.kt": "214ce75bd4bd07075f4075e5198117921c6c1ec5bb24f08a7fe5b60c735d3184",
+    "test/kotlin/com/sh1roko/sdjupocket/data/remote/seat/SeatParserTest.kt": "957485952d9e863c7dacf0409cadf277cf742cb46df3ba329602806e2d269a33"
+  }
+}

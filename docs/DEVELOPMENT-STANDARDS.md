@@ -21,7 +21,7 @@
 | 摘要、详情与付款 | `BalanceBindings`、`Builtin.Payment`、`DadaViewModel` | 分别停用详情页、数据模块和达达码。核对摘要跳转、快捷方式、低电量提醒和续期任务。停用达达码或退出时归还亮度、停止轮询，重新启用后不能显示旧码、旧通知或写入过期的样式编辑结果。支付内容不得进入通用查询契约或插件 |
 | 座位与研讨室 | `SeatService`、`SdjuSeatSource`、`SeatSession`、`SeatForm` | 分别检查时段撤回、无余位、重复座位、记录分页与快速切换日期。关闭表单仍能查询。切号或停用后旧授权不得继续。验证至学校确认页为止，不提交、不取消真实预约 |
 | 校园地图与定位 | `CampusMapService`、`SdjuMapSource`、`CampusMapStore`、`CampusLocationSession` | 先用旧文件离线打开两个校区，再分别检查损坏的图层、保存失败与重试。停用定位、拒绝权限和退到后台时释放监听。公开地图请求及缓存不得包含用户位置、朝向或登录凭据 |
-| 学校查询与网页解析 | `:adapters:sdju`、`:adapters:sdju-card`、`:adapters:sdju-epay`、`:adapters:sdju-electricity`、`:adapters:sdju-notice`、`:adapters:sdju-schedule`、`:adapters:sdju-academic` | 通过业务契约返回数据。认证和账号生命周期由宿主负责。用离线样本验证异常响应、会话过期、部分成功和 Android 自带的 `org.json`。禁止在适配器中引用宿主、平台注册表或页面 |
+| 学校查询与网页解析 | `:adapters:sdju-seats`、`:adapters:sdju-map`、`:adapters:sdju-card`、`:adapters:sdju-epay`、`:adapters:sdju-electricity`、`:adapters:sdju-notice`、`:adapters:sdju-schedule`、`:adapters:sdju-academic` | 通过业务契约返回数据。认证和账号生命周期由宿主负责。用离线样本验证异常响应、会话过期、部分成功和 Android 自带的 `org.json`。禁止在适配器中引用宿主、平台注册表或页面 |
 | 学校课表接入 | `SchoolScheduleSource`、`SchoolScheduleFormat` | 新来源同时验证在线课表、离线重开和旧备份。按学校、账号、学期、来源隔离，校内格式解析不能进入页面、备份表映射或服务注册表。保留手动与 ICS 的独立规则。切换来源后立刻切回、恢复时仍有旧请求、概览与课表同刷都须有回归用例。涉及 JSON 或多兆字节旧行时在 Android 上复核 |
 | 课表学校归属 | `SchoolSources`、`SchoolAccountId`、`ScheduleArchive` | 使用同学号、同学期、同规则 ID 的两种不同格式。校验目录与课表同次换校、迟到请求、后台写入、切回、重建和离线读取。旧库和历史备份只能归原校。导入前检查学校、账号及允许的内容。验证同一份备份连续导入、在关闭课程数据时恢复，以及数据库中断回滚后重试 |
 | 课程数据与周视图 | `ScheduleRegistration`、`ScheduleBindings`、`ScheduleHost.Editor` | 分别验证数据和视图的四种启用组合、隐藏标签、显式停用和还原。核对概览、时钟、提醒、三种小组件和授权摘要的读取次数。覆盖跨学期双卡、空周末、上海午夜、迟到的课表与规则、跨窗口恢复后的首次读取、编辑冲突、进程重建和快速切换。手动刷新仍可用。桌面周课表用密集同格课程验证序列化体积及无障碍文本 |

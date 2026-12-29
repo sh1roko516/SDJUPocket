@@ -9,21 +9,27 @@ import com.sh1roko.sdjupocket.contracts.map.MapResource
 import com.sh1roko.sdjupocket.core.network.BoundedTransport
 import com.sh1roko.sdjupocket.core.network.ResponseTooLarge
 import com.sh1roko.sdjupocket.core.network.handleNetworkDenial
-import com.sh1roko.sdjupocket.core.storage.replaceContents
+import com.sh1roko.sdjupocket.data.session.AccountOperation
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** Only public map files are shared across logins, outside system backups. */
-internal class CampusMapStore(context: Context, private val checkCurrent: () -> Unit) : CampusMapCache {
+internal class CampusMapStore(
+    context: Context,
+    private val checkCurrent: () -> Unit,
+    private val activation: AccountOperation,
+) : CampusMapCache {
     private val folder = File(context.noBackupFilesDir, "campus-maps")
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
 
     private fun file(campus: MapCampus, resource: MapResource): AtomicFile {
+        if (campus !is Campus) throw IOException("校区与地图来源不匹配")
         val suffix = when (resource) {
             MapResource.Base -> ".geojson"
             MapResource.Places -> "-places.json"
@@ -43,9 +49,17 @@ internal class CampusMapStore(context: Context, private val checkCurrent: () -> 
         checkCurrent()
         if (bytes.size !in 1..resource.byteLimit) throw IOException("离线地图大小异常")
         val destination = file(campus, resource)
-        destination.replaceContents { output ->
+        val output = destination.startWrite()
+        try {
             output.write(bytes)
-            checkCurrent()
+            // Serialize only publication with account and module revocation, never the download.
+            activation.commit(EmptyCoroutineContext) {
+                checkCurrent()
+                destination.finishWrite(output)
+            }
+        } catch (failure: Throwable) {
+            destination.failWrite(output)
+            throw failure
         }
         if (destination.baseFile.length() != bytes.size.toLong()) throw IOException("未能保存离线地图")
     }
@@ -53,9 +67,10 @@ internal class CampusMapStore(context: Context, private val checkCurrent: () -> 
     suspend fun download(url: String, maxBytes: Int): ByteArray {
         currentCoroutineContext().ensureActive()
         checkCurrent()
+        val checked = MapAccess.checkedUrl(url, maxBytes)
         val response = try {
             if (connectivity?.activeNetwork == null) throw IOException("无可用网络")
-            transport.fetch(Request.Builder().url(url).build(), maxBytes)
+            transport.fetch(Request.Builder().url(checked).build(), maxBytes)
         } catch (denied: SecurityException) {
             throw IOException("地图网络访问受限", denied)
         } catch (_: ResponseTooLarge) {
