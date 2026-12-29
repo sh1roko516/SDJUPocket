@@ -51,6 +51,7 @@ fun NoticeScreen(
         val state by feed.ui.collectAsState()
         var selected by remember { mutableStateOf<Reading?>(null) }
         val category = state.category
+        val selectedIndex = sections.categories.indexOf(category)
         LaunchedEffect(active, feed) {
             if (active) feed.open(position.category)
         }
@@ -89,7 +90,7 @@ fun NoticeScreen(
                             insideMargin = PaddingValues(0.dp)) {
                             WindowDropdownPreference(
                                 title = "资讯类型", items = sections.labels,
-                                selectedIndex = sections.categories.indexOf(category),
+                                selectedIndex = selectedIndex,
                                 onSelectedIndexChange = { index ->
                                     val next = sections.categories.getOrNull(index)
                                     if (active && next != null && next != category) {
@@ -111,21 +112,27 @@ fun NoticeScreen(
                         ) {
                             item(key = "status") {
                                 val hint = when {
-                                    list == null -> if (state.loading) "正在读取" + category.label + "…" else "还没有缓存"
+                                    list == null -> if (state.loading) "正在读取" + sections.labels[selectedIndex] + "…" else "还没有缓存"
                                     list.items.isEmpty() -> "本栏目暂无通知"
                                     else -> "更新于 " + updatedFormat.format(Instant.ofEpochMilli(list.updated)) +
                                         if (state.loading && !state.loadingMore) " · 正在更新" else ""
                                 }
                                 Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier.padding(start = 12.dp, top = 4.dp).busyShine(state.loading && !state.loadingMore))
-                                val hintAction = state.warning?.let { it to state.offerWebsite }
+                                val hintAction = state.warning?.let { Triple(category, it, state.offerWebsite) }
                                 AnimatedContent(hintAction, label = "notice warning") { message ->
                                     if (message != null) {
-                                        val (warning, offerWebsite) = message
+                                        val (section, warning, offerWebsite) = message
                                         if (offerWebsite) {
                                             AppCard(Modifier.fillMaxWidth().padding(top = 10.dp),
                                                 insideMargin = PaddingValues(0.dp)) {
-                                                SettingNavRow(warning, "打开学校网页") { openCategory(category) }
+                                                SettingNavRow(warning, "打开学校网页") {
+                                                    // A previous warning can remain visible during its exit animation.
+                                                    val now = feed.ui.value
+                                                    if (active && section == now.category && now.offerWebsite && now.warning == warning) {
+                                                        openCategory(section)
+                                                    }
+                                                }
                                             }
                                         } else {
                                             Text(

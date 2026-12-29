@@ -56,6 +56,7 @@ internal fun MoreScreen(
                             val target = entry.destination
                             val subtitle = when (target) {
                                 Destination.Account -> ServiceLocator.sessionStore.run { userName.ifBlank { loginName } }
+                                Destination.Notices -> noticeSubtitle()
                                 else -> entry.subtitle
                             }
                             val value = when (target) {

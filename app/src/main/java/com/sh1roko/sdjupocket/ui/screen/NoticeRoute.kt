@@ -12,11 +12,21 @@ import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.di.NoticeBinding
 import com.sh1roko.sdjupocket.di.NoticeBindings
 import com.sh1roko.sdjupocket.di.NoticeHost
+import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
 import com.sh1roko.sdjupocket.features.notice.NoticeViewModel
 import com.sh1roko.sdjupocket.features.notice.NoticeWindow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal val LocalNoticeBinding = compositionLocalOf<NoticeBinding?> { null }
+
+/** Module management also needs the description while the reader is disabled. */
+@Composable
+internal fun noticeSubtitle(): String {
+    val sections = LocalNoticeBinding.current?.sections
+        ?: ServiceLocator.notices.schools.state.collectAsState().value.source.adapter.sections
+    return remember(sections) { NoticeRegistration.subtitle(sections) }
+}
 
 /** The same object keys the model store and supplies the directory for all of its routes. */
 @Composable
