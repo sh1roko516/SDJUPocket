@@ -2,11 +2,14 @@ package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
+import com.sh1roko.sdjupocket.data.local.db.ScheduleOwner
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
@@ -23,6 +26,41 @@ class ScheduleArchiveTest {
     private val archive = LocalScheduleArchive(SchoolId.Sdju, SdjuScheduleFormat)
 
     private fun term(week: Int) = CourseBackup("2026-$week", 1L, """{"courses":[{"weekIndex":$week}]}""")
+
+    @Test fun onlyOwnSchoolRowsCanBePreparedForExport() {
+        val other = SchoolId("other")
+        val lesson = CourseCacheRow(ScheduleOwner(other, 2), "2026-2027-1", 7, "custom")
+        val scoped = LocalScheduleArchive(other, SdjuScheduleFormat)
+        assertThrows(IllegalArgumentException::class.java) { archive.readCourse(lesson) }
+        assertEquals(CourseBackup(lesson.term, 7, "custom"), scoped.readCourse(lesson))
+        assertThrows(IllegalArgumentException::class.java) {
+            scoped.readCourse(lesson.copy(owner = ScheduleOwner(SchoolId.Sdju, 2)))
+        }
+    }
+
+    @Test fun mergeChecksIdentityBeforeParsingAndKeepsLocalFormatsOutOfTheSchoolDecoder() {
+        val other = SchoolId("other")
+        val calls = mutableListOf<Pair<AcademicTerm?, String>>()
+        val scoped = LocalScheduleArchive(other, object : SchoolScheduleFormat by SdjuScheduleFormat {
+            override fun acceptsBackup(term: AcademicTerm?, payload: String): Boolean {
+                calls.add(term to payload)
+                return payload == "custom"
+            }
+        })
+        val fall = AcademicTerm(2026, 1)
+        val schoolCourse = CourseBackup(fall.key, 1, "custom")
+        val local = localCourse()
+        val rows = listOf(schoolCourse, local, term(1), schoolCourse.copy(payload = "invalid"))
+        fun data(school: SchoolId) =
+            AccountBackup("student", "", emptyList(), emptyList(), emptyList(), rows, school = school)
+        assertThrows(BackupFailure::class.java) { BackupMerge("student", data(SchoolId.Sdju), scoped) }
+        assertThrows(BackupFailure::class.java) { BackupMerge("another", data(other), scoped) }
+        assertTrue(calls.isEmpty())
+
+        val plan = BackupMerge("student", data(other), scoped)
+        assertEquals(listOf(schoolCourse, local), plan.courses)
+        assertEquals(listOf(fall to "custom", fall to "invalid"), calls)
+    }
 
     @Test fun unreadableNewerTermCannotDisplaceAnExistingCalendar() {
         val valid = CourseBackup("2026-2027-1", 1, """{"2026-09-07":[{"type":0,"weekIndex":1}]}""")
