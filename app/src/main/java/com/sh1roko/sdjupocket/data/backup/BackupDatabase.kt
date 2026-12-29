@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.sh1roko.sdjupocket.automation.ReminderSettings
 import com.sh1roko.sdjupocket.core.storage.writeTransaction
+import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
@@ -74,7 +75,7 @@ internal fun AppDatabase.snapshot(
         val raw = courseRows(source, limit = allowed + 1)
         if (raw.size > allowed) throw BackupFailure("课表记录过多，已超出备份上限")
         courses = raw.map(schedule::readCourse)
-        academic = if (original) academicRows(source) else emptyList()
+        academic = academicRows(source)
         rules = scheduleRules(source)
     }
     // Prepare oversized snapshots only after releasing the database lock.
@@ -94,7 +95,7 @@ internal fun AppDatabase.snapshot(
         reminders = reminders,
         study = study,
         school = schedule.school,
-    ).also { it.checkContents() }
+    ).also { it.checkScope() }
 }
 
 /** Merges retain older semesters that may fill gaps in another device's newer index. */
@@ -127,9 +128,15 @@ internal class BackupMerge(
     val data: AccountBackup,
     val schedule: ScheduleArchive,
 ) {
+    val latest = SchoolTimestamps.latest()
+
     init {
         data.checkOwner(owner, schedule.school)
         data.checkContents()
+        // The index and per-term rows form a single snapshot. Reject bad times before any writes.
+        if (data.academic.any { it.fetchedAt > latest }) {
+            throw BackupFailure("教务记录的采集时间异常，请核对两台设备的时间后重试")
+        }
     }
 
     val courses = schedule.preflight(data.courses)
@@ -216,8 +223,8 @@ internal fun AppDatabase.merge(
             data.academic.forEach { row ->
                 val changed = mergeNewer(
                     "academic_cache", row.values(source),
-                    "${SchoolAccountId.WHERE} AND kind = ? AND fetchedAt < ?",
-                    source.args(row.key, row.fetchedAt.toString()),
+                    "${SchoolAccountId.WHERE} AND kind = ? AND (fetchedAt < ? OR fetchedAt > ?)",
+                    source.args(row.key, row.fetchedAt.toString(), plan.latest.toString()),
                 )
                 if (changed) academicModified.add(row.key)
             }

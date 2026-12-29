@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.sh1roko.sdjupocket.core.storage.writeTransaction
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.model.Account
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
@@ -208,7 +208,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         checkCalendarRevision(owner, key, expected)
         writableDatabase.replaceOrThrow("course_cache", null, owner.bind(ContentValues()).apply {
             put("term", key)
-            put("fetchedAt", ScheduleTimestamps.next(expected))
+            put("fetchedAt", SchoolTimestamps.next(expected))
             put("payloadJson", payload)
         })
     }

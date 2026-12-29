@@ -38,14 +38,14 @@ internal class BackupRepository(
     private val reminders = ReminderCoordinator(appContext, owner, generation)
 
     private val schedule = LocalScheduleArchive(visit.id, visit.adapter.format)
-    val scheduleOnly = visit.id != SchoolId.Sdju
+    val schoolDataOnly = visit.id != SchoolId.Sdju
 
     fun isCurrent() = visit.current() && generation == session.generation && session.isLoggedIn && session.loginName == owner
 
     private fun checkOptions(study: Boolean, appearance: Boolean, images: Boolean) {
         checkSession()
-        if (scheduleOnly && (study || appearance || images)) {
-            throw BackupFailure("当前学校仅支持备份和恢复课表及课程规则")
+        if (schoolDataOnly && (study || appearance || images)) {
+            throw BackupFailure("当前学校仅支持备份和恢复课表、课程规则与教务记录")
         }
     }
 
@@ -85,7 +85,7 @@ internal class BackupRepository(
         val state = if (includeAppearance) publish { workspace.snapshot(owner) } else null
         val reminderSettings = if (includeAppearance) reminders.exportSettings() else null
         val data = db.snapshot(
-            owner, if (scheduleOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
+            owner, if (schoolDataOnly) "" else electricity.readRoomNo(), study, appearance, schedule,
             workspace = state, reminders = reminderSettings,
         )
         val context = currentCoroutineContext()
@@ -165,7 +165,7 @@ internal class BackupRepository(
         val files = images
         val prepared = files?.let(wallpaper::prepare)
         // Resolve the old room against local evidence before importing any new readings.
-        if (!scheduleOnly) electricity.readRoomNo()
+        if (!schoolDataOnly) electricity.readRoomNo()
         val encrypted = if (includeStudy && data.study != null && !session.studyLinked && !session.hasStudyPassword) {
             data.study.seal(owner)
         } else {

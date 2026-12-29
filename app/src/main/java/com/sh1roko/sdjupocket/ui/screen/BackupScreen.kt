@@ -74,10 +74,10 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
     val session = ServiceLocator.sessionStore
     val repository = remember { ServiceLocator.backupRepository(settings) }
     var importing by remember { mutableStateOf(false) }
-    var includeAppearance by remember { mutableStateOf(!repository.scheduleOnly) }
+    var includeAppearance by remember { mutableStateOf(!repository.schoolDataOnly) }
     val wallpaper by settings.wallpaper.image.collectAsState()
     val hasSource by settings.wallpaper.hasSource.collectAsState()
-    var includeWallpaper by remember { mutableStateOf(!repository.scheduleOnly) }
+    var includeWallpaper by remember { mutableStateOf(!repository.schoolDataOnly) }
     var includeOriginal by remember { mutableStateOf(false) }
     var includeStudy by remember { mutableStateOf(false) }
     // Never persist either field in a Bundle or ViewModel.
@@ -155,11 +155,11 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         )
         SettingsSection(if (importing) "合并到当前校园账号" else "当前校园账号") {
-            if (repository.scheduleOnly) {
+            if (repository.schoolDataOnly) {
                 SettingsRow(
-                    title = "课表与课程规则",
-                    subtitle = if (importing) "仅限同校同账号。按学期和规则合并，保留较新的记录。"
-                    else "包含本校的教务、手动和 ICS 课表，以及来源选择和课程规则。",
+                    title = "课表、课程规则与教务记录",
+                    subtitle = if (importing) "仅限同校同账号。按学期、规则和教务栏目合并，保留较新的记录。"
+                    else "包含本校的课表、来源选择和课程规则，以及考试安排、各学期成绩和培养方案。",
                 )
                 return@SettingsSection
             }

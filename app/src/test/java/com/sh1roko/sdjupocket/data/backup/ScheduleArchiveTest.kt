@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
-import com.sh1roko.sdjupocket.data.local.ScheduleTimestamps
+import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase.CourseCacheRow
 import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -123,10 +123,10 @@ class ScheduleArchiveTest {
 
     @Test fun legacyBadRevisionsCanBeReplacedWithoutBreakingNormalOrdering() {
         val now = 2_000_000L
-        assertEquals(now, ScheduleTimestamps.next(Long.MAX_VALUE, now))
-        assertEquals(now, ScheduleTimestamps.next(now - 1, now))
-        assertEquals(now + 1, ScheduleTimestamps.next(now, now))
-        assertEquals(now + 61_001, ScheduleTimestamps.next(now + 61_000, now))
+        assertEquals(now, SchoolTimestamps.next(Long.MAX_VALUE, now))
+        assertEquals(now, SchoolTimestamps.next(now - 1, now))
+        assertEquals(now + 1, SchoolTimestamps.next(now, now))
+        assertEquals(now + 61_001, SchoolTimestamps.next(now + 61_000, now))
     }
 
     @Test fun anOversizedLegacyRowExportsWithoutChangingAnyLessonsOrShorteningTheSemester() {

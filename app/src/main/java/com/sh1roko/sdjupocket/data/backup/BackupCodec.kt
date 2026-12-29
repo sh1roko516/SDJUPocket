@@ -24,6 +24,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.SecureRandom
@@ -73,13 +74,32 @@ internal class AccountBackup(
     fun checkOwner(current: String, school: SchoolId = SchoolId.Sdju) =
         checkBackupOwner(owner, this.school, current, school)
 
-    /** Other domains still belong exclusively to the original school. Also check direct merges. */
+    /** Keep snapshot creation cheap. The writer validates payloads before opening the destination. */
+    fun checkScope() {
+        if (school != SchoolId.Sdju) {
+            if (room.isNotEmpty() || readings.isNotEmpty() || transactions.isNotEmpty() || balances.isNotEmpty() ||
+                study != null || legacyStudy || appearance != null || workspace != null || reminders != null
+            ) throw BackupFailure("当前学校仅支持备份和恢复课表、课程规则与教务记录")
+        }
+        if (omittedGradeTerms < 0 || (omittedGradeTerms > 0 && academic.none { it.key == "grades" })) {
+            throw BackupFailure("备份中的成绩目录信息无效")
+        }
+    }
+
+    /** Merge plans can be constructed directly, without passing through the archive reader. */
     fun checkContents() {
-        if (school == SchoolId.Sdju) return
-        if (room.isNotEmpty() || readings.isNotEmpty() || transactions.isNotEmpty() || balances.isNotEmpty() ||
-            study != null || legacyStudy || academic.isNotEmpty() || omittedGradeTerms != 0 ||
-            appearance != null || workspace != null || reminders != null
-        ) throw BackupFailure("当前学校仅支持备份和恢复课表及课程规则")
+        checkScope()
+        if (academic.isEmpty()) return
+        if (academic.size > AcademicRow.MAX_ROWS || academic.mapTo(hashSetOf()) { it.key }.size != academic.size) {
+            throw BackupFailure("教务记录过多或包含重复数据")
+        }
+        try {
+            academic.forEach { it.validate() }
+        } catch (_: IOException) {
+            throw BackupFailure("教务记录不完整或已损坏")
+        } catch (_: IllegalArgumentException) {
+            throw BackupFailure("教务记录格式无效")
+        }
     }
 }
 
@@ -105,18 +125,20 @@ internal object BackupCodec {
     private val withWorkspace = "SDJUPKT\u000a".toByteArray()
     private val withReminders = "SDJUPKT\u000b".toByteArray()
     private val withPluginSettings = "SDJUPKT\u000c".toByteArray()
-    // v13 has a closed, schedule-only record layout. Versions 1–12 always belong to SDJU.
+    // Versions 1–12 always belong to SDJU. v14 adds a nonempty academic list to the v13 layout.
     private val schoolSchedule = "SDJUPKT\u000d".toByteArray()
+    private val schoolAcademic = "SDJUPKT\u000e".toByteArray()
     private fun ByteArray.hasWorkspace() =
         contentEquals(withWorkspace) || contentEquals(withReminders) || contentEquals(withPluginSettings)
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
-    private fun ByteArray.hasLengthPrefix() = contentEquals(withImages) || hasRules() || contentEquals(schoolSchedule)
+    private fun ByteArray.hasSchool() = contentEquals(schoolSchedule) || contentEquals(schoolAcademic)
+    private fun ByteArray.hasLengthPrefix() = contentEquals(withImages) || hasRules() || hasSchool()
 
     // Use the earliest format that can preserve all selected settings.
     private fun AccountBackup.version(images: Boolean) = when {
-        school != SchoolId.Sdju -> schoolSchedule
+        school != SchoolId.Sdju -> if (academic.isEmpty()) schoolSchedule else schoolAcademic
         workspace?.hasPluginSettings == true -> withPluginSettings
         reminders != null -> withReminders
         workspace != null -> withWorkspace
@@ -216,11 +238,12 @@ internal object BackupCodec {
         try {
             validate(data)
             DataOutputStream(buffer).apply {
-                if (version.contentEquals(schoolSchedule)) {
+                if (version.hasSchool()) {
                     field(data.school.value, MAX_SCHOOL_BYTES)
                     field(data.owner)
                     writeCourses(data.courses)
                     writeRules(data.rules)
+                    if (version.contentEquals(schoolAcademic)) writeAcademic(data.academic)
                     return@apply
                 }
                 writeData(data)
@@ -285,14 +308,18 @@ internal object BackupCodec {
             field(it.account)
             field(it.password)
         }
-        writeInt(data.academic.size)
-        data.academic.forEach {
-            field(it.key)
+        writeAcademic(data.academic)
+        writeAppearance(data.appearance)
+    }
+
+    private fun DataOutputStream.writeAcademic(rows: List<AcademicRow>) {
+        writeInt(rows.size)
+        rows.forEach {
+            field(it.key, 32)
             writeLong(it.fetchedAt)
             writeInt(it.payload.size)
             write(it.payload)
         }
-        writeAppearance(data.appearance)
     }
 
     private fun DataOutputStream.writeCourses(courses: List<CourseBackup>) {
@@ -364,13 +391,13 @@ internal object BackupCodec {
     ): Pair<AccountBackup, WallpaperAttachment?> {
         val offset = magic.size + SALT + NONCE
         val version = bytes.copyOf(magic.size)
-        val scheduleOnly = version.contentEquals(schoolSchedule)
+        val scoped = version.hasSchool()
         val old = version.contentEquals(legacy)
         val hasImages = version.contentEquals(withImages)
         val hasRules = version.hasRules()
         val hasAppearance = hasRules || hasImages || version.contentEquals(magic)
         val hasAcademic = hasAppearance || version.contentEquals(v3)
-        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic && !scheduleOnly)) {
+        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic && !scoped)) {
             throw BackupFailure("文件不完整或备份版本不支持")
         }
         val salt = bytes.copyOfRange(magic.size, magic.size + SALT)
@@ -380,15 +407,18 @@ internal object BackupCodec {
         try {
             return DataInputStream(ByteArrayInputStream(plain)).run {
                 // Authenticate first, then verify both identifiers before reading any other account data.
-                val savedSchool = if (scheduleOnly) {
+                val savedSchool = if (scoped) {
                     SchoolId(field(MAX_SCHOOL_BYTES)).also { require(it != SchoolId.Sdju) }
                 } else SchoolId.Sdju
                 val savedOwner = field()
                 checkBackupOwner(savedOwner, savedSchool, owner, school)
-                val data = if (scheduleOnly) AccountBackup(
+                val data = if (scoped) AccountBackup(
                     owner = savedOwner, school = savedSchool,
                     room = "", readings = emptyList(), transactions = emptyList(), balances = emptyList(),
                     courses = readCourses(), rules = readRules(),
+                    academic = if (version.contentEquals(schoolAcademic)) {
+                        readAcademic().also { require(it.isNotEmpty()) }
+                    } else emptyList(),
                 ) else AccountBackup(
                     owner = savedOwner,
                     room = field(),
@@ -406,13 +436,7 @@ internal object BackupCodec {
                         require(values.isEmpty() || (values.size == 4 && values.any(String::isNotBlank)))
                         require(values.all { value -> value.all { it.code in 32..126 } })
                     }.isNotEmpty(),
-                    academic = if (hasAcademic) rows(AcademicRow.MAX_ROWS) {
-                        val key = field(32)
-                        val time = readLong()
-                        val length = readInt()
-                        require(length in 1..minOf(AcademicRow.MAX_BYTES, available()))
-                        AcademicRow(key, time, ByteArray(length).also { readFully(it) })
-                    } else emptyList(),
+                    academic = if (hasAcademic) readAcademic() else emptyList(),
                     appearance = when {
                         version.hasWidgets() -> requireNotNull(readAppearance()).copy(
                             dada = readUTF().takeIf { it.isNotEmpty() }?.let { DadaStyle.decode(it) },
@@ -459,6 +483,14 @@ internal object BackupCodec {
         val length = readInt()
         require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
         ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
+    }
+
+    private fun DataInputStream.readAcademic() = rows(AcademicRow.MAX_ROWS) {
+        val key = field(32)
+        val time = readLong()
+        val length = readInt()
+        require(length in 1..minOf(AcademicRow.MAX_BYTES, available()))
+        AcademicRow(key, time, ByteArray(length).also { readFully(it) })
     }
 
     private fun DataInputStream.readReminders(): ReminderSettings {
@@ -511,9 +543,6 @@ internal object BackupCodec {
         require(data.reminders == null || data.workspace != null)
         data.appearance?.dada?.let { require(DadaStyle.decode(it.encode()) == it) }
         require(data.rules.distinctBy { it.id }.size == data.rules.size)
-        require(data.academic.size <= AcademicRow.MAX_ROWS)
-        require(data.academic.distinctBy { it.key }.size == data.academic.size)
-        data.academic.forEach { it.validate() }
         data.courses.forEach { require(it.term.isNotBlank() && it.fetchedAt > 0 && it.payload.isNotBlank()) }
     }
 }
