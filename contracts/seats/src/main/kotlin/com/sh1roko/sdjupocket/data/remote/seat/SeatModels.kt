@@ -41,4 +41,6 @@ data class Availability(
     val periods: List<Period> = emptyList(),
     val spots: List<Spot> = emptyList(),
     val notes: List<String> = emptyList(),
+    /** The precise time used to fetch spots, including a fallback when a period closes. */
+    val selectedPeriod: Period? = null,
 )

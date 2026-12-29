@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.screen
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -34,7 +35,8 @@ internal class SeatForm(
 
     private val profile = "booking-" + UUID.randomUUID()
     private val handler = Handler(Looper.getMainLooper())
-    private var started = false
+    private var document = 0L
+    private var routed = false
     @Volatile private var disposed = false
     private fun valid() = !disposed && current()
 
@@ -76,22 +78,30 @@ internal class SeatForm(
         return !(SeatClient.trusted(url) || schoolAuth(url))
     }
 
-    // Vue replaces the hash during CAS login without a new document or history callback.
-    // Observe only the landing route. Stop before the user starts interacting with the form.
-    override fun onPageFinished(view: WebView, url: String?) {
-        if (started || !valid() || url?.toHttpUrlOrNull()?.let(SeatClient::trusted) != true) return
-        started = true
-        awaitHome(view, 60)
+    // Authentication can traverse the school site more than once. Retire callbacks from
+    // intermediate documents, but only finish routing after the final home hash appears.
+    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+        document++
+        handler.removeCallbacksAndMessages(null)
     }
 
-    private fun awaitHome(view: WebView, remaining: Int) {
-        if (!valid() || view.url?.toHttpUrlOrNull()?.let(SeatClient::trusted) != true) return
+    override fun onPageFinished(view: WebView, url: String?) {
+        if (routed || !valid() || url?.toHttpUrlOrNull()?.let(SeatClient::trusted) != true) return
+        handler.removeCallbacksAndMessages(null)
+        awaitHome(view, ++document, 60)
+    }
+
+    private fun awaitHome(view: WebView, expected: Long, remaining: Int) {
+        fun pending() = !routed && document == expected && valid() &&
+            view.url?.toHttpUrlOrNull()?.let(SeatClient::trusted) == true
+        if (!pending()) return
         view.evaluateJavascript("location.hash.split('?')[0] === '#/mo/home'") { ready ->
-            if (!valid()) return@evaluateJavascript
+            if (!pending()) return@evaluateJavascript
             if (ready == "true") {
+                routed = true
                 view.loadUrl(SeatClient.HOME + "#/mo/" + target)
             } else if (remaining > 0) {
-                handler.postDelayed({ awaitHome(view, remaining - 1) }, 250)
+                handler.postDelayed({ awaitHome(view, expected, remaining - 1) }, 250)
             } else {
                 failure("未能打开学校预约表单，请重试或使用浏览器")
             }

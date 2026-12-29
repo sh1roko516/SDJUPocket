@@ -97,10 +97,10 @@ private fun SeatContent(client: SeatClient, approval: ModuleStore.Admission?, ac
     form?.let { request ->
         val close = {
             form = null
-            revision += 1
+            if (active) revision += 1
         }
         // Revocation must also retire the old form if the switch is re-enabled before recomposition.
-        if (request.approval === approval && client.permits(request.approval)) {
+        if (active && request.approval === approval && client.permits(request.approval)) {
             BookingForm(client, request, close)
         } else {
             LaunchedEffect(request) { close() }
@@ -401,11 +401,17 @@ private fun PlaceDetail(
 ) {
     var period by remember(selection) { mutableStateOf<Period?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    val result = request(selection to period, revision + refresh) { client.availability(selection, period) }
+    // Commit the effective period without issuing another query when the school closes a slot.
+    val requested = remember(selection, revision, refresh) { period }
+    val result = request(selection, revision + refresh) { client.availability(selection, requested) }
     val available = remember(result) { result.value?.spots.orEmpty().filter(Spot::available) }
     var previousPeriods by remember(selection) { mutableStateOf(emptyList<Period>()) }
     val periods = result.value?.periods ?: previousPeriods
-    if (result.value != null) SideEffect { previousPeriods = periods }
+    val selected = result.value?.selectedPeriod
+    if (result.value != null) SideEffect {
+        previousPeriods = periods
+        period = selected
+    }
     val place = selection.place
     InkScaffold(if (selection.room) "研讨室" else "选择座位", onBack = back, actions = {
         RefreshAction(result.loading) { refresh++ }
@@ -437,9 +443,17 @@ private fun PlaceDetail(
                             WindowDropdownPreference(
                                 title = "查询时段", items = periods.map { it.label },
                                 selectedIndex = periods.indexOf(period).coerceAtLeast(0),
-                                onSelectedIndexChange = { period = periods[it] },
+                                onSelectedIndexChange = { index ->
+                                    if (period != periods[index]) {
+                                        period = periods[index]
+                                        refresh++
+                                    }
+                                },
                             )
                         }
+                    }
+                    if (requested != null && selected != null && requested != selected) {
+                        Hint("原时段已关闭，当前显示 ${selected.label} 的空位。")
                     }
                     if (open == null) {
                         Hint("当前仅供查询，学校预约表单已停用。")

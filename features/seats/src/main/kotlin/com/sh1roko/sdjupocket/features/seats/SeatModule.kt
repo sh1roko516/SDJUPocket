@@ -69,6 +69,6 @@ internal class SeatQueries(
         if (selection.room) return@withContext source.roomDetails(selection)
         val periods = source.periods(selection)
         val time = period?.takeIf { it in periods } ?: periods.firstOrNull() ?: return@withContext Availability()
-        Availability(periods, source.spots(selection, time))
+        Availability(periods, source.spots(selection, time), selectedPeriod = time)
     }
 }

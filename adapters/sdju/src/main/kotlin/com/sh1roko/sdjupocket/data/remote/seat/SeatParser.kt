@@ -94,7 +94,7 @@ object SeatParser {
             capacity(detail).takeIf(String::isNotBlank)?.let { add("预约人数  $it") }
             val people = detail.optInt("signInPerson")
             if (people > 0) add("签到人数  $people 人")
-            if (info == null) add("当日开放情况请查看学校预约页") else {
+            if (info == null) add("学校未提供当日开放情况") else {
                 val start = axisTime(info.text("start_time"))
                 val end = axisTime(info.text("end_time"))
                 if (start != null && end != null) add("开放时段  $start – $end")
@@ -129,7 +129,7 @@ object SeatParser {
             row.text("status_name", "statusName", "statusname", "renege_name", "reason"),
             row.text("seat_tips_zh", "seminar_tips_zh"),
         ).filter(String::isNotBlank).distinct().joinToString("\n")
-        return Entry(title.ifBlank { "查看预约详情" }, time, status)
+        return Entry(title.ifBlank { if (violation) "违约记录" else "预约记录" }, time, status)
     }
 
     fun current(data: JSONArray) = SeatPage(records = data.rows().filter { it.optInt("type") in 1..4 }.map { entry(it, false) })
