@@ -55,6 +55,12 @@ class ReminderSourcesTest {
         assertEquals(tomorrow, reminderWakeAt(null, true, now, zone))
         val item = courseReminders(now, window, SchoolId("test"))!!.single()
         assertEquals(Instant.parse("2026-09-21T22:30:00Z").toEpochMilli(), item.at)
+        assertTrue(item.firstSlot)
+        val projection = courseSnapshot(now, window, SchoolId("test"))!!
+        val trial = RoutineEngine.trial(
+            Routine(), ReminderInputs(courses = projection.items, courseDays = projection.days), RoutineClock(now, zone),
+        )
+        assertEquals(true, trial.matches[RoutineCondition.FIRST_TOMORROW])
         val meter = ElecReading("room-a", "2026-09-21", 1.2, 0.0)
         assertEquals(PowerReading(0.0, tomorrow - day, "room-a"), powerReading("room-a", meter, zone))
     }

@@ -36,6 +36,8 @@ internal object ReminderEngine {
             return ReminderResult(state, ReminderKind.entries.associateWith { kind ->
                 val enabled = state.settings.active && state.settings.rule(kind).enabled
                 ReminderRecord(now, blocked, nextAt = next.takeIf { enabled })
+            }, state.settings.routines.associate { rule ->
+                rule.id to ReminderRecord(now, blocked, nextAt = next.takeIf { !state.settings.paused && rule.enabled })
             })
         }
 
@@ -138,10 +140,14 @@ internal object ReminderEngine {
             }
             ReminderRecord(now, outcome, count, nextAt)
         }
+        val routines = RoutineEngine.evaluate(
+            scope, state, inputs, RoutineClock(now, zone), notificationsAllowed, preview, receipts, deliver,
+        )
         val updated = if (preview) state else state.copy(
             last = records, ownerScope = scope, evaluatedAt = now, deliveries = sent, power = power,
+            routineRecords = routines.records, routineRuns = routines.runs,
         )
-        return ReminderResult(updated, records)
+        return ReminderResult(updated, records, routines.records)
     }
 
     private fun updatePower(

@@ -8,6 +8,11 @@ package com.sh1roko.sdjupocket.automation
 internal class ReminderReceipts private constructor() {
     private var posted: Map<String, ReminderDelivery>? = null
     private var consumed: PowerCursor? = null
+    private val completed = mutableMapOf<String, Long>()
+
+    fun acceptedRoutine(id: String, at: Long) {
+        completed[id] = at
+    }
 
     fun accepted(deliveries: Map<String, ReminderDelivery>, power: PowerCursor?) {
         posted = deliveries
@@ -26,11 +31,14 @@ internal class ReminderReceipts private constructor() {
             try {
                 return evaluateAndSave(receipts)
             } catch (failure: Exception) {
-                val deliveries = receipts.posted ?: throw failure
+                if (receipts.posted == null && receipts.completed.isEmpty()) throw failure
+                val deliveries = receipts.posted ?: previous.deliveries
                 // No stale next check, pending meter event or school projection may escape.
                 // A posted power alert must still consume the crossing that produced it.
                 val checkpoint = previous.copy(
                     evaluatedAt = now, deliveries = deliveries.toMap(), power = receipts.consumed ?: previous.power,
+                    routineRuns = previous.routineRuns + receipts.completed,
+                    routineRecords = previous.routineRecords - receipts.completed.keys,
                 )
                 try {
                     recover(checkpoint)

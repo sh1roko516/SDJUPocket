@@ -37,29 +37,30 @@ internal suspend fun reminderInputs(
     school: SchoolSources.Visit<*>,
     modules: ModuleSnapshot,
     now: Long,
-    settings: ReminderSettings,
+    sources: Set<ReminderKind>,
     zone: ZoneId,
 ): ReminderInputs {
-    if (!settings.active || owner.isBlank() || now <= 0L) return ReminderInputs()
+    if (sources.isEmpty() || owner.isBlank() || now <= 0L) return ReminderInputs()
+    fun enabled(kind: ReminderKind) = kind in sources && modules.enabled(kind.sourceModule)
     val session = ServiceLocator.sessionStore
     fun current() = session.generation == generation && session.isLoggedIn && session.loginName == owner &&
         school.current() && ServiceLocator.modules.current === modules
     currentCoroutineContext().ensureActive()
     if (!current()) return ReminderInputs()
 
-    val courses = if (settings.shouldRead(ReminderKind.COURSE, modules)) readLocal {
+    val courses = if (enabled(ReminderKind.COURSE)) readLocal {
         val host = ServiceLocator.schedule
         if (host.visit.key !== school) return@readLocal null
-        courseReminders(now, host.localWindow(campusDate(now, zone)), school.source.id)
+        courseSnapshot(now, host.localWindow(campusDate(now, zone)), school.source.id)
     } else null
-    val room = if (settings.shouldRead(ReminderKind.ELECTRICITY, modules) && current()) {
+    val room = if (enabled(ReminderKind.ELECTRICITY) && current()) {
         readLocal { ServiceLocator.readElectricityRoom().takeIf(String::isNotBlank) }
     } else null
     val power = if (room != null) readLocal {
         val reading = ServiceLocator.electricity.read { latest(room, campusDate(now, zone)) }
         powerReading(room, reading, zone)
     } else null
-    val homework = if (settings.shouldRead(ReminderKind.HOMEWORK, modules) && current()) {
+    val homework = if (enabled(ReminderKind.HOMEWORK) && current()) {
         readLocal {
             ServiceLocator.study.read {
                 deadlines(now)?.map { ReminderItem(it.key, it.deadline) }
@@ -69,7 +70,9 @@ internal suspend fun reminderInputs(
 
     currentCoroutineContext().ensureActive()
     if (!current()) return ReminderInputs()
-    return ReminderInputs(courses, homework, power?.takeIf { it.sourceId == ServiceLocator.electricityRoom })
+    return ReminderInputs(
+        courses?.items, homework, power?.takeIf { it.sourceId == ServiceLocator.electricityRoom }, courses?.days,
+    )
 }
 
 private fun campusDate(now: Long, zone: ZoneId) = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -98,11 +101,17 @@ private fun ScheduleProjection.reminderEntries(date: LocalDate, now: Long): List
 
 internal fun courseReminders(
     now: Long, window: ScheduleWindow, school: SchoolId = SchoolId.Sdju,
-): List<ReminderItem>? {
+): List<ReminderItem>? = courseSnapshot(now, window, school)?.items
+
+internal data class CourseSnapshot(val items: List<ReminderItem>, val days: Set<LocalDate>)
+
+internal fun courseSnapshot(now: Long, window: ScheduleWindow, school: SchoolId): CourseSnapshot? {
+    val available = mutableSetOf<LocalDate>()
     val zone = window.schoolCalendar.zone
     val today = campusDate(now, zone)
     val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
         val entries = window[date]?.reminderEntries(date, now) ?: return@mapNotNull null
+        available.add(date)
         entries.mapNotNull lesson@{ entry ->
             val start = try {
                 LocalTime.parse(entry.startTime)
@@ -114,10 +123,13 @@ internal fun courseReminders(
             val id = entry.customId?.let { reminderDigest("custom", it) }
                 ?: reminderDigest("lesson", entry.originalName)
             // Preserve the original school's sent tokens across upgrades.
-            ReminderItem(if (school == SchoolId.Sdju) id else reminderDigest("school", school.value, id), at)
+            ReminderItem(
+                if (school == SchoolId.Sdju) id else reminderDigest("school", school.value, id),
+                at, firstSlot = entry.slot == 1,
+            )
         }
     }
-    return if (days.isEmpty()) null else days.flatten().distinct()
+    return if (days.isEmpty()) null else CourseSnapshot(days.flatten().distinct(), available)
 }
 
 /** The meter stores a reading day, not a refresh timestamp. The engine enforces the 48h limit. */

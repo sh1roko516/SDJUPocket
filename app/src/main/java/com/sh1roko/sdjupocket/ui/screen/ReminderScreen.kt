@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.sh1roko.sdjupocket.automation.*
+import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.ui.component.*
@@ -27,6 +28,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private sealed interface ReminderEditor {
+    class Basic(val draft: ReminderDraft) : ReminderEditor
+    class Timed(val draft: RoutineDraft) : ReminderEditor
+}
 
 private enum class Operation(val label: String) {
     READ("读取"), SAVE("保存"), TRIAL("试算"), CHECK("检查"),
@@ -43,6 +49,12 @@ internal fun ReminderScreen(
     val modules by moduleStore.state.collectAsState()
     var state by remember(coordinator) { mutableStateOf<ReminderState?>(null) }
     var selected by rememberSaveable { mutableStateOf<ReminderKind?>(null) }
+    var routine by rememberSaveable(stateSaver = RoutineDraft.saver) { mutableStateOf<RoutineDraft?>(null) }
+    val editing = routine
+    var simulation by remember(editing?.rule, modules) { mutableStateOf<RoutineTrial?>(null) }
+    if (active && editing != null) LaunchedEffect(editing.rule, modules) {
+        CampusDataChanges.events.collect { simulation = null }
+    }
     var operation by remember { mutableStateOf<Operation?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var trial by remember(coordinator, selected, selected?.trialActivation(modules)) {
@@ -56,6 +68,7 @@ internal fun ReminderScreen(
         operation = task
         error = null
         trial = null
+        simulation = null
         scope.launch {
             try {
                 action()
@@ -71,6 +84,22 @@ internal fun ReminderScreen(
         }
     }
 
+    // An alarm or a post-save check can finish while this page is visible. Do not trigger
+    // another evaluation, interfere with an edit, or replace a newer explicit read.
+    if (active) LaunchedEffect(coordinator) {
+        ReminderCoordinator.evaluations.collect {
+            val previous = state ?: return@collect
+            if (operation != null || previous.settings.routines.isEmpty()) return@collect
+            try {
+                val latest = coordinator.read()
+                if (state === previous && operation == null && latest.settings == previous.settings) state = latest
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the last visible state. An explicit read still surfaces failures.
+            }
+        }
+    }
     fun read() = run(Operation.READ) { state = coordinator.read() }
     fun checkRules() = run(Operation.CHECK) { state = coordinator.refresh() }
 
@@ -131,41 +160,68 @@ internal fun ReminderScreen(
     }
 
     val saved = current.settings
+    val now by rememberCampusClock(active && !saved.paused && saved.routines.any { it.enabled })
+    // A refresh can publish a newer evaluation than the last half-minute tick.
+    val clock = remember(now, current, coordinator.zone) { RoutineClock(System.currentTimeMillis(), coordinator.zone) }
     val draft = selected?.takeIf { modules.supported(it.sourceModule) }?.let { kind ->
         rememberSaveable(kind, saver = ReminderDraft.saver) { ReminderDraft(kind, saved.rule(kind)) }
     }
-    val dirty = draft != null && draft.rule != saved.rule(draft.kind)
+    val editor = remember(editing, draft) {
+        when {
+            editing != null -> ReminderEditor.Timed(editing)
+            draft != null -> ReminderEditor.Basic(draft)
+            else -> null
+        }
+    }
+    val dirty = editing?.changed ?: (draft != null && draft.rule != saved.rule(draft.kind))
     val locked = operation != null
     LaunchedEffect(draft?.rule, notifications) { trial = null }
+    fun closeEditor() {
+        selected = null
+        routine = null
+    }
     fun save(next: ReminderSettings) = run(Operation.SAVE) {
         state = coordinator.save(saved, next)
-        selected = null
+        closeEditor()
     }
     val back: () -> Unit = {
         when {
             operation != null -> Toast.makeText(context, "正在${operation?.label}，请稍候", Toast.LENGTH_SHORT).show()
             dirty -> leaving = true
-            draft != null -> selected = null
+            editor != null -> closeEditor()
             else -> onBack()
         }
     }
-    androidx.compose.runtime.SideEffect { guardExit(active && (dirty || locked || draft != null)) }
+    androidx.compose.runtime.SideEffect { guardExit(active && (dirty || locked || editor != null)) }
     LaunchedEffect(active, requestedExit, locked, dirty) {
         if (active && requestedExit && !locked) {
             if (dirty) leaving = true else onBack()
         }
     }
     AnimatedDetailPage(
-        target = draft, isDetail = { it != null }, previousPage = { null }, label = "reminder editor",
+        target = editor, isDetail = { it != null }, previousPage = { null }, label = "reminder editor",
         active = active && !dirty && !locked, retainBase = true, onBack = back,
-    ) { page ->
-        if (page == null) {
+    ) { target ->
+        if (target == null) {
             ReminderList(
-                current, modules, coordinator.zone, permission, active && !locked && draft == null, back,
+                current, modules, coordinator.zone, clock, notifications, permission, active && !locked && editor == null, back,
                 onPause = { save(saved.copy(paused = it)) },
-                onEdit = { selected = it }, onCheck = ::checkRules,
+                onEdit = { selected = it }, onRoutine = { routine = RoutineDraft(it) }, onCheck = ::checkRules,
             )
-        } else if (modules.supported(page.kind.sourceModule)) {
+        } else if (target is ReminderEditor.Timed) {
+            RoutineEditor(
+                target.draft, current, modules, coordinator.zone, clock, notifications, active && !locked && target === editor,
+                operation == Operation.SAVE, operation == Operation.TRIAL, permission,
+                simulation.takeIf { target === editor }, back, onSave = ::save,
+            ) { rule ->
+                run(Operation.TRIAL) {
+                    val version = CampusDataChanges.revision
+                    val result = coordinator.previewRoutine(rule)
+                    if (moduleStore.current === modules && CampusDataChanges.revision == version) simulation = result
+                }
+            }
+        } else if (target is ReminderEditor.Basic && modules.supported(target.draft.kind.sourceModule)) {
+            val page = target.draft
             val activation = page.kind.trialActivation(modules)
             ReminderRuleEditor(
                 page, saved, coordinator.zone, active && !locked && draft === page, operation == Operation.SAVE,
@@ -186,7 +242,7 @@ internal fun ReminderScreen(
     if (leaving) {
         ActionDialog("放弃未保存的更改？", "将保留上次保存的提醒规则。", "放弃", onDismiss = { leaving = false; if (requestedExit) cancelExit() }) {
             leaving = false
-            selected = null
+            closeEditor()
         }
     }
     error?.let { message ->
@@ -199,11 +255,14 @@ private fun ReminderList(
     state: ReminderState,
     modules: ModuleSnapshot,
     zone: ZoneId,
+    clock: RoutineClock,
+    notifications: Boolean,
     permission: @Composable () -> Unit,
     enabled: Boolean,
     back: () -> Unit,
     onPause: (Boolean) -> Unit,
     onEdit: (ReminderKind) -> Unit,
+    onRoutine: (Routine?) -> Unit,
     onCheck: () -> Unit,
 ) {
     val settings = state.settings
@@ -217,7 +276,8 @@ private fun ReminderList(
             SettingsRowDivider()
             permission()
         }
-        SettingsSection("提醒规则") {
+        RoutineList(state, modules, zone, clock, notifications, enabled, onRoutine)
+        if (kinds.isNotEmpty()) SettingsSection("提醒规则") {
             kinds.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
                 val rule = settings.rule(kind)
@@ -238,20 +298,23 @@ private fun ReminderList(
                 }
             }
         }
-        SettingsSection("最近检查 · ${zone.reminderLabel}") {
+        val checkable = settings.active && (
+            kinds.any { settings.shouldRead(it, modules) } || settings.routines.any { it.enabled && it.available(modules) }
+        )
+        if (kinds.isNotEmpty() || checkable) SettingsSection("最近检查 · ${zone.reminderLabel}") {
             kinds.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
                 val record = state.last[kind]
                 val last = if (settings.shouldRead(kind, modules)) record else record?.copy(nextAt = null)
                 SettingsRow(kind.title, subtitle = last?.description(zone) ?: "尚未检查")
             }
-            if (kinds.any { settings.shouldRead(it, modules) }) {
-                SettingsRowDivider()
-                SettingsRow("立即检查", subtitle = "符合条件时会发送通知", onClick = onCheck.takeIf { enabled })
+            if (checkable) {
+                if (kinds.isNotEmpty()) SettingsRowDivider()
+                SettingsRow("立即检查", subtitle = "检查已启用的规则。已到点且符合条件时会执行动作。", onClick = onCheck.takeIf { enabled })
             }
         }
         if (kinds.size < ReminderKind.entries.size) Text(
-            "仅显示当前学校可用的提醒，其他规则已保留。",
+            "仅显示当前学校支持的基础提醒，其他规则已保留。",
             style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
         )
@@ -266,12 +329,12 @@ private fun ReminderList(
 internal val ZoneId.reminderLabel: String
     get() = if (this == ReminderEngine.DEFAULT_ZONE) "北京时间" else "校区时间 · $id"
 
-private val reminderTime = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+internal val reminderTime = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 internal fun ReminderRecord.description(zone: ZoneId = ReminderEngine.DEFAULT_ZONE): String = buildString {
     val formatter = reminderTime.withZone(zone)
     append(formatter.format(Instant.ofEpochMilli(at)))
     append(" · ").append(reason.label)
-    if (count > 0) append(" ").append(count).append(" 条")
+    if (count > 0 && reason != ReminderReason.RECORDED) append(" ").append(count).append(" 条")
     if (nextAt != null) append("\n预计下次检查 ").append(formatter.format(Instant.ofEpochMilli(nextAt)))
 }

@@ -65,16 +65,29 @@ internal class ReminderNotifications(private val app: Context) {
 
     fun obsolete(
         posted: List<StatusBarNotification>, owner: String, active: Set<ReminderKind>,
-        inputs: ReminderInputs, settings: ReminderSettings, now: Long,
+        inputs: ReminderInputs, settings: ReminderSettings, clock: RoutineClock,
     ): List<StatusBarNotification> {
+        val now = clock.now
+        val routines by lazy {
+            if (settings.paused) emptyMap() else settings.routines.associateBy { rule ->
+                "$TAG$owner/${RoutineEngine.token(owner, rule, clock)}"
+            }
+        }
         fun tokens(items: List<ReminderItem>?) = items.orEmpty().asSequence()
             .filter { it.eligible && it.at > now }
-            .map { reminderDigest(it.id, it.at.toString()) }.toSet()
+            .map { it.notificationScope() }.toSet()
         val course by lazy { tokens(inputs.courses) }
         val homework by lazy { tokens(inputs.homework) }
         return posted.filterNot { entry ->
             val kind = ReminderKind.entries.getOrNull(entry.id)
             val scope = entry.notification.extras.getString("scope")
+            val condition = entry.notification.extras.getString("condition")
+            if (condition != null) {
+                val rule = routines[entry.tag] ?: return@filterNot false
+                val original = RoutineCondition.entries.firstOrNull { it.name == condition } ?: return@filterNot false
+                return@filterNot original.kind == kind && scope != null &&
+                    RoutineEngine.stillMatches(rule, original, scope, inputs, clock)
+            }
             kind != null && kind in active && entry.tag?.startsWith("$TAG$owner/") == true &&
                 when (kind) {
                     ReminderKind.ELECTRICITY -> inputs.power?.let {
@@ -87,6 +100,11 @@ internal class ReminderNotifications(private val app: Context) {
         }
     }
 
+    private fun ReminderAction.notificationScope(inputs: ReminderInputs): String? {
+        return if (item == null) inputs.power?.let { reminderDigest(it.sourceId) }
+        else item.notificationScope()
+    }
+
     private var channelReady = false
 
     fun send(action: ReminderAction, now: Long, inputs: ReminderInputs, zone: ZoneId): Boolean {
@@ -95,9 +113,9 @@ internal class ReminderNotifications(private val app: Context) {
             PackageManager.PERMISSION_GRANTED) return false
         if (!ReminderCoordinator.notificationsAllowed(app)) return false
         val item = action.item
-        val scope = if (item == null) reminderDigest(inputs.power?.sourceId ?: return false)
-            else reminderDigest(item.id, item.at.toString())
-        val ttl = item?.let { it.at - now } ?: 6 * 60 * 60_000L
+        val scope = action.notificationScope(inputs) ?: return false
+        val ordinaryTtl = item?.let { it.at - now } ?: 6 * 60 * 60_000L
+        val ttl = action.expiresAt?.let { minOf(ordinaryTtl, it - now) } ?: ordinaryTtl
         if (ttl <= 0) return false
         return try {
             if (!channelReady) {
@@ -117,11 +135,15 @@ internal class ReminderNotifications(private val app: Context) {
             val slot = action.kind.ordinal
             val notification = Notification.Builder(app, ReminderCoordinator.CHANNEL)
                 .setSmallIcon(R.drawable.widget_ic_date).setContentTitle("口袋电机")
-                .setContentText(action.kind.notificationText).setContentIntent(target)
+                .setContentText(action.condition?.let { "${it.label}，点此查看" } ?: action.kind.notificationText)
+                .setContentIntent(target)
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setOnlyAlertOnce(true).setAutoCancel(true).setTimeoutAfter(ttl)
                 .setCategory(Notification.CATEGORY_REMINDER)
-                .setExtras(android.os.Bundle().apply { putString("scope", scope) })
+                .setExtras(android.os.Bundle().apply {
+                    putString("scope", scope)
+                    action.condition?.let { putString("condition", it.name) }
+                })
                 .build()
             service.notify("$TAG${action.event.ownerScope}/${action.token}", slot, notification)
             true

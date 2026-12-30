@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.automation.ReminderKind.ELECTRICITY
 import com.sh1roko.sdjupocket.school.SchoolId
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -166,6 +167,92 @@ class ReminderStoreTest {
         assertEquals(quiet.copy(enabled = false), restored.rule(ELECTRICITY))
         assertEquals(rule.copy(enabled = false), restored.rule(COURSE))
         assertTrue(restored.rules.values.none { it.enabled })
+    }
+
+    @Test fun routineEditsClearOnlyAffectedProjectionsAndKeepDeliveryCursorsUntilDeletion() {
+        val store = open()
+        val notify = Routine(enabled = true)
+        val record = Routine(enabled = true, action = RoutineAction.RECORD)
+        val both = settings.copy(routines = listOf(notify, record))
+        val legacy = ReminderEngine.evaluate(owner, store.saveSettings(owner, settings), inputs, at) { true }.state
+        store.save(owner, legacy)
+        val configured = store.saveSettings(owner, both)
+        assertEquals(legacy.copy(settings = both), configured)
+        val result = ReminderRecord(at, ReminderReason.SENT, count = 1)
+        val sent = configured.copy(
+            routineRuns = both.routines.associate { it.id to at },
+            routineRecords = both.routines.associate { it.id to result },
+        )
+        store.save(owner, sent)
+        assertEquals(sent, open().read(owner))
+        assertTrue(open().read("other").routineRuns.isEmpty())
+        val backup = ReminderCodec.encodeSettings(sent.settings)
+        assertEquals(setOf("schema", "paused", "rules", "routines"), backup.keys().asSequence().toSet())
+        assertEquals(both.disabled(), ReminderCodec.decodeSettings(backup))
+        val edit = both.copy(routines = listOf(record, notify.copy(minute = 450, enabled = false)))
+        val changed = store.saveSettings(owner, edit)
+        assertEquals(mapOf(record.id to result), changed.routineRecords)
+        assertEquals(sent.routineRuns, changed.routineRuns)
+        assertEquals(legacy.deliveries, changed.deliveries)
+        assertEquals(legacy.power, changed.power)
+        val paused = store.saveSettings(owner, both.copy(paused = true))
+        assertTrue(paused.routineRecords.isEmpty())
+        assertEquals(sent.routineRuns, paused.routineRuns)
+        val single = store.saveSettings(owner, both.copy(routines = listOf(notify)))
+        assertEquals(mapOf(notify.id to at), single.routineRuns)
+        assertTrue(store.saveSettings(owner, settings).routineRuns.isEmpty())
+        assertEquals(1, JSONObject(disk.values.single()).getInt("schema"))
+        assertEquals(legacy.deliveries, open().read(owner).deliveries)
+    }
+
+    @Test fun malformedRoutinesAndDowngradedSettingsAreRejectedBeforeRestore() {
+        val routine = Routine(enabled = true)
+        val config = settings.copy(routines = listOf(routine))
+        fun fresh() = ReminderCodec.encodeSettings(config)
+        for ((key, bad) in listOf(
+            "id" to "malformed", "enabled" to "true", "minute" to 1440, "minute" to 0.5,
+            "days" to JSONArray("[1,1]"), "days" to JSONArray("[0]"), "days" to JSONArray("[\"1\"]"),
+            "conditions" to JSONArray(), "conditions" to JSONArray("[\"LOW\",\"LOW\"]"),
+            "conditions" to JSONArray("[\"FUTURE\"]"), "all" to 0, "threshold" to "20", "threshold" to 0,
+            "action" to "UNSUPPORTED", "unexpected" to true,
+        )) {
+            val json = fresh()
+            json.getJSONArray("routines").getJSONObject(0).put(key, bad)
+            assertNull(key, ReminderCodec.decodeSettings(json))
+        }
+        assertNull(ReminderCodec.decodeSettings(fresh().put("schema", 1)))
+        assertNull(ReminderCodec.decodeSettings(fresh().put("routines", JSONArray())))
+        val duplicate = fresh()
+        duplicate.getJSONArray("routines").apply { put(getJSONObject(0)) }
+        assertNull(ReminderCodec.decodeSettings(duplicate))
+        assertThrows(IllegalArgumentException::class.java) {
+            open().saveSettings(owner, settings.copy(routines = List(Routine.MAX_RULES + 1) { Routine() }))
+        }
+        assertTrue(disk.isEmpty())
+    }
+
+    @Test fun routineCursorsRejectForeignIdsInvalidTimesAndMismatchedSchemas() {
+        val routine = Routine(enabled = true)
+        val scope = reminderDigest(owner)
+        val source = ReminderState(
+            settings.copy(routines = listOf(routine)), ownerScope = scope, evaluatedAt = at,
+            routineRecords = mapOf(routine.id to ReminderRecord(at, ReminderReason.WAITING)),
+            routineRuns = mapOf(routine.id to at),
+        )
+        val raw = ReminderCodec.encodeState(source)
+        fun reject(edit: JSONObject.() -> Unit) {
+            assertNull(ReminderCodec.decodeState(JSONObject(raw).apply(edit).toString(), scope))
+        }
+        reject { put("schema", 1) }
+        reject { getJSONObject("settings").put("schema", 1) }
+        reject { getJSONObject("routineRuns").put(routine.id, at + 1) }
+        reject { getJSONObject("routineRuns").put(routine.id, "1") }
+        reject { put("routineRuns", JSONObject().put(Routine().id, at)) }
+        reject { getJSONObject("routineRecords").getJSONObject(routine.id).put("count", 2) }
+        reject { getJSONObject("routineRecords").getJSONObject(routine.id).put("nextAt", at) }
+        reject { remove("routineRecords") }
+        val legacy = JSONObject(ReminderCodec.encodeState(ReminderState(ownerScope = scope)))
+        assertNull(ReminderCodec.decodeState(legacy.put("routineRuns", JSONObject()).toString(), scope))
     }
 
     @Test fun invalidRulesAndCoercedBackupTypesAreRejected() {
