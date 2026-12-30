@@ -12,7 +12,7 @@ import java.util.zip.ZipEntry
  * ZipInputStream alone cannot check Unix file types or verify that the directory agrees
  * with the local headers. Validate both, including exact record boundaries, before use.
  */
-internal class PluginArchive(private val bytes: ByteArray) {
+class PluginArchive(private val bytes: ByteArray) {
     private val zip = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
     private data class Entry(
@@ -25,12 +25,13 @@ internal class PluginArchive(private val bytes: ByteArray) {
         val size: Int,
     )
 
-    fun files(): Map<String, String> {
-        require(bytes.size in END_SIZE..PluginCodec.MAX_ARCHIVE_BYTES) { "插件包大小不符合要求" }
+    fun files(extension: Boolean = false): Map<String, String> {
+        require(bytes.size in END_SIZE..MAX_ARCHIVE_BYTES) { "插件包大小不符合要求" }
         val end = bytes.size - END_SIZE
         checkZip(zip.getInt(end) == 0x06054b50 && zip.getInt(end + 4) == 0 && short(end + 20) == 0)
         val count = short(end + 10)
         require(count in 1..256 && short(end + 8) == count) { "插件包条目数不符合要求" }
+        require(!extension || count == 2) { "扩展包仅可包含 manifest.json 和 main.js" }
         val directory = length(end + 16)
         checkZip(directory <= end && length(end + 12) == end - directory)
 
@@ -52,6 +53,8 @@ internal class PluginArchive(private val bytes: ByteArray) {
             val path = bytes.decodeToString(pathStart, pathStart + pathSize)
             val limit = when {
                 path == "manifest.json" -> 64 * 1024
+                extension && path == "main.js" -> 128 * 1024
+                extension -> throw IllegalArgumentException("扩展包仅可包含 manifest.json 和 main.js")
                 path == "views/" || path == "resources/" -> 0
                 viewPath.matches(path) -> 128 * 1024
                 resourcePath.matches(path) -> 2048
@@ -167,6 +170,7 @@ internal class PluginArchive(private val bytes: ByteArray) {
     private fun checkZip(valid: Boolean) = require(valid) { "插件包已损坏或 ZIP 格式不支持" }
 
     companion object {
+        const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
         private const val END_SIZE = 22
         private const val CENTRAL_SIZE = 46
         private const val LOCAL_SIZE = 30

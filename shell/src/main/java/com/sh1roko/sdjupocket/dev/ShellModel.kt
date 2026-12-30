@@ -1,0 +1,114 @@
+package com.sh1roko.sdjupocket.dev
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class ShellState(
+    val inventory: Inventory? = null,
+    val examples: List<Preview> = emptyList(),
+    val selected: Entry? = null,
+    val preview: Preview? = null,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
+internal class ShellModel(app: Application) : AndroidViewModel(app) {
+    private val shelf = ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"))
+    private val state = MutableStateFlow(ShellState())
+    val ui = state.asStateFlow()
+
+    private var pendingDocument: Uri? = null
+
+    init { reload() }
+
+    fun reload() = runIo { readInventory() }
+
+    private fun readInventory(): ShellState {
+        val inventory = shelf.load()
+        val assets = getApplication<Application>().assets
+        val paths = assets.list("examples").orEmpty()
+        val examples = paths.sorted().mapNotNull { path ->
+            try {
+                assets.open("examples/$path").use(Preview::read)
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: java.io.IOException) {
+                null
+            }
+        }
+        return ShellState(inventory, examples, error = if (examples.size != paths.size) "部分内置示例无法读取" else null)
+    }
+
+    fun open(entry: Entry, candidate: Preview? = null) {
+        if (!state.value.busy) state.value = state.value.copy(selected = entry, preview = candidate, error = null)
+    }
+
+    fun close() {
+        if (!state.value.busy) state.value = state.value.copy(selected = null, preview = null, error = null)
+    }
+
+    // After process recreation the document result can arrive before the inventory.
+    fun importFile(uri: Uri) {
+        if (state.value.busy) {
+            pendingDocument = uri
+            return
+        }
+        runIo { previous ->
+            val current = if (previous.inventory == null) readInventory() else previous
+            require(uri.scheme == "content") { "请通过系统文件选择器打开插件" }
+            val resolver = getApplication<Application>().contentResolver
+            val preview = try {
+                checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
+            } catch (_: IllegalArgumentException) {
+                // A document provider can control its own exception messages.
+                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 的 .sdplugin 文件（不超过 256 KiB）")
+            }
+            current.copy(selected = preview.entry, preview = preview)
+        }
+    }
+
+    fun install() = runIo { previous ->
+        val item = checkNotNull(previous.preview)
+        previous.copy(inventory = shelf.install(item), selected = null, preview = null)
+    }
+
+    fun toggle() = runIo { previous ->
+        val selected = checkNotNull(previous.selected)
+        val inventory = shelf.toggle(selected)
+        previous.copy(inventory = inventory, selected = inventory.byId.getValue(selected.spec.id))
+    }
+
+    fun remove(fileName: String) = runIo { previous ->
+        previous.copy(inventory = shelf.remove(fileName), selected = null, preview = null)
+    }
+
+    private fun runIo(operation: (ShellState) -> ShellState) {
+        val previous = state.value.copy(error = null)
+        if (previous.busy) return
+        state.value = previous.copy(busy = true)
+        viewModelScope.launch {
+            state.value = try {
+                withContext(Dispatchers.IO) { operation(previous) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (invalid: IllegalArgumentException) {
+                previous.copy(error = invalid.message?.take(120) ?: "插件格式不正确")
+            } catch (_: Exception) {
+                previous.copy(error = "无法读取或保存插件，请检查文件与可用空间后重试")
+            }
+            pendingDocument?.let {
+                pendingDocument = null
+                importFile(it)
+            }
+        }
+    }
+}

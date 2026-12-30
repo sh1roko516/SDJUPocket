@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 ALIAS = "sdjupocket-ci"
 # Pin the public certificate so a misplaced keystore cannot change the update identity.
 CERT_SHA256 = "15df361661ff87bbe3180684d407ca452c6db55038bb217daaa7dbe298538f13"
-RELEASE = Path("app/build/outputs/apk/release")
+ROOT = Path(".")
 
 
 def sign(unsigned, target, encoded, password):
@@ -40,19 +40,37 @@ def sign(unsigned, target, encoded, password):
         shutil.copyfile(signed, target)
 
 
+def validate_dev_id(apk, expected):
+    tools = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "37.0.0"
+    aapt = tools / ("aapt2.exe" if os.name == "nt" else "aapt2")
+    actual = subprocess.check_output([aapt, "dump", "packagename", apk], text=True).strip()
+    if actual != expected:
+        raise SystemExit(f"Unexpected application ID for {apk.name}. Expected {expected}.")
+
+
 def main():
     encoded = os.environ.pop("CI_KEYSTORE_BASE64", "").strip()
     password = os.environ.pop("CI_KEYSTORE_PASSWORD", "")
-    unsigned = RELEASE / "app-release-unsigned.apk"
-    if not unsigned.is_file() or not (RELEASE.parent / "debug/app-debug.apk").is_file():
+    module = os.environ["APK_MODULE"]
+    dev = os.environ["GITHUB_REF"] == "refs/heads/release/v1.0.x"
+    if module != ("shell" if dev else "app"):
+        raise SystemExit("APK module does not match the workflow branch.")
+    prefix = "SDJUPocket-Dev" if dev else "SDJUPocket"
+    outputs = ROOT / module / "build/outputs/apk"
+    unsigned = outputs / "release" / f"{module}-release-unsigned.apk"
+    debug = outputs / "debug" / f"{module}-debug.apk"
+    if not unsigned.is_file() or not debug.is_file():
         raise SystemExit("Expected both Debug and Release build outputs.")
+    if dev:
+        validate_dev_id(unsigned, "com.sh1roko.sdjupocket.dev")
+        validate_dev_id(debug, "com.sh1roko.sdjupocket.dev.debug")
     if bool(encoded) != bool(password):
         raise SystemExit("Configure both CI_KEYSTORE_BASE64 and CI_KEYSTORE_PASSWORD.")
     if encoded:
         sha = os.environ["GITHUB_SHA"][:7]
         if not re.fullmatch("[0-9a-f]{7}", sha):
             raise SystemExit("Invalid commit SHA.")
-        apk = RELEASE / f"SDJUPocket-ci-{sha}-release.apk"
+        apk = unsigned.parent / f"{prefix}-ci-{sha}-release.apk"
         try:
             sign(unsigned, apk, encoded, password)
         except binascii.Error:
@@ -64,6 +82,7 @@ def main():
         print("::warning::CI signing secrets absent. Keeping unsigned APK in Actions artifacts only.")
         apk = unsigned
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"artifact_name={prefix}-APKs\ndebug_apk={debug.as_posix()}\n")
         output.write(f"release_apk={apk.as_posix()}\nsigned={str(bool(encoded)).lower()}\n")
 
 

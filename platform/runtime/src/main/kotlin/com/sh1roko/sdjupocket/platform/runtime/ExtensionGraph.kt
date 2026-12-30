@@ -1,0 +1,115 @@
+package com.sh1roko.sdjupocket.platform.runtime
+
+import com.sh1roko.sdjupocket.platform.api.Version
+
+/** Validated manifest data only. Neither an id nor a permission declaration establishes trust. */
+data class ExtensionSpec(
+    val id: String,
+    val name: String,
+    val version: String,
+    val provides: List<String>,
+    val requires: List<String>,
+    val dependencies: Map<String, String>,
+    val permissions: List<String>,
+)
+
+/** Readiness concerns dependencies only. A service still needs a binding and a grant before use. */
+data class ExtensionResolution(
+    val ready: Boolean,
+    val issues: List<String>,
+    val providers: Map<String, List<String>>,
+)
+
+object ExtensionGraph {
+    fun resolve(
+        installed: List<ExtensionSpec>,
+        disabled: Set<String> = emptySet(),
+    ): Map<String, ExtensionResolution> {
+        val byId = installed.associateBy { it.id }
+        require(byId.size == installed.size) { "插件标识重复" }
+        val offers = installed.flatMap { spec -> spec.provides.map { it to spec.id } }
+            .groupBy({ it.first }, { it.second })
+        val versions = installed.associate { it.id to version(it.version) }
+        val blockers = byId.mapValues { (id, spec) ->
+            spec.dependencies.mapValues { (dependency, minimum) ->
+                val actual = versions[dependency]
+                when {
+                    dependency == id -> "插件不能依赖自身"
+                    actual == null -> "缺少插件 $dependency"
+                    actual < version(minimum) -> "$dependency 需要 $minimum 或更高版本"
+                    dependency in disabled -> "$dependency 已停用"
+                    else -> null
+                }
+            }
+        }
+
+        // Package ids cannot contain '@'. A capability@major becomes available once, no
+        // matter how many extensions provide it. Only rooted dependency chains can start.
+        val waiting = mutableMapOf<String, MutableList<String>>()
+        val counts = mutableMapOf<String, Int>()
+        for ((id, spec) in byId) {
+            if (id in disabled || blockers.getValue(id).values.any { it != null }) continue
+            val needs = spec.dependencies.keys + spec.requires
+            counts[id] = needs.size
+            for (need in needs) waiting.getOrPut(need) { mutableListOf() }.add(id)
+        }
+        fun reachable(exclude: String? = null): Set<String> {
+            val remaining = counts.toMutableMap()
+            if (exclude != null) remaining.remove(exclude)
+            val queue = ArrayDeque(remaining.filterValues { it == 0 }.keys)
+            val ready = mutableSetOf<String>()
+            val available = mutableSetOf<String>()
+            fun publish(key: String) {
+                if (!available.add(key)) return
+                for (consumer in waiting[key].orEmpty()) {
+                    val count = remaining[consumer] ?: continue
+                    remaining[consumer] = count - 1
+                    if (count == 1) queue.add(consumer)
+                }
+            }
+            while (queue.isNotEmpty()) {
+                val id = queue.removeFirst()
+                ready.add(id)
+                publish(id)
+                byId.getValue(id).provides.forEach(::publish)
+            }
+            return ready
+        }
+
+        val ready = reachable()
+        return byId.mapValues { (id, spec) ->
+            // Even when a fallback breaks a cycle, never offer a provider that can only
+            // start through this consumer. Candidate order is for display, not selection.
+            val independent = if (id in ready && spec.requires.isNotEmpty()) reachable(id) else ready
+            val providers = spec.requires.associateWith { key ->
+                offers[key].orEmpty().filter { it in independent }
+            }
+            val issues = mutableListOf<String>()
+            if (id in disabled) {
+                issues.add("已停用")
+            } else {
+                for ((dependency, problem) in blockers.getValue(id)) {
+                    if (dependency !in ready || problem != null) {
+                        issues.add(problem ?: "$dependency 依赖未满足或存在循环")
+                    }
+                }
+                for ((key, candidates) in providers) {
+                    if (candidates.isNotEmpty()) continue
+                    val others = offers[key].orEmpty().filter { it != id }
+                    issues += when {
+                        others.isEmpty() -> "缺少能力 $key 的提供者"
+                        others.all { it in disabled } -> "$key 的提供者已停用"
+                        else -> "$key 的提供者依赖未满足或存在循环"
+                    }
+                }
+            }
+            ExtensionResolution(id in ready, issues, providers)
+        }
+    }
+
+    private fun version(text: String): Version {
+        val parts = text.split('.')
+        require(parts.size == 3) { "插件版本号应为三段非负整数" }
+        return Version(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
+    }
+}

@@ -1,5 +1,7 @@
 # 口袋电机开发手册
 
+> 新平台入口为 [shell](../shell)。在本地运行 `./gradlew :checkModuleBoundaries :platform:runtime:test :shell:testDebugUnitTest :shell:lintDebug :shell:assembleDebug :shell:assembleRelease`。Debug 使用 `com.sh1roko.sdjupocket.dev.debug`，Release 使用 `com.sh1roko.sdjupocket.dev`，版本分支 `release/v1.0.x` 通过 CI 测试密钥签名。下方 `:app` 内容描述原应用。两者的安装与数据相互独立。
+
 本手册面向首次接手项目的 Android 开发者，覆盖本地构建、代码入口、数据来源与回归方式。日常修改遵循[开发规范](DEVELOPMENT-STANDARDS.md)，提交和问题反馈见[贡献指南](../CONTRIBUTION.md)。
 
 ## 1. 搭建环境

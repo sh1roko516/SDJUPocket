@@ -8,7 +8,7 @@ import java.security.MessageDigest
 
 /** Offline APIs 1–7. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
-    const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
+    const val MAX_ARCHIVE_BYTES = PluginArchive.MAX_ARCHIVE_BYTES
     const val EXAMS_READ = "academic.exams.read"
     const val COURSE_READ = "schedule.next.read"
     const val ASSIGNMENTS_READ = "study.assignments.read"
