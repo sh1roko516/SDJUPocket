@@ -71,6 +71,13 @@ internal data class PluginRecord(
             pkg, enabled && !blocked, if (blocked) emptySet() else grants, canRollback, origin?.channel, blocked, issuer,
             catalogKind = origin?.kind,
             rollbackVersion = if (canRollback) previousPackage.version else null,
+            rollbackChannel = previousOrigin?.channel.takeIf { canRollback },
+            rollbackIssue = when {
+                canRollback || previousDigest == null -> null
+                previousPackage == null -> RollbackIssue.ArchiveUnavailable
+                directory?.index?.blocks(pkg.id, previousPackage.version) == true -> RollbackIssue.Withdrawn
+                else -> RollbackIssue.Unverified
+            },
         )
     }
 }

@@ -376,6 +376,43 @@ class PluginCatalogStoreTest {
         assertEquals("2.0.0", open().plugin().pkg.version)
     }
 
+    @Test fun confirmedIndexCannotBeExchangedForAnotherWithTheSameKeyAndSequence() {
+        val store = open()
+        val approved = index(1)
+        store.reject(approved.copy(bytes = index(1, row(second)).bytes))
+        store.apply(approved)
+        assertEquals("1.0.0", store.entry().version)
+    }
+
+    @Test fun withdrawalInAnotherChannelRestoresThePreviouslySkippedRecovery() {
+        val store = open()
+        store.installEnabled()
+        store.apply(index(2, row(second) + "," + row(first, channel = "preview")))
+        store.apply(SkipVersion(store.entry(), true))
+        store.apply(index(3, row(second) + "," + row(first, channel = "preview", status = "revoked")))
+        val reopened = open()
+        assertTrue(reopened.plugin().blocked)
+        assertFalse(reopened.state().isSkipped(reopened.entry()))
+        reopened.reject(SkipVersion(reopened.entry(), true))
+        reopened.apply(InstallFromCatalog(second, reopened.entry(), hash(first)))
+        val fixed = open().plugin()
+        assertFalse(fixed.enabled || fixed.blocked || fixed.canRollback)
+        assertEquals(RollbackIssue.Withdrawn, fixed.rollbackIssue)
+    }
+
+    @Test fun expirationDuringSkipDoesNotPersistThePreference() {
+        val store = open()
+        store.installEnabled()
+        store.apply(index(2, row(second)))
+        assertThrows(IllegalArgumentException::class.java) {
+            store.change(ACCOUNT, store.state(), SkipVersion(store.entry(), true)) { commit ->
+                now = EXPIRES
+                commit()
+            }
+        }
+        assertFalse(open().state().isSkipped(store.entry()))
+    }
+
     @Test fun previewWithdrawalAllowsSafeStableRollbackEvenWhenIndexExpires() {
         val store = open()
         store.installEnabled()
@@ -387,6 +424,8 @@ class PluginCatalogStoreTest {
         now = EXPIRES
         val expired = open()
         assertTrue(expired.plugin().blocked && expired.plugin().canRollback)
+        assertEquals("stable", expired.plugin().rollbackChannel)
+        assertNull(expired.plugin().rollbackIssue)
         expired.apply(Rollback(ID))
         assertEquals(old.copy(enabled = false, grants = emptySet()), expired.plugin())
         expired.apply(Grant(ID, READ, true))

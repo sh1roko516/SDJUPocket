@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.ui.component.ActionDialog
@@ -60,6 +61,8 @@ private object OpenPluginDocument : ActivityResultContracts.OpenDocument() {
         super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 }
 
+private enum class ExtensionPanel { Catalog, Versions }
+
 @Composable
 internal fun PluginScreen(
     state: PluginState,
@@ -74,7 +77,7 @@ internal fun PluginScreen(
     val scope = rememberCoroutineScope()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var section by rememberSaveable { mutableStateOf(state.initialSection()) }
-    var browsing by rememberSaveable { mutableStateOf(false) }
+    var panel by rememberSaveable { mutableStateOf<ExtensionPanel?>(null) }
     var choice by remember(active, state) { mutableStateOf<PluginDocument?>(null) }
     var reading by remember(active, state) { mutableStateOf<PluginRead?>(null) }
     var candidate by remember(active, state) { mutableStateOf<PluginCandidate?>(null) }
@@ -97,13 +100,31 @@ internal fun PluginScreen(
         else -> section.kind
     }
     val snapshot = (target as? PluginPage.Import)?.snapshot ?: kind?.let { state.directory(it).catalog }
-    val clock = rememberCampusClock(active && snapshot != null, tickMillis = 1_000L)
+    val managing = panel == ExtensionPanel.Versions
+    val clock = rememberCampusClock(active && (snapshot != null || managing), tickMillis = 1_000L)
+    val freshSources by remember(state, managing, clock) {
+        derivedStateOf<Set<CatalogKind>> {
+            if (!managing) emptySet() else {
+                val now = clock.value.toEpochMilli()
+                CatalogKind.entries.filterTo(mutableSetOf()) { state.directory(it).catalog?.isFresh(now) == true }
+            }
+        }
+    }
     val fresh by remember(snapshot, clock) {
         derivedStateOf { snapshot?.isFresh(clock.value.toEpochMilli()) == true }
     }
-    // Never carry a confirmation across a concurrent package change or catalogue expiry.
-    val expiryMatters = (target as? PluginPage.Preview)?.bundle == null
-    var pending by remember(active, state, section, expiryMatters && fresh, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
+    // A renewal in another source must not close this confirmation. Offline rollbacks
+    // and embedded restores remain available even when the network index expires.
+    var pending by remember(active, state, section, panel, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
+    val expired = when (val change = (pending as? PluginPrompt)?.change) {
+        is PluginChange.ImportCatalog, is PluginChange.InstallFromCatalog -> !fresh
+        is PluginChange.SkipVersion -> if (managing) change.kind !in freshSources else !fresh
+        else -> false
+    }
+    if (expired) LaunchedEffect(pending) {
+        pending = null
+        Toast.makeText(context, "索引已失效，请先更新目录", Toast.LENGTH_SHORT).show()
+    }
 
     val picker = rememberLauncherForActivityResult(OpenPluginDocument) { uri ->
         // If a recreation discarded the requested mode, never reinterpret a catalog pick as local.
@@ -166,7 +187,7 @@ internal fun PluginScreen(
                 candidate = null
                 selectedId = null
             }
-            browsing -> browsing = false
+            panel != null -> panel = null
             else -> onBack()
         }
     }
@@ -198,20 +219,29 @@ internal fun PluginScreen(
         val interactive = available && page == target
         when (page) {
             null -> AnimatedDetailPage(
-                target = browsing, isDetail = { it }, previousPage = { false }, retainBase = true,
+                target = panel, isDetail = { it != null }, previousPage = { null }, retainBase = true,
                 active = interactive, label = "plugin catalogue", onBack = back,
-            ) { catalog ->
+            ) { view ->
                 val source = section.kind
-                if (catalog && source != null) {
+                if (view == ExtensionPanel.Versions) {
+                    val enabled = interactive && managing && pending == null
+                    SubPageScaffold("版本管理", back) {
+                        PluginVersions(
+                            state, freshSources, reading, enabled, pick, online, request,
+                            onSelect = { if (enabled) selectedId = it },
+                        )
+                    }
+                } else if (view == ExtensionPanel.Catalog && source != null) {
                     SubPageScaffold("${source.title}目录", back, Modifier.imePadding()) {
                         CatalogBrowser(
-                            state, fresh, reading is PluginRead.Picked, interactive && browsing, pick, request,
+                            state, fresh, reading is PluginRead.Picked, interactive && view == panel, pick, request,
                             kind = source, onOnline = online,
                         )
                     }
                 } else {
                     ExtensionScaffold(
-                        section, interactive && !browsing && pending == null,
+                        section, interactive && panel == null && pending == null,
+                        onVersions = { panel = ExtensionPanel.Versions },
                         onSection = { section = it }, onBack = back,
                     ) { tab, enabled ->
                         PluginList(
@@ -225,7 +255,7 @@ internal fun PluginScreen(
                             onBundle = {
                                 if (enabled && choice == null && reading == null) reading = PluginRead.OfficialBundle
                             },
-                            onBrowse = { if (enabled && source != null) browsing = true },
+                            onBrowse = { if (enabled && source != null) panel = ExtensionPanel.Catalog },
                             onSelect = { if (enabled) selectedId = it },
                             request = request,
                         )
@@ -237,6 +267,7 @@ internal fun PluginScreen(
                     candidate?.takeIf { it.page === page }?.let {
                         val change = PluginChange.ImportCatalog(
                             it.bytes, page.snapshot.fingerprint, page.snapshot.sequence, page.kind, page.indexUrl,
+                            reviewedHash = page.snapshot.contentHash,
                         )
                         request(PluginPrompt(title, message, action, change))
                     }
@@ -281,7 +312,7 @@ internal fun PluginScreen(
                         onBrowse = { source ->
                             if (interactive) {
                                 section = ExtensionSection.forKind(source)
-                                browsing = true
+                                panel = ExtensionPanel.Catalog
                                 selectedId = null
                             }
                         },
@@ -305,7 +336,9 @@ internal fun PluginScreen(
         }
     }
     problem?.let { issue ->
-        val mode = issue.retry?.takeIf { it !is PluginDocument.Archive || fresh }
+        val mode = issue.retry?.takeIf {
+            it !is PluginDocument.Archive || (if (managing) it.kind in freshSources else fresh)
+        }
         PluginError(issue.message, issue.network != null, onDismiss = { problem = null }, retry = mode?.let { document ->
             {
                 if (problem === issue) {
@@ -315,7 +348,7 @@ internal fun PluginScreen(
             }
         })
     }
-    pending?.let { prompt ->
+    pending?.takeUnless { expired }?.let { prompt ->
         ActionDialog(prompt.title, prompt.message, prompt.action, onDismiss = { pending = null }, enabled = available) {
             if (saving || pending !== prompt) return@ActionDialog
             pending = null
@@ -343,11 +376,11 @@ internal fun PluginScreen(
                             candidate = null
                         }
                         is PluginChange.ImportCatalog -> {
-                            browsing = true
+                            if (!managing) panel = ExtensionPanel.Catalog
                             candidate = null
                         }
                         is PluginChange.Remove -> selectedId = null
-                        is PluginChange.ForgetDirectory, PluginChange.ForgetCatalog -> browsing = false
+                        is PluginChange.ForgetDirectory, PluginChange.ForgetCatalog -> panel = null
                         else -> Unit
                     }
                 } catch (cancelled: CancellationException) {

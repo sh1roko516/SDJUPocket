@@ -65,10 +65,13 @@ internal fun ExtensionScaffold(
     section: ExtensionSection,
     interactive: Boolean,
     onSection: (ExtensionSection) -> Unit,
+    onVersions: () -> Unit,
     onBack: () -> Unit,
     content: @Composable (ExtensionSection, Boolean) -> Unit,
 ) {
-    InkScaffold("扩展管理", onBack, Modifier.imePadding()) { insets ->
+    InkScaffold("扩展管理", onBack, Modifier.imePadding(), actions = {
+        TopBarAction("版本管理", enabled = interactive, onClick = onVersions)
+    }) { insets ->
         InkScrollPane(insets, Modifier.pageWidth(), header = {
             SegmentedTextSwitch(
                 options = ExtensionSection.entries.map { it.label },
