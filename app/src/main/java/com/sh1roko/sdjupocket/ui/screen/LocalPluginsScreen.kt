@@ -188,7 +188,8 @@ private fun LocalExtensionList(model: LocalExtensions, snapshot: LocalPluginSnap
                 WorkspaceHint("本地文件未验签，声明来源「${pkg.source}」由作者填写。请只安装可信文件。")
                 SettingsRow("SHA-256", subtitle = pkg.sha256)
             }
-            SettingsRow("卡片预览", subtitle = "不读取校园数据，不获取任何权限。")
+            TableMappingInfo(pkg, localMode = true)
+            if (pkg.cards.isNotEmpty()) SettingsRow("卡片预览", subtitle = "不读取校园数据，不获取任何权限。")
             pkg.cards.forEach { card ->
                 SettingsRowDivider()
                 SettingsRow(pkg.cardTitle(card))
@@ -208,10 +209,12 @@ private fun LocalExtensionDetails(model: LocalExtensions, snapshot: LocalPluginS
         if (!ready) SettingsRow("设置损坏或扩展不兼容", subtitle = "已停止展示。移除后可从可信来源重新安装。")
         else SettingSwitchRow(
             "启用扩展", item.enabled, { model.run { enable(snapshot, pkg.id, it) } },
-            subtitle = "停用会隐藏本地概览中的卡片，保留设置和便签。", enabled = !model.busy,
+            subtitle = if (pkg.cards.isEmpty()) "停用不移除已导入的记录。" else "停用会隐藏本地概览中的卡片，保留设置和便签。",
+            enabled = !model.busy,
         )
     }
-    if (item in snapshot.enabled) {
+    if (pkg.tableMappings.isNotEmpty()) SettingsSection("表格导入模板") { TableMappingInfo(pkg, localMode = true) }
+    if (item in snapshot.enabled && pkg.cards.isNotEmpty()) {
         var page by remember { mutableStateOf<PluginPageSpec?>(null) }
         if (pkg.pages.isNotEmpty()) SettingsSection("扩展页面") {
             for (spec in pkg.pages) SettingNavRow(pkg.pageTitle(spec)) { page = spec }

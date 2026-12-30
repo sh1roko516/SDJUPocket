@@ -12,7 +12,11 @@ internal data class PluginPackage(
     val apiMin: Int = 1,
     val apiMax: Int = 1,
     val pages: List<PluginPageSpec> = emptyList(),
+    val tableMappings: List<TableMapping> = emptyList(),
 )
+
+/** Header suggestions only. Never evaluated as code, and never given a file or a row. */
+internal data class TableMapping(val target: String, val title: String, val columns: Map<String, String>)
 
 internal data class PluginCard(
     val id: String,

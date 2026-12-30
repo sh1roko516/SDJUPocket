@@ -153,6 +153,7 @@ internal fun PluginDetails(
                 !plugin.ready -> "请先允许${missing.joinToString("、", transform = ::permissionName)}。"
                 paused -> "全部扩展已暂停，恢复后将按此设置显示。"
                 overview == null -> "安全启动期间不会显示扩展卡片或页面。"
+                pkg.cards.isEmpty() -> "启用后可在表格导入页选择模板。停用不移除已经导入的记录。"
                 plugin.enabled && pkg.pages.isNotEmpty() && PluginCodec.WEEK_READ in pkg.permissions ->
                     "页面已显示在「更多」底部。符合条件的本周课表页面还会出现在「工作区 → 底栏 → 课表」。"
                 plugin.enabled && pkg.pages.isNotEmpty() -> "页面已显示在「更多」底部。"
@@ -169,6 +170,7 @@ internal fun PluginDetails(
                     !enable && pkg.permissions.isNotEmpty() -> "全部入口将隐藏，当前账号对此${itemName}的所有授权会同时撤销。"
                     !enable -> "全部入口将隐藏，安装包仍会保留。"
                     paused -> "全部扩展仍处于暂停状态，恢复后此${itemName}才会生效。"
+                    pkg.cards.isEmpty() -> "将提供 ${pkg.tableMappings.size} 个表格模板，扩展无法访问文件内容。"
                     pkg.pages.isNotEmpty() -> "将在「更多」显示 ${pkg.pages.size} 个页面，并提供 ${pkg.cards.size} 张可选概览卡片。"
                     else -> "将为当前账号提供 ${pkg.cards.size} 张概览卡片。"
                 }
@@ -179,7 +181,7 @@ internal fun PluginDetails(
     if (paused) SettingsSection("全局状态") {
         PausePlugins(paused, interactive, request)
     }
-    if (plugin.enabled && plugin.ready && !plugin.blocked && !paused) {
+    if (pkg.cards.isNotEmpty() && plugin.enabled && plugin.ready && !plugin.blocked && !paused) {
         if (overview != null) {
             PluginPlacements(overview, plugin, interactive, request)
         } else SettingsSection("安全启动") {
@@ -408,6 +410,8 @@ internal fun ExpandLabel(open: Boolean) {
 
 @Composable
 private fun PluginCards(pkg: PluginPackage, expandFirst: Boolean, itemName: String) {
+    if (pkg.tableMappings.isNotEmpty()) SettingsSection("表格导入模板") { TableMappingInfo(pkg) }
+    if (pkg.cards.isEmpty()) return
     if (pkg.pages.isNotEmpty()) {
         val titles = remember(pkg) { pkg.cards.associate { it.id to pkg.cardTitle(it) } }
         SettingsSection("${itemName}页面 · 启用后显示在「更多」") {

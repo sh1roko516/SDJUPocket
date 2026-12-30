@@ -36,6 +36,12 @@ class DelimitedTableTest {
         }
     }
 
+    @Test fun unicodeSpacesInTemplateHeadersHaveExactApiEightSemantics() {
+        val table = csv("　考场,考场\n一楼,二楼")
+        val mapping = table.suggest(listOf(TableField("place", "地点")), mapOf("place" to "　考场"))
+        assertEquals("　考场", mapping["place"])
+    }
+
     @Test fun malformedAndOversizeInputsAreRejectedBeforeProjection() {
         listOf("a,a\n1,2", "a,\n1,2", "a,b\n1", "a,b\n1,2,3", "a\n\"oops", "a\n\"x\"y", "a\nxy\"",
             "a\n\u202E123", "a\n" + "x".repeat(161), "a\n" + "x\n".repeat(1025),

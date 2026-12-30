@@ -414,6 +414,8 @@ private fun SignedInScreen(
     val managePlugins = route == Destination.Plugins
     val needsPlugins = managePlugins || (!recovery &&
         (route == Destination.OverviewSettings || route == Destination.PluginPage || effectiveTab == MainTab.More ||
+            route == Destination.ScheduleSources || route == Destination.ScheduleCalendar ||
+            route == Destination.ExamsAndGrades ||
             (effectiveTab == MainTab.Schedule && workspace.scheduleView != null) ||
             remember(workspace) { workspace.usesPlugins() }))
     var readFailure by remember { mutableStateOf(false) }

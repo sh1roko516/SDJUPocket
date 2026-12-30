@@ -6,7 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline APIs 1–7. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1–8. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
@@ -14,7 +14,7 @@ internal object PluginCodec {
     const val ASSIGNMENTS_READ = "study.assignments.read"
     const val WEEK_READ = "schedule.week.read"
     const val EXAM_SUMMARY_READ = "academic.exams.summary.read"
-    const val API = 7
+    const val API = 8
 
     fun compatible(min: Int, max: Int, permissions: Set<String>): Boolean =
         min in 1..API && max >= min && permissions.all { permission ->
@@ -62,7 +62,7 @@ internal object PluginCodec {
         }
         api.only("min", "max")
         manifest.only("id", "name", "source", "version", "api", "kind", "requires", "permissions",
-            "network", "resources", "cards", "pages")
+            "network", "resources", "cards", "pages", "tableMappings")
         val id = manifest.string("id")
         require(id.length <= 96 && pluginId.matches(id) && !id.startsWith("host.") && !id.startsWith("official.")) {
             "插件标识无效或属于宿主保留名称"
@@ -93,7 +93,8 @@ internal object PluginCodec {
         val expected = mutableSetOf("manifest.json").apply { addAll(resources.keys) }
         val ids = mutableSetOf<String>()
         val cards = manifest.list("cards")
-        require(cards.size in 1..8) { "插件需提供 1 至 8 张卡片" }
+        val mappings = tableMappings(manifest, min)
+        require(cards.size <= 8 && (cards.isNotEmpty() || mappings.isNotEmpty())) { "请提供表格模板或 1 至 8 张卡片" }
         val contributions = cards.map { item ->
             require(item is PluginObject) { "插件卡片声明无效" }
             item.only("id", "title", "view", "settings")
@@ -115,8 +116,36 @@ internal object PluginCodec {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
         return PluginPackage(
             id, name, release, source, permissions, contributions, digest, min, max,
-            pages.values.toList(),
+            pages.values.toList(), mappings,
         )
+    }
+
+    private fun tableMappings(manifest: PluginObject, min: Int): List<TableMapping> {
+        if ("tableMappings" !in manifest) return emptyList()
+        val items = manifest.list("tableMappings")
+        require(min >= 8 && items.size in 1..4) { "表格模板需要 API 8，每个扩展支持 1 至 4 个模板" }
+        val names = mutableSetOf<Pair<String, String>>()
+        fun text(value: String) = label(value, 40).also {
+            require(it == it.trim(' ')) { "模板标题和列名首尾不能含空格" }
+        }
+        return items.map { item ->
+            require(item is PluginObject) { "表格模板格式无效" }
+            item.only("target", "title", "columns")
+            val target = item.string("target")
+            val title = text(item.string("title"))
+            require(names.add(target to title)) { "同类模板标题重复" }
+            val required = listOf("name", "date", "start", "end")
+            val optional = when (target) {
+                "schedule" -> listOf("place")
+                "exams" -> listOf("place", "type", "seat")
+                else -> throw IllegalArgumentException("未知的表格用途")
+            }
+            val columns = item.obj("columns")
+            columns.only(*(required + optional).toTypedArray())
+            val labels = (required + optional.filter { it in columns }).associateWith { text(columns.string(it)) }
+            require(labels.values.distinct().size == labels.size) { "模板中的列名重复" }
+            TableMapping(target, title, labels)
+        }
     }
 
     private fun pages(manifest: PluginObject, minApi: Int, owner: String): Map<String, PluginPageSpec> {

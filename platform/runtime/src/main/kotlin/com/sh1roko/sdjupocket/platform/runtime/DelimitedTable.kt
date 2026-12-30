@@ -7,6 +7,21 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeParseException
 
+/** Backups carry modified UTF-8 and do not pass through the CSV reader. Validate both paths here. */
+fun String.validTableField(): Boolean {
+    if (length > 160 || trim() != this) return false
+    var i = 0
+    while (i < length) {
+        val code = codePointAt(i)
+        when (Character.getType(code)) {
+            Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(),
+            Character.PARAGRAPH_SEPARATOR.toInt(), Character.SURROGATE.toInt() -> return false
+        }
+        i += Character.charCount(code)
+    }
+    return true
+}
+
 /** A consumer declares the fields it needs. No provider receives a URI, context or handle. */
 data class TableField(
     val id: String, val title: String, val required: Boolean = true, val aliases: List<String> = emptyList(),
@@ -31,6 +46,9 @@ class TableRow internal constructor(private val values: Map<String, String>) {
 }
 
 data class TablePreview<T : Any>(val records: List<T>, val duplicates: Int)
+
+/** Only these locally generated errors are suitable for the picker UI. */
+class TableFormatException internal constructor(message: String) : IllegalArgumentException(message)
 
 /** Bounded UTF-8 CSV. One physical line per record so preview errors always identify the input line. */
 class DelimitedTable private constructor(
@@ -90,13 +108,25 @@ class DelimitedTable private constructor(
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
-                val count = input.read(buffer, 0, minOf(buffer.size, MAX_BYTES + 1 - bytes.size()))
+                val count = try {
+                    input.read(buffer, 0, minOf(buffer.size, MAX_BYTES + 1 - bytes.size()))
+                } catch (_: IllegalArgumentException) {
+                    throw TableFormatException("文件读取失败，请重新选择")
+                }
                 if (count == -1) break
-                require(count in 1..MAX_BYTES - bytes.size()) { "文件无法读取或超过 512 KiB" }
+                if (count !in 1..MAX_BYTES - bytes.size()) throw TableFormatException("文件无法读取或超过 512 KiB")
                 bytes.write(buffer, 0, count)
             }
+            return try {
+                parse(bytes.toByteArray())
+            } catch (e: IllegalArgumentException) {
+                throw TableFormatException(e.message ?: "请检查表格格式")
+            }
+        }
+
+        private fun parse(bytes: ByteArray): DelimitedTable {
             val text = try {
-                bytes.toByteArray().decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
+                bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
             } catch (_: CharacterCodingException) {
                 throw IllegalArgumentException("请将表格另存为 UTF-8 编码的 CSV 文件")
             }
@@ -104,7 +134,7 @@ class DelimitedTable private constructor(
             val rows = mutableListOf<Pair<Int, List<String>>>()
             for ((index, line) in text.lineSequence().withIndex()) {
                 if (line.isBlank()) continue
-                val columns = split(line, index + 1)
+                val columns = split(line, index + 1, header = headers == null)
                 val names = headers
                 if (names == null) {
                     require(columns.none { it.isBlank() || it.length > 40 } && columns.distinct().size == columns.size) {
@@ -121,7 +151,7 @@ class DelimitedTable private constructor(
             return DelimitedTable(headers, rows)
         }
 
-        private fun split(line: String, number: Int): List<String> {
+        private fun split(line: String, number: Int, header: Boolean): List<String> {
             val cells = mutableListOf<String>()
             var pos = 0
             do {
@@ -149,7 +179,8 @@ class DelimitedTable private constructor(
                     value.append(ch)
                 }
                 require(!quoted) { "第 $number 行引号未闭合，不支持跨行单元格" }
-                cells += value.toString().trim()
+                // API 8 labels reject ASCII padding but allow other spaces as significant characters.
+                cells += if (header) value.toString().trim(' ') else value.toString().trim()
                 pos++ // consume comma, including a trailing empty field
             } while (pos <= line.length)
             return cells
