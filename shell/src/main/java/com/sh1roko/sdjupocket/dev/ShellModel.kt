@@ -53,6 +53,27 @@ internal data class ShellState(
     val error: String? = null,
 )
 
+// A new manifest can change a preference's type or remove a service entirely. Never reuse old
+// navigation arguments or drafts with a different package, even on a concurrent inventory refresh.
+internal fun ShellState.reconciledWith(before: Inventory?): ShellState {
+    val current = inventory ?: return this
+    val valid = pages.takeWhile { page ->
+        val id = when (page) {
+            is SettingsPage.Plugin -> page.id
+            is SettingsPage.Service -> page.owner
+            is SettingsPage.Access -> page.id
+            else -> return@takeWhile true
+        }
+        val entry = current.byId[id]
+        entry != null && before?.byId?.get(id)?.digest == entry.digest &&
+            (page !is SettingsPage.Service || page.capability in entry.spec.inputs)
+    }
+    val installed = selected?.let { current.byId[it.spec.id] }
+    val invalid = preview == null && selected != null && selected.digest != installed?.digest
+    return if (invalid) copy(selected = null, pages = emptyList(), outcome = null, display = null)
+    else copy(pages = valid, selected = if (preview != null) selected else installed)
+}
+
 internal class ShellModel(app: Application) : AndroidViewModel(app) {
     // Initialize on the IO dispatcher. A missing bundled adapter never trusts a local replacement.
     private val shelf by lazy {
@@ -81,15 +102,19 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         reload()
         // A different activity can revoke a grant, switch accounts or uninstall the current plugin.
         viewModelScope.launch {
-            ExtensionShelf.revisions.collect { discardStalePage() }
+            ExtensionShelf.revisions.collect { discardStaleInventory() }
         }
     }
 
-    private fun discardStalePage(): Boolean {
-        val frame = state.value.display?.frame ?: return false
-        if (frame.generation == ExtensionShelf.revisions.value) return false
+    private fun discardStaleInventory(): Boolean {
+        val current = state.value
+        if (current.busy && !current.running) return false // This may be our own pending change.
+        val generation = current.display?.frame?.generation ?: current.inventory?.revision ?: return false
+        if (generation == ExtensionShelf.revisions.value) return false
         stopComputation()
-        dismissPage(ComputeResult.Failure.STALE)
+        // Remove a stale confirmation (including a matching id/version that was reinstalled).
+        state.value = ShellState(examples = current.examples)
+        runIo { readInventory().copy(error = ComputeResult.Failure.STALE.hint) }
         return true
     }
 
@@ -138,7 +163,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkExpiry() {
-        if (discardStalePage()) return
+        if (discardStaleInventory()) return
         val current = state.value
         val inventory = current.inventory ?: return
         val school = inventory.school
@@ -300,11 +325,13 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
             val resolver = getApplication<Application>().contentResolver
             val preview = try {
                 checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
+            } catch (invalid: InvalidPageSignature) {
+                throw invalid
             } catch (_: IllegalArgumentException) {
                 // A document provider can control its own exception messages.
                 throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 至 6 的 .sdplugin 文件（不超过 256 KiB）")
             }
-            current.copy(selected = preview.entry, preview = preview)
+            current.copy(inventory = shelf.load(), selected = preview.entry, preview = preview)
         }
     }
 
@@ -315,14 +342,28 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         previous.copy(inventory = inventory, selected = item.entry.takeIf { it.isPage }, preview = null)
     }
 
+    fun update(old: Entry) = runIo { previous ->
+        val preview = requireNotNull(previous.preview)
+        require(previous.selected == preview.entry && previous.inventory?.byId?.get(old.spec.id) == old)
+        val inventory = shelf.update(old, preview, requireNotNull(previous.inventory).revision)
+        previous.copy(inventory = inventory, selected = inventory.byId.getValue(old.spec.id), preview = null)
+    }
+
+    fun rollback(entry: Entry, previous: Entry) = runIo { state ->
+        require(state.selected == entry && state.preview == null)
+        val inventory = shelf.rollback(entry, previous, requireNotNull(state.inventory).revision)
+        state.copy(inventory = inventory, selected = inventory.byId.getValue(entry.spec.id))
+    }
+
     fun toggle() = runIo { previous ->
         val selected = checkNotNull(previous.selected)
         val inventory = shelf.toggle(selected)
         previous.copy(inventory = inventory, selected = inventory.byId.getValue(selected.spec.id))
     }
 
-    fun remove(fileName: String) = runIo { previous ->
-        previous.copy(inventory = shelf.remove(fileName), selected = null, preview = null)
+    fun remove(fileName: String, expected: Entry? = null) = runIo { previous ->
+        val inventory = shelf.remove(fileName, expected, requireNotNull(previous.inventory).revision)
+        previous.copy(inventory = inventory, selected = null, preview = null)
     }
 
     private fun runIo(operation: (ShellState) -> ShellState) {
@@ -331,7 +372,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         state.value = previous.copy(busy = true)
         viewModelScope.launch {
             state.value = try {
-                withContext(Dispatchers.IO) { operation(previous) }.let { next ->
+                withContext(Dispatchers.IO) { operation(previous) }.reconciledWith(previous.inventory).let { next ->
                     if (next.inventory?.needsStoreRecovery == true) next.copy(
                         damagedStore = true, error = ComputeResult.Failure.DAMAGED.hint,
                     ) else next
@@ -345,6 +386,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 previous.copy(error = "无法读取或保存插件，请检查文件与可用空间后重试")
             }
+            if (discardStaleInventory()) return@launch
             watchExpiry()
             pendingDocument?.let {
                 pendingDocument = null
