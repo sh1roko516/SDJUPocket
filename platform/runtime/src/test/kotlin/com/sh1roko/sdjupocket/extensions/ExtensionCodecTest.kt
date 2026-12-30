@@ -1,7 +1,9 @@
 package com.sh1roko.sdjupocket.extensions
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.CRC32
@@ -39,6 +41,81 @@ class ExtensionCodecTest {
 
     private fun reject(bytes: ByteArray) {
         assertThrows(IllegalArgumentException::class.java) { ExtensionCodec.decode(bytes) }
+    }
+
+    private val toggle = """{"key":"compact","title":"紧凑","type":"toggle","default":"true"}"""
+    private val choice = """{"key":"sort","title":"排序","type":"choice","options":["时间","名称"],"default":"名称"}"""
+    private val range = """{"key":"items","title":"数量","type":"range","min":5,"max":505,"step":5,"default":"25"}"""
+    private val text = """{"key":"note","title":"备注","type":"text","default":""}"""
+    private val input = """{"capability":"campus.study.read@1","title":"学习来源"}"""
+    private val sample = """{"capability":"demo.study.page@1","preview":"模拟作业"}"""
+
+    private fun format2(settings: String = "", inputs: String = "", samples: String = "") =
+        manifest.replaceFirst(
+            """"format":1""",
+            """"format":2,"settings":[$settings],"inputs":[$inputs],"samples":[$samples]""",
+        )
+
+    @Test fun preservesFormatOneAndRequiresAllThreeNewFieldsInFormatTwo() {
+        assertEquals(ExtensionCodec.decode(pack()), ExtensionCodec.decode(pack(format2())))
+        reject(pack(manifest.replaceFirst("1", "2")))
+        reject(pack(format2().replaceFirst("2", "1")))
+        reject(pack(format2().replaceFirst("2", "3")))
+        for (field in listOf("settings", "inputs", "samples")) {
+            reject(pack(format2().replace("\"$field\":[],", "")))
+            reject(pack(format2().replace("\"$field\":[]", "\"$field\":[1]")))
+        }
+    }
+
+    @Test fun settingRulesApplyToSavedValuesAsWellAsTheManifest() {
+        val spec = ExtensionCodec.decode(pack(format2("$toggle,$choice,$range,$text", input, sample)))
+        assertEquals(mapOf("campus.study.read@1" to "学习来源"), spec.inputs)
+        assertEquals(mapOf("demo.study.page@1" to "模拟作业"), spec.samples)
+        assertEquals(listOf("compact", "sort", "items", "note"), spec.settings.map { it.key })
+        assertTrue(spec.settings.all { it.accepts(it.default) })
+        val (compact, sort, items, note) = spec.settings
+        assertTrue(compact.accepts("false"))
+        assertFalse(compact.accepts("True"))
+        assertTrue(sort.accepts("时间"))
+        assertFalse(sort.accepts("0"))
+        assertTrue(items.accepts("5") && items.accepts("505"))
+        for (invalid in listOf("0", "510", "7", "05", "+5", "５", " 5", "5.0")) {
+            assertFalse(items.accepts(invalid))
+        }
+        assertTrue(note.accepts("📖".repeat(40)))
+        assertFalse(note.accepts("📖".repeat(41)))
+        assertFalse(note.accepts("abc\u202edef"))
+    }
+
+    @Test fun rejectsInvalidSettingsAndOutOfRangeDefaults() {
+        for (invalid in listOf(
+            "$toggle,$toggle", text.replace("note", "Bad"), text.replace("note", "a".repeat(33)),
+            text.replace("备注", " 备注"), text.replace("text", "url"),
+            toggle.replace("\"true\"", "1"), toggle.replace("true", "yes"),
+            toggle.replace("}", ""","options":[]}"""),
+            choice.replace("时间", "名称"), choice.replace("时间", ""), choice.replace("\"时间\"", "2"),
+            choice.replaceFirst("\"时间\",", ""), choice.replaceFirst("名称", "课程"),
+            range.replace("505", "507"), range.replace("505", "510"), range.replace("505", "5"),
+            range.replace("505", "10005"), range.replace("505", "\"505\""),
+            range.replace("step\":5", "step\":0"), range.replace("25", "025"), range.replace("25", "26"),
+        )) reject(pack(format2(invalid)))
+        val sixteen = (1..16).joinToString { text.replace("note", "note_$it") }
+        assertEquals(16, ExtensionCodec.decode(pack(format2(sixteen))).settings.size)
+        reject(pack(format2("$sixteen,$text")))
+    }
+
+    @Test fun inputsAndSamplesMustReferenceTheCorrectVersionAndSideOfTheContract() {
+        reject(pack(format2(inputs = "$input,$input")))
+        reject(pack(format2(samples = "$sample,$sample")))
+        reject(pack(format2(inputs = input.replace("@1", "@2"))))
+        reject(pack(format2(inputs = input.replace("campus.study.read", "demo.study.page"))))
+        reject(pack(format2(samples = sample.replace("demo.study.page", "campus.study.read"))))
+        reject(pack(format2(samples = sample.replace("模拟作业", "例".repeat(121)))))
+        reject(pack(format2(inputs = input.replace("学习来源", "例".repeat(49)))))
+        reject(pack(format2(inputs = input.replace("}", ""","extra":1}"""))))
+        val nine = (1..9).joinToString { input.replace("read@", "read$it@") }
+        val contracts = (1..9).joinToString { "\"campus.study.read$it@1\"" }
+        reject(pack(format2(inputs = nine).replace("[\"campus.study.read@1\"]", "[$contracts]")))
     }
 
     @Test fun readsDeclarationsOnlyAndKeepsLegacyPackagesScriptFree() {
