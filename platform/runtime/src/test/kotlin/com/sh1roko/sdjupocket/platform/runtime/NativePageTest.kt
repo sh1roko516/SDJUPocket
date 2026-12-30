@@ -30,6 +30,87 @@ class NativePageTest {
         assertThrows(json.take(160), IllegalArgumentException::class.java) { page(json, previous) }
     }
 
+    private val spans = """{"row":0,"col":1,"label":"课程","hint":"教室","span":2,"tone":"accent"}"""
+    private val grid = """{"id":"days","type":"grid","label":"日期","columns":["一","二"],"rows":["上","下",""],"cells":[$spans,{"row":1,"col":0,"label":"","enabled":0}],"activeColumn":0}"""
+    private val pager = """{"id":"week","type":"pager","label":"日期","index":1,"count":3}"""
+    private val field = """{"label":"姓名","value":"","max":3}"""
+    private val form = """{"id":"edit","type":"form","label":"编辑","fields":[$field],"submit":"保存"}"""
+
+    @Test fun pagerAndBackAreBoundToTheCurrentFrame() {
+        val forward = render(section("body", "", pager))
+        val nested = forward.dropLast(1) + ""","back":1}"""
+        val start = page(nested)
+        val back = PageEvent("@back", "")
+        assertTrue(start.accepts(back))
+        assertFalse(start.accepts(PageEvent("@back", "0")))
+        assertTrue(start.accepts(PageEvent("week", "open")))
+        assertTrue(start.accepts(PageEvent("week", "next")))
+        assertFalse(start.accepts(PageEvent("week", "previous")))
+        val last = page(patch(pager.replace(""""index":1""", """"index":3""")), start)
+        assertFalse(last.accepts(PageEvent("week", "next")))
+        assertTrue(last.accepts(PageEvent("week", "previous")))
+        assertTrue(last.accepts(back))
+        assertFalse(page(forward, start).accepts(back))
+        reject(nested.replace(""""back":1""", """"back":0"""))
+        reject(patch(pager).dropLast(1) + ""","back":1}""", start)
+        for (invalid in listOf(":0,", ":4,")) reject(forward.replace(":1,", invalid))
+        reject(forward.replace(":3}", ":31}"))
+    }
+
+    @Test fun sparseGridAcceptsOnlyAnchorsAndAvailableEmptyCells() {
+        val before = render(section("body", "", grid))
+        val frame = page(before)
+        for (value in listOf("0,1", "0,0", "2,0", "2,1")) assertTrue(frame.accepts(PageEvent("days", value)))
+        for (value in listOf("1,1", "1,0", "3,0", "2,2", "00,1", "-1,0", "1,", "0a1", "", "0,1,0")) {
+            assertFalse(value, frame.accepts(PageEvent("days", value)))
+        }
+        val sparse = page(patch(grid.dropLast(1) + ""","empty":0}"""), frame)
+        assertTrue(sparse.accepts(PageEvent("days", "0,1")))
+        assertFalse(sparse.accepts(PageEvent("days", "0,0")))
+        for (broken in listOf(
+            before.replace(spans, "$spans,$spans"),
+            before.replace(""""col":0""", """"col":1"""),
+            before.replace(""""span":2""", """"span":0"""),
+            before.replace(""""span":2""", """"span":2147483647"""),
+            before.replace(""""activeColumn":0""", """"activeColumn":2"""),
+            before.replace("accent", "pink"), before.replace("教室", "室".repeat(81)),
+            before.replace(""""row":0""", """"row":3"""), before.replace(""""col":1""", """"col":2"""),
+            before.replace(""""一","二"""", ""), before.replace(""""label":"课程"""", """"name":"课程""""),
+        )) reject(broken)
+    }
+
+    @Test fun gridLimitIncludesImplicitCellsAndUnaffectedSectionsAfterPatch() {
+        fun matrix(id: String, width: Int, height: Int): String {
+            fun labels(n: Int) = List(n) { "\"\"" }.joinToString(",")
+            return """{"id":"$id","type":"grid","label":"格","columns":[${labels(width)}],"rows":[${labels(height)}],"cells":[]}"""
+        }
+        val left = section("one", "", matrix("a", 7, 16))
+        val before = page(render(left + "," + section("two", "", matrix("b", 1, 16))))
+        assertTrue(before.accepts(PageEvent("a", "15,6")))
+        reject(patch(matrix("b", 2, 9)), before)
+        reject(render(section("too", "", matrix("a", 7, 16) + "," + matrix("b", 2, 9))))
+        reject(render(section("wide", "", matrix("a", 8, 1))))
+        reject(render(section("long", "", matrix("a", 1, 17))))
+    }
+
+    @Test fun formValuesAreBoundedAndSubmittedTogetherAsText() {
+        val frame = page(render(section("body", "", form)))
+        for (value in listOf("""[""]""", """["课程"]""", """["🎓A"]""", """["a\"b"]""")) {
+            assertTrue(value, frame.accepts(PageEvent("edit", value)))
+        }
+        for (value in listOf("", "[]", "[1]", """ ["a"]""", """["OK",""]""", """["🎓🎓"]""", """[" a"]""",
+            """["a\u202eb"]""", """["\uD800"]""", """["a"],"extra":1""", """["a\nb"]""")) {
+            assertFalse(value, frame.accepts(PageEvent("edit", value)))
+        }
+        for (invalid in listOf(
+            form.replace(":3", ":0"), form.replace(":3", ":97"), form.replace(""""value":""""", """"value":"超长默认值""""),
+            form.replace(field, ""), form.replace(field, List(9) { field }.joinToString(",")), form.replace("保存", ""),
+        )) reject(patch(invalid), frame)
+        val many = page(patch(form.replace(field, List(8) { field.replace(":3", ":96") }.joinToString(","))), frame)
+        val values = List(8) { "\"" + "课".repeat(96) + "\"" }.joinToString(",", "[", "]")
+        assertFalse(many.accepts(PageEvent("edit", values)))
+    }
+
     @Test fun acceptsOnlyCurrentInteractiveActionsInCanonicalForm() {
         val frame = page(full)
         assertTrue(frame.accepts(PageEvent("reset", "")))

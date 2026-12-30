@@ -1,12 +1,14 @@
 package com.sh1roko.sdjupocket.platform.runtime
 
+import com.sh1roko.sdjupocket.extensions.PluginJson
 import com.sh1roko.sdjupocket.extensions.PluginObject
 
 data class PageEvent(val target: String, val value: String)
 
-data class NativePage(val state: String, val sections: List<PageSection>) {
+data class NativePage(val state: String, val sections: List<PageSection>, val back: Boolean = false) {
     /** Validate against the last accepted frame, including the direction of a toggle. */
     fun accepts(event: PageEvent): Boolean {
+        if (event.target == "@back") return back && event.value.isEmpty()
         for (section in sections) {
             val node = section.nodes.firstOrNull { it.id == event.target } ?: continue
             return when (node) {
@@ -14,6 +16,14 @@ data class NativePage(val state: String, val sections: List<PageSection>) {
                 is PageNode.Toggle -> node.enabled && event.value == (if (node.checked) "0" else "1")
                 is PageNode.Selection -> node.enabled && node.options.indices.any {
                     it != node.selected && event.value == it.toString()
+                }
+                is PageNode.Grid -> node.acceptsCell(event.value)
+                is PageNode.Form -> node.acceptsSubmission(event.value)
+                is PageNode.Pager -> when (event.value) {
+                    "previous" -> node.index > 1
+                    "next" -> node.index < node.count
+                    "open" -> true
+                    else -> false
                 }
                 is PageNode.Text, is PageNode.Progress, is PageNode.Record, is PageNode.Metrics -> false
             }
@@ -60,6 +70,59 @@ sealed interface PageNode {
         override val hint get() = ""
     }
 
+    data class Pager(
+        override val id: String, override val label: String, val index: Int, val count: Int,
+    ) : PageNode {
+        override val hint get() = ""
+    }
+
+    data class Grid(
+        override val id: String, override val label: String, val columns: List<String>, val rows: List<String>,
+        val cells: List<Cell>, val activeColumn: Int? = null, val empty: Boolean = true,
+    ) : PageNode {
+        override val hint get() = ""
+
+        data class Cell(
+            val row: Int, val col: Int, val label: String, val hint: String = "", val span: Int = 1,
+            val tone: String = "normal", val enabled: Boolean = true,
+        )
+
+        // The interior of a spanning cell is occupied, even when empty spaces are clickable.
+        internal fun acceptsCell(value: String): Boolean {
+            if (value.length !in 3..4) return false
+            val row = value.substringBefore(',').toIntOrNull() ?: return false
+            val col = value.substringAfter(',').toIntOrNull() ?: return false
+            if (row !in rows.indices || col !in columns.indices || value != "$row,$col") return false
+            val cell = cells.firstOrNull { it.col == col && row in it.row until it.row + it.span }
+            return if (cell == null) empty else cell.enabled && row == cell.row
+        }
+    }
+
+    data class Form(
+        override val id: String, override val label: String, val fields: List<Field>, val submit: String,
+    ) : PageNode {
+        override val hint get() = ""
+
+        data class Field(val label: String, val value: String, val max: Int) {
+            fun accepts(text: String) = text.isEmpty() || validExtensionLabel(text, max)
+        }
+
+        internal fun acceptsSubmission(value: String): Boolean {
+            if (!value.startsWith('[') || value.length > 1536 || value.encodeToByteArray().size > 1536) return false
+            val values = try {
+                val message = PluginJson("""{"values":$value}""", maxStringLength = 96).parse()
+                message.only("values")
+                message.list("values")
+            } catch (_: IllegalArgumentException) {
+                return false
+            }
+            return fields.size == values.size && fields.indices.all { index ->
+                val text = values[index]
+                text is String && fields[index].accepts(text)
+            }
+        }
+    }
+
     sealed interface Selection : PageNode {
         val options: List<String>
         val selected: Int
@@ -80,6 +143,7 @@ sealed interface PageNode {
 /** The bridge bounds the wire size before parsing. No partial mutation is visible on rejection. */
 object NativePageCodec {
     private const val MAX_NODES = 96
+    private const val MAX_GRID_SLOTS = 128
     private val identifier = Regex("[a-z][a-z0-9_-]{0,31}")
 
     fun apply(previous: NativePage?, message: PluginObject): NativePage {
@@ -93,19 +157,29 @@ object NativePageCodec {
                 else -> false
             }
         })
-        val sections = when (message.string("op")) {
+        val operation = message.string("op")
+        val sections = when (operation) {
             "render" -> render(previous, message)
             "patch" -> patch(requireNotNull(previous), message)
             else -> throw IllegalArgumentException("不支持的页面操作")
         }
-        if (previous != null && sections == previous.sections) {
-            return if (state == previous.state) previous else previous.copy(state = state)
+        val back = if (operation == "patch") requireNotNull(previous).back else "back" in message
+        if ("back" in message) require(message.int("back") == 1)
+        // Count implicit slots too, and validate the complete result after each patch.
+        var slots = 0
+        for (section in sections) for (node in section.nodes) if (node is PageNode.Grid) {
+            slots += node.rows.size * node.columns.size
+            require(slots <= MAX_GRID_SLOTS)
         }
-        return NativePage(state, sections)
+        if (previous != null && sections == previous.sections) {
+            return if (state == previous.state && back == previous.back) previous else
+                previous.copy(state = state, back = back)
+        }
+        return NativePage(state, sections, back)
     }
 
     private fun render(previous: NativePage?, message: PluginObject): List<PageSection> {
-        message.only("op", "state", "sections")
+        message.only("op", "state", "sections", "back")
         val sections = message.list("sections")
         require(sections.size in 1..32)
         val seen = mutableSetOf<String>()
@@ -165,13 +239,59 @@ object NativePageCodec {
         return string(key).also { require(it.isEmpty() || validExtensionLabel(it, limit)) }
     }
 
-    private fun PluginObject.labels(key: String, count: IntRange, limit: Int): List<String> {
+    private fun PluginObject.labels(key: String, count: IntRange, limit: Int, allowEmpty: Boolean = false): List<String> {
         val values = list(key)
         require(values.size in count)
         return values.map {
-            require(it is String && validExtensionLabel(it, limit))
+            require(it is String && ((allowEmpty && it.isEmpty()) || validExtensionLabel(it, limit)))
             it
         }
+    }
+
+    private fun grid(id: String, label: String, item: PluginObject): PageNode.Grid {
+        item.only("id", "type", "label", "columns", "rows", "cells", "activeColumn", "empty")
+        val columns = item.labels("columns", 1..7, 16, allowEmpty = true)
+        val rows = item.labels("rows", 1..16, 16, allowEmpty = true)
+        val active = if ("activeColumn" in item) item.int("activeColumn").also { require(it in columns.indices) } else null
+        val occupied = BooleanArray(columns.size * rows.size)
+        val cells = item.list("cells")
+        require(cells.size <= occupied.size)
+        val parsed = cells.map { cell ->
+            require(cell is PluginObject)
+            cell.only("row", "col", "label", "hint", "span", "tone", "enabled")
+            val row = cell.int("row")
+            val col = cell.int("col")
+            val span = if ("span" in cell) cell.int("span") else 1
+            require(row in rows.indices && col in columns.indices && span in 1..rows.size - row)
+            for (line in row until row + span) {
+                val index = line * columns.size + col
+                require(!occupied[index])
+                occupied[index] = true
+            }
+            val name = cell.string("label")
+            require(name.isEmpty() || validExtensionLabel(name, 80))
+            val tone = if ("tone" in cell) cell.string("tone") else "normal"
+            require(tone == "normal" || tone == "accent" || tone == "urgent")
+            PageNode.Grid.Cell(row, col, name, cell.optionalLabel("hint", 80), span, tone,
+                "enabled" !in cell || cell.flag("enabled"))
+        }
+        return PageNode.Grid(id, label, columns, rows, parsed, active, "empty" !in item || item.flag("empty"))
+    }
+
+    private fun form(id: String, label: String, item: PluginObject): PageNode.Form {
+        item.only("id", "type", "label", "fields", "submit")
+        val fields = item.list("fields")
+        require(fields.size in 1..8)
+        val submit = item.string("submit")
+        require(validExtensionLabel(submit, 24))
+        val parsed = fields.map { field ->
+            require(field is PluginObject)
+            field.only("label", "value", "max")
+            val result = PageNode.Form.Field(field.string("label"), field.string("value"), field.int("max"))
+            require(validExtensionLabel(result.label, 24) && result.max in 1..96 && result.accepts(result.value))
+            result
+        }
+        return PageNode.Form(id, label, parsed, submit)
     }
 
     private fun parseNode(item: Any?): PageNode {
@@ -183,6 +303,15 @@ object NativePageCodec {
         val hint = item.optionalLabel("hint", if (type == "record") 256 else 160)
         val enabled = "enabled" !in item || item.flag("enabled")
         return when (type) {
+            "grid" -> grid(id, label, item)
+            "form" -> form(id, label, item)
+            "pager" -> {
+                item.only("id", "type", "label", "index", "count")
+                val index = item.int("index")
+                val count = item.int("count")
+                require(count in 1..30 && index in 1..count)
+                PageNode.Pager(id, label, index, count)
+            }
             "text" -> {
                 item.only("id", "type", "label", "hint")
                 PageNode.Text(id, label, hint)
