@@ -2,6 +2,7 @@
     <string name="app_name">口袋电机 Dev</string>
     <color name="ic_launcher_background">#124D67</color>
     <string-array name="example_guide">
+        <item>demo.focus|设置专注时长和轮数，运行插件计算总时长</item>
         <item>demo.tasks|选择数据来源，调整排序和每页数量</item>
         <item>demo.campus|提供校园任务样例，可设置小组任务</item>
         <item>demo.personal|提供个人任务样例，可设置清单名称</item>
@@ -10,5 +11,5 @@
         <item>demo.course-selection|同时依赖学校适配器和教务会话</item>
         <item>school.sdju|提供校内教务会话能力</item>
     </string-array>
-    <string name="start_tip">安装任务清单和两个任务来源，再到「设置」里切换来源、查看示例。</string>
+    <string name="start_tip">安装「专注计划」，再打开插件详情，点击「运行一次」。</string>
 </resources>

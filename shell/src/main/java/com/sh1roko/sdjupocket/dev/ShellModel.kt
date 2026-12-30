@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -31,6 +33,8 @@ internal data class ShellState(
     val preview: Preview? = null,
     val pages: List<SettingsPage> = emptyList(),
     val busy: Boolean = false,
+    val running: Boolean = false,
+    val outcome: ComputeResult? = null,
     val error: String? = null,
 )
 
@@ -40,6 +44,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     val ui = state.asStateFlow()
 
     private var pendingDocument: Uri? = null
+    private var computation: Job? = null
 
     init { reload() }
 
@@ -66,18 +71,48 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun settings(page: SettingsPage) {
+        stopComputation()
         val current = state.value
         if (current.busy || page in current.pages || current.inventory == null) return
         state.value = current.copy(pages = current.pages + page, error = null)
     }
 
     fun close() {
+        stopComputation()
         val current = state.value
         if (current.busy) return
         state.value = if (current.pages.isEmpty()) {
-            current.copy(selected = null, preview = null, error = null)
+            current.copy(selected = null, preview = null, outcome = null, error = null)
         } else {
             current.copy(pages = current.pages.dropLast(1), error = null)
+        }
+    }
+
+    fun compute() {
+        val current = state.value
+        val entry = current.selected ?: return
+        if (current.busy || current.preview != null || current.pages.isNotEmpty() ||
+            current.inventory?.byId?.get(entry.spec.id) != entry ||
+            !entry.enabled || entry.spec.execution != "compute@1") return
+        state.value = current.copy(busy = true, running = true, outcome = null, error = null)
+        computation = viewModelScope.launch {
+            val result = try {
+                val input = withContext(Dispatchers.IO) { shelf.prepare(entry) }
+                ComputeRunner.run(getApplication(), input)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                ComputeResult.Failure.UNAVAILABLE
+            }
+            ensureActive()
+            state.value = current.copy(outcome = result, error = null)
+        }
+    }
+
+    fun stopComputation() {
+        if (state.value.running) {
+            computation?.cancel()
+            state.value = state.value.copy(busy = false, running = false)
         }
     }
 
@@ -112,7 +147,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
             } catch (_: IllegalArgumentException) {
                 // A document provider can control its own exception messages.
-                throw IllegalArgumentException("无法识别此插件，请选择 SDK 预览格式 1 或 2 的 .sdplugin 文件（不超过 256 KiB）")
+                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1、2 或 3 的 .sdplugin 文件（不超过 256 KiB）")
             }
             current.copy(selected = preview.entry, preview = preview)
         }
@@ -134,7 +169,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runIo(operation: (ShellState) -> ShellState) {
-        val previous = state.value.copy(error = null)
+        val previous = state.value.copy(error = null, outcome = null)
         if (previous.busy) return
         state.value = previous.copy(busy = true)
         viewModelScope.launch {

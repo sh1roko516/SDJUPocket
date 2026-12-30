@@ -6,11 +6,19 @@ plugins {
 android {
     namespace = "com.sh1roko.sdjupocket.dev"
     buildFeatures { buildConfig = true }
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     defaultConfig {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.0.0-dev.35"
+        testInstrumentationRunner = "com.sh1roko.sdjupocket.dev.ComputeChecks"
+        versionCode = 36
+        versionName = "1.0.0-dev.36"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -25,7 +33,7 @@ android {
 // Only the two reviewed sources per example are used. No script runs at build time.
 val examples = listOf(
     "demo.chaoxing", "demo.study-page", "demo.course-selection", "school.sdju",
-    "demo.tasks", "demo.campus", "demo.personal",
+    "demo.focus", "demo.tasks", "demo.campus", "demo.personal",
 )
 val bundles = examples.map { id ->
     tasks.register<Zip>("bundleExample_" + id.replace('.', '_')) {
@@ -39,6 +47,7 @@ val bundles = examples.map { id ->
 }
 val assets = layout.buildDirectory.dir("generated/examples")
 val packageExamples = tasks.register<Sync>("packageExamples") {
+    from(rootProject.file("vendor/quickjs/LICENSE")) { into("licenses/quickjs") }
     from(bundles) { into("examples") }
     into(assets)
 }
