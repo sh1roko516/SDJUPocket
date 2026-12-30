@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- The campus card above the pocket opening. -->
+    <path
+        android:fillColor="#60E2C1"
+        android:pathData="@string/launcher_card_path" />
+
+    <!-- The cutouts echo the rotor in the school emblem and stay visible in themed icons. -->
+    <path
+        android:fillColor="#FFF8EC"
+        android:fillType="evenOdd"
+        android:pathData="@string/launcher_pocket_path" />
+</vector>
