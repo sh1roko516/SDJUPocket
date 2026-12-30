@@ -22,10 +22,11 @@
 | 教务缓存数据库 v8 | v5–v7 的考试、目录、成绩与方案归入上海电机学院。保留原始载荷和采集时间，v7 已分校的课表和规则保持不变 | 用旧库逐级或跨版升级，验证失败回滚及重试。核对同账号、同编号的两校数据及恢复通知互不影响 | [迁移代码](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/AppDatabase.kt)、AcademicSessionsTest |
 | 加密备份 v1–v12 | 均归上海电机学院，继续按所选内容输出最低可用版本。[各代字段与限制](../README.md#备份与恢复)。不迁移系统授权、目录信任和插件包 | 数据维护者复核归属、重复导入和更新顺序。无法识别的版本先停止导入，保留原文件 | BackupCodecTest、ScheduleArchiveTest、RestoreReportTest |
 | 分校课表备份 v13 | 仅供原校以外的适配器使用，正式包未登记第二所学校。仅允许该校课表、来源选择与规则，不能包含凭据和附件 | 只接受同校同账号，验证在附件处理和数据库合并前拒绝不匹配文件。旧客户端不能读取此格式 | SchoolBackupCodecTest、ScheduleArchiveTest |
-| 分校教务备份 v14 | v13 的限定字段加教务记录，可单独导出教务。保留 v13 的学校及附件限制，不扩充旧格式 | 对照同名账号、旧备份、重复恢复、时钟偏差和多份长历史。超限时不得遗漏当前目录已保存的学期。原校按所选内容使用 v1–v12、v15–v17 | SchoolBackupCodecTest、AcademicArchiveTest |
+| 分校教务备份 v14 | v13 的限定字段加教务记录，可单独导出教务。保留 v13 的学校及附件限制，不扩充旧格式 | 对照同名账号、旧备份、重复恢复、时钟偏差和多份长历史。超限时不得遗漏当前目录已保存的学期。原校按所选内容使用 v1–v12、v15–v18 | SchoolBackupCodecTest、AcademicArchiveTest |
 | 原校个性化备份 v15 | 使用 v12 布局，允许包含课表视图选择的私有工作区 v3。恢复不授权，公开模板不携带选择 | 检查旧版文件拒绝混入 v3，校验安装来源和页面，授权失效回到内置周课表 | BackupCodecTest、WorkspacePluginSettingsTest、SchedulePresentationTest |
 | 原校个性化备份 v16 | 使用 v12 布局，私有工作区 v4 含底栏动作或文件夹。公开模板仍用 v1，剔除这两种快捷入口 | 核对文件夹顺序、失效目标、旧版备份、工作区复制和重复导入 | WorkspaceNavigationTest、NavigationEntriesTest、BackupCodecTest |
 | 原校个性化备份 v17 | 使用 v12 布局，私有工作区 v5 含卡片宽度。模板 v2 只多带宽度，不带私有配置 | 验证非活跃方案及隐藏卡、旧模板、新旧版本错配和重置后回退 | WorkspaceCodecTest、WorkspacePluginSettingsTest、BackupCodecTest |
+| 原校个性化备份 v18 | 工作区与提醒设置 schema 2，必须含 1 至 8 条定时自动化。恢复后全关，执行记录不迁移 | 删除最后一条定时规则后使用原有格式。验证旧档、卡片宽度、图片、非法条件及规则标识冲突 | BackupCodecTest、ReminderStoreTest、RoutineEngineTest |
 | 应用内示例与概览快捷操作 | 随身便签、下一节课、作业便签和本周课表分别使用 API 4、2、5 和 6。宿主升级不自动安装或启用示例，工作区格式不变 | 已安装的本地包按整包摘要识别。同标识不同包和目录安装均不会被示例覆盖。移除重装保留卡位，授权需要重新确认 | PluginExampleTest、PluginPlacementTest、PluginStoreTest |
 | 本地声明式插件 API 1 | [稳定契约候选](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/COMPATIBILITY.md)。静态视图和经授权的考试摘要。宿主校验、渲染与导航 | 插件和 SDK 维护者负责双端兼容。可停用、撤权、回滚到可接受的上一版或移除 | Api1StabilityTest、Api1ExamContractTest、SdkCompatibilityTest、PluginStoreTest、PluginRecoveryTest |
 | 本地声明式插件 API 2 | 保留 API 1，增加 [下一节课](../vendor/sdk/examples/next-course)。包含此节点的包要求最低 API 2，单独申请 `schedule.next.read` | 仅前台可见且已授权的卡片可使用本地投影。旧版两位授权记录不会自动获得课程权限 | PluginSurfaceTest、SdkCompatibilityTest、PluginStoreTest、[SDK 课程测试](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/tests/test_api2_course.py) |

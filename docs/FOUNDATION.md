@@ -296,7 +296,7 @@ try {
 | 用电续期 | `data/runtime/` 下的 `ElectricityRenewalScheduler`、`ElectricityRenewalRunner` | 后台入口可独立获取账号、授权状态和续期操作，换号后丢弃过期结果 |
 | 用电凭据 | `data/remote/elec/` 下的 `ElecCredentialProvider`、`ElecCredentialReceiver` | 组件在无页面时也能初始化并访问受限的令牌存取和换票接口 |
 | 课程插件 | `di/PluginSchedule` 中的 `nextLocalCourse` | 将受当前账号保护的读取函数直接交由插件展示层使用，保持授权检查和最小展示范围 |
-| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 课表、学习通与用电通过各自的账号服务读取本地快照。投递受账号和模块快照保护 |
+| 本地提醒 | `automation/ReminderCoordinator`、`automation/ReminderSources` | 基础提醒与定时自动化共用调度。按需读取课表、学习通和当前房间的本机快照。执行受账号、学校、模块与数据修订保护 |
 | 桌面小组件 | `widget/CampusWidget` | 系统独立唤起时可按当前账号读取本地快照 |
 
 复查时在仓库根目录执行 `rg -l '\bServiceLocator\b' app/src/main core contracts features platform`，排除对象声明，再检查新增调用是否能通过构造参数或宿主回调传入。
