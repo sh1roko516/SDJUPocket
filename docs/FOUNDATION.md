@@ -103,7 +103,7 @@
 
 [ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt) 在首次后台读取时组装服务。同一学校访问期、登录代次和课程数据模块启用周期内共享读者。切换学校、切换账号或停用后再启用时，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
 
-[ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 在 `schools` 中按学校登记一组内置适配器。生产包只登记上海电机学院。资讯和教务通过 `project` 取得各自的接口。课表在同一次学校访问中取得适配器和来源目录，三者共享同一次学校选择。选择学校决定从哪个学校读数据。学生在某学期选择教务、手动或 ICS，只改变该校该学期的课表来源。
+[ServiceLocator](../app/src/main/java/com/sh1roko/sdjupocket/di/ServiceLocator.kt) 在 `schools` 中按学校登记一组内置适配器。生产包只登记上海电机学院。资讯和教务通过 `project` 取得各自的接口。课表在同一次学校访问中取得适配器和来源目录，三者共享同一次学校选择。选择学校决定从哪个学校读数据。学生在某学期选择教务、手动、ICS 或表格，只改变该校该学期的课表来源。
 
 | 要保护的数据或操作 | 判断依据 | 切换后行为 |
 | --- | --- | --- |
@@ -129,13 +129,13 @@
 
 新教务响应以解压后的 UTF-8 字节数为准，上限为 1 MiB，与备份单项一致。旧版偏好中的超限快照只读。SQLite 中超过 512 KiB 的课表行按学校、账号和行号单独读取，单行最多 16 MiB，避免把整行塞进 `CursorWindow`。备份导出时，只对超过单项上限的教务副本尝试精简。适配器必须重新解析并比对学期、教学周和每天的课次。无法完整保留或精简后仍超限时提示用户，不能截断、静默跳过或回写原表。
 
-[提供器目录](../platform/runtime/src/main/kotlin/com/sh1roko/sdjupocket/platform/runtime/ProviderCatalog.kt)保留声明顺序并按稳定 ID 分派。宿主从学校装配中取得[课表提供器](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleProviders.kt)，按学校、账号和学期读取教务、手动或 ICS 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
+[提供器目录](../platform/runtime/src/main/kotlin/com/sh1roko/sdjupocket/platform/runtime/ProviderCatalog.kt)保留声明顺序并按稳定 ID 分派。宿主从学校装配中取得[课表提供器](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleProviders.kt)，按学校、账号和学期读取教务、手动、ICS 或表格 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
 
 [提供器组合](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/ProviderPlan.kt)在平台层共享顺序、短路读取、按键匹配、原始来源保留和区间冲突检测。课表按天合并记录，用电按既有策略尝试小程序和 epay。是否允许切换、哪些记录相同、哪些错误允许回落、权限和缓存归属均由各服务决定。参考[接入方式](DEVELOPMENT.md#注册与组合数据提供器)。
 
 [多来源课表](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleComposition.kt)仅计算从最早周一至最晚末周的显示范围，上限 60 周。日常读取只展开请求日期。不同来源先各自应用规则，再按课程名、地点、起止时间匹配。每个来源出现的第 n 条与其他来源的第 n 条匹配，不因同名删掉同一来源的不同课次。时间相交但不同的课程全部保留。合并期间读取者使用 `ScheduleProjection` 或 `rules.entriesOn`，不得直接从合并结果的空日历索引读取课次。只有参与的教务层需要教务规则和联网刷新，七天提醒时限也单独应用于这一层。
 
-手动和 ICS 提供方交出 `ScheduleLoadResult` 后必须保持课表、规则列表和周次集合只读。投影首次使用时按这份结果构建规则索引。日视图、周视图和离线读取者可以并发复用，修改或恢复时创建新结果即可失效。不要把索引按学期键或修订号放到全局缓存，不同账号可能使用相同键和修订号。教务课表与其规则分开保存，每次投影都要用独立读取的对应版本规则。
+手动、ICS 和表格 提供方交出 `ScheduleLoadResult` 后必须保持课表、规则列表和周次集合只读。投影首次使用时按这份结果构建规则索引。日视图、周视图和离线读取者可以并发复用，修改或恢复时创建新结果即可失效。不要把索引按学期键或修订号放到全局缓存，不同账号可能使用相同键和修订号。教务课表与其规则分开保存，每次投影都要用独立读取的对应版本规则。
 
 [LocalSchedulesCodec](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/LocalSchedules.kt) 限制单个学期记录为 1 MiB，每份课表最多 4096 个课次和 4096 条规则。修改时在账号和模块提交锁内核对该行的 `fetchedAt`，整行替换并通知各读取方。备份独立校验本地记录，按学期取较新的完整行，不跨来源合并规则。保留空记录可防止旧备份复活已删除的来源。遇到坏记录必须由用户确认重置，重置仍要校验原版本。
 
@@ -316,7 +316,7 @@ try {
 
 ## 声明式插件页面
 
-内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
+内置模块在构建时链接。外部 `.sdplugin` 文件可提供受限的界面声明和列名映射模板。平台 [DelimitedTable](../platform/runtime/src/main/kotlin/com/sh1roko/sdjupocket/platform/runtime/DelimitedTable.kt) 限制输入并按字段投影。宿主 [TableImport](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/TableImport.kt) 管理单次文件选择、映射、预览与确认。课表按学期存为独立来源，考试按学校和账号分批存储。两个入口均保留业务自己的时间、重复与来源优先级规则。模板不持有行数据或系统权限。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
 
 1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
@@ -333,4 +333,4 @@ try {
 
 [PluginAssignment](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)单次遍历当前会话的作业，生成最近一项的显示文字、剩余时间提示和总数。离开前台后停止订阅完整列表，只在转场中保留显示所需的信息。学习通绑定变化会废弃旧摘要，即使校园账号没有变化。进程重启后重新读取，提醒数据没有作业名且仅包含部分截止时间，不能用于恢复作业列表。
 
-外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
+外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。

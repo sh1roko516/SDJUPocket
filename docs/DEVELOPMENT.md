@@ -106,7 +106,7 @@ flowchart LR
     Session --> Campus[学校服务客户端]
     Repo --> Campus
     VM --> Schedule[课表服务]
-    Schedule --> Local[教务缓存与手动或 ICS 来源]
+    Schedule --> Local[教务缓存与手动、ICS 或表格 来源]
     Local --> DB
     Schedule --> Table[学校课表适配器]
     Table --> Monthly[宿主按月查询]
@@ -204,12 +204,12 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通、教务、�
 - [课表模块登记](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/ScheduleRegistration.kt) 集中声明共享读者、概览卡、三种小组件、周视图标签和二级入口。[ScheduleBindings](../app/src/main/java/com/sh1roko/sdjupocket/modules/ScheduleBindings.kt) 按窗口绑定内容。`ScheduleOverviewViewModel` 负责合并日期、观察本地变更并按学期刷新，`ScheduleViewModel` 只在课表页面及其子页使用。同类课程卡保留各自的日期和显示选项。确认调用方仍在前台且工作区有效后才发起刷新，已启动的请求可交给周课表继续等待。
 - 教务课表由 `SdjuScheduleSource` 选择月份，宿主经 `JwglClient` 完成认证请求，`SdjuScheduleFormat` 将学校响应转换成学期索引，按学校、账号和学期先读内存或 SQLite 再更新网络数据。[课表服务](FOUNDATION.md#课表的来源服务和使用者)统一管理读取。`:app` 负责教务异常、`ScheduleRuleCodec`、缓存、备份和界面。`:contracts:schedule` 定义学校查询和离线格式接口，按日期展开课程并应用显示规则。表头、日历、课程目录与规则使用同一个学期实例。按周渲染仍限于当前周及其相邻周，无课日也保留整列。
 - 学校选择由 `ServiceLocator.schools` 统一持有。`schools.project { it.schedule }` 和 `schools.project { it.notices }` 只提供各自的适配器。`ScheduleSessions` 按学校访问期和登录代次复用仓库，按课程数据模块启用周期创建读者。只有课程视图当前仍有效的 `Editor` 能改来源、规则及上次浏览的学期。
-- 多窗口恢复可能同时改变学校原始课表和手动或 ICS 选择。`readTerm` 比较读取前后的学期修订，发现变化时重读该学期。取消应直接传递。写入时依次校验账号、模块、学校和数据库，网络访问与解析安排在锁外。重新选择同一所学校后不得复用之前已失效的请求。
+- 多窗口恢复可能同时改变学校原始课表和手动、ICS 或表格 选择。`readTerm` 比较读取前后的学期修订，发现变化时重读该学期。取消应直接传递。写入时依次校验账号、模块、学校和数据库，网络访问与解析安排在锁外。重新选择同一所学校后不得复用之前已失效的请求。
 - 切换课表先从 `ScheduleHost.Editor.inventory` 获取当前学期的版本。文件选择器只交付临时读取权限。`ScheduleViewModel.previewIcs` 在后台限长读取并调用 `IcsImport.parse`，直到确认才提交。新增来源时同步检查来源页、学期缓存、规则编辑器、概览、小组件、提醒和插件。使用模拟数据覆盖重复课、同格冲突、损坏文件、切换账号、旧页面迟到写入、重复恢复和跨学期边界。
 - 模块暂时沿用学校的五个时段和学期推算。`AcademicTerm.current` 将 9 月至次年 1 月划为第一学期，2 至 8 月为第二学期，查询月份分别为 11 月和次年 5 月。`Semester.Legacy` 仅为旧数据等场景提供 2026-09-14 起的 18 周默认值。实际学期按返回日期和 `weekIndex` 反推第一个周一，保留没有课程的教学周。调整校历策略时须同时复核缓存学期键和按首周周一归属的规则 ID。
 - 教学日历右上角以短名称显示所选学期。菜单按时间倒序展示本学年两个学期及当前学校与账号在 `course_cache` 中保存的往年学期，只查询学期键，不预加载历史课表。学期偏好按学校与账号保存，原校沿用旧键，兼容旧版仅保存学期编号的偏好。`ScheduleViewModel` 在切换时取消旧任务，只有最近一次有效的主动选择加载成功或命中缓存才更新偏好。窗口单独保存正在浏览的学期，系统重建后先恢复该学期再打开规则草稿或来源页，另一窗口的选择不会覆盖当前编辑目标。账号和实际学期共同限定偏好有效期。概览按当天所在学期加载，不读取课表页预览偏好。备份继续按账号导出所有学期课程缓存及规则，恢复时保留每个学期较新的数据。
 - 从课程卡、提醒或桌面组件跳转时传递目标日期，解锁或恢复窗口后仍按该日期查找学期。旧缓存周数不足或新学期起点改变时，用新课表重新定位。用户主动翻页或选择教学周则取消自动定位。
-- 备份恢复后，每个窗口的概览和周课表分别优先读取本地版本。初次读取完成的依据是本地课程和对应规则均已就绪。缓存读取被取消、规则迟到或损坏时，保留这次本地优先的机会。课表和规则同时变化时，须等对应版本的规则返回才显示教务课程。手动与 ICS 保持自己的规则。规则页在加载和重试期间保留当前编辑草稿，重新核对学期、来源和原始规则后才允许保存。页面恢复后不能复用上一个启用周期的写入权。
+- 备份恢复后，每个窗口的概览和周课表分别优先读取本地版本。初次读取完成的依据是本地课程和对应规则均已就绪。缓存读取被取消、规则迟到或损坏时，保留这次本地优先的机会。课表和规则同时变化时，须等对应版本的规则返回才显示教务课程。手动、ICS 与表格 保持自己的规则。规则页在加载和重试期间保留当前编辑草稿，重新核对学期、来源和原始规则后才允许保存。页面恢复后不能复用上一个启用周期的写入权。
 - 教务接口按代表月份返回可能横跨两个学期的数据。整学期的原始响应保留在 SQLite，`ScheduleIndex` 在仓库线程按日期建立索引并共享重复课程信息。概览按日期展开今天和明天，课表只为当前周和前后各一周创建网格。切周不会访问网络或数据库，首尾周只准备真实存在的相邻页。
 - 点击课表顶部周次打开教学日历。日历按月展示学期内的教学周，只计算日期，不展开课程。跨月的同一周在两个月份均可选，整行对应同一个课表页。重新进入日历时滚动到所选周所在月份；选中后直接定位目标周，普通返回保留原周次。仅在今天属于本学期时显示「回到本周」。
 - 从底栏进入课表时，`LocalTabSettled` 标识标签转场是否完成。转场内优先绘制可见周，转场结束后再分帧准备相邻两周。若用户立即横滑或从日历跳转，目标周直接参与布局，预取范围仍限三周。
@@ -295,7 +295,8 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通、教务、�
 
 - `BackupScreen` 位于更多页的「账号与应用」。使用系统创建、打开文档的选择器，只访问用户指定的文件。密码仅保留在当前页面和本次任务中，进程重建后需重新输入。文件名不含姓名、学号。
 - `BackupRepository` 在进入页面时记录学校访问、校园登录名和登录代次，文件选择结果也受此限制。导出只读取相应归属的记录，失败时尝试清除未完成文件。导入先验证加密文件和归属，再处理附件。`BackupMerge` 在锁外预检课表与规则。合并时使用本机账号主键，提交前再次核对会话与学校。恢复只失效被修改的学期与相应规则，离开备份页会取消尚未完成的任务。
-- 备份 v1 至 v12、v15 至 v19 归属上海电机学院，原校仍按所选内容写入最低适用版本。其他学校用 v13 保存学校标识、登录名、课表和规则。包含教务记录时使用 v14，在上述字段后追加教务区，可只备份教务。学校标识写入加密内容。两个版本均禁止加入其他业务、设置、凭据和图片。手动与 ICS 来源由宿主解码，学校快照用该校的 `SchoolScheduleFormat` 校验。新增适配器时，先验证其他学校的同名账号和旧文件都不能写入。
+- 含表格数据的备份使用 v20。外层长度受限，认证后首字节标记 v4 至 v19 的基础布局，学校与账号检查通过再读带长度的本地考试层，其余字段按基础布局解析。表格课表仍在对应学期本地来源中。导入前验证枚举、大小和格式。库中已有考试按规范化名称、日期和开始时间保留，新增记录与其余数据同事务提交，成功后再更新独立修订。无账号模式不进入此路径。
+- 备份 v1 至 v12、v15 至 v19 归属上海电机学院，原校仍按所选内容写入最低适用版本。其他学校用 v13 保存学校标识、登录名、课表和规则。包含教务记录时使用 v14，在上述字段后追加教务区，可只备份教务。学校标识写入加密内容。两个版本均禁止加入其他业务、设置、凭据和图片。手动、ICS 与表格 来源由宿主解码，学校快照用该校的 `SchoolScheduleFormat` 校验。新增适配器时，先验证其他学校的同名账号和旧文件都不能写入。
 - `BackupCodec` 的 v4 文件以 `SDJUPKT` 和单字节版本开头，后续为随机盐、随机 IV 与带认证标签的密文。使用 PBKDF2-HMAC-SHA256（60 万次，16 字节盐）派生 AES-256 密钥，GCM 使用 12 字节 IV 和 128 位标签。文件头作为附加认证数据。记录部分上限 16 MiB、10 万行、128 个学期，单份课表上限 1 MiB。v4 在 v3 末尾按白名单追加可选的概览和外观设置，不包含 PIN、生物识别或壁纸图像。旧版文件没有个性化配置时保留本机设置。v3 在 v2 数据后追加教务缓存行（类型、毫秒采集时间、长度和二进制内容，单行最大 1 MiB），导入时校验版本、结构、层级和键唯一性。v2 的末尾是字段数量（0 或 2），选中时依次写入学习通账号和密码。解码时用文件的实际版本验证认证标签。v1 末尾的四个 Cookie 字段只校验格式并丢弃。格式调整须增加版本并保留旧文件回归测试。
 - 导出个性化设置且调整过小组件内容时使用 v9。在 v8 的标题图标开关之后用 `writeUTF` 写入偏离默认值的 `WidgetOption` ID 列表，拒绝重复或未知 ID。保留 v8 的规则和附件段。旧备份沿用默认内容。
 - 桌面小组件仅使用非默认外观且导出个性化设置时写入 v8。在 v4 个性化记录之后写入可空的达达码样式（空字符串表示缺失）、Monet 开关和标题图标开关，再写入 v6 规则与附件段。只迁移偏好，动态色由接收设备决定。
@@ -349,7 +350,7 @@ Compose 负责收集并渲染状态。课表、资讯、[学习通、教务、�
 
 ## 4. 持久化与配置边界
 
-[AppDatabase](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/AppDatabase.kt) 当前为 `sdjupocket.db` v8。v8 将 v5 至 v7 的教务缓存迁入 `sdju`，直接复制账号、记录键、采集时间和原始载荷。更早的数据库直接创建新表。课表、规则和教务使用 [SchoolAccountId](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/SchoolAccountId.kt) 生成读写条件。
+[AppDatabase](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/AppDatabase.kt) 当前为 `sdjupocket.db` v9。v9 在原结构上增加 `exam_tables`，不重写教务数据。v8 将 v5 至 v7 的教务缓存迁入 `sdju`，直接复制账号、记录键、采集时间和原始载荷。更早的数据库直接创建新表。课表、规则和教务使用 [SchoolAccountId](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/SchoolAccountId.kt) 生成读写条件。
 
 v7 的 [ScheduleTables](../app/src/main/java/com/sh1roko/sdjupocket/data/local/db/ScheduleTables.kt) 在升级事务内重建两张课表相关表的唯一键。升级前的记录写入 `sdju` 名下，保留行号、时间戳和原始内容。复制在 SQLite 内完成，避免大课表经过 `CursorWindow`。若迁移失败，由事务回滚，保留旧库以便重试。数据库版本和手动备份版本分别演进。
 
@@ -358,6 +359,7 @@ v6 新增独立的课表规则表，不改写原始课表。v5 仅新增教务�
 | 表 | 关键字段或唯一键 | 用途 |
 | --- | --- | --- |
 | `account` | `studentNo` | 将校园账号映射到内部 `accountId` |
+| `exam_tables` | `accountId + schoolId` | v9 增加本地考试批次。每个归属至多 32 批、1024 场、1 MiB，按 256 KiB 读取 |
 | `academic_cache` | `accountId + schoolId + kind` | 考试、成绩目录、分学期成绩及培养方案，v5 新增，v8 增加学校 |
 | `course_cache` | `accountId + schoolId + term` | 学校课表快照或本地来源与采集时间，v2 新增，v7 增加学校 |
 | `schedule_rule` | `accountId + schoolId + ruleId` | 课表规则、启用状态和修改时间，v6 新增，v7 增加学校 |
@@ -552,9 +554,9 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 - [作业摘要](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)按学习页相同的 `isDue` 和 `isUrgent` 规则处理，过滤当前时刻已截止的记录，同刻截止取原列表第一项。标题和课程名归并空白及控制字符，分别限 80 个 UTF-16 码元。时间按上海时区格式化，剩余时间按整分钟向下取整。时间变动只在本地重算，不触发服务请求。
 - `PluginEditorKey` 将恢复的输入绑定到本次登录、工作区及其修订、具体卡位、包摘要和安装来源。`SessionStore` 的随机窗口标识保留至本次登录结束，自动续期不变。它仅用于 UI 恢复，写入仍要核对账号代次、模块和原始快照。工作区里的「应用」只写草稿，概览或插件页的「保存」直接更新当前方案。
 - 私有工作区按内容选择最低版本。任一方案的卡片（含隐藏实例）选择展示组件时使用 v6。未选择展示组件但有显式 `width` 时使用 v5，取值为 `full`、`half`、`left` 或 `right`。自动宽度省略该字段。公开模板仅按导出方案的宽度选择 v2 或 v1。私有工作区无显式宽度、含 `navigation` 时使用 v4，否则有 `scheduleView` 时使用 v3，其他有插件设置的工作区使用 v2，其余使用 v1。每方案最多 64 个概览实例和 512 个页面卡片设置。页内用完整页面 ID 和完整卡片 ID 定位，概览用实例 UUID 定位。复制方案和卡片后分别编辑。公开模板导出不会携带私有插件配置，移除插件不会删除保留位置的备注。
-- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
+- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
 
-在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
+在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
 
 ### 验证可替换的周课表页面
 
@@ -640,7 +642,7 @@ val first = plan.firstAvailable { id -> booksBySource[id]?.firstOrNull() }
 
 #### 接入课表来源
 
-[SchoolAdapters](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt) 接收 `scheduleProviders`。该学校必须先具备 `SchoolService.Schedule` 并注册课表适配器。仅注册候选项不能越过组件开关。沿用默认值时教务、手动和 ICS 均可选。以下登记演示调整顺序并明确停用原因。
+[SchoolAdapters](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt) 接收 `scheduleProviders`。该学校必须先具备 `SchoolService.Schedule` 并注册课表适配器。仅注册候选项不能越过组件开关。沿用默认值时教务、手动、ICS 和表格 均可选。以下登记演示调整顺序并明确停用原因。
 
 ```kotlin
 val providers = ScheduleProviders(
@@ -713,11 +715,13 @@ python -B -m unittest discover -s tools/sdk
 
 ## 声明式 SDK
 
-[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.9.0 支持声明式 API 1 至 7，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/README.md)。学校适配器使用 [JVM 接口 0.2.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/7f91c176c1ee571899209c7839b574c4f7deb20a/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
+[表格模板示例](https://github.com/sh1roko516/SDJUPocket-SDK/tree/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/examples/table-mapping) 使用声明式 API 8。清单可声明 1 至 4 个 `tableMappings`。只贡献模板的包仍需写 `cards: []`。每个模板选择 `schedule` 或 `exams`，使用 `name/date/start/end` 和可选的 `place`，考试还支持 `type/seat`。同类标题、同模板列名各自唯一。模板只提供精确列名建议。宿主选择文件和模板，手动映射优先，确认前仅在内存保留预览。不得为此向扩展传递 URI、读取权限或行内容。
+
+[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.10.0 支持声明式 API 1 至 8，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/README.md)。学校适配器使用 [JVM 接口 0.2.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/62d3268290e1e9bd12adb0d3873ea37ca438b81c/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
 
 构建 Android 应用只需本仓库。`vendor/sdk/` 保存应用使用的示例和兼容样本，`contracts/` 保存应用编译所需的接口。在仓库根目录运行 `python tools/sdk/sync.py --check` 和 `python tools/sdk/sdju.py --check` 即可校验同步文件，不需要访问网络或检出 SDK 仓库。
 
-**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
+**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
 
 ```shell
 python tools/sdk/sync.py --from ../SDJUPocket-SDK
@@ -747,7 +751,7 @@ git diff
 
 [官方组件仓库](https://github.com/sh1roko516/SDJUPocket-Components)还提供 `python -B tools/release.py plan --json`，供签名前比较渠道、已有版本和随应用提供的恢复包。首次发行后，指定 `--previous` 并传入上次发布的签名索引。预演、签后预检和手机导入是三个独立检查点。离线工具无法确认用户手机上是否还保有可回滚的文件。应用构建继续使用锁定的 SDK 输入，不依赖同级工作分支。
 
-官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/7f91c176c1ee571899209c7839b574c4f7deb20a/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
+官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/62d3268290e1e9bd12adb0d3873ea37ca438b81c/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
 
 | 入口 | 确认来源的方法 | 升级与恢复 |
 | --- | --- | --- |
