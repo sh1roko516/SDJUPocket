@@ -144,13 +144,17 @@ def deliver(token, chats, text, documents=()):
             call(token, "sendDocument", {"chat_id": chat, "caption": caption[:1024]}, [("document", path)])
 
 
+def ci_title():
+    return "【口袋电机 Dev CI】" if env("APK_MODULE") == "shell" else "【口袋电机 CI】"
+
+
 def ci_start():
     token = env("TG_BOT_TOKEN")
     chat = env("TG_CHANNEL_ID")
     if not token or not chat:
         print("::notice::CI Telegram notifications not configured.")
         return
-    text = "\n".join(["【口袋电机 CI】⏳ 构建中…", *commit_rows()])
+    text = "\n".join([ci_title() + "⏳ 构建中…", *commit_rows()])
     payload = call(
         token,
         "sendMessage",
@@ -201,12 +205,14 @@ def ci_finish():
         label = "⚠️ 构建成功，未配置 CI 签名"
     sha = env("SHA")
     message_id = env("TG_MESSAGE_ID")
-    rows = ["【口袋电机 CI】" + label, *commit_rows()]
+    rows = [ci_title() + label, *commit_rows()]
     documents, skipped = [], []
     if ok:
-        packages = [(env("DEBUG_APK"), "Debug 调试包")]
+        dev = env("APK_MODULE") == "shell"
+        packages = [(env("DEBUG_APK"), "Dev Debug 调试包" if dev else "Debug 调试包")]
         if signed:
-            packages.append((env("RELEASE_APK"), "Release 测试包（CI 专用签名，不能覆盖正式版）"))
+            kind = "Dev Release 测试包（CI 专用签名，与正式版共存）" if dev else "Release 测试包（CI 专用签名，不能覆盖正式版）"
+            packages.append((env("RELEASE_APK"), kind))
         else:
             rows.append("未签名的 Release 仅保留在 Actions 构建产物中。")
         for path, kind in packages:

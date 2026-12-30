@@ -19,12 +19,18 @@ jobs:
     timeout-minutes: 2
     outputs:
       allowed: ${{ steps.ref.outputs.allowed }}
+      apk_module: ${{ steps.ref.outputs.apk_module }}
     steps:
       - id: ref
         shell: bash
         run: |
           if [[ "$GITHUB_REF" =~ ^refs/heads/(main|release/v[0-9]+\.[0-9]+\.x)$ ]]; then
             echo 'allowed=true' >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_REF" == refs/heads/release/v1.0.x ]]; then
+              echo 'apk_module=shell' >> "$GITHUB_OUTPUT"
+            else
+              echo 'apk_module=app' >> "$GITHUB_OUTPUT"
+            fi
           fi
 
   build:
@@ -35,6 +41,7 @@ jobs:
     timeout-minutes: 30
 
     env:
+      APK_MODULE: ${{ needs.target.outputs.apk_module }}
       EVENT_NAME: ${{ github.event_name }}
       REF_NAME: ${{ github.ref_name }}
       SHA: ${{ github.sha }}
@@ -88,7 +95,7 @@ jobs:
         id: build
         run: >
           bash ./gradlew "-Dorg.gradle.java.home=$JAVA_HOME" --no-daemon --console=plain
-          :build-logic:validatePlugins :foundationCheck :app:assembleDebug :app:assembleRelease
+          :build-logic:validatePlugins :foundationCheck ":${APK_MODULE}:assembleDebug" ":${APK_MODULE}:assembleRelease"
 
       - name: Sign and verify CI Release APK
         id: sign
@@ -101,12 +108,12 @@ jobs:
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SDJUPocket-APKs
+          name: ${{ steps.sign.outputs.artifact_name }}
           # Keep main on the repository default. APKs are already compressed.
           retention-days: ${{ startsWith(github.ref, 'refs/heads/release/') && 3 || 0 }}
           compression-level: 0
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
+            ${{ steps.sign.outputs.debug_apk }}
             ${{ steps.sign.outputs.release_apk }}
           if-no-files-found: error
 
@@ -123,6 +130,6 @@ jobs:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
-          DEBUG_APK: ${{ github.workspace }}/app/build/outputs/apk/debug/app-debug.apk
+          DEBUG_APK: ${{ steps.sign.outputs.debug_apk }}
           RELEASE_APK: ${{ steps.sign.outputs.release_apk }}
         run: python3 .github/scripts/telegram_notify.py ci-finish
