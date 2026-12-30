@@ -94,9 +94,9 @@
 
 **安装自己的插件。** 在「扩展管理 → 本地安装」点「从文件安装」，选择 `.sdplugin` 文件。来源名称由作者填写，请先从可信渠道核对文件。应用只接收声明式卡片和页面，插件无法自行联网。
 
-用 [课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/examples/campus-agenda) 可以把下一节课、近期考试和出门清单放在同一页。启用后在「更多」底部打开「学习日程」，点右上角「管理」即可查看权限。想从概览直达，在「更多 → 个性化 → 工作区 → 动作」添加这个页面并保存，也可在「卡片」添加课前速览。页面功能需要支持插件 API 3 的宿主。
+用 [课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/5b75fce4e081846caa5dc312786acba32611e62f/sdk/examples/campus-agenda) 可以把下一节课、近期考试和出门清单放在同一页。启用后在「更多」底部打开「学习日程」，点右上角「管理」即可查看权限。想从概览直达，在「更多 → 个性化 → 工作区 → 动作」添加这个页面并保存，也可在「卡片」添加课前速览。页面功能需要支持插件 API 3 的宿主。
 
-想让同一张卡在不同位置显示不同内容，可以试试 [学习便签](https://github.com/sh1roko516/SDJUPocket-SDK/tree/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/examples/study-focus)。在概览的「学习速览」点「设置」，选择显示下一节课、近期考试或一句提醒。再从「更多 → 今日学习」打开插件页面，单独设置显示顺序。工作区里复制的卡片也可各自修改。需要支持插件 API 4 的宿主。
+想让同一张卡在不同位置显示不同内容，可以试试 [学习便签](https://github.com/sh1roko516/SDJUPocket-SDK/tree/5b75fce4e081846caa5dc312786acba32611e62f/sdk/examples/study-focus)。在概览的「学习速览」点「设置」，选择显示下一节课、近期考试或一句提醒。再从「更多 → 今日学习」打开插件页面，单独设置显示顺序。工作区里复制的卡片也可各自修改。需要支持插件 API 4 的宿主。
 
 [作业便签](vendor/sdk/examples/assignment-focus)在概览和「更多 → 作业提醒」显示待交总数与最近截止的一项作业。可分别开关作业和提交提示。登录学习通并授权后，口袋电机会复用学习页的数据，首次显示时按需同步。只有倒计时在不足 24 小时时标红。需要支持插件 API 5 的宿主。
 
@@ -119,11 +119,11 @@
 | 安装第三方维护者的插件 | 扩展管理 → 社区插件 | 输入 HTTPS 索引地址或从文件导入。签名可选，未签名时请自行核实来源 |
 | 尝试内置示例或自己编写的插件 | 扩展管理 → 本地安装 | 选择示例或导入 `.sdplugin`。本地文件不具有目录认证 |
 
-官方组件和社区插件共用同一套 [SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 与数据权限。官方身份仅由口袋电机项目的签名确认。开发者可以使用[同一个工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/catalog/README.md)发布免签社区目录。官方组件从[独立仓库的发行页](https://github.com/sh1roko516/SDJUPocket-Components/releases)获取更新，首批发布前仍可获取预览目录。
+官方组件和社区插件共用同一套 [SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 与数据权限。官方身份仅由口袋电机项目的签名确认。开发者可以使用[同一个工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/catalog/README.md)发布免签社区目录。官方组件从[独立仓库的发行页](https://github.com/sh1roko516/SDJUPocket-Components/releases)获取更新，首批发布前仍可获取预览目录。
 
 安装后按需授权，再手动启用。打开已添加的在线目录，点击「检查更新」，确认新索引后可下载对应版本。应用不会在后台自动安装更新。过期索引不能安装新版本。更换社区来源前需先移除该目录下的插件和来源不明的隔离项。官方组件与本地安装可以保留。
 
-想自己做一张卡片或一个页面，可以从 [离线 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/blob/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/README.md) 开始。只需 Python 3.10 或更新版本就能在 SDK 仓库中创建、预览和打包，无需 Android 工程。支持的组件和权限见 [API 1 至 6 参考](https://github.com/sh1roko516/SDJUPocket-SDK/blob/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/API.md)。
+想自己做一张卡片或一个页面，可以从 [离线 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/README.md) 开始。只需 Python 3.10 或更新版本就能在 SDK 仓库中创建、预览和打包，无需 Android 工程。支持的组件和权限见 [API 1 至 6 参考](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/API.md)。
 
 ### 自定义工作区
 
@@ -271,9 +271,9 @@
 | [开发手册](docs/DEVELOPMENT.md) | 搭建环境、应用架构、模块入口与本地构建 |
 | [上海电机学院适配器](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/59e5335d0566b5dbd2f16300e0f294b3ec1a8059) | 考试、成绩、培养方案、课表、校历、资讯、校园卡、宿舍用电、空间预约和校园地图的独立源码、解析样本与[接入方式](docs/DEVELOPMENT.md#上海电机学院数据适配器) |
 | [开发规范](docs/DEVELOPMENT-STANDARDS.md) | 数据隔离、会话、UI 与交付约定 |
-| [离线插件 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/blob/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/README.md) | 从模板创建卡片和页面、检查权限、模拟数据并打包 |
-| [学校适配器接口](https://github.com/sh1roko516/SDJUPocket-SDK/tree/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/adapter-api) | 用 Kotlin 提供学校数据源和校区校历，随应用编译。参见[独立发行包](docs/DEVELOPMENT.md#使用独立发行包)和[第二所学校接入示例](tools/sdk/README-harbor.md) |
-| [插件兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/COMPATIBILITY.md) | 声明式 API 1 至 6、变更约束与旧包迁移 |
+| [离线插件 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/README.md) | 从模板创建卡片和页面、检查权限、模拟数据并打包 |
+| [学校适配器接口](https://github.com/sh1roko516/SDJUPocket-SDK/tree/5b75fce4e081846caa5dc312786acba32611e62f/adapter-api) | 用 Kotlin 提供学校数据源和校区校历，随应用编译。参见[独立发行包](docs/DEVELOPMENT.md#使用独立发行包)和[第二所学校接入示例](tools/sdk/README-harbor.md) |
+| [插件兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/COMPATIBILITY.md) | 声明式 API 1 至 6、变更约束与旧包迁移 |
 | [兼容范围](docs/COMPATIBILITY.md) | 数据格式、插件权限、实验功能与升级验证 |
 | [贡献指南](CONTRIBUTION.md) | 复现问题、提交变更和 PR 模板 |
 | [M12 实施记录](docs/M12-REVIEW.md) | 宿舍用电授权的验证范围与待测场景 |
