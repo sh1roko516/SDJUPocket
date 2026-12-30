@@ -20,7 +20,7 @@ object ExtensionCodec {
         }
         val manifest = PluginJson(files.getValue("manifest.json")).parse()
         val format = manifest.int("format")
-        require(format in 1..5 && manifest.string("kind") == "extension" &&
+        require(format in 1..6 && manifest.string("kind") == "extension" &&
             manifest.string("entry") == "main.js") { "不支持此扩展格式或入口" }
         val common = arrayOf("format", "kind", "id", "name", "version", "provides", "requires",
             "dependencies", "permissions", "entry")
@@ -28,7 +28,7 @@ object ExtensionCodec {
             1 -> manifest.only(*common)
             2 -> manifest.only(*common, "settings", "inputs", "samples")
             3, 4 -> manifest.only(*common, "settings", "inputs", "samples", "execution")
-            5 -> manifest.only(*common, "settings", "inputs", "samples", "execution", "requests")
+            5, 6 -> manifest.only(*common, "settings", "inputs", "samples", "execution", "requests")
         }
 
         val id = manifest.string("id")
@@ -62,11 +62,17 @@ object ExtensionCodec {
                 "纯计算插件不能声明权限、依赖、服务或来源"
             }
         }
+        val requests = if (format >= 5) manifest.requests(dependencies.keys, provides + requires) else emptyList()
         if (format >= 4) {
-            require(execution == "service@1") { "格式 $format 仅支持 service@1" }
-            require(permissions.all { it == "local.storage" || it == "local.events" ||
-                (format == 5 && it == "school.query") }) { "服务插件包含不支持的权限" }
-            require(format != 5 || "school.query" in permissions) { "格式 5 必须声明 school.query" }
+            val contract = if (format == 6) "page@1" else "service@1"
+            require(execution == contract) { "格式 $format 仅支持 $contract" }
+            require(permissions.all { it == "local.storage" || it == "local.events" || it == "school.query" }) {
+                "插件包含不支持的权限"
+            }
+            require(format != 5 || requests.isNotEmpty()) { "格式 5 必须声明学校查询" }
+            require(("school.query" in permissions) == requests.isNotEmpty()) {
+                "school.query 权限须与学校查询声明一致"
+            }
             // labels() already rejects duplicate and undeclared capabilities.
             require(inputs.size == requires.size && samples.size == provides.size) {
                 "格式 $format 必须为每项所需能力注册输入，并为每项提供能力注册试读"
@@ -77,13 +83,13 @@ object ExtensionCodec {
             dependencies = dependencies, permissions = permissions,
             settings = if (format == 1) emptyList() else manifest.settings(),
             inputs = inputs, samples = samples, execution = execution,
-            requests = if (format == 5) manifest.requests(dependencies.keys, provides + requires) else emptyList(),
+            requests = requests,
         )
     }
 
     private fun PluginObject.requests(dependencies: Set<String>, services: List<String>): List<SessionRequest> {
         val rows = list("requests")
-        require(rows.size in 1..8) { "请声明 1 至 8 项会话请求" }
+        require(rows.size <= 8) { "最多可声明 8 项会话请求" }
         val providers = mutableMapOf<String, String>()
         val operations = mutableSetOf<Pair<String, String>>()
         return rows.map { row ->
