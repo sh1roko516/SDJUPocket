@@ -39,7 +39,9 @@ import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
 import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.extensions.SettingsOrigin
+import com.sh1roko.sdjupocket.school.SchoolId
 import com.sh1roko.sdjupocket.workspace.PageCardKey
+import com.sh1roko.sdjupocket.workspace.PagePreference
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import com.sh1roko.sdjupocket.workspace.WorkspaceCodec
@@ -375,6 +377,44 @@ class BackupCodecTest {
                 assertThrows(BackupFailure::class.java) {
                     BackupCodec.decode(bytes.inputStream(), password, "other-owner")
                 }
+            }
+        }
+    }
+
+    @Test fun v15PreservesScheduleViewAndOptionalSettingsOnlyForTheSameAccountAndSchool() {
+        val base = WorkspaceState.migrate()
+        val view = PagePreference("community.week/page.current", SettingsOrigin("demo", "b".repeat(64)))
+        val selected = base.copy(workspaces = listOf(base.active.copy(revision = 2, scheduleView = view)))
+        val configured = selected.configurePage(
+            PageCardKey(view.page, "community.week/week"),
+            SavedCardPreferences(view.origin, CardPreferences(1, mapOf("label" to SettingValue(SettingKind.Toggle, "off")))),
+        )
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        for (reminders in listOf(null, ReminderSettings(paused = true))) {
+            val state = if (reminders == null) selected else configured
+            val files = reminders?.let { WallpaperFiles(crop, null, 123) }
+            val data = AccountBackup(sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(), workspace = state, reminders = reminders)
+            val buffer = ByteArrayOutputStream()
+            BackupCodec.write(data, password, files, {}) { buffer }
+            val bytes = buffer.toByteArray()
+            assertEquals(15, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains("community.week"))
+            assertFalse(bytes.decodeToString().contains(view.origin.digest))
+            val images = mutableListOf<WallpaperFiles>()
+            val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                images.add(it)
+            }
+            assertEquals(SchoolId.Sdju, restored.school)
+            assertEquals(files?.crop?.readText(), images.singleOrNull()?.crop?.readText())
+            assertEquals(reminders?.paused, restored.reminders?.paused)
+            val incoming = requireNotNull(restored.workspaceForRestore())
+            assertEquals(state, base.merge(incoming).merge(incoming))
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decode(bytes.inputStream(), password, "other-owner")
+            }
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("other.example"))
             }
         }
     }

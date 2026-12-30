@@ -24,6 +24,62 @@ class WorkspacePluginSettingsTest {
         WorkspaceCard(card.instance, key.card, preferences = choices("private-$index 📚 / \\ \""))
     })
     private val state = WorkspaceState(overview.id, listOf(overview)).configurePage(key, choices("private-page"))
+    private val week = PagePreference(
+        "community.week/page.this-week", SettingsOrigin("community.examples", "b".repeat(64), "catalog:" + "c".repeat(64)),
+    )
+
+    @Test fun scheduleChoiceIsPrivateToThePlanAndClearingItRestoresThePreviousFormat() {
+        assertFalse(initial.active.copy(scheduleView = week).usesPlugins())
+        for ((original, schema) in listOf(initial to 1, state to 2)) {
+            val legacy = WorkspaceCodec.encode(original)
+            assertEquals(schema, JSONObject(legacy).getInt("schema"))
+            assertFalse(legacy.contains("scheduleView"))
+            val selected = original.active.copy(scheduleView = week)
+            val copy = selected.duplicate("复制")
+            assertEquals(week, copy.scheduleView)
+            val next = original.copy(workspaces = original.workspaces + copy)
+            val raw = WorkspaceCodec.encode(next)
+            assertEquals(3, JSONObject(raw).getInt("schema"))
+            assertEquals(next, WorkspaceCodec.decode(raw))
+            assertEquals(next, WorkspaceCodec.decodeBackup(raw))
+            assertNull(next.active.scheduleView)
+            val cleared = original.copy(workspaces = listOf(selected.copy(scheduleView = null)))
+            assertEquals(legacy, WorkspaceCodec.encode(cleared))
+            val exported = WorkspaceCodec.exportTemplate(selected)
+            assertFalse(exported.contains("scheduleView"))
+            assertFalse(exported.contains("community.week"))
+            assertFalse(exported.contains(week.origin.digest))
+            assertFalse(exported.contains(week.origin.issuer))
+            assertNull(WorkspaceCodec.importTemplate(exported).scheduleView)
+            val view = JSONObject(raw).getJSONArray("workspaces").getJSONObject(1).getJSONObject("scheduleView")
+            assertThrows(IllegalArgumentException::class.java) {
+                WorkspaceCodec.importTemplate(JSONObject(exported).put("scheduleView", view).toString())
+            }
+        }
+    }
+
+    @Test fun forgedScheduleViewCannotBypassPageOriginOrSchemaChecks() {
+        val next = state.copy(workspaces = listOf(state.active.copy(scheduleView = week)))
+        val raw = WorkspaceCodec.encode(next)
+        fun reject(edit: (JSONObject, JSONObject) -> Unit) {
+            val root = JSONObject(raw)
+            edit(root, root.getJSONArray("workspaces").getJSONObject(0))
+            assertThrows(IllegalArgumentException::class.java) { WorkspaceCodec.decode(root.toString()) }
+            assertThrows(IllegalArgumentException::class.java) { WorkspaceCodec.decodeBackup(root.toString()) }
+        }
+        for (wrong in listOf(1, 2, 4, "3")) reject { root, _ -> root.put("schema", wrong) }
+        reject { _, plan -> plan.remove("scheduleView") }
+        reject { _, plan -> plan.put("scheduleView", JSONObject.NULL) }
+        for (bad in listOf(
+            "host.schedule/page.week", "official.view/page.week", "week/page.current", "community.week/view",
+            "community.week/page.today_now", "community.week/page." + "a".repeat(49), "a." + "b".repeat(90) + "/page.week",
+        )) reject { _, plan -> plan.getJSONObject("scheduleView").put("page", bad) }
+        for ((field, value) in listOf(
+            "page" to 42, "source" to "bad/source", "digest" to "bad", "issuer" to "unknown",
+            "grants" to "schedule.week.read", "enabled" to true,
+        )) reject { _, plan -> plan.getJSONObject("scheduleView").put(field, value) }
+        reject { _, plan -> plan.getJSONObject("scheduleView").remove("issuer") }
+    }
 
     @Test fun independentInstancesAndPageSlotsPersistWithoutNeedingInstalledCode() {
         val other = key.copy(page = "community.note/page.tomorrow")

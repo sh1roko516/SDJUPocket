@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.util.UUID
 
@@ -16,21 +17,33 @@ private val contribution = Regex("""[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+/[a-z][a-
 private val uuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 private fun validId(id: String) = id.length <= 96 && contribution.matches(id)
+private fun pluginNamespace(id: String) = !id.startsWith("host.") && !id.startsWith("official.")
 private val pluginCard = Regex("""[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+/[a-z][a-z0-9_-]{0,47}""")
 private fun validPluginCard(id: String) = id.substringBefore('/').length <= 96 &&
-    !id.startsWith("host.") && !id.startsWith("official.") && pluginCard.matches(id)
+    pluginNamespace(id) && pluginCard.matches(id)
 private fun validCard(id: String) = validId(id) || validPluginCard(id)
 private val pluginPage = Regex("""page\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*""")
+private fun validPluginPage(id: String): Boolean {
+    if (!validId(id) || !pluginNamespace(id)) return false
+    val local = id.substringAfter('/')
+    return local.length <= "page.".length + 48 && pluginPage.matches(local)
+}
 private fun newId() = UUID.randomUUID().toString()
 private fun migrationId(key: String) = UUID.nameUUIDFromBytes("sdjupocket/workspace/v1/$key".toByteArray()).toString()
 
 /** A page can reuse a card, but never shares a preference slot with a different page or overview. */
 internal data class PageCardKey(val page: String, val card: String) {
     fun validate() {
-        require(validPluginCard(card) && validId(page))
+        require(validPluginCard(card) && validPluginPage(page))
         require(page.substringBefore('/') == card.substringBefore('/'))
-        val local = page.substringAfter('/')
-        require(local.length <= "page.".length + 48 && pluginPage.matches(local))
+    }
+}
+
+/** A private choice of page and publisher. Installation and grants remain local to the device. */
+internal data class PagePreference(val page: String, val origin: SettingsOrigin) {
+    fun validate() {
+        require(validPluginPage(page))
+        origin.validate()
     }
 }
 
@@ -78,8 +91,10 @@ internal data class Workspace(
     val actions: List<String> = emptyList(),
     val start: String = HOME,
     val pageSettings: Map<PageCardKey, SavedCardPreferences> = emptyMap(),
+    val scheduleView: PagePreference? = null,
 ) {
-    val hasPluginSettings: Boolean get() = pageSettings.isNotEmpty() || cards.any { it.preferences != null }
+    val hasPluginSettings: Boolean get() =
+        scheduleView != null || pageSettings.isNotEmpty() || cards.any { it.preferences != null }
 
     fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && it.item == null } ||
         actions.any { it.substringAfter('/').startsWith("page.") }
@@ -126,6 +141,7 @@ internal data class Workspace(
             slot.validate()
             values.validate()
         }
+        scheduleView?.validate()
     }
 
     companion object {
@@ -157,6 +173,7 @@ internal data class WorkspaceState(
     }
 
     val hasPluginSettings: Boolean get() = workspaces.any { it.hasPluginSettings }
+    val hasScheduleView: Boolean get() = workspaces.any { it.scheduleView != null }
 
     /** Page edits bypass the workspace draft, so they also advance its revision for restore/merge. */
     fun configurePage(slot: PageCardKey, preferences: SavedCardPreferences?): WorkspaceState {
