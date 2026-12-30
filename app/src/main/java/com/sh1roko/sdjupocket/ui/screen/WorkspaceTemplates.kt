@@ -64,7 +64,7 @@ internal fun WorkspaceTemplates(
         }
     }
     SettingsSection("共享模板") {
-        SettingNavRow("导出模板", "公开文件，仅含方案名称、布局和内置卡片设置。底栏动作、文件夹、插件设置和备注不会导出。分享前请检查名称。") {
+        SettingNavRow("导出模板", "公开文件，仅含方案名称、布局、卡片宽度和内置卡片设置。底栏动作、文件夹、插件设置和备注不会导出。分享前请检查名称。") {
             try {
                 payload = WorkspaceCodec.exportTemplate(current)
                 create.launch("SDJUPocket-workspace.json")
@@ -91,7 +91,7 @@ internal fun WorkspaceTemplates(
             SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = incoming.tabs.joinToString("、", transform = ::workspaceLabel))
             if (start != next.start) SettingsRow("保留起始页“${workspaceLabel(next.start)}”", subtitle = "本校暂未提供，切回支持的学校后自动恢复。")
             SettingsRow("新增 ${incoming.cards.size} 张独立卡片", subtitle = incoming.cards.joinToString("、") {
-                it.label + if (!it.visible) "（隐藏）" else ""
+                it.label + it.width.suffix + if (!it.visible) "（隐藏）" else ""
             })
             SettingsRow("快捷动作", subtitle = incoming.actions.joinToString("、", transform = plugins::actionLabel).ifEmpty { "无" })
             if (missing.isNotEmpty()) SettingsRow(

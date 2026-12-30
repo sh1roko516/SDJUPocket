@@ -50,7 +50,9 @@ internal fun WorkspaceHint(text: String) {
 }
 
 @Composable
-internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, section: Int, dirty: Boolean) {
+internal fun WorkspacePreview(
+    workspace: Workspace, modules: ModuleSnapshot, section: Int, dirty: Boolean, rows: List<OverviewGridRow>,
+) {
     val colors = MiuixTheme.colorScheme
     val start = workspace.safeStart(modules)
     val plugins = LocalPlugins.current
@@ -61,12 +63,12 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
         is BarEntry.Action -> "动作 · ${plugins.actionLabel(entry.target.id)}"
     }
     val external = plugins.cards
-    val cards = workspace.cards.filter { it.visible && it.available(modules, external.keys) }
+    val cards = rows.flatMap { it.cards }
     fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.takeIf { card.supported }?.title ?: card.label
     val actions = workspace.actions.filter { modules.resolveAction(it) != null || it in plugins.pages }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val labels = when (section) {
-        2 -> cards.map(::title)
+        2 -> cards.map { title(it) + it.width.suffix }
         3 -> actions.map(plugins::actionLabel)
         else -> tabs.map { tabLabel(it) + if (it.id == start) " · 起始页" else "" }
     }
@@ -102,7 +104,7 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             val card = cards[index]
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TopBarAction("上一张", enabled = index > 0) { page = index - 1 }
-                Text("${index + 1}/${cards.size} · ${title(card)}", Modifier.weight(1f),
+                Text("${index + 1}/${cards.size} · ${title(card)}${card.width.suffix}", Modifier.weight(1f),
                     style = MiuixTheme.textStyles.footnote1)
                 TopBarAction("下一张", enabled = index < cards.lastIndex) { page = index + 1 }
             }
