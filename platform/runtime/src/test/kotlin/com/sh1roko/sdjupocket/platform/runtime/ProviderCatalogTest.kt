@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.platform.runtime
 
 import com.sh1roko.sdjupocket.platform.runtime.ProviderCatalog.Entry
+import com.sh1roko.sdjupocket.platform.api.ProviderPlan
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -26,6 +27,16 @@ class ProviderCatalogTest {
         assertEquals(remote.unavailable, error.message)
         assertNull(catalog["missing"])
         assertThrows(IllegalArgumentException::class.java) { catalog.requireAvailable("missing") }
+    }
+
+    @Test fun resolvesOnlySelectedProvidersInPlanOrder() {
+        val other = Entry("other", Any())
+        val catalog = ProviderCatalog(listOf(local, remote, other))
+        assertEquals(listOf(other.provider, local.provider),
+            catalog.resolve(ProviderPlan(listOf("other", "local"))).map { it.value })
+        assertThrows(IllegalArgumentException::class.java) {
+            catalog.resolve(ProviderPlan(listOf("local", "remote")))
+        }
     }
 
     @Test fun rejectsEmptyAmbiguousAndUnexplainedRegistrations() {
