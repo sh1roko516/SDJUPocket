@@ -316,7 +316,7 @@ try {
 
 ## 声明式插件页面
 
-内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/5b75fce4e081846caa5dc312786acba32611e62f/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
+内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/2904c0cefa868369e1cbaf380c097b3edaee5084/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
 
 1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
@@ -333,4 +333,4 @@ try {
 
 [PluginAssignment](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)单次遍历当前会话的作业，生成最近一项的显示文字、剩余时间提示和总数。离开前台后停止订阅完整列表，只在转场中保留显示所需的信息。学习通绑定变化会废弃旧摘要，即使校园账号没有变化。进程重启后重新读取，提醒数据没有作业名且仅包含部分截止时间，不能用于恢复作业列表。
 
-外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
+外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/2904c0cefa868369e1cbaf380c097b3edaee5084/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
