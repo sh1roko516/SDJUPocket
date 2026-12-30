@@ -5,7 +5,10 @@ import com.sh1roko.sdjupocket.extensions.PluginObject
 
 data class PageEvent(val target: String, val value: String)
 
-data class NativePage(val state: String, val sections: List<PageSection>, val back: Boolean = false) {
+data class NativePage(
+    val state: String, val sections: List<PageSection>, val back: Boolean = false,
+    val title: String = "", val actions: List<String> = emptyList(),
+) {
     /** Validate against the last accepted frame, including the direction of a toggle. */
     fun accepts(event: PageEvent): Boolean {
         if (event.target == "@back") return back && event.value.isEmpty()
@@ -17,6 +20,7 @@ data class NativePage(val state: String, val sections: List<PageSection>, val ba
                 is PageNode.Selection -> node.enabled && node.options.indices.any {
                     it != node.selected && event.value == it.toString()
                 }
+                is PageNode.Calendar -> (1..node.counts.size).any { event.value == it.toString() }
                 is PageNode.Grid -> node.acceptsCell(event.value)
                 is PageNode.Form -> node.acceptsSubmission(event.value)
                 is PageNode.Pager -> when (event.value) {
@@ -72,6 +76,12 @@ sealed interface PageNode {
 
     data class Pager(
         override val id: String, override val label: String, val index: Int, val count: Int,
+        override val hint: String = "",
+    ) : PageNode
+
+    data class Calendar(
+        override val id: String, override val label: String, val start: String, val selected: Int,
+        val counts: List<String>,
     ) : PageNode {
         override val hint get() = ""
     }
@@ -79,12 +89,13 @@ sealed interface PageNode {
     data class Grid(
         override val id: String, override val label: String, val columns: List<String>, val rows: List<String>,
         val cells: List<Cell>, val activeColumn: Int? = null, val empty: Boolean = true,
+        val presentation: String = "",
     ) : PageNode {
         override val hint get() = ""
 
         data class Cell(
             val row: Int, val col: Int, val label: String, val hint: String = "", val span: Int = 1,
-            val tone: String = "normal", val enabled: Boolean = true,
+            val tone: String = "normal", val enabled: Boolean = true, val badge: String = "",
         )
 
         // The interior of a spanning cell is occupied, even when empty spaces are clickable.
@@ -129,6 +140,11 @@ sealed interface PageNode {
         val enabled: Boolean
     }
 
+    data class Menu(
+        override val id: String, override val label: String, override val hint: String = "",
+        override val options: List<String>, override val selected: Int, override val enabled: Boolean = true,
+    ) : Selection
+
     data class Choice(
         override val id: String, override val label: String, override val hint: String = "",
         override val options: List<String>, override val selected: Int, override val enabled: Boolean = true,
@@ -171,15 +187,26 @@ object NativePageCodec {
             slots += node.rows.size * node.columns.size
             require(slots <= MAX_GRID_SLOTS)
         }
-        if (previous != null && sections == previous.sections) {
-            return if (state == previous.state && back == previous.back) previous else
-                previous.copy(state = state, back = back)
+        // Titles and toolbar bindings survive patches. Recheck the actual nodes on every frame.
+        val title = if (operation == "patch") requireNotNull(previous).title else
+            if ("title" in message) message.string("title").also { require(validExtensionLabel(it, 24)) } else ""
+        val actions = if (operation == "patch") requireNotNull(previous).actions else
+            if ("actions" in message) message.labels("actions", 1..2, 32) else emptyList()
+        require(actions.distinct().size == actions.size)
+        for (id in actions) {
+            val node = sections.asSequence().flatMap { it.nodes.asSequence() }.find { it.id == id }
+            require(node is PageNode.Button && node.label.length <= 6 ||
+                node is PageNode.Menu && actions.size == 1 && node.label.length <= 12)
         }
-        return NativePage(state, sections, back)
+        if (previous != null && sections == previous.sections) {
+            if (state == previous.state && back == previous.back && title == previous.title && actions == previous.actions) return previous
+            return previous.copy(state = state, back = back, title = title, actions = actions)
+        }
+        return NativePage(state, sections, back, title, actions)
     }
 
     private fun render(previous: NativePage?, message: PluginObject): List<PageSection> {
-        message.only("op", "state", "sections", "back")
+        message.only("op", "state", "sections", "back", "title", "actions")
         val sections = message.list("sections")
         require(sections.size in 1..32)
         val seen = mutableSetOf<String>()
@@ -249,7 +276,8 @@ object NativePageCodec {
     }
 
     private fun grid(id: String, label: String, item: PluginObject): PageNode.Grid {
-        item.only("id", "type", "label", "columns", "rows", "cells", "activeColumn", "empty")
+        item.only("id", "type", "label", "columns", "rows", "cells", "activeColumn", "empty", "presentation")
+        val presentation = if ("presentation" in item) item.string("presentation").also { require(it == "timetable") } else ""
         val columns = item.labels("columns", 1..7, 16, allowEmpty = true)
         val rows = item.labels("rows", 1..16, 16, allowEmpty = true)
         val active = if ("activeColumn" in item) item.int("activeColumn").also { require(it in columns.indices) } else null
@@ -258,7 +286,7 @@ object NativePageCodec {
         require(cells.size <= occupied.size)
         val parsed = cells.map { cell ->
             require(cell is PluginObject)
-            cell.only("row", "col", "label", "hint", "span", "tone", "enabled")
+            cell.only("row", "col", "label", "hint", "span", "tone", "enabled", "badge")
             val row = cell.int("row")
             val col = cell.int("col")
             val span = if ("span" in cell) cell.int("span") else 1
@@ -273,9 +301,9 @@ object NativePageCodec {
             val tone = if ("tone" in cell) cell.string("tone") else "normal"
             require(tone == "normal" || tone == "accent" || tone == "urgent")
             PageNode.Grid.Cell(row, col, name, cell.optionalLabel("hint", 80), span, tone,
-                "enabled" !in cell || cell.flag("enabled"))
+                "enabled" !in cell || cell.flag("enabled"), cell.optionalLabel("badge", 16))
         }
-        return PageNode.Grid(id, label, columns, rows, parsed, active, "empty" !in item || item.flag("empty"))
+        return PageNode.Grid(id, label, columns, rows, parsed, active, "empty" !in item || item.flag("empty"), presentation)
     }
 
     private fun form(id: String, label: String, item: PluginObject): PageNode.Form {
@@ -294,6 +322,25 @@ object NativePageCodec {
         return PageNode.Form(id, label, parsed, submit)
     }
 
+    private val packedWeek = Regex("""(?:0|[1-9][0-9]?)(?:,(?:0|[1-9][0-9]?)){6}""")
+
+    private fun calendar(id: String, label: String, item: PluginObject): PageNode.Calendar {
+        item.only("id", "type", "label", "start", "selected", "counts")
+        val start = item.string("start")
+        require(start.length == 10)
+        val monday = try {
+            java.time.LocalDate.parse(start)
+        } catch (_: java.time.DateTimeException) {
+            throw IllegalArgumentException("日期无效")
+        }
+        require(monday.year > 0 && monday.dayOfWeek == java.time.DayOfWeek.MONDAY)
+        val counts = item.labels("counts", 1..30, 20, allowEmpty = true)
+        require(counts.all { it.isEmpty() || packedWeek.matches(it) })
+        val selected = item.int("selected")
+        require(selected in 1..counts.size)
+        return PageNode.Calendar(id, label, start, selected, counts)
+    }
+
     private fun parseNode(item: Any?): PageNode {
         require(item is PluginObject)
         val id = item.id()
@@ -303,14 +350,15 @@ object NativePageCodec {
         val hint = item.optionalLabel("hint", if (type == "record") 256 else 160)
         val enabled = "enabled" !in item || item.flag("enabled")
         return when (type) {
+            "calendar" -> calendar(id, label, item)
             "grid" -> grid(id, label, item)
             "form" -> form(id, label, item)
             "pager" -> {
-                item.only("id", "type", "label", "index", "count")
+                item.only("id", "type", "label", "index", "count", "hint")
                 val index = item.int("index")
                 val count = item.int("count")
                 require(count in 1..30 && index in 1..count)
-                PageNode.Pager(id, label, index, count)
+                PageNode.Pager(id, label, index, count, hint)
             }
             "text" -> {
                 item.only("id", "type", "label", "hint")
@@ -342,12 +390,13 @@ object NativePageCodec {
                 val values = item.labels("values", labels.size..labels.size, 24)
                 PageNode.Metrics(id, label, labels, values)
             }
-            "choice", "tabs" -> {
+            "choice", "tabs", "menu" -> {
                 item.only("id", "type", "label", "hint", "options", "selected", "enabled")
-                val options = item.labels("options", 2..4, 16)
+                val options = if (type == "menu") item.labels("options", 1..20, 48) else item.labels("options", 2..4, 16)
                 val selected = item.int("selected")
                 require(options.distinct().size == options.size && selected in options.indices)
-                if (type == "tabs") PageNode.Tabs(id, label, hint, options, selected, enabled)
+                if (type == "menu") PageNode.Menu(id, label, hint, options, selected, enabled)
+                else if (type == "tabs") PageNode.Tabs(id, label, hint, options, selected, enabled)
                 else PageNode.Choice(id, label, hint, options, selected, enabled)
             }
             else -> throw IllegalArgumentException("不支持的页面控件")
