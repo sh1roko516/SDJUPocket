@@ -16,26 +16,37 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 
-private const val MAX_BYTES = 256 * 1024
 private const val MAX_ITEMS = 32
-private val stored = Regex("[0-9a-f]{64}\\.(on|off)")
+private val stored = Regex("p?[0-9a-f]{64}\\.(on|off)")
 
-internal data class Entry(val spec: ExtensionSpec, val digest: String, val enabled: Boolean = true) {
+internal data class Entry(
+    val spec: ExtensionSpec,
+    val digest: String,
+    val enabled: Boolean = true,
+    val signer: String? = null,
+) {
     val isPage get() = spec.execution == "page@1"
     val isService get() = isPage || spec.execution == "service@1"
-    val fileName get() = digest + if (enabled) ".on" else ".off"
+    // Signed updates replace a stable per-id slot. Grants and storage still use the exact package digest.
+    private val slot = if (signer == null) digest else "p" + spec.id.encodeToByteArray().sha256()
+    val fileName get() = slot + if (enabled) ".on" else ".off"
 }
 
 internal class Preview private constructor(val entry: Entry, private val bytes: ByteArray) {
     fun write(file: File) = file.outputStream().use {
         it.write(bytes)
         it.fd.sync()
+    }
+
+    fun writeTo(out: DataOutputStream) {
+        out.writeInt(bytes.size)
+        out.write(bytes)
     }
 
     fun computation(config: PluginConfig): Computation {
@@ -54,7 +65,10 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
         return Computation(script(), input.encodeToByteArray())
     }
 
-    private fun script() = PluginArchive(bytes).files(extension = true).getValue("main.js").encodeToByteArray()
+    private fun script(): ByteArray {
+        val archive = if (entry.signer == null) bytes else SignedPages.archive(bytes)
+        return PluginArchive(archive).files(extension = true).getValue("main.js").encodeToByteArray()
+    }
 
     private fun settings(config: PluginConfig) = entry.spec.settings.joinToString(",", "{", "}") { field ->
         val value = config.value(field)
@@ -72,13 +86,20 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
-                require(n > 0 && n <= MAX_BYTES - out.size()) { "插件包读取失败或超过 256 KiB" }
+                require(n > 0 && n <= MAX_PACKAGE_BYTES - out.size()) { "插件包读取失败或超过 256 KiB" }
                 out.write(buffer, 0, n)
             }
-            val bytes = out.toByteArray()
-            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-            val spec = known?.takeIf { it.digest == hash }?.spec ?: ExtensionCodec.decode(bytes)
-            return Preview(Entry(spec, hash), bytes)
+            return parse(out.toByteArray(), known)
+        }
+
+        fun parse(bytes: ByteArray, known: Entry? = null): Preview {
+            require(bytes.size in 1..MAX_PACKAGE_BYTES)
+            val hash = bytes.sha256()
+            if (known?.digest == hash) return Preview(known.copy(enabled = true), bytes)
+            val signer = if (SignedPages.matches(bytes)) SignedPages.verify(bytes) else null
+            val spec = ExtensionCodec.decode(if (signer == null) bytes else SignedPages.archive(bytes))
+            require(signer == null || spec.execution == "page@1")
+            return Preview(Entry(spec, hash, signer = signer), bytes)
         }
     }
 }
@@ -89,6 +110,8 @@ internal class Inventory(
     private val configurations: Map<String, PluginConfig> = emptyMap(),
     val needsStoreRecovery: Boolean = false,
     val school: SchoolState = SchoolState(),
+    val previous: Map<String, Entry> = emptyMap(),
+    val revision: Long = ExtensionShelf.revisions.value,
 ) {
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
@@ -138,7 +161,7 @@ internal class Inventory(
         owner.spec.inputs.keys.firstOrNull { serviceProvider(owner, it) == null }
 
     fun update(entry: Entry, config: PluginConfig, needsRecovery: Boolean = needsStoreRecovery) =
-        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school)
+        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
@@ -152,6 +175,7 @@ internal class ExtensionShelf(
     private val store = ServiceStore(root)
     private val school = SchoolSessions(root, adapterDigest, clock)
     private var parsed = emptyMap<String, Entry>()
+    private var backups = emptyMap<String, Entry>()
 
     // Snapshot and grant changes are serialized. Never keep the lock while awaiting a response.
     private fun invalidate() {
@@ -252,7 +276,9 @@ internal class ExtensionShelf(
         synchronized(lock) {
             check(isCurrent(session))
             require(entry.enabled && session.inventory.byId[entry.spec.id] == entry)
-            val preview = File(root, entry.fileName).inputStream().use { Preview.readInstalled(it, entry) }
+            val file = File(root, entry.fileName)
+            val preview = if (entry.signer != null) PageSlot.read(file, entry, backups[entry.spec.id]).current
+                else file.inputStream().use { Preview.readInstalled(it, entry) }
             require(preview.entry == entry)
             preview.serviceInput(session.inventory.config(entry), capability, payload)
         }
@@ -271,20 +297,28 @@ internal class ExtensionShelf(
     fun clearData(entry: Entry) = synchronized(lock) {
         val inventory = load()
         require(entry.isService && inventory.byId[entry.spec.id] == entry)
-        store.clearPlugin(entry.digest)
+        val previous = inventory.previous[entry.spec.id]
+        store.clearVersions(setOfNotNull(entry.digest, previous?.digest))
         invalidate()
-        inventory
+        load()
     }
 
     fun load(): Inventory = synchronized(lock) {
         check(root.isDirectory || root.mkdirs())
-        val files = checkNotNull(root.listFiles()).filter { stored.matches(it.name) }.sortedBy { it.name }
+        val contents = checkNotNull(root.listFiles())
         val broken = mutableListOf<String>()
         val entries = mutableListOf<Entry>()
-        for (file in files) {
+        val previous = mutableMapOf<String, Entry>()
+        for (file in contents.filter { stored.matches(it.name) }.sortedBy { it.name }) {
+            val active = parsed[file.name]
+            var old: Entry? = null
             val entry = try {
-                file.inputStream().use { Preview.readInstalled(it, parsed[file.name]) }
-                    .entry.copy(enabled = file.extension == "on")
+                val preview = if (file.name.startsWith('p')) {
+                    val slot = PageSlot.read(file, active, backups[active?.spec?.id])
+                    old = slot.previous?.entry
+                    slot.current
+                } else file.inputStream().use { Preview.readInstalled(it, active) }
+                preview.entry.copy(enabled = file.extension == "on")
             } catch (_: IllegalArgumentException) {
                 null
             } catch (_: java.io.IOException) {
@@ -294,11 +328,96 @@ internal class ExtensionShelf(
                 broken += file.name
             } else {
                 entries += entry
+                old?.let { previous[entry.spec.id] = it }
             }
         }
         parsed = entries.associateBy { it.fileName }
-        Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to this.files.read(it) },
-            school = school.read())
+        backups = previous
+        var damagedStore = false
+        // A stable slot name does not encode its package digests. Track both to reclaim orphaned
+        // data even if the rollback copy becomes corrupt. Never prune on uncertain I/O.
+        val markers = contents.filter { retirement.matches(it.name) }
+        if (broken.none { it.startsWith('p') }) for ((digest, records) in markers.groupBy { it.name.substringAfter('-') }) {
+            val activeNow = entries.any { it.digest == digest }
+            val keep = previous.values.firstOrNull { it.digest == digest }
+            val orphaned = !activeNow && keep == null
+            val pending = records.firstOrNull { it.name.startsWith("retire-") }
+            if (!orphaned && pending == null) continue
+            try {
+                if (!activeNow) retire(digest, entries, keep)
+                if (orphaned) records.forEach { it.delete() } else pending?.delete()
+            } catch (_: ServiceStore.Damaged) {
+                damagedStore = true
+            } catch (_: java.io.IOException) {
+                // Permissions are digest-bound. Retry cleanup on the next load before any reuse.
+            }
+        }
+        Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to files.read(it) },
+            needsStoreRecovery = damagedStore, school = school.read(), previous = previous)
+    }
+
+    // Clear grants in both directions. A rollback restores preferences and records, never a session
+    // grant, provider binding or queued event. Retry after process death using a digest-only marker.
+    private fun retire(digest: String, entries: List<Entry>, keep: Entry? = null) {
+        school.forget(digest, strict = true)
+        for (owner in entries) {
+            val config = files.read(owner, strict = true)
+            val retained = config.sources.filterValues { it.digest != digest }
+            if (retained.size != config.sources.size) files.write(owner, config.copy(sources = retained))
+        }
+        if (keep != null) {
+            val config = files.read(keep, strict = true)
+            if (config.sources.isNotEmpty()) files.write(keep, config.copy(sources = emptyMap()))
+        } else files.clear(digest)
+        store.clearVersions(setOf(digest), eventsOnly = keep != null)
+    }
+
+    private fun prepareNew(entry: Entry, inventory: Inventory) {
+        retire(entry.digest, inventory.entries)
+        val marker = File(root, "record-" + entry.digest)
+        if (!marker.exists()) check(marker.createNewFile())
+    }
+
+    private fun markRetired(entry: Entry) {
+        val marker = File(root, "retire-" + entry.digest)
+        if (!marker.exists()) check(marker.createNewFile())
+    }
+
+    fun update(expected: Entry, candidate: Preview, reviewed: Long = generation): Inventory = synchronized(lock) {
+        require(reviewed == generation) { "插件或授权已变化，请重新确认" }
+        val inventory = load()
+        val old = inventory.byId[expected.spec.id]
+        require(old == expected) { "已安装版本发生变化，请重新导入" }
+        expected.updateBlocker(candidate.entry)?.let { throw IllegalArgumentException(it) }
+        val file = File(root, expected.fileName)
+        val slot = PageSlot.read(file)
+        require(slot.current.entry == expected.copy(enabled = true))
+        PageSlot(candidate, slot.current).publish(root, file) {
+            // Never inherit permissions or data from an earlier, uninstalled copy of these bytes.
+            prepareNew(candidate.entry, inventory)
+            slot.previous?.let { markRetired(it.entry) }
+            markRetired(expected)
+        }
+        invalidate()
+        load()
+    }
+
+    fun rollback(expected: Entry, previous: Entry, reviewed: Long = generation): Inventory = synchronized(lock) {
+        require(reviewed == generation) { "插件或授权已变化，请重新确认" }
+        val inventory = load()
+        require(inventory.byId[expected.spec.id] == expected && inventory.previous[expected.spec.id] == previous) {
+            "回退版本已变化，请重新打开详情"
+        }
+        val file = File(root, expected.fileName)
+        val slot = PageSlot.read(file)
+        val old = requireNotNull(slot.previous) { "上一版本已损坏，保留当前版本" }
+        require(slot.current.entry == expected.copy(enabled = true) && old.entry == previous)
+        PageSlot(old).publish(root, file) {
+            retire(previous.digest, inventory.entries, previous)
+            markRetired(expected)
+        }
+        invalidate()
+        load()
     }
 
     /** A preview, stale selection or old-format archive never becomes an execution request. */
@@ -311,10 +430,16 @@ internal class ExtensionShelf(
 
     fun install(preview: Preview) = synchronized(lock) {
         val before = load()
-        require(preview.entry.spec.id !in before.byId) { "该标识已被使用，请先移除旧包" }
+        require(preview.entry.spec.id !in before.byId) { "安装状态已变化，请重新导入并核对版本" }
         require(before.entries.size + before.damaged.size < MAX_ITEMS) { "最多保存 $MAX_ITEMS 个插件，请先移除部分插件" }
         val destination = File(root, preview.entry.fileName)
         require(!destination.exists()) { "同名文件损坏，请先清理" }
+        if (preview.entry.signer != null) {
+            require(!File(root, preview.entry.copy(enabled = false).fileName).exists()) { "存在冲突的插件文件" }
+            PageSlot(preview).publish(root, destination) { prepareNew(preview.entry, before) }
+            invalidate()
+            return@synchronized load()
+        }
         school.forget(preview.entry.digest)
         if (preview.entry.isService) store.clearPlugin(preview.entry.digest)
         files.clear(preview.entry.digest)
@@ -330,6 +455,7 @@ internal class ExtensionShelf(
     }
 
     fun toggle(entry: Entry) = synchronized(lock) {
+        require(load().byId[entry.spec.id] == entry) { "插件已变化，请重新打开" }
         val updated = entry.copy(enabled = !entry.enabled)
         val destination = File(root, updated.fileName)
         require(!destination.exists()) { "状态有冲突，请检查损坏的插件" }
@@ -342,11 +468,24 @@ internal class ExtensionShelf(
         load()
     }
 
-    fun remove(name: String) = synchronized(lock) {
+    fun remove(name: String, expected: Entry? = null, reviewed: Long = generation) = synchronized(lock) {
+        require(reviewed == generation) { "插件或授权已变化，请重新确认" }
         require(stored.matches(name))
         val digest = name.substringBefore('.')
         val inventory = load()
         val removed = inventory.entries.firstOrNull { it.fileName == name }
+        if (expected != null || name.startsWith('p')) {
+            require(removed == expected) { "插件已变化，请重新核对要卸载的版本" }
+        }
+        if (name.startsWith('p')) {
+            if (removed != null) {
+                markRetired(removed)
+                inventory.previous[removed.spec.id]?.let(::markRetired)
+            }
+            Files.delete(File(root, name).toPath())
+            invalidate()
+            return@synchronized load()
+        }
         invalidate()
         val lastCopy = !File(root, digest + if (name.endsWith(".on")) ".off" else ".on").exists()
         if (lastCopy) school.forget(digest)
@@ -396,7 +535,6 @@ internal class ExtensionShelf(
         val current = before.config(entry)
         require(reset || !current.damaged) { "插件设置已损坏，请先重置" }
         val updated = change(before, current)
-        val after = before.update(entry, updated)
         val changed = entry.isService && current.sources != updated.sources
         // Purge orphaned events BEFORE any new grant. This also handles a process death
         // between publishing a revocation and cleaning up its now inaccessible events.
@@ -414,10 +552,11 @@ internal class ExtensionShelf(
                 // The binding is already committed. Retry cleanup before any later grant.
             }
         }
-        after
+        before.update(entry, updated)
     }
 
     companion object {
+        private val retirement = Regex("(?:retire|record)-[0-9a-f]{64}")
         private val lock = Any()
         private val revision = MutableStateFlow(0L)
         private val generation get() = revision.value

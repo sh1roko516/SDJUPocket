@@ -30,11 +30,11 @@ internal data class PluginConfig(
 internal class ConfigFiles(private val root: File) {
     private fun file(digest: String) = File(root, "$digest.config")
 
-    fun read(entry: Entry): PluginConfig {
+    fun read(entry: Entry, strict: Boolean = false): PluginConfig {
         val file = file(entry.digest)
-        if (!file.exists()) return PluginConfig()
+        if (Files.notExists(file.toPath())) return PluginConfig()
         return try {
-            require(file.length() in 1L..16384L)
+            require(Files.size(file.toPath()) in 1L..16384L)
             DataInputStream(file.inputStream().buffered()).use { stream ->
                 require(stream.readInt() == 1)
                 val values = mutableMapOf<String, String>()
@@ -55,7 +55,8 @@ internal class ConfigFiles(private val root: File) {
                 require(stream.read() == -1)
                 PluginConfig(values, bindings)
             }
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            if (strict && error !is java.io.EOFException && error !is java.io.UTFDataFormatException) throw error
             PluginConfig(damaged = true)
         } catch (_: IllegalArgumentException) {
             PluginConfig(damaged = true)
