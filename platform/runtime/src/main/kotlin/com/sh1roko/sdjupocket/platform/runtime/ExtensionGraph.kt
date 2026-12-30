@@ -17,6 +17,8 @@ data class ExtensionSpec(
     /** Requested entry contract only. Preview formats never participate in execution. */
     val execution: String? = null,
     val requests: List<SessionRequest> = emptyList(),
+    /** An explicit mode opts into executable, one-time trials. Legacy inputs remain single-source. */
+    val sourceModes: Map<String, String> = emptyMap(),
 )
 
 /** A request is a declaration, never a session handle, endpoint or authorization. */
@@ -42,6 +44,7 @@ object ExtensionGraph {
         installed: List<ExtensionSpec>,
         disabled: Set<String> = emptySet(),
         selections: Map<ServiceInput, String> = emptyMap(),
+        groups: Map<ServiceInput, List<String>> = emptyMap(),
     ): Map<String, ExtensionResolution> {
         val byId = installed.associateBy { it.id }
         require(byId.size == installed.size) { "插件标识重复" }
@@ -63,23 +66,30 @@ object ExtensionGraph {
             }
         }
 
-        fun selected(spec: ExtensionSpec, key: String): String? =
-            if (key in spec.inputs && key in spec.requires) selections[ServiceInput(spec.id, key)] else null
+        fun selected(spec: ExtensionSpec, key: String): List<String> {
+            if (key !in spec.inputs || key !in spec.requires) return emptyList()
+            val input = ServiceInput(spec.id, key)
+            return groups[input] ?: listOfNotNull(selections[input])
+        }
 
-        // A bound requirement waits for the chosen package id instead of any provider.
-        // Each requirement counts once, even if multiple inputs share a provider.
+        // Every explicitly selected provider must be ready. A disabled secondary source must
+        // not silently turn a merged result into a partial result.
         val waiting = mutableMapOf<String, MutableList<String>>()
         val counts = mutableMapOf<String, Int>()
         for ((id, spec) in byId) {
             if (id in disabled || blockers.getValue(id).values.any { it != null }) continue
-            val needs = spec.dependencies.keys + spec.requires
-            counts[id] = needs.size
-            for (need in needs) {
-                val provider = selected(spec, need)
-                // A stale choice remains unsatisfied until the user replaces or clears it.
-                if (provider != null && provider !in offers[need].orEmpty()) continue
-                waiting.getOrPut(provider ?: need) { mutableListOf() }.add(id)
+            var count = 0
+            for (need in spec.dependencies.keys + spec.requires) {
+                val providers = selected(spec, need)
+                if (providers.isEmpty()) {
+                    count++
+                    waiting.getOrPut(need) { mutableListOf() }.add(id)
+                } else for (provider in providers) {
+                    count++
+                    if (provider in offers[need].orEmpty()) waiting.getOrPut(provider) { mutableListOf() }.add(id)
+                }
             }
+            counts[id] = count
         }
         fun reachable(exclude: String? = null): Set<String> {
             val remaining = counts.toMutableMap()
@@ -122,8 +132,8 @@ object ExtensionGraph {
                     }
                 }
                 for ((key, candidates) in providers) {
-                    val provider = selected(spec, key)
-                    if (provider != null && provider !in candidates) {
+                    val provider = selected(spec, key).firstOrNull { it !in candidates }
+                    if (provider != null) {
                         val title = spec.inputs.getValue(key)
                         issues += when {
                             provider.isEmpty() -> "$title 的来源身份已变化，请重新选择"

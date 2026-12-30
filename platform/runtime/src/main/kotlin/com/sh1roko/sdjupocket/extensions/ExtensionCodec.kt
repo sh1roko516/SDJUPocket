@@ -60,7 +60,14 @@ object ExtensionCodec {
                     permissions == listOf(reader) && requires == listOf(records) && provides.isEmpty()
                 )) { "学习记录仅供独立的只读适配器或学习页面使用" }
         }
-        val inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48)
+        val sourceModes = mutableMapOf<String, String>()
+        val inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48, sourceModes)
+        if (sourceModes.isNotEmpty()) {
+            require(format in setOf(4, 6) && sourceModes.size == inputs.size &&
+                permissions.all { it == "local.storage" }) {
+                "可试读插件必须为所有输入声明模式，仅允许申请私有存储权限"
+            }
+        }
         val samples = if (format == 1) emptyMap() else manifest.labels("samples", provides, "preview", 120)
         val execution = if (format >= 3) manifest.string("execution") else null
         if (format >= 3) {
@@ -108,7 +115,7 @@ object ExtensionCodec {
             dependencies = dependencies, permissions = permissions,
             settings = if (format == 1) emptyList() else manifest.settings(),
             inputs = inputs, samples = samples, execution = execution,
-            requests = requests,
+            requests = requests, sourceModes = sourceModes,
         )
     }
 
@@ -177,14 +184,20 @@ object ExtensionCodec {
         capabilities: List<String>,
         label: String,
         limit: Int,
+        modes: MutableMap<String, String>? = null,
     ): Map<String, String> {
         val declarations = list(field)
         require(declarations.size <= 8) { "插件声明数量超出上限（$field）" }
         val result = linkedMapOf<String, String>()
         for (item in declarations) {
             require(item is PluginObject) { "插件声明必须是对象（$field）" }
-            item.only("capability", label)
             val capability = item.string("capability")
+            if (modes != null && "mode" in item.keys) {
+                item.only("capability", label, "mode")
+                val mode = item.string("mode")
+                require(mode == "single" || mode == "multiple") { "不支持的来源模式" }
+                modes[capability] = mode
+            } else item.only("capability", label)
             val text = item.string(label)
             require(capability in capabilities && capability !in result && validExtensionLabel(text, limit)) {
                 "插件声明无效、重复或引用了未声明的能力（$field）"
