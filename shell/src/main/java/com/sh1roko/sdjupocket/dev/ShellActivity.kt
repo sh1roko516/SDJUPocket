@@ -88,6 +88,9 @@ private fun PluginHome(model: ShellModel) {
     }
     val listScroll = rememberScrollState()
     BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.close() }
+    state.display?.proposal?.let { proposal ->
+        SchoolActionDialog(proposal, state, model)
+    }
     AnimatedContent(
         targetState = state,
         contentKey = { screen ->
@@ -113,14 +116,18 @@ private fun PluginHome(model: ShellModel) {
         if (display != null && entry != null) {
             val context = LocalContext.current
             PluginPage(
-                entry = entry, page = display.frame?.content, busy = page.running, error = display.error,
+                entry = entry, page = display.frame?.content, busy = page.running || (page.busy && !page.syncing), error = display.error,
                 onEvent = model::sendEvent, onRetry = { model.retryPage(display) },
                 onBack = { if (model.ui.value.display != null) model.close() },
                 bundled = page.examples.any { it.entry.digest == entry.digest },
                 onRefresh = if (page.inventory?.canReadLearning(entry) == true) {
                     { model.syncLearning(page) }
                 } else null,
-                onAccount = if (entry.usesLearning) { { model.learningFromPage(page) } } else null,
+                onAccount = when {
+                    entry.usesLearning -> { { model.learningFromPage(page) } }
+                    entry.spec.requests.isNotEmpty() -> { { model.schoolFromPage(page) } }
+                    else -> null
+                },
                 onExternal = if (entry.learningReader) { { openChaoxing(context) } } else null,
                 externalLabel = "打开学习通",
                 onTick = if (entry.learningReader) { { model.tick(page) } } else null,
@@ -284,10 +291,8 @@ private fun Entry.pageAccess(): String {
     val trigger = if (spec.provides.isEmpty()) "打开页面或操作控件时运行。"
         else "打开页面、操作控件或其他插件经授权调用其服务时运行。"
     val access = listOfNotNull(
-        localAccess().takeIf { "local.storage" in spec.permissions || "local.events" in spec.permissions },
-        "经授权的学习记录（只读）".takeIf { usesLearning },
+        localAccess().takeIf { spec.permissions.isNotEmpty() },
         "经授权的服务来源".takeIf { spec.inputs.isNotEmpty() },
-        "经授权的模拟学校查询".takeIf { spec.requests.isNotEmpty() },
     )
     return if (access.isEmpty()) trigger else trigger + "运行时可用 · ${access.joinToString("、")}。"
 }
@@ -479,6 +484,8 @@ private fun ComputePanel(
     SettingsSection(section) {
         Column(Modifier.animateContentSize()) {
             when {
+                installing && "school.action" in entry.spec.permissions -> SettingsRow("安装后需授权",
+                    subtitle = "选择模拟账号并允许查询即可浏览。选课与退课分别授权，每次操作都需要你确认。")
                 installing && entry.spec.requests.isNotEmpty() -> SettingsRow("安装后需授权",
                     subtitle = "选择模拟账号并单独授权查询。安装不会自动授予学校权限。")
                 installing && entry.isPage -> SettingsRow("安装后手动打开", subtitle =

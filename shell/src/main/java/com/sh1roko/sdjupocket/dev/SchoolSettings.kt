@@ -35,23 +35,40 @@ private fun SchoolState.accountLabel() = when {
 }
 
 // Permission names and descriptions must come from host policy, never from a plugin label.
-internal fun SessionRequest.title() =
-    if (this == enrolments)
-        "读取模拟课程与学分"
-    else "暂不支持此请求"
+internal fun SessionRequest.title() = when (this) {
+    enrolments -> "读取模拟课程与学分"
+    selectionRead -> "读取模拟可选课程和已选课程"
+    selectionAdd -> "发起模拟选课"
+    selectionDrop -> "发起模拟退课"
+    else -> "暂不支持此请求"
+}
 
 internal fun SessionRequest.description() = "$provider · $session\n$operation"
 
+private fun SchoolState.grantSummary(item: Entry): String {
+    val granted = item.spec.requests.filter { granted(item, it) }
+    return when {
+        granted.isEmpty() -> "未授权"
+        granted.size == item.spec.requests.size -> "已授权"
+        !queriesGranted(item) -> "已授权 ${granted.size} 项"
+        selectionAdd in granted -> "查询、选课"
+        selectionDrop in granted -> "查询、退课"
+        else -> "仅查询"
+    }
+}
+
 @Composable
 internal fun SchoolAccountLink(inventory: Inventory, model: ShellModel) {
-    SettingNavRow("学校账号", "模拟教务 · 管理查询授权", inventory.school.accountLabel()) {
+    SettingNavRow("学校账号", "模拟教务 · 管理查询与操作授权", inventory.school.accountLabel()) {
         model.settings(SettingsPage.Account())
     }
 }
 
 @Composable
 internal fun SchoolAccessLink(item: Entry, inventory: Inventory, model: ShellModel) {
-    SettingNavRow("学校授权", inventory.school.accountLabel(), inventory.schoolStatus(item).label()) {
+    val status = inventory.schoolStatus(item)
+    val summary = if (status == SchoolStatus.READY) inventory.school.grantSummary(item) else status.label()
+    SettingNavRow("学校授权", inventory.school.accountLabel(), summary) {
         model.settings(SettingsPage.Access(item.spec.id))
     }
 }
@@ -80,7 +97,7 @@ internal fun SchoolAccountPage(state: ShellState, model: ShellModel) {
                     if (active == null && !school.damaged) model.useAccount(id)
                     else pending = id.takeUnless { it == active || it == pending }
                 }
-            }, subtitle = if (id == "a") "秋季、春季均有课程" else "仅秋季有课程")
+            }, subtitle = if (id == "a") "学分查询有春秋两季记录 · 选课独立保存" else "学分查询仅有秋季记录 · 选课独立保存")
         }
         if (active != null || school.damaged) {
             SettingsRowDivider()
@@ -95,7 +112,7 @@ internal fun SchoolAccountPage(state: ShellState, model: ShellModel) {
                 else -> "切换到${choice.accountName()}"
             }
             SettingsRowDivider()
-            SettingsRow("将清除当前学校授权", subtitle = "下次查询需再次授权。插件和偏好设置会保留。")
+            SettingsRow("将清除当前学校授权", subtitle = "下次查询或操作需重新授权。插件和偏好设置会保留。")
             SettingActionRow(action, {
                 if (choice != null && pending == choice && !state.busy && model.ui.value === state) {
                     pending = null
@@ -106,18 +123,33 @@ internal fun SchoolAccountPage(state: ShellState, model: ShellModel) {
         }
     }
     Hint(note)
+    if (active != null) SettingsSection("模拟选课") {
+        var resetting by remember(inventory.revision, school.sessionId) { mutableStateOf(false) }
+        SettingsReveal(!resetting) {
+            SettingActionRow("重置模拟选课记录", { resetting = true })
+        }
+        SettingsReveal(resetting) {
+            SettingsRow("清空${active.accountName()}的已选课程？",
+                subtitle = "重置后无法恢复。保留授权和其他模拟账号的记录。")
+            SettingActionRow("确认清空", {
+                if (!state.busy && resetting && model.ui.value === state) {
+                    resetting = false
+                    model.resetSelection(state)
+                }
+            }, danger = true)
+            SettingActionRow("取消", { resetting = false })
+        }
+    }
     SettingsSection("学校适配器") { SchoolAdapterRow(state, model) }
     val requesters = inventory.entries.filter { it.spec.requests.isNotEmpty() }
-    SettingsSection("插件查询权限") {
+    SettingsSection("插件授权") {
         if (requesters.isEmpty()) {
-            SettingsRow("暂无申请", subtitle = "在插件管理中安装「教务查询」后，可以在这里查看和撤销授权。")
+            SettingsRow("暂无申请", subtitle = "安装需要学校权限的插件后，可以在这里查看和撤销授权。")
         }
         requesters.forEachIndexed { index, item ->
             if (index != 0) SettingsRowDivider()
-            val grants = item.spec.requests.count { school.granted(item, it) }
-            val summary = if (grants == 0) "未授权" else "已授权 $grants 项"
             val page = SettingsPage.Access(item.spec.id)
-            SettingNavRow(item.spec.name, item.spec.id, summary) {
+            SettingNavRow(item.spec.name, item.spec.id, school.grantSummary(item)) {
                 if (page == state.pages.dropLast(1).lastOrNull()) model.close() else model.settings(page)
             }
         }
@@ -130,10 +162,10 @@ private fun SchoolAdapterRow(state: ShellState, model: ShellModel) {
     val adapter = inventory.byId[DEMO_ADAPTER]
     when {
         adapter == null && state.examples.none { inventory.school.trusted(it.entry) } -> SettingsRow(
-            "无法读取内置适配器", subtitle = "请检查开发版安装包后重试。模拟查询不接受其他同名插件。",
+            "无法读取内置适配器", subtitle = "请检查开发版安装包后重试。模拟教务不接受其他同名插件。",
         )
         adapter == null -> {
-            SettingsRow("尚未安装学校适配器", subtitle = "教务查询依赖「上海电机学院适配器示例」。安装不会授权。")
+            SettingsRow("尚未安装学校适配器", subtitle = "模拟教务依赖「上海电机学院适配器示例」。安装不会授权。")
             SettingsRowDivider()
             SettingActionRow("安装内置适配器", {
                 if (!state.busy && model.ui.value === state) model.installSchoolAdapter()
@@ -183,8 +215,9 @@ internal fun SchoolAccessPage(item: Entry, state: ShellState, model: ShellModel)
         } else SchoolAccountLink(inventory, model)
     }
     val ready = inventory.resolution.getValue(item.spec.id).ready
-    val canGrant = ready && item.enabled && school.account != null && status == SchoolStatus.GRANT
-    SettingsSection("查询范围") {
+    val canGrant = ready && item.enabled && school.account != null
+    val (queries, actions) = item.spec.requests.partition { it.mode == "query" }
+    SettingsSection("只读查询") {
         when {
             status == SchoolStatus.PROVIDER -> SchoolAdapterRow(state, model)
             !item.enabled -> SettingsRow("插件已停用", subtitle = "请在插件详情中启用后再授权。")
@@ -193,30 +226,63 @@ internal fun SchoolAccessPage(item: Entry, state: ShellState, model: ShellModel)
             status == SchoolStatus.UNSUPPORTED -> SettingsRow("此版本不支持插件申请的学校服务。")
             else -> Unit
         }
-        item.spec.requests.forEachIndexed { index, request ->
-            if (index > 0) SettingsRowDivider()
-            val granted = school.granted(item, request)
-            var confirming by remember(school.sessionId, item.digest, request, granted) { mutableStateOf(false) }
-            SettingsRow(request.title(), subtitle = request.description())
-            if (granted) {
-                SettingActionRow("撤销授权", {
-                    if (!state.busy && model.ui.value === state) model.allowQuery(item, request, false)
-                }, trailingText = "已授权", danger = true)
-            } else if (canGrant) {
-                SettingActionRow("允许只读查询", { if (!state.busy) confirming = !confirming }, trailingText = "未授权")
-                SettingsReveal(confirming) {
-                    SettingsRow("允许「${item.spec.name}」读取${school.accountLabel()}的课程与学分？",
-                        subtitle = "仅限当前插件包和本次账号会话。切换账号、退出或会话到期后需要重新授权。")
-                    SettingActionRow("确认授权", {
-                        if (confirming && !state.busy && model.ui.value === state) {
-                            confirming = false
-                            model.allowQuery(item, request, true)
-                        }
-                    }, trailingText = "只读")
-                    SettingActionRow("取消", { confirming = false })
-                }
+        if (actions.any { school.granted(item, it) }) {
+            SettingsRow("撤销查询权限会同时撤销此插件的选课和退课权限。")
+        }
+        SchoolRequestRows(item, state, model, queries, canGrant && status == SchoolStatus.GRANT)
+    }
+    if (actions.isNotEmpty()) {
+        SettingsSection("模拟操作 · 可选") {
+            if (status == SchoolStatus.GRANT) {
+                SettingsRow("请先授权只读查询", subtitle = "只查看课程无需授权以下操作。")
+            } else {
+                SettingsRow("每次操作都要在口袋电机中确认", subtitle = "授权只允许插件发起请求，不会选课或退课。")
+            }
+            SchoolRequestRows(item, state, model, actions, canGrant && status == SchoolStatus.READY)
+        }
+    }
+    val sharing = if (item.spec.provides.isEmpty()) "" else "若将它设为其他插件的服务来源，调用方也可能收到查询结果。"
+    Hint("仅使用本地模拟数据，插件无法读取登录凭据。$sharing")
+}
+
+@Composable
+private fun SchoolRequestRows(
+    item: Entry, state: ShellState, model: ShellModel, requests: List<SessionRequest>, canGrant: Boolean,
+) {
+    val inventory = requireNotNull(state.inventory)
+    val school = inventory.school
+    var pending by remember(school.sessionId, item.digest, inventory.revision) { mutableStateOf<SessionRequest?>(null) }
+    requests.forEachIndexed { index, request ->
+        val action = request.mode == "action"
+        if (index > 0 || action) SettingsRowDivider()
+        SettingsRow(request.title(), subtitle = request.description())
+        if (school.granted(item, request)) {
+            val revoke = when (request) {
+                selectionAdd -> "撤销选课授权"
+                selectionDrop -> "撤销退课授权"
+                else -> "撤销查询授权"
+            }
+            SettingActionRow(revoke, {
+                if (!state.busy && model.ui.value === state) model.allowQuery(item, request, false)
+            }, trailingText = "已授权", danger = true)
+        } else if (canGrant) {
+            val label = if (action) "允许${request.title()}" else "允许只读查询"
+            SettingActionRow(label, {
+                if (!state.busy && model.ui.value === state) pending = request.takeUnless { it == pending }
+            }, trailingText = "未授权")
+            SettingsReveal(pending == request) {
+                val scope = "仅限当前插件包和${school.accountLabel()}的本次会话。"
+                val detail = if (action) "每次操作都需你在口袋电机中核对账号、课程并确认。"
+                    else "切换账号、退出或会话到期后需要重新授权。"
+                SettingsRow("允许「${item.spec.name}」${request.title()}？", subtitle = scope + detail)
+                SettingActionRow("确认授权", {
+                    if (pending == request && !state.busy && model.ui.value === state) {
+                        pending = null
+                        model.allowQuery(item, request, true)
+                    }
+                }, trailingText = if (action) request.title() else "只读")
+                SettingActionRow("取消", { if (pending == request) pending = null })
             }
         }
     }
-    Hint("插件只能收到模拟查询结果，无法读取登录凭据。若将它设为其他插件的服务来源，调用方也可能收到这些结果。")
 }

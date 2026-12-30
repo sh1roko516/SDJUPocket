@@ -176,6 +176,7 @@ internal class ExtensionShelf(
     private val grants = LearningGrants(root)
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root)
+    private val selection = SimulatedSelection(root)
     private val school = SchoolSessions(root, adapterDigest, clock)
     private var parsed = emptyMap<String, Entry>()
     private var backups = emptyMap<String, Entry>()
@@ -255,20 +256,36 @@ internal class ExtensionShelf(
         load()
     }
 
-    fun allowQuery(owner: Entry, request: SessionRequest, allowed: Boolean, expectedSession: String?) =
+    fun resetSelection(reviewed: Inventory) = synchronized(lock) {
+        val current = load().school
+        require(reviewed.revision == generation && current.sessionId == reviewed.school.sessionId &&
+            current.activeAt(clock())) { "账号已变化，请重新确认" }
+        selection.reset(requireNotNull(current.account))
+        invalidate()
+        load()
+    }
+
+    fun allowQuery(
+        owner: Entry,
+        request: SessionRequest,
+        allowed: Boolean,
+        expectedSession: String?,
+        reviewed: Long = generation,
+    ) =
         synchronized(lock) {
             val current = load()
-            require(expectedSession != null && expectedSession == current.school.sessionId) {
+            require(reviewed == generation && expectedSession != null && expectedSession == current.school.sessionId) {
                 "会话已变化，请重新选择模拟账号"
             }
-            require(current.byId[owner.spec.id] == owner && request in owner.spec.requests && request == enrolments) {
+            require(current.byId[owner.spec.id] == owner && request in owner.spec.requests && request in supportedSchoolRequests) {
                 "插件或请求已变化，请重新检查"
             }
             if (allowed) {
+                val required = if (request.mode == "action") SchoolStatus.READY else SchoolStatus.GRANT
                 require(current.resolution[owner.spec.id]?.ready == true &&
-                    current.schoolStatus(owner) == SchoolStatus.GRANT) { "请先启用插件和内置学校适配器" }
+                    current.schoolStatus(owner) == required) { "请先启用插件和内置学校适配器" }
             }
-            school.allow(current.school, owner, allowed)
+            school.allow(current.school, owner, request, allowed)
             invalidate()
             load()
         }
@@ -312,7 +329,12 @@ internal class ExtensionShelf(
     ): String {
         val account = session.account ?: throw SchoolFailure(SchoolError.DENIED)
         val state = session.inventory.school
-        if (!state.granted(owner, request)) throw SchoolFailure(SchoolError.DENIED)
+        if (request.mode != "query" || !state.granted(owner, request)) throw SchoolFailure(SchoolError.DENIED)
+        if (request == selectionRead) return synchronized(lock) {
+            if (!isCurrent(session) || params.isNotEmpty()) throw SchoolFailure(SchoolError.DENIED)
+            selection.read(account)
+        }
+        if (request != enrolments) throw SchoolFailure(SchoolError.DENIED)
         return try {
             coroutineScope {
                 val job = currentCoroutineContext().job
@@ -340,6 +362,47 @@ internal class ExtensionShelf(
             }
             throw failure
         }
+    }
+
+    private fun Inventory.checkAction(owner: Entry, request: SessionRequest) {
+        if (byId[owner.spec.id] != owner || !owner.isPage || resolution[owner.spec.id]?.ready != true ||
+            schoolStatus(owner) != SchoolStatus.READY || !school.granted(owner, selectionRead) ||
+            "school.action" !in owner.spec.permissions || request !in owner.spec.requests ||
+            (request != selectionAdd && request != selectionDrop)
+        ) throw SchoolFailure(SchoolError.DENIED)
+    }
+
+    fun propose(
+        session: ServiceSnapshot,
+        owner: Entry,
+        request: SessionRequest,
+        params: Map<String, String>,
+    ) = synchronized(lock) {
+        if (!isCurrent(session) || params.keys != setOf("id")) throw SchoolFailure(SchoolError.DENIED)
+        session.inventory.checkAction(owner, request)
+        val state = session.inventory.school
+        val account = requireNotNull(session.account)
+        val course = selection.course(params.getValue("id"))
+        SchoolProposal(owner, generation, requireNotNull(state.sessionId), account, request, course,
+            !state.granted(owner, request), selection.problem(account, request, course), clock())
+    }
+
+    // No plugin callback runs between host confirmation and the simulated endpoint.
+    fun confirm(proposal: SchoolProposal): Inventory = synchronized(lock) {
+        proposal.consume(clock())
+        val current = load()
+        val state = current.school
+        current.checkAction(proposal.owner, proposal.request)
+        require(proposal.revision == generation && state.sessionId == proposal.sessionId &&
+            state.account == proposal.account && state.granted(proposal.owner, proposal.request)) {
+            "插件、账号或授权已变化，请重新选择课程"
+        }
+        selection.apply(proposal) {
+            val now = clock()
+            require(proposal.fresh(now) && state.activeAt(now)) { "确认已过期，请重新选择课程" }
+        }
+        invalidate()
+        load()
     }
 
     fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String) =

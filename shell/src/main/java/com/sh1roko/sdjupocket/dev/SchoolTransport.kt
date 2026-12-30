@@ -15,7 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-internal enum class SchoolError { DENIED, EXPIRED, UNAVAILABLE }
+internal enum class SchoolError { DENIED, EXPIRED, UNAVAILABLE, SELECTION_DAMAGED }
 internal class SchoolFailure(val reason: SchoolError) : Exception()
 
 internal fun interface SchoolTransport {

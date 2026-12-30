@@ -41,6 +41,7 @@ internal sealed class SettingsPage {
 /** Ephemeral. Page data and actions never enter the Android saved-state bundle. */
 internal class OpenPage(
     val frame: ComputeResult.Page? = null,
+    val proposal: SchoolProposal? = null,
     val failedEvent: PageEvent? = null,
     val error: String? = null,
 )
@@ -199,10 +200,55 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         previous.copy(inventory = shelf.useAccount(account))
     }
 
+    fun resetSelection(shown: ShellState) {
+        if (state.value !== shown || shown.pages.lastOrNull() !is SettingsPage.Account) return
+        runIo { previous ->
+            previous.copy(inventory = shelf.resetSelection(requireNotNull(previous.inventory)))
+        }
+    }
+
     fun allowQuery(owner: Entry, request: SessionRequest, allow: Boolean) = runIo { previous ->
         require(previous.pages.lastOrNull() == SettingsPage.Access(owner.spec.id))
         val expected = previous.inventory?.school?.sessionId
-        previous.copy(inventory = shelf.allowQuery(owner, request, allow, expected))
+        previous.copy(inventory = shelf.allowQuery(owner, request, allow, expected, requireNotNull(previous.inventory).revision))
+    }
+
+    fun schoolFromPage(shown: ShellState) {
+        val owner = shown.selected ?: return
+        if (state.value !== shown || shown.busy || shown.display == null || owner.spec.requests.isEmpty()) return
+        shown.display.proposal?.discard()
+        state.value = shown.copy(display = null, error = null, pages = listOf(SettingsPage.Access(owner.spec.id)))
+    }
+
+    fun cancelProposal(proposal: SchoolProposal, expired: Boolean = false) {
+        proposal.discard()
+        val current = state.value
+        if (current.display?.proposal !== proposal) return
+        state.value = current.copy(display = OpenPage(current.display.frame),
+            error = if (expired) "本次确认已过期，请重新选择课程" else null)
+    }
+
+    fun confirmProposal(proposal: SchoolProposal) {
+        val current = state.value
+        if (current.busy || current.display?.proposal !== proposal || current.selected != proposal.owner ||
+            proposal.needsGrant || proposal.problem != null) return
+        state.value = current.copy(busy = true, display = OpenPage(), error = null)
+        viewModelScope.launch {
+            val inventory = try {
+                withContext(Dispatchers.IO) { shelf.confirm(proposal) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                state.value = current.copy(display = null, error = "本次操作未能确认，请检查授权并重新查询")
+                if (!discardStaleInventory()) checkExpiry()
+                return@launch
+            }
+            state.value = current.copy(inventory = inventory, display = OpenPage(), error = null)
+            if (discardStaleInventory()) return@launch
+            android.widget.Toast.makeText(getApplication<Application>(), "${proposal.action}成功",
+                android.widget.Toast.LENGTH_SHORT).show()
+            execute(null)
+        }
     }
 
     fun learningFromPage(shown: ShellState) {
@@ -352,7 +398,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     fun sendEvent(frame: NativePage, event: PageEvent) {
         val display = state.value.display ?: return
         // Late callbacks from an outgoing composition must not run against another frame.
-        if (display.frame?.content !== frame || !frame.accepts(event)) return
+        if (display.proposal != null || display.frame?.content !== frame || !frame.accepts(event)) return
         stopSync()
         if (state.value.display === display) execute(PageInteraction(display.frame, event))
     }
@@ -407,9 +453,12 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             state.value = when {
+                // A proposed action is not a result. Keep the last trusted frame until a fresh query.
+                result is ComputeResult.Page && result.proposal != null ->
+                    current.copy(display = OpenPage(lastFrame, proposal = result.proposal))
                 result is ComputeResult.Page -> current.copy(display = OpenPage(result), error = syncError)
                 entry.isPage && result is ComputeResult.Failure -> current.copy(
-                    display = OpenPage(lastFrame, interaction?.event, result.hint),
+                    display = OpenPage(lastFrame, failedEvent = interaction?.event, error = result.hint),
                     damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED,
                 )
                 else -> current.copy(outcome = result, error = null,
@@ -425,6 +474,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopComputation() {
+        state.value.display?.proposal?.let { cancelProposal(it) }
         if (state.value.running) {
             computation?.cancel()
             val display = state.value.display?.let { OpenPage(it.frame, error = "页面更新已中断，请重新加载") }
