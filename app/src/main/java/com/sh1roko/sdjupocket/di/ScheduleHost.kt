@@ -9,7 +9,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleService
 import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
-import com.sh1roko.sdjupocket.data.repository.LocalSchedules
+import com.sh1roko.sdjupocket.data.repository.SourceEdit
 import com.sh1roko.sdjupocket.data.repository.ScheduleRepository
 import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
@@ -214,9 +214,9 @@ internal class ScheduleHost(
             view()
         }
 
-        suspend fun changeSources(term: AcademicTerm, revision: Long, update: (LocalSchedules) -> LocalSchedules) =
+        suspend fun changeSources(term: AcademicTerm, revision: Long, edit: SourceEdit) =
             withContext(Dispatchers.IO) {
-                source.changeSources(view(), term, revision, update)
+                source.changeSources(view(), term, revision, edit)
                 view()
             }
 

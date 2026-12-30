@@ -102,6 +102,7 @@ internal val COURSE_RADIUS = 6.dp
 fun ScheduleScreen(
     onOpenCalendar: () -> Unit,
     onOpenCell: (String) -> Unit,
+    onOpenSources: () -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: ScheduleViewModel = viewModel(),
@@ -255,7 +256,11 @@ fun ScheduleScreen(
                         color = MiuixTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
                     )
-                    TopBarAction("重试", enabled = !state.loading && !state.refreshing) { viewModel.load(true) }
+                    if (state.needsSource) {
+                        TopBarAction("选择来源", enabled = active, onClick = onOpenSources)
+                    } else {
+                        TopBarAction("重试", enabled = !state.loading && !state.refreshing) { viewModel.load(true) }
+                    }
                 }
             }
         }

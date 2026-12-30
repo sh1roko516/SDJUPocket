@@ -20,10 +20,10 @@ class ScheduleRegistrationTest {
         }
     }
 
-    @Test fun onlyCalendarCanBeExposedAsAWorkspaceAction() {
+    @Test fun calendarAndSourcesCanBeOpenedWithoutAnActiveCourse() {
         assertNotEquals(ScheduleRegistration.id, View.id)
         assertEquals("official.schedule.view/week", View.tab)
-        assertEquals(listOf("calendar", "rules"), View.Page.entries.map { it.key })
-        assertEquals(listOf("open-calendar", null), View.Page.entries.map { it.action })
+        assertEquals(listOf("calendar", "rules", "sources"), View.Page.entries.map { it.key })
+        assertEquals(listOf("open-calendar", null, "open-sources"), View.Page.entries.map { it.action })
     }
 }

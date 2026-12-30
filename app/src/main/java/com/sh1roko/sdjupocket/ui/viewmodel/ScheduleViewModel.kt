@@ -2,10 +2,9 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 
 import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import com.sh1roko.sdjupocket.di.ScheduleHost
-import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
+import com.sh1roko.sdjupocket.data.repository.ScheduleSourceProblem
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
-import com.sh1roko.sdjupocket.data.repository.LocalSchedules
-import com.sh1roko.sdjupocket.data.repository.LocalTimetable
+import com.sh1roko.sdjupocket.data.repository.SourceEdit
 import com.sh1roko.sdjupocket.features.schedule.IcsImport
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import androidx.compose.runtime.getValue
@@ -45,6 +44,7 @@ data class ScheduleUiState(
     val refreshing: Boolean = false,
     val loaded: Boolean = false,
     val error: String? = null,
+    val needsSource: Boolean = false,
     val schedule: ScheduleIndex = ScheduleIndex.Empty,
     val rules: ScheduleRules = ScheduleRules.Empty,
     val rulesReady: Boolean = false,
@@ -98,6 +98,7 @@ class ScheduleViewModel internal constructor(
     constructor() : this(ServiceLocator.schedule)
 
     internal val calendar = schedule.calendar
+    internal val sourceChanges get() = schedule.sourceChanges
     private fun emptyIndex(term: AcademicTerm) = ScheduleIndex.Builder(calendar.suggested(term), calendar).build()
     private val editor = schedule.Editor()
     private val restoredTerms = ScheduleRevisions.RestoredTerms()
@@ -160,9 +161,10 @@ class ScheduleViewModel internal constructor(
         return preview
     }
 
-    private suspend fun updateSources(before: ScheduleSources, update: (LocalSchedules) -> LocalSchedules) {
+    private suspend fun updateSources(before: ScheduleSources, edit: SourceEdit) {
         checkTerm(before.term)
-        editor.changeSources(before.term, before.revision, update)
+        require(sourceChanges.value[before.term] === before.change) { "本学期的来源已变更，请重新读取" }
+        editor.changeSources(before.term, before.revision, edit)
     }
 
     internal suspend fun resetUnreadable(term: AcademicTerm, revision: Long) {
@@ -171,26 +173,16 @@ class ScheduleViewModel internal constructor(
     }
 
     internal suspend fun selectSource(before: ScheduleSources, origin: ScheduleOrigin) =
-        updateSources(before) { it.copy(active = origin) }
+        updateSources(before, SourceEdit.Select(origin))
 
     internal suspend fun createManual(before: ScheduleSources, semester: Semester) =
-        updateSources(before) {
-            require(it.manual == null) { "手动课表已存在，请切换来源" }
-            it.copy(active = ScheduleOrigin.MANUAL, manual = LocalTimetable(semester))
-        }
+        updateSources(before, SourceEdit.CreateManual(semester))
 
     internal suspend fun importIcs(before: ScheduleSources, semester: Semester, preview: IcsPreview) =
-        updateSources(before) { it.copy(active = ScheduleOrigin.ICS, ics = LocalTimetable(semester, preview.lessons)) }
+        updateSources(before, SourceEdit.Import(semester, preview.lessons))
 
     internal suspend fun removeSource(before: ScheduleSources, origin: ScheduleOrigin) =
-        updateSources(before) {
-            require(it.active != origin) { "请先切换到其他课表" }
-            when (origin) {
-                ScheduleOrigin.SCHOOL -> throw IllegalArgumentException("不能移除教务课表")
-                ScheduleOrigin.MANUAL -> it.copy(manual = null)
-                ScheduleOrigin.ICS -> it.copy(ics = null)
-            }
-        }
+        updateSources(before, SourceEdit.Remove(origin))
 
     init {
         viewModelScope.launch {
@@ -199,7 +191,7 @@ class ScheduleViewModel internal constructor(
                 ruleRead = read
                 val rows = read.rows
                 val state = _uiState.value
-                if (state.origin != ScheduleOrigin.SCHOOL) return@collect
+                if (state.needsSource || state.origin != ScheduleOrigin.SCHOOL) return@collect
                 if (rows == null) {
                     _uiState.value = state.copy(
                         rulesReady = false, rules = ScheduleRules.Empty, rulesError = schoolRuleError,
@@ -421,11 +413,23 @@ class ScheduleViewModel internal constructor(
         val restored = mode == Load.Restore ||
             (mode == Load.Open && restoredTerms.pending(issued, term))
         request = viewModelScope.launch {
-            _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null) }
+            _uiState.update { it.copy(refreshing = true, loading = !it.loaded, error = null, needsSource = false) }
+            fun sourceProblem(error: ScheduleSourceProblem) {
+                if (!schedule.current() || _uiState.value.term != term || sourceChanges.value.changedSince(issued, term)) return
+                pendingRestore = null
+                _uiState.value = ScheduleUiState(
+                    term = term, schedule = emptyIndex(term), cachedTermKeys = _uiState.value.cachedTermKeys,
+                    error = error.message, needsSource = true, rulesReady = true,
+                )
+            }
             val sourceChanged = restored || mode == Load.Switch
             if (sourceChanged || (mode == Load.Open && !start.loaded)) {
                 val cached = try {
                     schedule.loadCached(term)
+                } catch (problem: ScheduleSourceProblem) {
+                    ensureActive()
+                    sourceProblem(problem)
+                    return@launch
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -451,16 +455,22 @@ class ScheduleViewModel internal constructor(
                 }
             }
             try {
-                apply(term, schedule.refresh(term, issued, automatic = mode == Load.Open), refreshing = false)
+                val result = schedule.refresh(term, issued, automatic = mode == Load.Open)
+                ensureActive()
+                if (sourceChanges.value.changedSince(issued, term) || !schedule.current()) return@launch
+                apply(term, result, refreshing = false)
+            } catch (problem: ScheduleSourceProblem) {
+                ensureActive()
+                sourceProblem(problem)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 ensureActive()
                 val state = _uiState.value
-                if (state.term != term) return@launch
+                if (state.term != term || sourceChanges.value.changedSince(issued, term) || !schedule.current()) return@launch
                 val failed = state.copy(
                     loading = false, refreshing = false, fromCache = state.loaded,
-                    error = if (error is UnreadableCalendar) error.message else if (state.loaded) null else "未能获取${term.label}课表，请检查网络或确认教务已发布",
+                    error = if (state.loaded) null else "未能获取${term.label}课表，请检查网络或确认教务已发布",
                 )
                 _uiState.value = if (pendingDate != null) resolveWeek(failed) else failed
             }
@@ -481,7 +491,7 @@ class ScheduleViewModel internal constructor(
         val reset = !state.loaded || state.origin != result.origin || state.semester != semester
         rememberChoice(term)
         val next = state.copy(
-            loading = false, refreshing = refreshing, loaded = true, error = null,
+            loading = false, refreshing = refreshing, loaded = true, error = null, needsSource = false,
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
             rules = rules, origin = result.origin, sourceRevision = result.sourceRevision,
             rulesReady = !school || rows != null, rulesError = if (school) schoolRuleError else null,

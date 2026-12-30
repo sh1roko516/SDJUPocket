@@ -15,7 +15,7 @@ object ScheduleRegistration {
     object View {
         const val id = "official.schedule.view"
         const val title = "课表页面"
-        const val description = "周课表、教学日历和课程规则编辑"
+        const val description = "周课表、教学日历、课表来源和课程规则编辑"
         const val tab = "$id/week"
         const val tabTitle = "课表"
         const val position = 40
@@ -23,6 +23,7 @@ object ScheduleRegistration {
         enum class Page(val key: String, val title: String, val action: String? = null) {
             Calendar("calendar", "教学日历", "open-calendar"),
             Rules("rules", "课程规则"),
+            Sources("sources", "课表来源", "open-sources"),
         }
     }
 }

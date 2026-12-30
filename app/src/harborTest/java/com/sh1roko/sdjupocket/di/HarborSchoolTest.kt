@@ -12,6 +12,11 @@ import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
 import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
 import com.sh1roko.sdjupocket.data.repository.LocalTimetable
+import com.sh1roko.sdjupocket.data.repository.ScheduleInventory
+import com.sh1roko.sdjupocket.data.repository.ScheduleProvider
+import com.sh1roko.sdjupocket.data.repository.ScheduleProviders
+import com.sh1roko.sdjupocket.data.repository.UnavailableScheduleProvider
+import com.sh1roko.sdjupocket.ui.viewmodel.describe
 import com.sh1roko.sdjupocket.data.session.AccountLifetime
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -56,6 +61,11 @@ class HarborSchoolTest {
             SchoolServices(harbor, setOf(SchoolService.Schedule, SchoolService.Notices)),
             NoticeAdapter(news) { _, _ -> NoticeProviders({ news }) },
             ScheduleAdapter(schedule, HarborSchedule.calendar) { _, _ -> schedule },
+            scheduleProviders = ScheduleProviders(
+                ScheduleProvider.Manual.registration(),
+                ScheduleProvider.School.registration(),
+                ScheduleProvider.Ics.registration("示例学校未启用文件导入"),
+            ),
         ),
     )
     private val visits = schools.project { it.schedule }
@@ -77,6 +87,24 @@ class HarborSchoolTest {
 
     @After fun close() {
         accounts.rotate(accounts.generation) {}
+    }
+
+    @Test fun providerOrderAndAvailabilityTravelWithTheSchoolWithoutOpeningASession() = runBlocking<Unit> {
+        val initial = schools.state.value
+        val defaults = initial.source.adapter.scheduleProviders
+        assertTrue(defaults.available(ScheduleOrigin.ICS))
+        assertTrue(schools.select(initial, harbor))
+        val family = schools.state.value.source.adapter
+        val data = ScheduleInventory(0, LocalSchedules(), null, family.scheduleProviders)
+        val view = data.describe(AcademicTerm(2026, 3), family.calendar)
+        assertEquals(HarborSchedule.calendar.schoolName, view.schoolName)
+        assertEquals(ScheduleOrigin.MANUAL, view.choices.first().origin)
+        assertEquals(ScheduleOrigin.SCHOOL, view.active)
+        assertEquals("示例学校未启用文件导入", view.choices.last().unavailable)
+        assertThrows(UnavailableScheduleProvider::class.java) { family.scheduleProviders.requireProvider(ScheduleOrigin.ICS) }
+        assertTrue(schools.select(schools.state.value, SchoolId.Sdju))
+        assertSame(defaults, schools.state.value.source.adapter.scheduleProviders)
+        assertEquals(0, scheduleReads)
     }
 
     @Test fun thirdPartySchoolOnlyExposesItsOwnCapabilities() = runBlocking {

@@ -4,6 +4,7 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
 import com.sh1roko.sdjupocket.data.model.SchoolScheduleFormat
+import com.sh1roko.sdjupocket.data.repository.ScheduleProviders
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.school.ScheduleAdapter
 import com.sh1roko.sdjupocket.school.SchoolId
@@ -20,6 +21,7 @@ internal class SchoolAdapters(
     schedule: ScheduleAdapter? = null,
     academic: AcademicAdapter? = null,
     val calendar: SchoolCalendar = requireNotNull(schedule).calendar,
+    val scheduleProviders: ScheduleProviders = ScheduleProviders.Default,
 ) {
     init {
         require((SchoolService.Notices in services) == (notices != null))

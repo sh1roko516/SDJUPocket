@@ -32,6 +32,7 @@ class SourceSelectionTest {
         first.close()
         assertTrue(runCatching { first.read("spring") }.exceptionOrNull() is CancellationException)
         val second = SourceSelection(listOf(school, other), "school")
+        assertEquals(listOf("school", "other"), second.choices)
         assertEquals("school:spring:3", second.read("spring"))
     }
 

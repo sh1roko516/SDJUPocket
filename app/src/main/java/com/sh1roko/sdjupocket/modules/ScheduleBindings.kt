@@ -19,6 +19,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
+import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
 import com.sh1roko.sdjupocket.school.SchoolSources
@@ -170,12 +171,20 @@ internal fun scheduleTab() = TabContent(
     actions = { open ->
         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
         val state by schedule.uiState.collectAsState()
-        RefreshAction(refreshing = state.loading || state.refreshing, enabled = !state.locating) { schedule.load(true) }
-        TopBarAction("规则", enabled = state.loaded && state.rulesReady && !state.locating) { open(Destination.ScheduleRules) }
+        // A blocked source already offers a recovery action beside its explanation.
+        if (!state.needsSource) {
+            if (state.loaded && state.origin != ScheduleOrigin.SCHOOL) {
+                TopBarAction("来源", enabled = !state.locating && !state.refreshing) { open(Destination.ScheduleSources) }
+            } else {
+                RefreshAction(refreshing = state.loading || state.refreshing, enabled = !state.locating) { schedule.load(true) }
+            }
+            TopBarAction("规则", enabled = state.loaded && state.rulesReady && !state.locating) { open(Destination.ScheduleRules) }
+        }
     },
     body = { input ->
         ScheduleScreen(
             { input.open(Destination.ScheduleCalendar) }, input.openCell,
+            onOpenSources = { input.open(Destination.ScheduleSources) },
             contentPadding = input.padding, active = input.active,
         )
     },
