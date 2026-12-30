@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.extensions.PluginChange.Remove
 import com.sh1roko.sdjupocket.extensions.PluginChange.Rollback
 import com.sh1roko.sdjupocket.extensions.PluginChange.SelectChannel
 import com.sh1roko.sdjupocket.extensions.PluginChange.SkipVersion
+import com.sh1roko.sdjupocket.extensions.PluginCodec.WEEK_READ
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 import java.io.ByteArrayOutputStream
 import java.security.KeyPair
@@ -40,8 +41,9 @@ class PluginCatalogStoreTest {
     private val cache get() = accountDir.resolve("catalog-v1.bin")
     private fun open() = PluginStore(folder.root, nowMillis = { now })
     private fun PluginStore.state(owner: String = ACCOUNT) = observe(owner).value
-    private fun PluginStore.plugin() = state().plugins.single { it.pkg.id == ID }
-    private fun PluginStore.entry() = state().catalog!!.entries.single { it.channel == state().channel }
+    private fun PluginStore.plugin(id: String = ID) = state().plugins.single { it.pkg.id == id }
+    private fun PluginStore.entry(id: String = ID) =
+        state().catalog!!.entries.single { it.id == id && it.channel == state().channel }
     private fun PluginStore.apply(action: PluginChange, owner: String = ACCOUNT) = change(owner, state(owner), action)
     private fun PluginStore.reject(action: PluginChange) {
         val before = state()
@@ -61,16 +63,114 @@ class PluginCatalogStoreTest {
         val id = "pocket.components.exams"
         val source = "pocket.components"
         val bytes = archive(1, id, source)
-        val draft = index(1, row(bytes).replace(ID, id), source)
+        val draft = index(1, row(bytes), source)
         store.reject(draft.copy(kind = CatalogKind.Official))
         store.apply(draft)
-        store.apply(InstallFromCatalog(bytes, store.entry()))
+        store.apply(InstallFromCatalog(bytes, store.entry(id)))
         val installed = open().state().plugins.single()
         assertEquals(CatalogKind.Community, installed.catalogKind)
         store.reject(Install(archive(2, id, source), installed.pkg.sha256))
         store.apply(Remove(id))
         store.apply(Install(bytes))
         assertNull(open().state().plugins.single().catalogKind)
+    }
+
+    @Test fun signedWeekPackageRequiresConsentOnInstallUpdateAndRollback() {
+        val original = weekPackage()
+        val store = open()
+        val draft = index(1, row(original, minimum = "0.1.0"), COMPONENTS)
+        // Even a correctly signed copy from a test publisher cannot claim the official identity.
+        store.reject(draft.copy(kind = CatalogKind.Official))
+        store.apply(draft)
+        assertTrue(store.state().catalog!!.signed)
+        store.apply(InstallFromCatalog(original, store.entry(WEEK)))
+        val installed = store.state().plugins.single()
+        assertEquals(CatalogKind.Community, installed.catalogKind)
+        assertFalse(installed.enabled || installed.grants.isNotEmpty())
+        val pkg = installed.pkg
+        assertEquals(hash(original), pkg.sha256)
+        assertEquals("一周课程", pkg.name)
+        assertEquals("0.1.0", pkg.version)
+        assertEquals(6, pkg.apiMin)
+        assertEquals(6, pkg.apiMax)
+        assertEquals(setOf(WEEK_READ), pkg.permissions)
+        val card = pkg.cards.single()
+        assertEquals("$WEEK/week", card.id)
+        assertEquals(PluginNode.Group(listOf(PluginNode.ScheduleWeek)), card.display().root)
+        assertEquals("$WEEK/page.timetable", pkg.pages.single().id)
+        assertEquals(listOf(card.id), pkg.pages.single().cardIds)
+
+        store.reject(Enable(WEEK, true))
+        store.reject(Grant(WEEK, PluginCodec.COURSE_READ, true))
+        store.apply(Grant(WEEK, WEEK_READ, true))
+        assertFalse(store.state().allows(pkg, WEEK_READ))
+        store.apply(Enable(WEEK, true))
+        val enabled = store.state()
+        assertTrue(enabled.allows(pkg, WEEK_READ))
+        assertFalse(enabled.allows(pkg, PluginCodec.COURSE_READ))
+        assertTrue(open().state().allows(pkg, WEEK_READ))
+        store.apply(Grant(WEEK, WEEK_READ, false))
+        assertFalse(open().state().allows(pkg, WEEK_READ))
+        store.reject(Enable(WEEK, true))
+        store.apply(Grant(WEEK, WEEK_READ, true))
+        store.apply(Enable(WEEK, true))
+        assertFalse(store.state().allows(pkg, WEEK_READ, enabled.revision))
+
+        val next = weekArchive("0.1.1")
+        store.apply(index(2, row(next, minimum = "0.1.0"), COMPONENTS))
+        store.apply(InstallFromCatalog(next, store.entry(WEEK), pkg.sha256))
+        val restored = open()
+        val updated = restored.plugin(WEEK)
+        assertEquals("0.1.1", updated.pkg.version)
+        assertEquals("0.1.0", updated.rollbackVersion)
+        assertFalse(updated.enabled || updated.grants.isNotEmpty())
+        restored.apply(Grant(WEEK, WEEK_READ, true))
+        restored.apply(Enable(WEEK, true))
+        assertTrue(restored.state().allows(updated.pkg, WEEK_READ))
+        assertFalse(restored.state().allows(pkg, WEEK_READ))
+        restored.apply(Rollback(WEEK))
+        assertEquals(installed, open().plugin(WEEK))
+        restored.reject(Enable(WEEK, true))
+    }
+
+    @Test fun weekSafetyFloorAndRevocationSurviveRestartWithoutDisablingStudyDay() {
+        val original = weekPackage()
+        val next = weekArchive("0.1.1")
+        val day = BundledOfficial.ID
+        val resource = "/" + BundledOfficial.PACKAGE_PATH.substringAfterLast('/')
+        val study = requireNotNull(javaClass.getResourceAsStream(resource)).use(PluginCodec::read)
+        val peer = row(study, minimum = "0.1.0")
+        fun catalog(sequence: Int, week: ByteArray, minimum: String = "0.1.0", status: String = "active") =
+            index(sequence, peer + "," + row(week, minimum = minimum, status = status), COMPONENTS)
+
+        val store = open()
+        store.apply(catalog(1, original))
+        store.apply(InstallFromCatalog(study, store.entry(day)))
+        val studyPkg = store.plugin(day).pkg
+        for (permission in studyPkg.permissions) store.apply(Grant(day, permission, true))
+        store.apply(Enable(day, true))
+        store.apply(InstallFromCatalog(original, store.entry(WEEK)))
+        store.apply(catalog(2, next))
+        store.apply(InstallFromCatalog(next, store.entry(WEEK), hash(original)))
+        store.apply(Grant(WEEK, WEEK_READ, true))
+        store.apply(Enable(WEEK, true))
+        val current = store.plugin(WEEK)
+        assertTrue(current.canRollback)
+        store.apply(catalog(3, next, minimum = "0.1.1"))
+        val restored = open()
+        assertTrue(restored.state().allows(current.pkg, WEEK_READ))
+        assertFalse(restored.plugin(WEEK).canRollback)
+        restored.reject(Rollback(WEEK))
+        restored.reject(catalog(4, next, minimum = "0.1.0"))
+        restored.apply(catalog(4, next, minimum = "0.1.1", status = "revoked"))
+        val revoked = open()
+        assertTrue(revoked.plugin(WEEK).blocked)
+        assertFalse(revoked.state().allows(current.pkg, WEEK_READ))
+        revoked.reject(Grant(WEEK, WEEK_READ, true))
+        revoked.reject(Enable(WEEK, true))
+        revoked.reject(Rollback(WEEK))
+        assertTrue(revoked.state().allows(studyPkg, PluginCodec.COURSE_READ))
+        assertFalse(revoked.state().allows(studyPkg, WEEK_READ))
     }
 
     @Test fun unsignedCommunityBindsUrlAndExactPackageWithoutTakingOverExistingTrust() {
@@ -436,18 +536,20 @@ class PluginCatalogStoreTest {
     private fun row(
         bytes: ByteArray,
         signer: KeyPair? = this.signer,
-        permissions: String = """["$READ"]""",
+        permissions: String? = null,
         channel: String = "stable",
         status: String = "active",
         minimum: String = "1.0.0",
     ): String {
+        val pkg = PluginCodec.parse(bytes)
+        val reads = permissions ?: pkg.permissions.joinToString(",", "[", "]") { "\"$it\"" }
         val proof = signer?.let { ""","signature":"${signature(it, "plugin", bytes)}"""" }.orEmpty()
         return """
-            {"id":"$ID","name":"$ID","author":"Publisher","version":"${PluginCodec.parse(bytes).version}",
-             "file":"$channel.sdplugin","sha256":"${hash(bytes)}"$proof,
+            {"id":"${pkg.id}","name":"${pkg.name}","author":"Publisher","version":"${pkg.version}",
+             "file":"${pkg.id}-$channel.sdplugin","sha256":"${hash(bytes)}"$proof,
              "channel":"$channel","minSafeVersion":"$minimum","status":"$status","reason":"Details",
-             "category":"Study","dataUse":"Exams","changes":"Update","apiMin":1,"apiMax":1,
-             "size":${bytes.size},"updatedAtMillis":"$NOW","permissions":$permissions,"revokedVersions":[]}
+             "category":"Study","dataUse":"Study","changes":"Update","apiMin":${pkg.apiMin},"apiMax":${pkg.apiMax},
+             "size":${bytes.size},"updatedAtMillis":"$NOW","permissions":$reads,"revokedVersions":[]}
         """.trimIndent()
     }
 
@@ -457,9 +559,31 @@ class PluginCatalogStoreTest {
              "requires":{"academic.exams":">=1.0.0 <2.0.0"},"permissions":["$READ"],"network":[],
              "cards":[{"id":"one","view":"views/one.json"}]}
         """.trimIndent()
+        return archive(manifest, """{"type":"nextExam"}""")
+    }
+
+    private fun weekPackage(): ByteArray {
+        val file = System.getProperty("officialWeekPackage") ?: return weekArchive("0.1.0")
+        val bytes = java.io.File(file).inputStream().use(PluginCodec::read)
+        val settings = requireNotNull(PluginCodec.parse(bytes).cards.single().settings)
+        assertEquals(setOf("memo", "note"), settings.defaults.keys)
+        return bytes
+    }
+
+    private fun weekArchive(version: String) = archive(
+        """
+            {"id":"$WEEK","name":"一周课程","version":"$version","source":"$COMPONENTS",
+             "kind":"declarative","api":{"min":6,"max":6},"requires":{"schedule.week":">=1.0.0 <2.0.0"},
+             "permissions":["$WEEK_READ"],"network":[],"cards":[{"id":"week","view":"views/one.json"}],
+             "pages":[{"id":"timetable","title":"一周课程","cards":["week"]}]}
+        """.trimIndent(),
+        """{"type":"group","children":[{"type":"scheduleWeek"}]}""",
+    )
+
+    private fun archive(manifest: String, view: String): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
-            for ((path, text) in listOf("manifest.json" to manifest, "views/one.json" to """{"type":"nextExam"}""")) {
+            for ((path, text) in listOf("manifest.json" to manifest, "views/one.json" to view)) {
                 zip.putNextEntry(ZipEntry(path).apply { time = 0L })
                 zip.write(text.toByteArray())
                 zip.closeEntry()
@@ -474,5 +598,7 @@ class PluginCatalogStoreTest {
         const val ACCOUNT = "account"
         const val ID = "test.exams"
         const val READ = PluginCodec.EXAMS_READ
+        const val COMPONENTS = "pocket.components"
+        const val WEEK = "$COMPONENTS.weekview"
     }
 }

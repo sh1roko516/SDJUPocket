@@ -17,10 +17,17 @@ internal object WorkspaceCodec {
     const val MAX_TEMPLATE_BYTES = 64 * 1024
     private const val SCHEMA = 1
     private const val PRIVATE_SETTINGS = 2
+    private const val SCHEDULE_VIEW = 3
+
+    private val WorkspaceState.schema: Int get() = when {
+        hasScheduleView -> SCHEDULE_VIEW
+        hasPluginSettings -> PRIVATE_SETTINGS
+        else -> SCHEMA
+    }
 
     fun encode(state: WorkspaceState): String {
         state.validate()
-        val schema = if (state.hasPluginSettings) PRIVATE_SETTINGS else SCHEMA
+        val schema = state.schema
         // Duplicating a large plan must not build 32 complete JSON trees before hitting the limit.
         // The active ID has already been constrained to an ASCII UUID by WorkspaceState.validate.
         return buildString {
@@ -48,16 +55,16 @@ internal object WorkspaceCodec {
     private fun readState(raw: String, repair: Boolean): WorkspaceState {
         val root = parse(raw, MAX_BYTES)
         root.allowOnly("schema", "migrated", "activeId", "workspaces")
-        val schema = root.opt("schema")
-        require((schema == SCHEMA || schema == PRIVATE_SETTINGS) && root.opt("migrated") == true)
+        val schema = requireNotNull(root.opt("schema") as? Int)
+        require(schema in SCHEMA..SCHEDULE_VIEW && root.opt("migrated") == true)
         val workspaces = root.list("workspaces", WorkspaceState.MAX_WORKSPACES) {
-            it.obj().workspace(template = false, repair = repair, allowSettings = schema == PRIVATE_SETTINGS)
+            it.obj().workspace(template = false, repair = repair, allowSettings = schema >= PRIVATE_SETTINGS)
         }
         return WorkspaceState(root.string("activeId"), workspaces).also {
             // Recursively validate all plans, cards and settings once. Built-in card options
             // are also checked as they are read to support per-card repair of local files.
             it.validate()
-            require(it.hasPluginSettings == (schema == PRIVATE_SETTINGS))
+            require(it.schema == schema)
         }
     }
 
@@ -93,6 +100,7 @@ internal object WorkspaceCodec {
                     JSONObject().put("page", slot.page).put("card", slot.card).put("settings", preferences.toJson())
                 }))
             }
+            scheduleView?.let { put("scheduleView", it.origin.toJson().put("page", it.page)) }
         }
         put("name", name)
         put("tabs", JSONArray(tabs))
@@ -113,10 +121,14 @@ internal object WorkspaceCodec {
         }))
     }
 
-    private fun SavedCardPreferences.toJson(): JSONObject = JSONObject()
-        .put("source", origin.source)
-        .put("digest", origin.digest)
-        .put("issuer", origin.issuer)
+    private fun SettingsOrigin.toJson() = JSONObject()
+        .put("source", source)
+        .put("digest", digest)
+        .put("issuer", issuer)
+
+    private fun JSONObject.origin() = SettingsOrigin(string("source"), string("digest"), string("issuer"))
+
+    private fun SavedCardPreferences.toJson(): JSONObject = origin.toJson()
         .put("version", choices.version)
         .put("values", JSONArray(choices.values.map { (id, selection) ->
             JSONObject().put("id", id).put("type", selection.kind.wire).put("value", selection.value)
@@ -124,7 +136,7 @@ internal object WorkspaceCodec {
 
     private fun JSONObject.preferences(): SavedCardPreferences {
         allowOnly("source", "digest", "issuer", "version", "values")
-        val origin = SettingsOrigin(string("source"), string("digest"), string("issuer"))
+        val origin = origin()
         val selections = list("values", CardPreferences.MAX_FIELDS) {
             val field = it.obj()
             field.allowOnly("id", "type", "value")
@@ -148,9 +160,18 @@ internal object WorkspaceCodec {
         return entries.toMap().also { require(entries.isNotEmpty() && it.size == entries.size) }
     }
 
+    private fun JSONObject.scheduleView(): PagePreference? {
+        if (!has("scheduleView")) return null
+        val view = opt("scheduleView").obj()
+        view.allowOnly("page", "source", "digest", "issuer")
+        return PagePreference(view.string("page"), view.origin())
+    }
+
     private fun JSONObject.workspace(template: Boolean, repair: Boolean, allowSettings: Boolean = false): Workspace {
         if (template) allowOnly("schema", "name", "tabs", "start", "actions", "cards")
-        else if (allowSettings) allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards", "pageSettings")
+        else if (allowSettings) allowOnly(
+            "id", "revision", "name", "tabs", "start", "actions", "cards", "pageSettings", "scheduleView",
+        )
         else allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards")
         return Workspace(
             id = if (template) java.util.UUID.randomUUID().toString() else string("id"),
@@ -161,6 +182,7 @@ internal object WorkspaceCodec {
             actions = list("actions", Workspace.MAX_ACTIONS) { requireNotNull(it as? String) },
             cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair, allowSettings) },
             pageSettings = if (allowSettings) pageSettings() else emptyMap(),
+            scheduleView = scheduleView(),
         )
     }
 

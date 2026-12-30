@@ -12,6 +12,18 @@ providers.gradleProperty("harborAdapterJar").orNull?.let { path ->
     dependencies.add("testImplementation", files(jar))
 }
 
+// Exercise the actual component without shipping it or making a sibling checkout mandatory.
+providers.gradleProperty("officialWeekPackage").orNull?.let { path ->
+    val asset = rootProject.file(path)
+    require(asset.isFile && asset.extension == "sdplugin" && asset.length() in 1L..4_194_304L) {
+        "officialWeekPackage must point to a built week-view .sdplugin"
+    }
+    tasks.withType<Test>().configureEach {
+        inputs.file(asset)
+        systemProperty("officialWeekPackage", asset.absolutePath)
+    }
+}
+
 // Only the reviewed SDK examples ship. The signed recovery pair lives in assets/official-components.
 val pluginExamples = mapOf(
     "quick-note" to "note",

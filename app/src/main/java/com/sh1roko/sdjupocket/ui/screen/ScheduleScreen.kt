@@ -216,6 +216,7 @@ fun ScheduleScreen(
                 .background(if (bars.top) pageBackgroundColor() else Color.Transparent)
                 .onSizeChanged { headerHeight = it.height },
         ) {
+            ScheduleViewNotice()
             if (state.loaded) {
                 val label = if (term.startYear == school.current(today).startYear) term.label
                     else "${term.startYear}–${term.startYear + 1} ${term.label}"

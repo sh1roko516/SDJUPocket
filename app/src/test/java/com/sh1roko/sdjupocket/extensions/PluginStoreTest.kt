@@ -467,6 +467,26 @@ class PluginStoreTest {
         assertTrue(open().single().grants.isEmpty())
     }
 
+    @Test fun aLocalWeekPageRetainsItsIdentityOnlyAcrossConfirmedUpdates() {
+        val store = open()
+        val first = pack(exams = false, week = true, page = true)
+        val next = pack("2.0.0", exams = false, week = true, page = true)
+        store.apply(Install(first))
+        val origin = store.single().settingsOrigin
+        store.apply(Grant(ID, WEEK, true))
+        store.apply(Enable(ID, true))
+        store.apply(Install(next, origin.digest))
+        val updated = open().single()
+        assertTrue(updated.settingsOrigin.accepts(origin))
+        assertFalse(updated.enabled)
+        assertTrue(updated.grants.isEmpty())
+        store.apply(Rollback(ID))
+        assertEquals(origin, open().single().settingsOrigin)
+        store.apply(Remove(ID))
+        store.apply(Install(next))
+        assertFalse(open().single().settingsOrigin.accepts(origin))
+    }
+
     private fun pack(
         version: String = "1.2.0",
         source: String = "test.author",
@@ -476,6 +496,7 @@ class PluginStoreTest {
         settings: Boolean = false,
         assignments: Boolean = false,
         week: Boolean = false,
+        page: Boolean = false,
     ): ByteArray {
         val api = if (week) 6 else if (assignments) 5 else if (settings) 4 else if (course) 2 else 1
         val fields = if (settings) ""","settings":{"version":1,"fields":[{"type":"text","id":"note","label":"备注","default":"test"}]}""" else ""
@@ -487,9 +508,10 @@ class PluginStoreTest {
         }
         val requires = capabilities.joinToString(",", "{", "}") { """"$it":">=1.0.0 <2.0.0"""" }
         val permissions = capabilities.joinToString(",", "[", "]") { """"$it.read"""" }
+        val pages = if (page) ""","pages":[{"id":"week","title":"Week","cards":["one"]}]""" else ""
         val manifest = """
             {"id":"$id","version":"$version","source":"$source","kind":"declarative","api":{"min":$api,"max":$api},
-             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"$fields}]}
+             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"$fields}]$pages}
         """.trimIndent()
         val view = when {
             settings -> """{"type":"settingText","field":"note"}"""

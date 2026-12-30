@@ -64,6 +64,7 @@ internal fun WorkspacePlans(state: WorkspaceState, change: (WorkspaceState) -> U
     val defaults = remember { WorkspaceState.migrate().active }
     val existing = state.workspaces.find { candidate ->
         candidate.tabs == defaults.tabs && candidate.actions.isEmpty() && candidate.start == defaults.start &&
+            candidate.scheduleView == null && candidate.pageSettings.isEmpty() &&
             candidate.cards.size == defaults.cards.size && candidate.cards.zip(defaults.cards).all { (card, expected) ->
                 card == expected.copy(instance = card.instance)
             }

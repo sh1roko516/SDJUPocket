@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -141,7 +142,6 @@ private fun PageCards(
 ) {
     val scroll = rememberLazyListState()
     val data = rememberPluginProjections(active, rows, modules, scroll)
-    val clock = rememberCampusClock(data.examVisible)
     InkScaffold(
         title = if (LocalDensity.current.fontScale > 1.25f) "扩展" else "扩展页面", onBack = onBack,
         actions = {
@@ -153,31 +153,48 @@ private fun PageCards(
             TopBarAction("管理", enabled = active) { navigate(PageChild.Manage) }
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = scroll,
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp,
-                bottom = padding.calculateBottomPadding() + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item("source") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(page.title, style = MiuixTheme.textStyles.title2, modifier = Modifier.semantics { heading() })
-                    Text(
-                        "${page.install.originLabel} · ${page.install.pkg.name} · ${page.install.pkg.version}",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
-            items(page.cards, key = { it.card.id }) { card ->
-                ExtensionSummary(
-                    rows.getValue(card.card.id), modules, clock, data,
-                    open = { if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams) },
+        PluginPageList(page, rows, modules, padding, scroll, data) {
+            if (it == Destination.ExamsAndGrades) navigate(PageChild.Exams)
+        }
+    }
+}
+
+/** Standalone and tab presentations share card keys, source attribution and permission checks. */
+@Composable
+internal fun PluginPageList(
+    page: PluginPageBinding,
+    rows: Map<String, CardBinding>,
+    modules: ModuleSnapshot,
+    padding: PaddingValues,
+    scroll: LazyListState,
+    data: PluginProjections,
+    onOpen: (Destination) -> Unit,
+) {
+    val clock = rememberCampusClock(data.examVisible)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = scroll,
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp,
+            bottom = padding.calculateBottomPadding() + 24.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item("source") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(page.title, style = MiuixTheme.textStyles.title2, modifier = Modifier.semantics { heading() })
+                Text(
+                    "${page.install.originLabel} · ${page.install.pkg.name} · ${page.install.pkg.version}",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
+        }
+        items(page.cards, key = { it.card.id }) { card ->
+            ExtensionSummary(
+                rows.getValue(card.card.id), modules, clock, data,
+                open = onOpen,
+            )
         }
     }
 }

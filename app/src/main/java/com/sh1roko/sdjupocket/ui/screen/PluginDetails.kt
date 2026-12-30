@@ -122,6 +122,8 @@ internal fun PluginDetails(
                 !plugin.ready -> "请先允许${missing.joinToString("、", transform = ::permissionName)}。"
                 paused -> "全部扩展已暂停，恢复后将按此设置显示。"
                 overview == null -> "安全启动期间不会显示扩展卡片或页面。"
+                plugin.enabled && pkg.pages.isNotEmpty() && PluginCodec.WEEK_READ in pkg.permissions ->
+                    "页面已显示在「更多」底部。符合条件的本周课表页面还会出现在「工作区 → 底栏 → 课表」。"
                 plugin.enabled && pkg.pages.isNotEmpty() -> "页面已显示在「更多」底部。"
                 plugin.enabled && pkg.permissions.isNotEmpty() -> "停用时会同时撤销此${itemName}的所有权限。"
                 pkg.pages.isNotEmpty() -> "启用后在「更多」显示页面，可在工作区添加快捷动作。"
