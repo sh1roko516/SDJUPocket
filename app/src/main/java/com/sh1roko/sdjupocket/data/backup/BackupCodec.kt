@@ -141,11 +141,13 @@ internal object BackupCodec {
     // Only v13 and v14 carry an explicit non-SDJU school. v14 adds a nonempty academic list.
     private val schoolSchedule = "SDJUPKT\u000d".toByteArray()
     private val schoolAcademic = "SDJUPKT\u000e".toByteArray()
-    // v15 uses the SDJU v12 layout, with private workspace schema 3 and optional reminders.
+    // v15/v16 use the SDJU v12 layout with workspace schema 3/4 and optional reminders.
     private val withScheduleView = "SDJUPKT\u000f".toByteArray()
-    private fun ByteArray.hasPluginSettings() = contentEquals(withPluginSettings) || contentEquals(withScheduleView)
+    private val withNavigation = "SDJUPKT\u0010".toByteArray()
+    private fun ByteArray.hasOptionalReminders() =
+        contentEquals(withPluginSettings) || contentEquals(withScheduleView) || contentEquals(withNavigation)
     private fun ByteArray.hasWorkspace() =
-        contentEquals(withWorkspace) || contentEquals(withReminders) || hasPluginSettings()
+        contentEquals(withWorkspace) || contentEquals(withReminders) || hasOptionalReminders()
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
@@ -153,12 +155,17 @@ internal object BackupCodec {
     private fun ByteArray.hasLengthPrefix() = contentEquals(withImages) || hasRules() || hasSchool()
 
     // Use the earliest format that can preserve all selected settings.
+    private fun WorkspaceState.version(reminders: Boolean) = when {
+        hasNavigation -> withNavigation
+        hasScheduleView -> withScheduleView
+        hasPluginSettings -> withPluginSettings
+        reminders -> withReminders
+        else -> withWorkspace
+    }
+
     private fun AccountBackup.version(images: Boolean) = when {
         school != SchoolId.Sdju -> if (academic.isEmpty()) schoolSchedule else schoolAcademic
-        workspace?.hasScheduleView == true -> withScheduleView
-        workspace?.hasPluginSettings == true -> withPluginSettings
-        reminders != null -> withReminders
-        workspace != null -> withWorkspace
+        workspace != null -> workspace.version(reminders != null)
         appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
         appearance != null && appearance.widgets != WidgetAppearance() -> withWidgets
         appearance?.dada != null -> withDada
@@ -275,7 +282,7 @@ internal object BackupCodec {
                 if (version.hasRules()) {
                     writeRules(data.rules, data.school)
                     data.workspace?.let { field(WorkspaceCodec.encode(it), WorkspaceCodec.MAX_BYTES) }
-                    if (version.hasPluginSettings()) writeBoolean(data.reminders != null)
+                    if (version.hasOptionalReminders()) writeBoolean(data.reminders != null)
                     data.reminders?.let { field(ReminderCodec.encodeSettings(it).toString(), MAX_REMINDER_SETTINGS) }
                     writeBoolean(images != null)
                 }
@@ -411,6 +418,7 @@ internal object BackupCodec {
         val offset = magic.size + SALT + NONCE
         val version = bytes.copyOf(magic.size)
         val scoped = version.hasSchool()
+        val requiredReminders = version.contentEquals(withReminders)
         val old = version.contentEquals(legacy)
         val hasImages = version.contentEquals(withImages)
         val hasRules = version.hasRules()
@@ -471,13 +479,12 @@ internal object BackupCodec {
                     rules = if (hasRules) readRules(savedSchool) else emptyList(),
                     workspace = if (version.hasWorkspace()) {
                         WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES)).also {
-                            require(it.hasPluginSettings == version.hasPluginSettings())
-                            require(it.hasScheduleView == version.contentEquals(withScheduleView))
+                            require(version.contentEquals(it.version(requiredReminders)))
                         }
                     } else null,
                     reminders = when {
-                        version.contentEquals(withReminders) -> readReminders()
-                        version.hasPluginSettings() && readBoolean() -> readReminders()
+                        requiredReminders -> readReminders()
+                        version.hasOptionalReminders() && readBoolean() -> readReminders()
                         else -> null
                     },
                 )

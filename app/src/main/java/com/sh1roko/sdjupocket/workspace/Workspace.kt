@@ -5,6 +5,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewLayout
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
 import com.sh1roko.sdjupocket.extensions.SettingsOrigin
+import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.util.UUID
 
@@ -13,6 +14,9 @@ import java.util.UUID
 private val catalog = ModuleSnapshot()
 private val defaultTabs = catalog.tabs.map { it.id }
 private val cardTypes = OverviewItem.entries.associateBy(catalog::cardId)
+private val nonActionIds by lazy {
+    Builtin.entries.flatMap { it.pages + it.cards + it.settings + it.services + it.tasks }.mapTo(mutableSetOf()) { it.id }
+}
 private val contribution = Regex("""[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+/[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*""")
 private val uuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
@@ -82,6 +86,42 @@ internal data class WorkspaceCard(
     }
 }
 
+private fun validWorkspaceLabel(name: String, limit: Int) =
+    name.isNotBlank() && name.length <= limit && name == name.trim() &&
+        name.none { it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' } &&
+        name.toByteArray().toString(Charsets.UTF_8) == name
+
+/** A single action or an ordered, non-nesting folder. Targets are references, never executable input. */
+internal data class NavShortcut(val folder: String? = null, val targets: List<String>) {
+    fun validate() {
+        if (folder == null) require(targets.size == 1) else require(validName(folder))
+        require(targets.size in 1..MAX_TARGETS && targets.distinct().size == targets.size)
+        for (target in targets) {
+            require(validId(target))
+            // Unknown actions survive missing modules, but IDs of known pages and cards are not actions.
+            if (target != PAYMENT) {
+                require(target !in nonActionIds)
+                if (target.substringAfter('/').startsWith("page.")) require(validPluginPage(target))
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_TARGETS = 8
+        const val MAX_NAME = 8
+        const val PAYMENT = "official.card/pay"
+
+        fun validName(name: String) = validWorkspaceLabel(name, MAX_NAME) && name.codePoints().anyMatch {
+            when (Character.getType(it).toByte()) {
+                Character.FORMAT, Character.NON_SPACING_MARK, Character.ENCLOSING_MARK,
+                Character.COMBINING_SPACING_MARK -> false
+                else -> !Character.isWhitespace(it) && !Character.isSpaceChar(it)
+            }
+        }
+        fun newId() = UUID.randomUUID().toString()
+    }
+}
+
 internal data class Workspace(
     val id: String,
     val name: String,
@@ -92,12 +132,13 @@ internal data class Workspace(
     val start: String = HOME,
     val pageSettings: Map<PageCardKey, SavedCardPreferences> = emptyMap(),
     val scheduleView: PagePreference? = null,
+    val navigation: Map<String, NavShortcut> = emptyMap(),
 ) {
     val hasPluginSettings: Boolean get() =
         scheduleView != null || pageSettings.isNotEmpty() || cards.any { it.preferences != null }
 
     fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && it.item == null } ||
-        actions.any { it.substringAfter('/').startsWith("page.") }
+        actions.any(::validPluginPage) || navigation.values.any { it.targets.any(::validPluginPage) }
 
     fun availableTabs(modules: ModuleSnapshot): List<String> = tabs.filter(modules::allowsTab)
 
@@ -115,24 +156,43 @@ internal data class Workspace(
         installed: Set<String> = emptySet(),
         pages: Set<String> = emptySet(),
     ): List<String> = buildSet {
-        addAll(tabs.filterNot(modules::allowsTab))
+        for (id in tabs) {
+            val shortcut = navigation[id]
+            if (shortcut == null) {
+                if (!modules.allowsTab(id)) add(id)
+            } else for (target in shortcut.targets) {
+                val available = if (target == NavShortcut.PAYMENT) modules.allowsTab(target)
+                    else modules.resolveAction(target) != null || target in pages
+                if (!available) add(target)
+            }
+        }
         cards.filterNot { it.available(modules, installed) }.forEach { add(it.type) }
         addAll(actions.filter { modules.resolveAction(it) == null && it !in pages })
     }.toList()
 
-    fun duplicate(name: String): Workspace = copy(
-        id = newId(), name = name, revision = 1,
-        cards = cards.map { it.copy(instance = newId()) },
-    )
+    fun duplicate(name: String): Workspace {
+        val keys = navigation.keys.associateWith { newId() }
+        return copy(
+            id = newId(), name = name, revision = 1,
+            cards = cards.map { it.copy(instance = newId()) },
+            navigation = navigation.mapKeys { keys.getValue(it.key) },
+            tabs = tabs.map { keys[it] ?: it },
+        )
+    }
 
     fun validate(modules: ModuleSnapshot? = null) {
         require(uuid.matches(id) && revision in 1 until Long.MAX_VALUE)
-        require(name.isNotBlank() && name.length <= MAX_NAME_LENGTH && name == name.trim())
-        require(name.none { it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' })
-        require(name.toByteArray().toString(Charsets.UTF_8) == name)
+        require(validWorkspaceLabel(name, MAX_NAME_LENGTH))
         require(tabs.size in 2..MAX_TABS && tabs.size == tabs.toSet().size)
-        require(HOME in tabs && MORE in tabs && tabs.all { it == HOME || it == MORE || validId(it) })
-        require(start in tabs && (modules == null || savedStart(modules) == start))
+        require(HOME in tabs && MORE in tabs && tabs.all { it == HOME || it == MORE || validId(it) || it in navigation })
+        require(start in tabs && start !in navigation && (modules == null || savedStart(modules) == start))
+        val singles = mutableSetOf<String>()
+        for ((key, shortcut) in navigation) {
+            require(uuid.matches(key) && key in tabs)
+            shortcut.validate()
+            if (shortcut.folder == null) require(singles.add(shortcut.targets.single()))
+        }
+        require(NavShortcut.PAYMENT !in singles || NavShortcut.PAYMENT !in tabs)
         require(actions.size <= MAX_ACTIONS && actions.size == actions.toSet().size && actions.all(::validId))
         require(cards.size <= MAX_CARDS && cards.distinctBy { it.instance }.size == cards.size)
         cards.forEach { it.validate() }
@@ -169,10 +229,12 @@ internal data class WorkspaceState(
             workspace.validate()
             require(ids.add(workspace.id))
             require(workspace.cards.all { ids.add(it.instance) })
+            require(workspace.navigation.keys.all { ids.add(it) })
         }
     }
 
     val hasPluginSettings: Boolean get() = workspaces.any { it.hasPluginSettings }
+    val hasNavigation: Boolean get() = workspaces.any { it.navigation.isNotEmpty() }
     val hasScheduleView: Boolean get() = workspaces.any { it.scheduleView != null }
 
     /** Page edits bypass the workspace draft, so they also advance its revision for restore/merge. */
