@@ -63,7 +63,12 @@ internal data class ShellState(
     val trial: SourceTrial? = null,
     val receipt: TrialReceipt? = null,
     val error: String? = null,
-)
+    val managing: Boolean = false,
+    val direct: Boolean = false,
+) {
+    val home get() = selected == null && pages.isEmpty() && display == null
+    val onOverview get() = home && !managing && inventory?.overview?.isNotEmpty() == true
+}
 
 // A new manifest can change a preference's type or remove a service entirely. Never reuse old
 // navigation arguments or drafts with a different package, even on a concurrent inventory refresh.
@@ -166,6 +171,36 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reload() = runIo { readInventory() }
+
+    fun managePlugins() {
+        val shown = state.value
+        if (!shown.busy && shown.onOverview) state.value = shown.copy(managing = true, error = null)
+    }
+
+    fun subscribe(entry: Entry, shown: ShellState, enable: Boolean) {
+        if (state.value !== shown || shown.busy || shown.preview != null) return
+        val inventory = shown.inventory ?: return
+        runIo { before ->
+            val updated = shelf.subscribe(entry, enable, inventory.revision)
+            if (enable) ShellState(updated, before.examples, damagedStore = before.damagedStore)
+            else before.copy(inventory = updated, managing = before.managing && updated.overview.isNotEmpty())
+        }
+    }
+
+    fun overviewFeed(entry: Entry, revision: Long) =
+        SubscriptionFeed(ServiceSubscription.Overview(entry, revision)) { subscription, manual ->
+            services.read(subscription, manual)
+        }
+
+    fun openFromOverview(entry: Entry, shown: ShellState) {
+        val inventory = shown.inventory ?: return
+        if (state.value !== shown || !shown.onOverview || shown.busy ||
+            inventory.revision != ExtensionShelf.revisions.value || entry !in inventory.overview
+        ) return
+        if (!entry.isPage) return open(entry)
+        state.value = shown.copy(selected = entry, direct = true, error = null)
+        compute()
+    }
 
     fun refreshReminders() {
         if (state.value.inventory != null) viewModelScope.launch(Dispatchers.IO) {
@@ -421,7 +456,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     fun open(entry: Entry, candidate: Preview? = null) {
         val current = state.value
         if (!current.busy && current.selected == null && current.pages.isEmpty()) {
-            state.value = current.copy(selected = entry, preview = candidate, error = null)
+            state.value = current.copy(selected = entry, preview = candidate, direct = false, error = null)
         }
     }
 
@@ -449,9 +484,12 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         val current = state.value
         if (current.busy) return
         state.value = when {
+            current.display != null && current.direct ->
+                current.copy(display = null, selected = null, direct = false, error = null)
             current.display != null -> current.copy(display = null, error = null)
             current.pages.isNotEmpty() -> current.copy(pages = current.pages.dropLast(1), error = null)
-            else -> current.copy(selected = null, preview = null, outcome = null, error = null)
+            current.home -> current.copy(managing = false, error = null)
+            else -> current.copy(selected = null, preview = null, direct = false, outcome = null, error = null)
         }
         checkExpiry()
     }

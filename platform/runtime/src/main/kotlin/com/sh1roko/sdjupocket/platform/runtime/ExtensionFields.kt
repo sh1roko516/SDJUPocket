@@ -2,8 +2,8 @@ package com.sh1roko.sdjupocket.platform.runtime
 
 private val settingKey = Regex("[a-z][a-z0-9_-]{0,31}")
 
-/** Shared by manifest checks and saved values. Limits are UTF-16 units, including surrogate pairs. */
-internal fun validExtensionLabel(value: String, limit: Int = 48): Boolean {
+/** Shared by manifests, saved values and host-rendered plugin labels. Limits count UTF-16 units. */
+fun validExtensionLabel(value: String, limit: Int = 48): Boolean {
     if (value.length !in 1..limit || value.trim() != value) return false
     var index = 0
     while (index < value.length) {

@@ -20,6 +20,11 @@ class PluginObject(private val fields: Map<String, Any>) {
     fun list(key: String) = fields[key] as? List<*> ?: invalid(key)
     fun string(key: String) = fields[key] as? String ?: invalid(key)
     fun int(key: String) = fields[key] as? Int ?: invalid(key)
+    fun long(key: String): Long = when (val value = fields[key]) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> invalid(key)
+    }
     private fun invalid(key: String): Nothing = throw IllegalArgumentException("插件字段缺失或类型错误（$key）")
 }
 
@@ -32,14 +37,17 @@ class PluginJson(private val raw: String, private val maxStringLength: Int = 512
     private var cursor = 0
     private var values = 0
 
-    fun parse(): PluginObject {
-        val root = value(1) as? PluginObject ?: invalid()
+    fun parse(): PluginObject = parse(allowLong = false)
+
+    /** Opt in for contracts carrying epoch milliseconds. Existing manifests still reject oversized Ints. */
+    fun parse(allowLong: Boolean): PluginObject {
+        val root = value(1, allowLong) as? PluginObject ?: invalid()
         whitespace()
         if (cursor != raw.length) invalid()
         return root
     }
 
-    private fun value(depth: Int): Any {
+    private fun value(depth: Int, allowLong: Boolean): Any {
         if (depth > 34 || ++values > 4096) invalid()
         whitespace()
         return when (raw.getOrNull(cursor) ?: invalid()) {
@@ -51,7 +59,7 @@ class PluginJson(private val raw: String, private val maxStringLength: Int = 512
                         whitespace()
                         val key = string()
                         if (key in fields || !take(':')) invalid()
-                        fields[key] = value(depth + 1)
+                        fields[key] = value(depth + 1, allowLong)
                     } while (take(','))
                     if (!take('}')) invalid()
                 }
@@ -62,7 +70,7 @@ class PluginJson(private val raw: String, private val maxStringLength: Int = 512
                 val items = mutableListOf<Any>()
                 if (!take(']')) {
                     do {
-                        items += value(depth + 1)
+                        items += value(depth + 1, allowLong)
                     } while (take(','))
                     if (!take(']')) invalid()
                 }
@@ -74,7 +82,8 @@ class PluginJson(private val raw: String, private val maxStringLength: Int = 512
                 if (raw[start] != '0') {
                     while (cursor < raw.length && raw[cursor] in '0'..'9') cursor++
                 }
-                raw.substring(start, cursor).toIntOrNull() ?: invalid()
+                val number = raw.substring(start, cursor)
+                number.toIntOrNull() ?: number.takeIf { allowLong }?.toLongOrNull() ?: invalid()
             }
             else -> invalid()
         }

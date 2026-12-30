@@ -89,7 +89,7 @@ internal fun Inventory.usesProfile(root: Entry): Boolean = serviceChain(root).an
         (it.spec.sourceModes.isNotEmpty() && "local.storage" in it.spec.permissions)
 }
 
-private fun Inventory.serviceChain(root: Entry): List<Entry> {
+internal fun Inventory.serviceChain(root: Entry): List<Entry> {
     val visited = mutableSetOf<String>()
     val participants = mutableListOf<Entry>()
     fun visit(entry: Entry) {

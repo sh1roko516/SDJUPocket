@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -23,7 +25,10 @@ internal data class ServiceSnapshot(
     val tx: ServiceStore.Transaction,
     val account: String?,
     val learning: LearningFeed? = null,
-)
+) {
+    var campusRead = false
+    var published: Entry? = null
+}
 
 internal fun quoteJson(value: String) = buildString {
     append('"')
@@ -52,6 +57,10 @@ private fun SchoolFailure.result() = when (reason) {
 // The depth, storage and per-invocation message limits remain independent.
 private const val MAX_CALLS = 1 + 2 * (1 + SOURCE_LIMIT)
 private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
+private val subscriptionReads = setOf("get", "sources", "sourceRevision", "call")
+private val cacheReads = subscriptionReads + setOf("activation", "query", "chaoxing")
+private val providerReads = cacheReads + setOf("set", "remove")
+private class CacheMiss : Exception()
 private val previewOperations = setOf(
     "render", "patch", "get", "set", "remove", "query", "activation", "sources", "sourceRevision", "call",
 )
@@ -79,7 +88,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
     /** A preview is an explicit one-shot read. All plugin writes are prohibited, even if
      * a nested provider catches a failed operation. The trial never commits a store transaction. */
     suspend fun trial(request: SourceTrial): TrialReceipt = withContext(Dispatchers.IO) {
-        require(request.capability != BACKUP_CAPABILITY) { "请从插件设置管理备份" }
+        require(!request.capability.hostOnly()) { "请从插件设置管理该功能" }
         withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
             val snapshot = shelf.snapshot(request.owner, request)
             val session = Session(snapshot, null, null, request)
@@ -97,6 +106,61 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                 text.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() })
             TrialReceipt(request, text)
         } ?: throw IllegalArgumentException("试读超时")
+    }
+
+    /** A subscriber cannot replay gestures, open a school action or commit provider state. */
+    suspend fun <T> read(
+        subscription: ServiceSubscription<T>, refresh: Boolean = false, now: Long? = null,
+    ): Reading<T> = subscriptionLane.withLock {
+        // Binder already serializes root workers. Waiting for another card must not use this one's budget.
+        readOnce(subscription, refresh, now ?: System.currentTimeMillis())
+    }
+
+    private val subscriptionLane = Mutex()
+
+    private suspend fun <T> readOnce(
+        subscription: ServiceSubscription<T>, refresh: Boolean, now: Long,
+    ): Reading<T> = withContext(Dispatchers.IO) {
+        try {
+            withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
+                val entry = subscription.owner
+                val snapshot = shelf.snapshot(entry)
+                if (!subscription.approved(snapshot.inventory)) {
+                    return@withTimeoutOrNull Reading.Failed(ComputeResult.Failure.STALE)
+                }
+                val session = Session(snapshot, null, null, subscription = true, preview = !refresh, now = now)
+                val payload = """{"now":$now,"refresh":$refresh}"""
+                val result = try {
+                    session.invoke(entry, listOf(entry), subscription.capability, payload)
+                } finally {
+                    snapshot.published?.let { snapshot.inventory.sourcePublished(it, entry) }
+                }
+                currentCoroutineContext().ensureActive()
+                session.failure?.let { return@withTimeoutOrNull Reading.Failed(it) }
+                if (result !is ComputeResult.Text) {
+                    return@withTimeoutOrNull Reading.Failed(result as? ComputeResult.Failure ?: ComputeResult.Failure.CONTRACT)
+                }
+                val value = try {
+                    subscription.decode(result.value)
+                } catch (_: IllegalArgumentException) {
+                    return@withTimeoutOrNull Reading.Failed(ComputeResult.Failure.CONTRACT)
+                }
+                snapshot.tx.finishRead()
+                currentCoroutineContext().ensureActive()
+                if (!shelf.isCurrent(snapshot)) Reading.Failed(ComputeResult.Failure.STALE)
+                else Reading.Ready(value)
+            } ?: Reading.Failed(ComputeResult.Failure.TIMEOUT)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: LearningDenied) {
+            Reading.Failed(ComputeResult.Failure.LEARNING_DENIED)
+        } catch (failure: SchoolFailure) {
+            Reading.Failed(failure.result())
+        } catch (_: ServiceStore.Damaged) {
+            Reading.Failed(ComputeResult.Failure.DAMAGED)
+        } catch (_: Exception) {
+            Reading.Failed(ComputeResult.Failure.STORAGE)
+        }
     }
 
     suspend fun run(
@@ -189,6 +253,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val trial: SourceTrial? = null,
         private val backEvent: Boolean = false,
         private val preview: Boolean = false,
+        private val subscription: Boolean = false,
+        private val now: Long = System.currentTimeMillis(),
     ) {
         var called = false
             private set
@@ -200,8 +266,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val tx = snapshot.tx
         private var calls = 0
         private var queries = 0
+        private var probing = false
         private var activationSent = false
-        private val now = System.currentTimeMillis()
         private val addresses = mutableMapOf<String, String>()
         private fun address(entry: Entry) =
             addresses.getOrPut(entry.digest) { storageAddress(entry.digest, snapshot.account) }
@@ -240,6 +306,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (_: CacheMiss) {
+                    errorReply("cache_miss")
                 } catch (denied: SchoolFailure) {
                     failure = denied.result()
                     errorReply("school_" + denied.reason.name.lowercase())
@@ -276,10 +344,23 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             // A frame seals the invocation. A guest cannot alter data after proposing its UI.
             require(frame == null)
             val operation = request.string("op")
-            // Backup has a dedicated host-mediated flow. Never route it through source or service APIs.
-            if ("capability" in request.keys) require(request.string("capability") != BACKUP_CAPABILITY)
-            // Default-deny new effects. Storage writes stay private to this uncommitted transaction.
-            if (preview) require(operation in previewOperations)
+            // Host entry points must never be callable by a nested provider.
+            if ("capability" in request.keys) require(!request.string("capability").hostOnly())
+            if (probing && operation !in cacheReads) {
+                // Older providers sometimes write cache/statistics on every read. They cannot
+                // satisfy a side-effect-free lookup. Reject before dispatch, never run that write.
+                val permissions = entry.spec.permissions
+                if ((operation == "set" || operation == "remove") && "local.storage" in permissions ||
+                    (operation == "emit" || operation == "poll") && "local.events" in permissions
+                ) {
+                    failure = ComputeResult.Failure.SCHOOL_UNAVAILABLE
+                    return null
+                }
+                throw IllegalArgumentException()
+            }
+            if (subscription) {
+                require(operation in if (path.size == 1) subscriptionReads else providerReads)
+            } else if (preview) require(operation in previewOperations)
             if (trial != null) {
                 if (path.size == 1) {
                     require((operation == "call" || operation == "sources") &&
@@ -346,7 +427,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         proposal = shelf.propose(snapshot, entry, declaration, values)
                         return null
                     }
-                    return shelf.query(snapshot, entry, declaration, values, cacheOnly = preview)
+                    return shelf.query(snapshot, entry, declaration, values, cacheOnly = preview || probing, subscription = subscription)
                 }
                 "get", "remove", "set" -> {
                     require("local.storage" in grants)
@@ -364,7 +445,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     request.only("op")
                     // Never pass a gesture through a second service or treat background work as a tap.
                     if (trial != null) return "trial"
-                    if (preview) return "none"
+                    if (preview || subscription || probing) return "none"
                     val caller = path.first()
                     if (activationSent || path.size != 2 || !caller.canSendActionsTo(entry) ||
                         inventory.config(caller).bindings[incoming].orEmpty().none { it.actions && it.matches(entry) }
@@ -391,7 +472,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     }
                 }
                 "call" -> {
-                    request.only("op", "capability", "payload", "source")
+                    request.only("op", "capability", "payload", "source", "cacheOnly")
+                    val cacheOnly = "cacheOnly" in request.keys
+                    if (cacheOnly) require(request.string("cacheOnly") == "1" && trial == null)
                     val argument = request.value("payload")
                     val name = request.string("capability")
                     val providers = inventory.serviceProviders(entry, name)
@@ -409,7 +492,21 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                             return null
                         }
                     }
-                    val response = invoke(target, path + target, name, argument)
+                    // A cache lookup and all descendants are read-only. Only a host-reported
+                    // absence of local data is recoverable. Authorization errors remain fatal.
+                    val outerProbe = probing
+                    probing = outerProbe || cacheOnly
+                    val response = try {
+                        invoke(target, path + target, name, argument)
+                    } finally {
+                        probing = outerProbe
+                    }
+                    if (cacheOnly && !outerProbe && failure == ComputeResult.Failure.SCHOOL_UNAVAILABLE) {
+                        currentCoroutineContext().ensureActive()
+                        check(shelf.isCurrent(snapshot))
+                        failure = null
+                        throw CacheMiss()
+                    }
                     when (response) {
                         is ComputeResult.Page -> failure = ComputeResult.Failure.PAGE
                         is ComputeResult.Text -> {

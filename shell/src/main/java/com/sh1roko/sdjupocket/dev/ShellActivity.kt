@@ -97,7 +97,10 @@ private fun PluginHome(model: ShellModel) {
         if (uri != null) model.importFile(uri)
     }
     val listScroll = rememberScrollState()
-    BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.navigateBack() }
+    val overviewScroll = rememberScrollState()
+    BackHandler(!state.home || state.managing && state.inventory?.overview?.isNotEmpty() == true) {
+        model.navigateBack()
+    }
     state.trial?.let { SourceTrialDialog(it, state, model) }
     state.display?.proposal?.let { proposal ->
         SchoolActionDialog(proposal, state, model)
@@ -106,6 +109,7 @@ private fun PluginHome(model: ShellModel) {
         targetState = state,
         contentKey = { screen ->
             when {
+                screen.onOverview -> "overview"
                 screen.display != null -> "page/${screen.selected?.digest}"
                 screen.preview != null -> "preview/${screen.selected?.digest}"
                 else -> screen.pages.lastOrNull() ?: screen.selected?.digest
@@ -159,6 +163,8 @@ private fun PluginHome(model: ShellModel) {
             PluginSettings(destination, page, model)
         } else if (entry != null) {
             PluginDetail(page, entry, model)
+        } else if (page.onOverview) {
+            OverviewScreen(page, model, overviewScroll)
         } else {
             PageContent(
                 insets = WindowInsets.safeDrawing.asPaddingValues(),
@@ -169,6 +175,9 @@ private fun PluginHome(model: ShellModel) {
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("插件管理", color = MiuixTheme.colorScheme.onBackground, fontSize = 29.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f))
+                    if (page.managing && page.inventory?.overview?.isNotEmpty() == true) {
+                        TopBarAction("概览", enabled = !page.busy, onClick = model::close)
+                    }
                     TopBarAction("设置", enabled = page.inventory != null && !page.busy) {
                         model.settings(SettingsPage.Index())
                     }
@@ -190,6 +199,9 @@ private fun PluginHome(model: ShellModel) {
                     }
                 }
                 Summary(inventory)
+                if (inventory.overview.isEmpty() && inventory.entries.any { it.supportsOverview }) {
+                    Hint("打开支持概览的插件详情，配置来源后点「添加到概览」。")
+                }
                 val hints = stringArrayResource(R.array.example_guide)
                     .associate { it.substringBefore('|') to it.substringAfter('|') }
                 val (pageExamples, others) = page.examples.filterNot { it.entry.spec.id in inventory.byId }
@@ -269,7 +281,7 @@ private fun PluginHome(model: ShellModel) {
                         }
                     }
                 }
-                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n插件仅在手动运行或被授权调用时执行。")
+                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n插件仅在手动运行、授权调用或订阅后执行。")
             }
         }
     }
@@ -308,8 +320,11 @@ internal fun Hint(text: String) {
 }
 
 private fun Entry.pageAccess(): String {
-    val trigger = if (spec.provides.isEmpty()) "打开页面或操作控件时运行。"
-        else "打开页面、操作控件或其他插件经授权调用其服务时运行。"
+    val trigger = when {
+        supportsOverview -> "打开页面、操作控件或在概览显示已订阅的卡片时运行。"
+        spec.provides.isEmpty() -> "打开页面或操作控件时运行。"
+        else -> "打开页面、操作控件或其他插件经授权调用其服务时运行。"
+    }
     val access = listOfNotNull(
         localAccess().takeIf { spec.permissions.isNotEmpty() },
         "经授权的服务来源".takeIf { spec.inputs.isNotEmpty() },
@@ -418,6 +433,9 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                         model.settings(SettingsPage.Service(spec.id, key))
                     }
                 }
+            }
+            if (!installing && !state.running && entry.supportsOverview) {
+                OverviewPreference(entry, state, model)
             }
             if (previous != null && !state.running) {
                 PageUpdatePanel(
