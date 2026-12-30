@@ -578,6 +578,25 @@ python -B tools/sdk/sdju.py --check
 4. 选择学校时向 `SchoolDirectory.select` 传入原访问对象和目标 ID。它与开关写入共用串行队列，先更换学校访问对象和组件准入，再通知观察者并停止旧订阅，最后发布新组件快照。账号、组件、学校按此顺序获取提交锁，锁内不得发请求或通知观察者。主窗口只消费相匹配的访问对象与组件快照，避免刷新过程中销毁无关编辑状态。
 5. 即使再次选中同一学校，离开前的请求也必须失效。服务在调度前捕获访问对象，提交时核对登录代次、组件激活和学校访问对象。校方同步 HTTP 请求用 `SchoolCookieScope` 传递这次访问，迟到的令牌和 Cookie 不得写回。新增异步客户端时须单独传递并检查访问对象。参见 [SchoolDirectoryTest](../app/src/test/java/com/sh1roko/sdjupocket/di/SchoolDirectoryTest.kt) 与 [SchoolSessionTest](../app/src/test/java/com/sh1roko/sdjupocket/data/session/SchoolSessionTest.kt)。
 
+#### 注册课表提供器
+
+同一种服务可有多个显式候选项。[ProviderCatalog](../platform/runtime/src/main/kotlin/com/sh1roko/sdjupocket/platform/runtime/ProviderCatalog.kt) 保留登记顺序并拒绝重复 ID、空目录和空白的停用原因。它不改动模块的 `Offer` 唯一性规则，也不持有账号、选中项或缓存。宿主按 ID 解析，禁止以列表首项替代旧选择。
+
+[SchoolAdapters](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt) 接收 `scheduleProviders`。该学校必须先具备 `SchoolService.Schedule` 并注册课表适配器。仅注册候选项不能越过组件开关。沿用默认值时教务、手动和 ICS 均可选。以下登记演示调整顺序并明确停用原因。
+
+```kotlin
+val providers = ScheduleProviders(
+    ScheduleProvider.Manual.registration(),
+    ScheduleProvider.School.registration(),
+    ScheduleProvider.Ics.registration("示例学校未启用文件导入"),
+)
+```
+
+- **读写路径**　[ScheduleProviders](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleProviders.kt) 使用 `ScheduleOrigin` 作为持久 ID。只有教务提供器可走教务缓存和刷新。手动空课表是有效内容，尚未创建的手动课表或未导入的 ICS 则必须先准备。读取声明、列出来源和预览导入不调用教务登录。
+- **选择和恢复**　继续使用 `SchoolAccountId` 与 `local.v1:<学期键>`，未写入过的学期默认选教务。来源暂时不可用时保持记录，显示原因并允许用户主动选择其他来源。未知的存储格式按损坏处理，不把任意插件 ID 解析成内置来源。没有引入第二份偏好、数据库迁移或新备份格式。
+- **并发保护**　使用 `SourceEdit` 表达选择、创建、导入和删除。编辑器同时携带学期修订和数据库行版本，保存时复核学校、账号、组件和旧版本，跨窗口更新后要求重新读取。刷新在成功与失败路径均校验签发时的来源修订。
+- **入口与范围**　`official.schedule.view/open-sources` 跟随周视图开关，独立于 `open-calendar`。只给已有原生来源提供选择，暂不合并课表或接受外部插件写入。增加新的持久化种类须同时设计存储、恢复、去重和权限边界。参见 [ScheduleProvidersTest](../app/src/test/java/com/sh1roko/sdjupocket/data/repository/ScheduleProvidersTest.kt)。
+
 #### 声明校区校历
 
 1. 在学校适配器中创建一份不可变的 [SchoolCalendar](../contracts/schedule/src/main/kotlin/com/sh1roko/sdjupocket/data/model/SchoolCalendar.kt)，提供校名、校区名、时区、每日 1 至 16 个有序时段和按学年排列的 1 至 6 个学期。每个学期声明名义起始日、允许的开学月份和建议周数。学校返回的首周周一与实际周数优先。休息日按 ISO 星期编号标记，周一到周日始终保留七列。

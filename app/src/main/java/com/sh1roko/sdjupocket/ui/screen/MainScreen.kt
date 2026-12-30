@@ -122,7 +122,7 @@ import com.sh1roko.sdjupocket.ui.util.supportsInkBars
 import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
-    Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules,
+    Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules, ScheduleSources,
     ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins, Reminders, PluginPage,
 }
 
@@ -501,6 +501,11 @@ private fun SignedInScreen(
                     // existing editor or confirmation to a new activation's write permission.
                     Destination.ScheduleRules -> key(schoolKey, cellKey, schedulePageKey(modules), dataRevision) {
                         ScheduleRulesScreen(cellKey, active, back)
+                    }
+                    Destination.ScheduleSources -> key(schoolKey, schedulePageKey(modules), dataRevision) {
+                        // A shortcut can inspect a local selection without first loading the week or signing in to JWGL.
+                        val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
+                        ScheduleSourcesScreen(schedule, active, back, onSaving = { savingSource = it })
                     }
                     Destination.ScheduleCalendar -> key(schoolKey, schedulePageKey(modules), dataRevision) {
                         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))

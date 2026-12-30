@@ -282,6 +282,7 @@ private val catalog: Catalog = Catalog().apply {
             val destination = when (entry) {
                 WeekView.Page.Calendar -> Destination.ScheduleCalendar
                 WeekView.Page.Rules -> Destination.ScheduleRules
+                WeekView.Page.Sources -> Destination.ScheduleSources
             }
             page(entry.key, destination, entry.title, action = entry.action)
         }

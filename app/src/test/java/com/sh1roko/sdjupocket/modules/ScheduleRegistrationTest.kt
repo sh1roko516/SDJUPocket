@@ -41,8 +41,11 @@ class ScheduleRegistrationTest {
         assertEquals(listOf("下一节课", "今日课表", "本周课表"), data.widgets)
         assertTrue(data.pages.isEmpty() && data.actions.isEmpty())
         assertTrue(view.cards.isEmpty() && view.services.isEmpty() && view.widgets.isEmpty())
-        assertEquals(listOf(week, "official.schedule.view/calendar", "official.schedule.view/rules"), view.pages.map { it.id })
-        assertEquals(shortcut, view.actions.single().id)
+        assertEquals(
+            listOf(week, "official.schedule.view/calendar", "official.schedule.view/rules", "official.schedule.view/sources"),
+            view.pages.map { it.id },
+        )
+        assertEquals(listOf(shortcut, "official.schedule.view/open-sources"), view.actions.map { it.id })
     }
 
     @Test fun allFourSavedChoicesAndLegacyNamesRespectTheEffectiveDependency() {
@@ -68,7 +71,11 @@ class ScheduleRegistrationTest {
             assertEquals(showView, state.tabContent("Schedule") != null)
             assertEquals("Schedule".takeIf { showView }, state.resolveTab(week))
             assertEquals(showView, state.allowsTab("Schedule"))
-            for ((key, page) in mapOf("calendar" to Destination.ScheduleCalendar, "rules" to Destination.ScheduleRules)) {
+            val pages = mapOf(
+                "calendar" to Destination.ScheduleCalendar, "rules" to Destination.ScheduleRules,
+                "sources" to Destination.ScheduleSources,
+            )
+            for ((key, page) in pages) {
                 assertSame(view, state.owner(page))
                 assertEquals(page.takeIf { showView }, state.resolveDestination("official.schedule.view/$key"))
                 assertEquals(page.takeIf { showView }, state.resolveDestination(page.name))
@@ -76,6 +83,9 @@ class ScheduleRegistrationTest {
             }
             for (id in listOf(shortcut, "ScheduleCalendar")) {
                 assertEquals(Destination.ScheduleCalendar.takeIf { showView }, state.resolveAction(id))
+            }
+            for (id in listOf("official.schedule.view/open-sources", "ScheduleSources")) {
+                assertEquals(Destination.ScheduleSources.takeIf { showView }, state.resolveAction(id))
             }
             assertNull(state.resolveAction("ScheduleRules"))
             assertEquals(if (showView) week else "host.home", workspace.safeStart(state))
