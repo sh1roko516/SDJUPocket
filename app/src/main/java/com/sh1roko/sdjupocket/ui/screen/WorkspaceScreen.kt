@@ -53,9 +53,13 @@ internal fun WorkspaceScreen(
     var leaving by remember { mutableStateOf(false) }
     var operation by remember { mutableStateOf<String?>(null) }
     var section by rememberSaveable { mutableIntStateOf(0) }
+    val editingEntry = key(owner, workspace.id, section, baseline.active.tabs, baseline.active.navigation) {
+        rememberSaveable { mutableStateOf<String?>(null) }
+    }
     val selectedCard = rememberSaveable(workspace.id, section) { mutableStateOf<String?>(null) }
-    // A widget or reminder may request navigation before Apply has made the workspace dirty.
-    val editingCard = section == 2 && workspace.cards.any { it.instance == selectedCard.value }
+    // Keep incoming shortcuts pending while a card or navigation dialog holds unapplied edits.
+    val editingItem = (section == 2 && workspace.cards.any { it.instance == selectedCard.value }) ||
+        (section == 1 && editingEntry.value != null)
     var removed by remember(workspace.id) { mutableStateOf<RemovedWorkspaceCard?>(null) }
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(state) {
@@ -121,11 +125,11 @@ internal fun WorkspaceScreen(
             else -> onBack()
         }
     }
-    val intercepted = dirty || operation != null || requestedExit || editingCard
+    val intercepted = dirty || operation != null || requestedExit || editingItem
     SideEffect { guardExit(active && intercepted) }
     BackHandler(enabled = active && intercepted, onBack = back)
-    LaunchedEffect(active, requestedExit, operation, editingCard) {
-        if (active && requestedExit && operation == null && !editingCard) back()
+    LaunchedEffect(active, requestedExit, operation, editingItem) {
+        if (active && requestedExit && operation == null && !editingItem) back()
     }
     fun keepEditing() {
         leaving = false
@@ -183,6 +187,7 @@ internal fun WorkspaceScreen(
                                 SavedPageSettings(workspace, ::change)
                                 WorkspaceTemplates(current, modules, ::operate, ::edit)
                             }
+                            1 -> WorkspaceTabs(workspace, modules, scroll, padding, editingEntry, ::change)
                             2 -> WorkspaceCards(
                                 owner, workspace, selectedCard, modules, scroll, padding, ::change,
                             ) { card ->
@@ -190,7 +195,7 @@ internal fun WorkspaceScreen(
                                 removed = RemovedWorkspaceCard(card, workspace.cards.indexOf(card))
                                 report("已删除${card.label}，可在右上角撤销。")
                             }
-                            else -> WorkspaceLinks(workspace, modules, section == 1, scroll, padding, ::change)
+                            else -> WorkspaceActions(workspace, modules, scroll, padding, ::change)
                         }
                     }
                 }

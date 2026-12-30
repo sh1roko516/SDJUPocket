@@ -18,8 +18,10 @@ internal object WorkspaceCodec {
     private const val SCHEMA = 1
     private const val PRIVATE_SETTINGS = 2
     private const val SCHEDULE_VIEW = 3
+    private const val NAVIGATION = 4
 
     private val WorkspaceState.schema: Int get() = when {
+        hasNavigation -> NAVIGATION
         hasScheduleView -> SCHEDULE_VIEW
         hasPluginSettings -> PRIVATE_SETTINGS
         else -> SCHEMA
@@ -56,7 +58,7 @@ internal object WorkspaceCodec {
         val root = parse(raw, MAX_BYTES)
         root.allowOnly("schema", "migrated", "activeId", "workspaces")
         val schema = requireNotNull(root.opt("schema") as? Int)
-        require(schema in SCHEMA..SCHEDULE_VIEW && root.opt("migrated") == true)
+        require(schema in SCHEMA..NAVIGATION && root.opt("migrated") == true)
         val workspaces = root.list("workspaces", WorkspaceState.MAX_WORKSPACES) {
             it.obj().workspace(template = false, repair = repair, allowSettings = schema >= PRIVATE_SETTINGS)
         }
@@ -87,7 +89,7 @@ internal object WorkspaceCodec {
         require(template.name == publicName(template.name))
         // Importing a layout must not open a payment credential on the next launch.
         return template.duplicate(template.name).let {
-            if (it.start == "official.card/pay") it.copy(start = Workspace.HOME) else it
+            if (it.start == NavShortcut.PAYMENT) it.copy(start = Workspace.HOME) else it
         }
     }
 
@@ -101,9 +103,16 @@ internal object WorkspaceCodec {
                 }))
             }
             scheduleView?.let { put("scheduleView", it.origin.toJson().put("page", it.page)) }
+            if (navigation.isNotEmpty()) {
+                put("navigation", JSONArray(navigation.map { (key, shortcut) ->
+                    JSONObject().put("id", key).put("targets", JSONArray(shortcut.targets)).apply {
+                        shortcut.folder?.let { put("folder", it) }
+                    }
+                }))
+            }
         }
         put("name", name)
-        put("tabs", JSONArray(tabs))
+        put("tabs", JSONArray(if (template) tabs.filterNot { it in navigation } else tabs))
         put("start", start)
         put("actions", JSONArray(actions))
         put("cards", JSONArray(cards.map { card ->
@@ -167,10 +176,23 @@ internal object WorkspaceCodec {
         return PagePreference(view.string("page"), view.origin())
     }
 
+    private fun JSONObject.navigation(): Map<String, NavShortcut> {
+        if (!has("navigation")) return emptyMap()
+        val entries = list("navigation", Workspace.MAX_TABS - 2) {
+            val record = it.obj()
+            record.allowOnly("id", "folder", "targets")
+            record.string("id") to NavShortcut(
+                folder = if (record.has("folder")) record.string("folder") else null,
+                targets = record.list("targets", NavShortcut.MAX_TARGETS) { target -> requireNotNull(target as? String) },
+            )
+        }
+        return entries.toMap().also { require(entries.isNotEmpty() && it.size == entries.size) }
+    }
+
     private fun JSONObject.workspace(template: Boolean, repair: Boolean, allowSettings: Boolean = false): Workspace {
         if (template) allowOnly("schema", "name", "tabs", "start", "actions", "cards")
         else if (allowSettings) allowOnly(
-            "id", "revision", "name", "tabs", "start", "actions", "cards", "pageSettings", "scheduleView",
+            "id", "revision", "name", "tabs", "start", "actions", "cards", "pageSettings", "scheduleView", "navigation",
         )
         else allowOnly("id", "revision", "name", "tabs", "start", "actions", "cards")
         return Workspace(
@@ -183,6 +205,7 @@ internal object WorkspaceCodec {
             cards = list("cards", Workspace.MAX_CARDS) { it.obj().card(repair, allowSettings) },
             pageSettings = if (allowSettings) pageSettings() else emptyMap(),
             scheduleView = scheduleView(),
+            navigation = navigation(),
         )
     }
 

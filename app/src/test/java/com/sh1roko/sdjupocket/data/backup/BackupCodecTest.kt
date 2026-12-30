@@ -40,6 +40,7 @@ import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.workspace.NavShortcut
 import com.sh1roko.sdjupocket.workspace.PageCardKey
 import com.sh1roko.sdjupocket.workspace.PagePreference
 import com.sh1roko.sdjupocket.workspace.Workspace
@@ -413,6 +414,35 @@ class BackupCodecTest {
             assertThrows(BackupFailure::class.java) {
                 BackupCodec.decode(bytes.inputStream(), password, "other-owner")
             }
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("other.example"))
+            }
+        }
+    }
+
+    @Test fun v16ProtectsNavigationAloneAndAlongsideTheScheduleViewAndReminders() {
+        val base = WorkspaceState.migrate()
+        val key = NavShortcut.newId()
+        val folder = NavShortcut("校园服务", listOf("official.notice/open", NavShortcut.PAYMENT))
+        val plan = base.active.copy(
+            revision = 2,
+            tabs = listOf(Workspace.HOME, key, Workspace.MORE),
+            navigation = mapOf(key to folder),
+        )
+        val view = PagePreference("community.week/page.current", SettingsOrigin("demo", "a".repeat(64)))
+        for (selected in listOf(null, view)) {
+            val state = base.copy(workspaces = listOf(plan.copy(scheduleView = selected)))
+            val data = AccountBackup(
+                sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(), workspace = state, reminders = selected?.let { ReminderSettings(paused = true) },
+            )
+            val bytes = BackupCodec.encode(data, password)
+            assertEquals(16, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains(key))
+            assertFalse(bytes.decodeToString().contains(folder.folder!!))
+            val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+            assertEquals(state, restored.workspace)
+            assertEquals(data.reminders, restored.reminders)
             assertThrows(BackupFailure::class.java) {
                 BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("other.example"))
             }

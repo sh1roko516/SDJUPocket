@@ -124,3 +124,22 @@ val TabMoreIcon: ImageVector by lazy {
         circle(18.5f, 12f, 1.9f)
     }.build()
 }
+
+/** A tab folder, with an inset lip so it also reads well at 20dp. */
+internal val TabFolderIcon: ImageVector by lazy {
+    builder("TabFolder").path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f) {
+        moveTo(2.7f, 6.2f)
+        curveTo(2.7f, 5.1f, 3.5f, 4.3f, 4.6f, 4.3f)
+        lineTo(9.4f, 4.3f)
+        lineTo(12f, 6.8f)
+        lineTo(19.4f, 6.8f)
+        curveTo(20.5f, 6.8f, 21.3f, 7.6f, 21.3f, 8.7f)
+        lineTo(21.3f, 17.8f)
+        curveTo(21.3f, 18.9f, 20.5f, 19.7f, 19.4f, 19.7f)
+        lineTo(4.6f, 19.7f)
+        curveTo(3.5f, 19.7f, 2.7f, 18.9f, 2.7f, 17.8f)
+        close()
+        moveTo(2.7f, 10.3f)
+        lineTo(21.3f, 10.3f)
+    }.build()
+}

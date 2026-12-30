@@ -58,13 +58,13 @@ internal fun WorkspacePlans(state: WorkspaceState, change: (WorkspaceState) -> U
         state.workspaces.forEachIndexed { index, item ->
             if (index > 0) SettingsRowDivider()
             SettingChoiceRow(item.name, item.id == current.id, { change(state.copy(activeId = item.id)) },
-                subtitle = "${item.tabs.size} 个页面 · ${item.cards.count { it.visible }} 张可见卡片 · ${item.actions.size} 个动作")
+                subtitle = "${item.tabs.size} 个底栏入口 · ${item.cards.count { it.visible }} 张可见卡片 · ${item.actions.size} 个概览动作")
         }
     }
     val defaults = remember { WorkspaceState.migrate().active }
     val existing = state.workspaces.find { candidate ->
-        candidate.tabs == defaults.tabs && candidate.actions.isEmpty() && candidate.start == defaults.start &&
-            candidate.scheduleView == null && candidate.pageSettings.isEmpty() &&
+        candidate.tabs == defaults.tabs && candidate.navigation.isEmpty() && candidate.actions.isEmpty() &&
+            candidate.start == defaults.start && candidate.scheduleView == null && candidate.pageSettings.isEmpty() &&
             candidate.cards.size == defaults.cards.size && candidate.cards.zip(defaults.cards).all { (card, expected) ->
                 card == expected.copy(instance = card.instance)
             }

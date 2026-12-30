@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -124,8 +125,14 @@ import com.sh1roko.sdjupocket.ui.util.wallpaperEdgeFade
 
 internal enum class Destination {
     Electricity, Card, CampusMap, Station, Appearance, Account, Backup, Security, About, StudyAccount, ScheduleCalendar, ScheduleRules, ScheduleSources,
-    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, DadaStyle, Widgets, Modules, Plugins, Reminders, PluginPage,
+    ExamsAndGrades, TrainingPlan, Notices, Seats, OverviewSettings, QuickPayment, DadaStyle, Widgets, Modules, Plugins, Reminders, PluginPage,
 }
+
+// A payment shortcut is a one-time visit. Recreating the activity must never reopen the code.
+private val detailSaver = Saver<Destination?, Destination>(
+    save = { it?.takeUnless { page -> page == Destination.QuickPayment } },
+    restore = { it.takeUnless { page -> page == Destination.QuickPayment } },
+)
 
 private enum class LinkedAccount { Study, WeChat, Taobao }
 
@@ -297,7 +304,7 @@ private fun SignedInScreen(
     val sections = MainTab.entries.associateWith { tab ->
         key(tab) { rememberSaveable { mutableStateOf<String?>(null) } }
     }
-    var destination by rememberSaveable {
+    var destination by rememberSaveable(stateSaver = detailSaver) {
         mutableStateOf(if (recovery) Destination.OverviewSettings else null)
     }
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -309,9 +316,17 @@ private fun SignedInScreen(
     var savingSource by remember(school) { mutableStateOf(false) }
     var savingPlugin by remember { mutableStateOf(false) }
     var cellKey by key(schoolKey) { rememberSaveable { mutableStateOf<String?>(null) } }
-    val back = { destination = null }
+    // A payment visit is bound to its activation. Even if a paused window misses a
+    // disable/re-enable cycle, the old shortcut must not fetch a new code.
+    var paymentVisit by remember(modules.activation(Builtin.Payment), school, workspace.id, dataRevision) {
+        mutableStateOf(false)
+    }
+    val back = {
+        paymentVisit = false
+        destination = null
+    }
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
-    val route = destination?.takeIf(modules::allows)
+    val route = destination?.takeIf(modules::allows)?.takeUnless { it == Destination.QuickPayment && !paymentVisit }
     fun explainDisabled(owner: Builtin) {
         if (!modules.supported(owner)) {
             Toast.makeText(context, "当前学校暂未提供该服务", Toast.LENGTH_SHORT).show()
@@ -339,14 +354,15 @@ private fun SignedInScreen(
             managedDigest = null
             managedInstance = null
         }
+        paymentVisit = page == Destination.QuickPayment
         destination = page
     }
-    LaunchedEffect(modules, tabs) {
+    LaunchedEffect(modules, tabs, paymentVisit) {
         if (selectedTab !in tabs) {
             transientTab = null
             selectedTab = start
         }
-        if (destination?.let { !modules.allows(it) } == true) {
+        if (destination?.let { !modules.allows(it) || (it == Destination.QuickPayment && !paymentVisit) } == true) {
             cellKey = null
             back()
         }
@@ -514,7 +530,7 @@ private fun SignedInScreen(
                                 }
                                 selectTab(MainTab.Schedule, dated = true)
                             },
-                            onOpen = { if (currentWorkspace()) open(it) },
+                            onOpen = { if (destination == null && currentWorkspace()) open(it) },
                             onOpenPlugin = { openPluginPage(it) },
                             onManagePlugin = { binding, instance -> managePlugin(binding, instance) },
                             onOpenCell = {
@@ -529,6 +545,7 @@ private fun SignedInScreen(
                     }
                     // A paused window may miss the disabled frame entirely. Never rebind an
                     // existing editor or confirmation to a new activation's write permission.
+                    Destination.QuickPayment -> QuickPaymentScreen(active, back)
                     Destination.ScheduleRules -> key(schoolKey, cellKey, schedulePageKey(modules), dataRevision) {
                         ScheduleRulesScreen(cellKey, active, back)
                     }
@@ -712,8 +729,28 @@ private fun HomeScreen(
     val tabStates = rememberSaveableStateHolder()
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
-    val selectedIndex = tabs.indexOf(selectedTab)
     val plugins = LocalPlugins.current
+    val entries = remember(workspace.tabs, workspace.navigation, modules, plugins, tabs) {
+        plugins.barEntries(workspace, modules, tabs)
+    }
+    val selectedIndex = entries.indexOfFirst { it is BarEntry.Page && it.tab == selectedTab }
+    var folder by remember(active, selectedTab, workspace.id, entries, modules) {
+        mutableStateOf<BarEntry.Folder?>(null)
+    }
+    fun launchShortcut(target: BarTarget) {
+        if (!active || !currentWorkspace() || !plugins.canLaunchShortcut(target.id, modules)) return
+        when (target) {
+            is BarTarget.Native -> {
+                if (target.destination != Destination.QuickPayment || selectedTab != MainTab.Payment) {
+                    onOpen(target.destination)
+                }
+            }
+            is BarTarget.Extension -> if (plugins.canOpen(target.page)) onOpenPlugin(target.page)
+        }
+    }
+    folder?.let { menu ->
+        NavigationFolder(menu, modules, dismiss = { folder = null }, launch = { launchShortcut(it) })
+    }
     val visibleCards = remember(workspace, modules, plugins) {
         workspace.cards.filter { it.visible && it.available(modules, plugins.cards.keys) }
     }
@@ -804,17 +841,28 @@ private fun HomeScreen(
                 }
             },
             bottomBar = {
-                BottomBar(
-                    tabs = tabs,
-                    settings = settings,
-                    selectedIndex = selectedIndex,
-                    onSelected = { index -> tabs.getOrNull(index)?.let(onSelect) },
-                    ink = backdrops.takeIf { blurBottom },
-                    glass = backdrops?.glass,
-                    blurBottom = blurBottom,
-                    useGlass = useGlass,
-                    floatingInsets = bottomInsets,
-                )
+                // Replacing a slot during a drag must cancel the old gesture, even at the same size.
+                key(entries) {
+                    BottomBar(
+                        entries = entries, modules = modules,
+                        settings = settings,
+                        selectedIndex = selectedIndex,
+                        onSelected = select@{ index ->
+                            if (!active || folder != null || !currentWorkspace()) return@select
+                            when (val item = entries.getOrNull(index)) {
+                                is BarEntry.Page -> onSelect(item.tab)
+                                is BarEntry.Action -> launchShortcut(item.target)
+                                is BarEntry.Folder -> folder = item
+                                null -> Unit
+                            }
+                        },
+                        ink = backdrops.takeIf { blurBottom },
+                        glass = backdrops?.glass,
+                        blurBottom = blurBottom,
+                        useGlass = useGlass,
+                        floatingInsets = bottomInsets,
+                    )
+                }
             },
         ) { padding ->
             CompositionLocalProvider(
@@ -870,7 +918,7 @@ private fun HomeScreen(
                                                 custom = settings.dada,
                                                 contentPadding = padding,
                                                 scrollUnderBottomBar = floatingBottom,
-                                                active = pageActive,
+                                                active = pageActive && folder == null,
                                             )
                                             MainTab.More -> MoreScreen(
                                                 contentPadding = padding,
@@ -942,7 +990,8 @@ private fun RowScope.TopBarActions(
 /** 底栏：普通 NavigationBar（可毛玻璃）或 KernelSU 同款悬浮液态玻璃栏。 */
 @Composable
 private fun BottomBar(
-    tabs: List<MainTab>,
+    entries: List<BarEntry>,
+    modules: ModuleSnapshot,
     settings: com.sh1roko.sdjupocket.data.local.UserSettings,
     selectedIndex: Int,
     onSelected: (Int) -> Unit,
@@ -965,22 +1014,25 @@ private fun BottomBar(
                     selectedIndex = selectedIndex,
                     onSelected = onSelected,
                     backdrop = glass,
-                    tabsCount = tabs.size,
+                    tabsCount = entries.size,
+                    isPage = { entries[it] is BarEntry.Page },
                     isBlurEnabled = useGlass,
                 ) { activateTab ->
-                    tabs.forEachIndexed { index, tab ->
+                    entries.forEachIndexed { index, item ->
                         FloatingBottomBarItem(
                             selected = selectedIndex == index,
+                            isPage = item is BarEntry.Page,
                             onClick = { activateTab(index) },
                         ) {
                             Icon(
-                                imageVector = tab.icon,
-                                contentDescription = stringResource(tab.labelRes),
+                                imageVector = item.icon(modules),
+                                contentDescription = item.title(),
                             )
                             Text(
-                                text = stringResource(tab.labelRes),
+                                text = item.title(),
                                 fontSize = 11.sp,
                                 maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -990,26 +1042,23 @@ private fun BottomBar(
 
         blurBottom -> BlurredBar(ink, BarEdge.Bottom) {
             NavigationBar(color = Color.Transparent, showDivider = false) {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedIndex == index,
-                        onClick = { onSelected(index) },
-                        icon = tab.icon,
-                        label = stringResource(tab.labelRes),
-                    )
-                }
+                NavigationItems(entries, modules, selectedIndex, onSelected)
             }
         }
+        else -> NavigationBar { NavigationItems(entries, modules, selectedIndex, onSelected) }
+    }
+}
 
-        else -> NavigationBar {
-            tabs.forEachIndexed { index, tab ->
-                NavigationBarItem(
-                    selected = selectedIndex == index,
-                    onClick = { onSelected(index) },
-                    icon = tab.icon,
-                    label = stringResource(tab.labelRes),
-                )
-            }
-        }
+@Composable
+private fun RowScope.NavigationItems(
+    entries: List<BarEntry>, modules: ModuleSnapshot, selectedIndex: Int, onSelected: (Int) -> Unit,
+) {
+    entries.forEachIndexed { index, item ->
+        NavigationBarItem(
+            selected = selectedIndex == index,
+            onClick = { onSelected(index) },
+            icon = item.icon(modules),
+            label = item.title(),
+        )
     }
 }
