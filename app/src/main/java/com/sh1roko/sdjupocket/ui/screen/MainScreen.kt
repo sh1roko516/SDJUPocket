@@ -106,6 +106,9 @@ import kotlinx.coroutines.withContext
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceState
 import com.sh1roko.sdjupocket.workspace.WorkspaceStore
+import com.sh1roko.sdjupocket.workspace.StarterResult
+import com.sh1roko.sdjupocket.ui.viewmodel.LoginViewModel
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -153,6 +156,8 @@ internal fun MainScreen(
     entryDate: LocalDate? = null,
 ) {
     val store = ServiceLocator.sessionStore
+    val initialWindow = viewModel<StartWindow>()
+    val login = viewModel<LoginViewModel>()
     var loggingOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (loggingOut) {
@@ -169,13 +174,40 @@ internal fun MainScreen(
             store.admittedWindow(expected)?.let { identity ->
                 val modules = ServiceLocator.modules
                 if (modules.current.enabled(Builtin.Electricity)) ServiceLocator.readElectricityRoom()
-                SignedInWindow(identity.owner, identity.restorationId, modules, ServiceLocator.workspaces.observe(identity.owner))
+                // On rotation the identity can already be published while login is finishing.
+                login.uiState.first { !it.loading }
+                if (store.generation != expected) return@let null
+                val choice = initialWindow.pending?.takeIf { it.generation == expected && !recovery }
+                val workspaces = ServiceLocator.workspaces
+                val opening = if (choice?.layout == null) workspaces.open(identity.owner, null) else {
+                    // An old login can be invalidated while waiting for the workspace store.
+                    try {
+                        store.accounts.commit(expected) { workspaces.open(identity.owner, choice.layout) }
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        return@let null
+                    }
+                }
+                SignedInWindow(
+                    identity.owner, identity.restorationId, modules, opening.flow, opening.result, choice?.destination,
+                )
             }
         },
         windowKey = { it.restorationKey },
-        login = { admit -> LoginScreen(onLoggedIn = admit, modifier = modifier) },
+        login = { admit ->
+            StartFlow(modifier, recovery, onEntryHandled, initialWindow, admit)
+        },
         exiting = loggingOut,
     ) { generation, window ->
+        LaunchedEffect(window) {
+            initialWindow.pending = null
+            login.resetInputs(generation, generation)
+            val message = when (window.starter) {
+                StarterResult.Existing -> "已保留此账号的原有布局，可在更多的工作区中调整"
+                StarterResult.MemoryOnly -> "本次已应用布局，但未能保存。请检查可用空间。"
+                else -> null
+            }
+            if (message != null) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
         key(recovery) {
             SignedInScreen(modifier, entryRequest, entryDate, onEntryHandled, recovery, window, generation) {
                 if (!loggingOut && generation == store.generation) {
@@ -200,6 +232,8 @@ private class SignedInWindow(
     restorationId: String,
     val modules: com.sh1roko.sdjupocket.modules.ModuleStore,
     val workspaces: StateFlow<WorkspaceState>,
+    val starter: StarterResult,
+    val landing: Destination?,
 ) {
     val restorationKey = WorkspaceStore.storageKey(account) + "/" + restorationId
 
@@ -305,7 +339,11 @@ private fun SignedInScreen(
         key(tab) { rememberSaveable { mutableStateOf<String?>(null) } }
     }
     var destination by rememberSaveable(stateSaver = detailSaver) {
-        mutableStateOf(if (recovery) Destination.OverviewSettings else null)
+        mutableStateOf(if (recovery) Destination.OverviewSettings else window.landing)
+    }
+    var restoreOnOpen by rememberSaveable { mutableStateOf(!recovery && window.landing == Destination.Backup) }
+    LaunchedEffect(destination) {
+        if (destination != Destination.Backup) restoreOnOpen = false
     }
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
     var pageDigest by rememberSaveable { mutableStateOf<String?>(null) }
@@ -358,6 +396,10 @@ private fun SignedInScreen(
         destination = page
     }
     LaunchedEffect(modules, tabs, paymentVisit) {
+        val target = destination
+        if (target != null && target == window.landing && !modules.allows(target)) {
+            explainDisabled(modules.owner(target))
+        }
         if (selectedTab !in tabs) {
             transientTab = null
             selectedTab = start
@@ -626,7 +668,7 @@ private fun SignedInScreen(
                     )
                     Destination.Appearance -> AppearanceScreen(onBack = back)
                     Destination.Backup -> key(schoolKey) {
-                        BackupScreen(back, backup) { if (school.current()) dataRevision++ }
+                        BackupScreen(back, backup, restoreOnOpen) { if (school.current()) dataRevision++ }
                     }
                     Destination.Modules -> ModuleScreen(onBack = back, active = active)
                     Destination.Security -> SecurityScreen(onBack = back, active = active)

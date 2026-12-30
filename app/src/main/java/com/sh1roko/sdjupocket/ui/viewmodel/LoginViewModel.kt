@@ -24,9 +24,9 @@ internal fun LoginUiState.afterConsumption(consumed: Long?) =
 /** 登录页 MVVM：所有网络调用都在这里发起，Composable 只管渲染。 */
 class LoginViewModel : ViewModel() {
 
-    private val authRepository = ServiceLocator.authRepository
+    private val authRepository get() = ServiceLocator.authRepository
     val generations = ServiceLocator.sessionStore.accounts.generations
-    fun signedIn() = authRepository.isLoggedIn()
+    fun signedIn() = ServiceLocator.sessionStore.isLoggedIn
     private var inputGeneration = generations.value
 
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -48,7 +48,7 @@ class LoginViewModel : ViewModel() {
 
     fun inputsChangedOwner(generation: Long) = inputGeneration != generation
 
-    fun login(generation: Long) {
+    fun login(generation: Long, publish: (Long) -> Unit) {
         val state = _uiState.value
         if (state.loading || inputsChangedOwner(generation) || generation != generations.value) return
         val visit = ServiceLocator.schoolChanges.value
@@ -64,6 +64,8 @@ class LoginViewModel : ViewModel() {
             _uiState.update { it.copy(loading = true, error = null) }
             runCatching { authRepository.login(state.username.trim(), state.password, generation, visit) }
                 .onSuccess { completed ->
+                    // Publish the destination before a recreated window can admit this identity.
+                    publish(completed)
                     _uiState.value = LoginUiState(completedGeneration = completed)
                 }
                 .onFailure { e ->

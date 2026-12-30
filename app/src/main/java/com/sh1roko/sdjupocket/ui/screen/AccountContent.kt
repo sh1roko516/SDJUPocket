@@ -20,7 +20,7 @@ private class Admission<T : Any>(val generation: Long, val owner: T?)
 @Composable
 internal fun <T : Any> AccountContent(
     accounts: AccountLifetime,
-    admittedOwner: (Long) -> T?,
+    admittedOwner: suspend (Long) -> T?,
     windowKey: (T) -> String,
     login: @Composable (onLoggedIn: (Long) -> Unit) -> Unit,
     exiting: Boolean = false,

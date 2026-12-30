@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,7 +54,7 @@ internal class BackupState {
 }
 
 @Composable
-internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -> Unit) {
+internal fun BackupScreen(onBack: () -> Unit, state: BackupState, restoreOnOpen: Boolean = false, onMerged: () -> Unit) {
     // Keep the operation alive until it reports success or failure. A normal back gesture
     // should not leave a partially written backup or hide the result of a database merge.
     val context = LocalContext.current
@@ -73,7 +74,7 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, onMerged: () -
     val focus = LocalFocusManager.current
     val session = ServiceLocator.sessionStore
     val repository = remember { ServiceLocator.backupRepository(settings) }
-    var importing by remember { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf(restoreOnOpen) }
     var includeAppearance by remember { mutableStateOf(!repository.schoolDataOnly) }
     val wallpaper by settings.wallpaper.image.collectAsState()
     val hasSource by settings.wallpaper.hasSource.collectAsState()
