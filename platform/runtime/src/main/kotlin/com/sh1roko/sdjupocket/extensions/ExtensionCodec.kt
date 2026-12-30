@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.extensions
 
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionSetting
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionSpec
+import com.sh1roko.sdjupocket.platform.runtime.SessionRequest
 import com.sh1roko.sdjupocket.platform.runtime.validExtensionLabel
 
 /** Reads untrusted declarations. No JavaScript is evaluated and no capability is granted. */
@@ -19,7 +20,7 @@ object ExtensionCodec {
         }
         val manifest = PluginJson(files.getValue("manifest.json")).parse()
         val format = manifest.int("format")
-        require(format in 1..4 && manifest.string("kind") == "extension" &&
+        require(format in 1..5 && manifest.string("kind") == "extension" &&
             manifest.string("entry") == "main.js") { "不支持此扩展格式或入口" }
         val common = arrayOf("format", "kind", "id", "name", "version", "provides", "requires",
             "dependencies", "permissions", "entry")
@@ -27,6 +28,7 @@ object ExtensionCodec {
             1 -> manifest.only(*common)
             2 -> manifest.only(*common, "settings", "inputs", "samples")
             3, 4 -> manifest.only(*common, "settings", "inputs", "samples", "execution")
+            5 -> manifest.only(*common, "settings", "inputs", "samples", "execution", "requests")
         }
 
         val id = manifest.string("id")
@@ -60,14 +62,14 @@ object ExtensionCodec {
                 "纯计算插件不能声明权限、依赖、服务或来源"
             }
         }
-        if (format == 4) {
-            require(execution == "service@1") { "格式 4 仅支持 service@1" }
-            require(permissions.all { it == "local.storage" || it == "local.events" }) {
-                "格式 4 只支持 local.storage 和 local.events"
-            }
+        if (format >= 4) {
+            require(execution == "service@1") { "格式 $format 仅支持 service@1" }
+            require(permissions.all { it == "local.storage" || it == "local.events" ||
+                (format == 5 && it == "school.query") }) { "服务插件包含不支持的权限" }
+            require(format != 5 || "school.query" in permissions) { "格式 5 必须声明 school.query" }
             // labels() already rejects duplicate and undeclared capabilities.
             require(inputs.size == requires.size && samples.size == provides.size) {
-                "格式 4 必须为每项所需能力注册输入，并为每项提供能力注册试读"
+                "格式 $format 必须为每项所需能力注册输入，并为每项提供能力注册试读"
             }
         }
         return ExtensionSpec(
@@ -75,7 +77,28 @@ object ExtensionCodec {
             dependencies = dependencies, permissions = permissions,
             settings = if (format == 1) emptyList() else manifest.settings(),
             inputs = inputs, samples = samples, execution = execution,
+            requests = if (format == 5) manifest.requests(dependencies.keys, provides + requires) else emptyList(),
         )
+    }
+
+    private fun PluginObject.requests(dependencies: Set<String>, services: List<String>): List<SessionRequest> {
+        val rows = list("requests")
+        require(rows.size in 1..8) { "请声明 1 至 8 项会话请求" }
+        val providers = mutableMapOf<String, String>()
+        val operations = mutableSetOf<Pair<String, String>>()
+        return rows.map { row ->
+            require(row is PluginObject) { "会话请求必须是对象" }
+            row.only("provider", "session", "operation")
+            val provider = row.string("provider")
+            val session = row.string("session")
+            val operation = row.string("operation")
+            require(provider in dependencies) { "会话提供者须在依赖中声明" }
+            require(validCapability(session) && session !in services) { "会话能力无效或与普通服务重复" }
+            require(validId(operation)) { "会话操作标识无效" }
+            require(providers.getOrPut(session) { provider } == provider) { "同一会话只能指定一个提供者" }
+            require(operations.add(session to operation)) { "会话操作重复" }
+            SessionRequest(provider, session, operation)
+        }
     }
 
     private fun validId(value: String) = value.length <= 80 && identifier.matches(value)

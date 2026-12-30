@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.extensions
 
+import com.sh1roko.sdjupocket.platform.runtime.SessionRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -65,6 +66,40 @@ class ExtensionCodecTest {
     private val service = format2(toggle, input, sample)
         .replace("\"format\":2", "\"format\":4,\"execution\":\"service@1\"")
         .replace("\"study.read\"", "\"local.storage\",\"local.events\"")
+
+    private val sessionRequest =
+        """{"provider":"school.sdju","session":"sdju.jwgl.session@1","operation":"demo.enrolments.read"}"""
+    private fun query(rows: String = sessionRequest) = service
+        .replace("\"format\":4", """"format":5,"requests":[$rows]""")
+        .replace("official.study", "school.sdju")
+        .replace("\"local.storage\"", "\"school.query\",\"local.storage\"")
+
+    @Test fun scopedRequestsMustUseTheDeclaredAdapterAndRemainSeparateFromServices() {
+        assertTrue(ExtensionCodec.decode(pack(service)).requests.isEmpty())
+        val request = SessionRequest("school.sdju", "sdju.jwgl.session@1", "demo.enrolments.read")
+        assertEquals(listOf(request), ExtensionCodec.decode(pack(query())).requests)
+        val eight = (1..8).joinToString { sessionRequest.replace(".read", ".read$it") }
+        assertEquals(8, ExtensionCodec.decode(pack(query(eight))).requests.size)
+        for (invalid in listOf(
+            query(""), query("0"), query("$eight,$sessionRequest"), query("$sessionRequest,$sessionRequest"),
+            query(sessionRequest.replace("school.sdju", "another.adapter")),
+            query(sessionRequest.replace("session@1", "session@01")),
+            query(sessionRequest.replace("sdju.jwgl.session@1", "campus.study.read@1")),
+            query(sessionRequest.replace("sdju.jwgl.session@1", "demo.study.page@1")),
+            query(sessionRequest.replace(".read", ".Read")),
+            query(sessionRequest.replace("}", ""","url":"https://example.invalid"}""")),
+            query(sessionRequest.replace("\"provider\":", "\"extra\":")),
+            query().replace("school.query", "school.submit"),
+            query().replace("local.events", "network.request"),
+            query().replace("service@1", "compute@1"),
+            query().replace("\"format\":5", "\"format\":4"),
+            service.replace("local.storage", "school.query"),
+        )) reject(pack(invalid))
+        val alternative = sessionRequest.replace("school.sdju", "another.adapter").replace(".read", ".other")
+        reject(pack(query("$sessionRequest,$alternative").replace(
+            """"dependencies":{""", """"dependencies":{"another.adapter":"1.0.0",""",
+        )))
+    }
 
     @Test fun asyncServiceDeclaresBothSidesButCannotUseOtherPermissions() {
         val spec = ExtensionCodec.decode(pack(service))

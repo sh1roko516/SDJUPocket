@@ -16,7 +16,11 @@ data class ExtensionSpec(
     val samples: Map<String, String> = emptyMap(),
     /** Requested entry contract only. Preview formats never participate in execution. */
     val execution: String? = null,
+    val requests: List<SessionRequest> = emptyList(),
 )
+
+/** A request is a declaration, never a session handle, endpoint or authorization. */
+data class SessionRequest(val provider: String, val session: String, val operation: String)
 
 /** A choice belongs to one consumer and one versioned capability, never to the whole app. */
 data class ServiceInput(val consumer: String, val capability: String)
@@ -47,7 +51,9 @@ object ExtensionGraph {
                     actual == null -> "缺少插件 $dependency"
                     actual < version(minimum) -> "$dependency 需要 $minimum 或更高版本"
                     dependency in disabled -> "$dependency 已停用"
-                    else -> null
+                    else -> spec.requests.firstOrNull {
+                        it.provider == dependency && it.session !in byId.getValue(dependency).provides
+                    }?.let { "$dependency 未提供会话 ${it.session}" }
                 }
             }
         }
