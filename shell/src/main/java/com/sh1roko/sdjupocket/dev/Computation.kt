@@ -28,6 +28,7 @@ internal sealed interface ComputeResult {
         SERVICE("服务调用未完成，本次数据更改已放弃"),
         PAGE("插件返回的页面无效，本次更改已放弃"),
         STALE("插件或授权已变化，请重新打开页面"),
+        LEARNING_DENIED("请在学习通账号页授权适配器和使用记录的页面"),
         SCHOOL_DENIED("未获得学校查询权限，请检查适配器与账号授权"),
         SCHOOL_EXPIRED("学校会话未登录或已过期，请重新选择模拟账号并授权"),
         SCHOOL_UNAVAILABLE("学校查询暂时不可用，请稍后重试"),

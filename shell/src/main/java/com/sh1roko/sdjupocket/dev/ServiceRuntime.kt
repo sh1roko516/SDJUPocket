@@ -14,11 +14,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal class LearningDenied : Exception()
+
 internal data class ServiceSnapshot(
     val inventory: Inventory,
     val generation: Long,
     val tx: ServiceStore.Transaction,
     val account: String?,
+    val learning: LearningFeed? = null,
 )
 
 internal fun quoteJson(value: String) = buildString {
@@ -84,6 +87,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             } ?: ComputeResult.Failure.TIMEOUT
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (_: LearningDenied) {
+            ComputeResult.Failure.LEARNING_DENIED
         } catch (failure: SchoolFailure) {
             failure.result()
         } catch (_: ServiceStore.Damaged) {
@@ -184,6 +189,17 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         failure = ComputeResult.Failure.PAGE
                     }
                 }
+                "learning" -> {
+                    request.only("op", "section", "offset")
+                    require(entry.learningAdapter && (path.size == 1 ||
+                        path.size == 2 && path.first().learningReader && incoming == STUDY_RECORDS))
+                    require(++queries <= 8)
+                    val section = request.string("section")
+                    val offset = request.string("offset")
+                    require(section in setOf("summary", "courses", "assignments", "exams"))
+                    require(offset.matches(Regex("0|[1-9][0-9]{0,2}|1000")) && (section != "summary" || offset == "0"))
+                    return snapshot.learning?.read?.invoke(section, offset.toInt())
+                }
                 "query" -> {
                     request.only("op", "session", "operation", "params")
                     val session = request.string("session")
@@ -221,6 +237,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     val name = request.string("capability")
                     val target = requireNotNull(inventory.serviceProvider(entry, name))
                     require(target !in path)
+                    if (target.usesLearning || name == STUDY_RECORDS) {
+                        require(path.size == 1 && entry.learningReader && target.learningAdapter && name == STUDY_RECORDS)
+                    }
                     val response = invoke(target, path + target, name, request.value("payload"))
                     when (response) {
                         is ComputeResult.Page -> failure = ComputeResult.Failure.PAGE

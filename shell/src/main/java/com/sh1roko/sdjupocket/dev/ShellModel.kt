@@ -25,6 +25,7 @@ internal sealed class SettingsPage {
 
     class Index : SettingsPage()
     class Account : SettingsPage()
+    class Learning : SettingsPage()
     data class Access(val id: String) : SettingsPage()
     data class Plugin(val id: String) : SettingsPage() {
         val drafts = mutableStateMapOf<String, String>()
@@ -48,6 +49,7 @@ internal data class ShellState(
     val busy: Boolean = false,
     val damagedStore: Boolean = false,
     val running: Boolean = false,
+    val syncing: Boolean = false,
     val outcome: ComputeResult? = null,
     val display: OpenPage? = null,
     val error: String? = null,
@@ -74,6 +76,12 @@ internal fun ShellState.reconciledWith(before: Inventory?): ShellState {
     else copy(pages = valid, selected = if (preview != null) selected else installed)
 }
 
+internal fun ShellState.afterLearningSync(updated: Inventory?, error: String?) = copy(
+    inventory = updated ?: inventory,
+    error = error,
+    display = if (updated != null && display != null) OpenPage() else display,
+)
+
 internal class ShellModel(app: Application) : AndroidViewModel(app) {
     // Initialize on the IO dispatcher. A missing bundled adapter never trusts a local replacement.
     private val shelf by lazy {
@@ -84,7 +92,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         } catch (_: IllegalArgumentException) {
             null
         }
-        ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"), digest)
+        ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"), digest, learning = learningConnection(app))
     }
     private val services by lazy {
         ServiceRuntime(shelf) { input, depth, exchange ->
@@ -96,6 +104,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
 
     private var pendingDocument: Uri? = null
     private var computation: Job? = null
+    private var refresh: Job? = null
     private var expiry: Job? = null
 
     init {
@@ -146,6 +155,70 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         require(previous.pages.lastOrNull() == SettingsPage.Access(owner.spec.id))
         val expected = previous.inventory?.school?.sessionId
         previous.copy(inventory = shelf.allowQuery(owner, request, allow, expected))
+    }
+
+    fun learningFromPage(shown: ShellState) {
+        if (state.value !== shown || shown.busy || shown.display == null || shown.selected?.usesLearning != true) return
+        state.value = shown.copy(display = null, error = null, pages = listOf(SettingsPage.Learning()))
+    }
+
+    fun allowLearning(entry: Entry, grant: Boolean, shown: ShellState) {
+        if (shown !== state.value || shown.pages.lastOrNull() !is SettingsPage.Learning) return
+        runIo { it.copy(inventory = shelf.allowLearning(entry, grant, requireNotNull(shown.inventory).revision)) }
+    }
+
+    fun signOutLearning(shown: ShellState) {
+        if (shown !== state.value || shown.pages.lastOrNull() !is SettingsPage.Learning) return
+        runIo { it.copy(inventory = shelf.signOutLearning(requireNotNull(shown.inventory).revision)) }
+    }
+
+    fun syncLearning(shown: ShellState, submission: LearningSubmission? = null) {
+        if (state.value !== shown || shown.busy) return
+        val inventory = shown.inventory ?: return
+        val page = shown.display != null && shown.selected?.let(inventory::canReadLearning) == true
+        if ((page && submission != null) || (!page && shown.pages.lastOrNull() !is SettingsPage.Learning)) return
+        state.value = shown.copy(busy = true, syncing = true, error = null)
+        refresh = viewModelScope.launch {
+            var error: String? = null
+            val updated = try {
+                withContext(Dispatchers.IO) { shelf.syncLearning(inventory.revision, submission) }
+            } catch (_: CancellationException) {
+                ensureActive()
+                error = "账号或授权已变化，请重新检查"
+                null
+            } catch (problem: LearningProblem) {
+                error = problem.hint
+                null
+            } catch (_: Exception) {
+                error = "学习记录保存失败，请检查存储空间"
+                null
+            }
+            ensureActive()
+            // Drop old event tokens before checking the new generation, otherwise a successful
+            // refresh looks exactly like a revoke from another window.
+            val next = shown.afterLearningSync(updated, error)
+            state.value = if (updated == null && error != null) {
+                // Renewal can pause while the cached frame remains valid.
+                val latest = withContext(Dispatchers.IO) {
+                    try { shelf.load() } catch (_: Exception) { inventory }
+                }
+                next.copy(inventory = latest.takeIf { it.revision == inventory.revision } ?: inventory)
+            } else next
+            refresh = null
+            if (discardStaleInventory()) return@launch
+            if (page && updated != null) {
+                // New records invalidate pagination and all event tokens from the previous frame.
+                execute(null, autoRefresh = false)
+            } else watchExpiry()
+        }
+    }
+
+    fun stopSync() {
+        if (!state.value.syncing) return
+        refresh?.cancel()
+        refresh = null
+        state.value = state.value.copy(syncing = false, busy = false)
+        discardStaleInventory()
     }
 
     private fun watchExpiry() {
@@ -209,6 +282,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        stopSync()
         stopComputation()
         val current = state.value
         if (current.busy) return
@@ -228,17 +302,18 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         val display = state.value.display ?: return
         // Late callbacks from an outgoing composition must not run against another frame.
         if (display.frame?.content !== frame || !frame.accepts(event)) return
-        execute(PageInteraction(display.frame, event))
+        stopSync()
+        if (state.value.display === display) execute(PageInteraction(display.frame, event))
     }
 
     fun retryPage(display: OpenPage) {
-        if (state.value.display !== display || display.error == null) return
+        if (state.value.display !== display || display.error == null || state.value.syncing) return
         val retry = if (display.frame != null && display.failedEvent != null)
             PageInteraction(display.frame, display.failedEvent) else null
         execute(retry)
     }
 
-    private fun execute(interaction: PageInteraction?) {
+    private fun execute(interaction: PageInteraction?, autoRefresh: Boolean = true) {
         val current = state.value
         val entry = current.selected ?: return
         if (current.busy || current.preview != null || current.pages.isNotEmpty() ||
@@ -262,6 +337,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
             ensureActive()
             if (result is ComputeResult.Failure && result in setOf(
                     ComputeResult.Failure.SCHOOL_EXPIRED, ComputeResult.Failure.SCHOOL_DENIED, ComputeResult.Failure.STALE,
+                    ComputeResult.Failure.LEARNING_DENIED,
                 )) {
                 state.value = current
                 dismissPage(result)
@@ -277,6 +353,11 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                     damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED)
             }
             checkExpiry()
+            // Render cached records first. Explicit interaction may cancel the background refresh.
+            if (autoRefresh && result is ComputeResult.Page && interaction == null && lastFrame == null &&
+                current.inventory.canReadLearning(entry) && !current.inventory.learning.paused &&
+                System.currentTimeMillis() - (current.inventory.learning.fetchedAt ?: 0L) !in 0L..300_000L
+            ) syncLearning(state.value)
         }
     }
 

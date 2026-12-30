@@ -58,6 +58,10 @@ internal fun PluginPage(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     bundled: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
+    onAccount: (() -> Unit)? = null,
+    syncing: Boolean = false,
+    syncError: String? = null,
 ) = key(entry.digest) {
     val send = rememberUpdatedState(onEvent)
     val actions = remember { PageActions(send) }
@@ -66,9 +70,14 @@ internal fun PluginPage(
     InkScaffold(
         title = entry.spec.name,
         onBack = onBack,
-        actions = { PluginOrigin(bundled, busy && page != null) },
+        actions = {
+            PluginOrigin(bundled, busy && page != null)
+            if (onAccount != null) TopBarAction("账号", !busy && !syncing, onClick = onAccount)
+            else if (onRefresh != null) TopBarAction(if (syncing) "同步中" else "同步", !busy && !syncing, syncing, onRefresh)
+        },
     ) { insets ->
         InkScrollPane(insets, Modifier.pageWidth(), header = {
+            if (syncError != null && (onRefresh != null || onAccount != null)) Hint(syncError)
             if (error != null) {
                 AppCard(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

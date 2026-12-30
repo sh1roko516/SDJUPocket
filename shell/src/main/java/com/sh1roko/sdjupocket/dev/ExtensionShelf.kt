@@ -112,6 +112,7 @@ internal class Inventory(
     val school: SchoolState = SchoolState(),
     val previous: Map<String, Entry> = emptyMap(),
     val revision: Long = ExtensionShelf.revisions.value,
+    val learning: LearningAccess = LearningAccess(),
 ) {
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
@@ -161,7 +162,7 @@ internal class Inventory(
         owner.spec.inputs.keys.firstOrNull { serviceProvider(owner, it) == null }
 
     fun update(entry: Entry, config: PluginConfig, needsRecovery: Boolean = needsStoreRecovery) =
-        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous)
+        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous, learning = learning)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
@@ -170,7 +171,9 @@ internal class ExtensionShelf(
     adapterDigest: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val transport: SchoolTransport = DemoSchoolTransport,
+    private val learning: LearningConnection? = null,
 ) {
+    private val grants = LearningGrants(root)
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root)
     private val school = SchoolSessions(root, adapterDigest, clock)
@@ -181,6 +184,59 @@ internal class ExtensionShelf(
     private fun invalidate() {
         revision.value++
         queries.toList().forEach { it.cancel() }
+    }
+
+    fun allowLearning(entry: Entry, grant: Boolean, reviewed: Long) = synchronized(lock) {
+        val inventory = load()
+        require(generation == reviewed && inventory.byId[entry.spec.id] == entry && entry.usesLearning) {
+            "插件或账号已变化，请重新检查"
+        }
+        if (grant) {
+            require(entry.enabled && inventory.resolution[entry.spec.id]?.ready == true)
+            if (entry.learningReader) require(inventory.serviceProvider(entry, STUDY_RECORDS)?.let {
+                it.learningAdapter && inventory.learning.allowed(it)
+            } == true) { "请先选择并授权学习通适配器" }
+            grants.grant(entry.digest, requireNotNull(inventory.learning.session))
+        } else grants.forget(entry.digest)
+        invalidate()
+        load()
+    }
+
+    fun signOutLearning(reviewed: Long) = synchronized(lock) {
+        require(generation == reviewed) { "账号已变化，请重新检查" }
+        invalidate()
+        requireNotNull(learning).clear()
+        // Re-login always generates a new key, even if the process dies while removing markers.
+        root.listFiles()?.filter { it.name.matches(Regex("study-[0-9a-f]{64}")) }?.forEach { it.delete() }
+        load()
+    }
+
+    suspend fun syncLearning(reviewed: Long, submission: LearningSubmission?): Inventory = coroutineScope {
+        val connection = requireNotNull(learning)
+        val job = currentCoroutineContext().job
+        synchronized(lock) {
+            if (generation != reviewed) throw LearningProblem("账号或插件已变化，请重新尝试")
+            if (syncJob?.isActive == true) throw LearningProblem("另一窗口正在同步学习记录")
+            syncJob = job
+            queries.add(job)
+        }
+        try {
+            val publish = kotlinx.coroutines.withTimeoutOrNull(60_000L) { connection.prepare(submission) }
+                ?: throw LearningProblem("连接学习通超时，请稍后再试")
+            synchronized(lock) {
+                job.ensureActive()
+                check(generation == reviewed)
+                queries.remove(job)
+                publish()
+                invalidate()
+                load()
+            }
+        } finally {
+            synchronized(lock) {
+                queries.remove(job)
+                if (syncJob === job) syncJob = null
+            }
+        }
     }
 
     fun useAccount(account: String?) = synchronized(lock) {
@@ -219,7 +275,11 @@ internal class ExtensionShelf(
             }
         }
         val account = inventory.school.account.takeIf { participants.isNotEmpty() }
-        ServiceSnapshot(inventory, generation, store.begin(), account)
+        val records = if (entry.learningReader || (entry.learningAdapter && inventory.learning.session != null)) {
+            if (!inventory.canReadLearning(entry)) throw LearningDenied()
+            learning?.current()?.takeIf { it.key == inventory.learning.session } ?: throw LearningDenied()
+        } else null
+        ServiceSnapshot(inventory, generation, store.begin(), account, records)
     }
 
     fun isCurrent(session: ServiceSnapshot) = synchronized(lock) {
@@ -353,12 +413,14 @@ internal class ExtensionShelf(
             }
         }
         Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to files.read(it) },
-            needsStoreRecovery = damagedStore, school = school.read(), previous = previous)
+            needsStoreRecovery = damagedStore, school = school.read(), previous = previous,
+            learning = grants.read(learning?.current(), entries, learning?.damaged() == true))
     }
 
     // Clear grants in both directions. A rollback restores preferences and records, never a session
     // grant, provider binding or queued event. Retry after process death using a digest-only marker.
     private fun retire(digest: String, entries: List<Entry>, keep: Entry? = null) {
+        grants.forget(digest)
         school.forget(digest, strict = true)
         for (owner in entries) {
             val config = files.read(owner, strict = true)
@@ -440,6 +502,7 @@ internal class ExtensionShelf(
             invalidate()
             return@synchronized load()
         }
+        grants.forget(preview.entry.digest)
         school.forget(preview.entry.digest)
         if (preview.entry.isService) store.clearPlugin(preview.entry.digest)
         files.clear(preview.entry.digest)
@@ -460,6 +523,7 @@ internal class ExtensionShelf(
         val destination = File(root, updated.fileName)
         require(!destination.exists()) { "状态有冲突，请检查损坏的插件" }
         if (entry.enabled) {
+            grants.forget(entry.digest)
             school.forget(entry.digest)
             invalidate()
         }
@@ -488,7 +552,10 @@ internal class ExtensionShelf(
         }
         invalidate()
         val lastCopy = !File(root, digest + if (name.endsWith(".on")) ".off" else ".on").exists()
-        if (lastCopy) school.forget(digest)
+        if (lastCopy) {
+            grants.forget(digest)
+            school.forget(digest)
+        }
         if (lastCopy && (removed == null || removed.isService)) {
             // Installing the same unverified archive later must not resurrect an execution grant.
             for (entry in inventory.entries.filter { it.isService && it != removed }) {
@@ -540,6 +607,7 @@ internal class ExtensionShelf(
         // between publishing a revocation and cleaning up its now inaccessible events.
         val granting = changed && updated.sources.any { (key, ref) -> current.sources[key] != ref }
         if (granting) store.pruneSources(entry.digest, current.sources)
+        if (changed && entry.learningReader) grants.forget(entry.digest)
         files.write(entry, updated)
         invalidate()
         if (changed || entry.isService && current.damaged) {
@@ -552,7 +620,7 @@ internal class ExtensionShelf(
                 // The binding is already committed. Retry cleanup before any later grant.
             }
         }
-        before.update(entry, updated)
+        if (changed && entry.learningReader) load() else before.update(entry, updated)
     }
 
     companion object {
@@ -561,6 +629,7 @@ internal class ExtensionShelf(
         private val revision = MutableStateFlow(0L)
         private val generation get() = revision.value
         private val queries = mutableSetOf<Job>()
+        private var syncJob: Job? = null
         val revisions = revision.asStateFlow()
     }
 }

@@ -20,6 +20,7 @@ import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.TextField
 
 internal fun Entry.localAccess(): String = listOfNotNull(
+    "只读学习记录".takeIf { usesLearning },
     "私有存储".takeIf { "local.storage" in spec.permissions },
     "服务事件".takeIf { "local.events" in spec.permissions },
 ).joinToString("、").ifEmpty { "无额外权限" }
@@ -39,6 +40,7 @@ internal fun PluginSettings(destination: SettingsPage, state: ShellState, model:
         is SettingsPage.Service -> "服务来源"
         is SettingsPage.Account -> "学校账号"
         is SettingsPage.Access -> "学校授权"
+        is SettingsPage.Learning -> "学习通账号"
         else -> "插件设置"
     }
     val scroll = rememberScrollState(destination.scrollOffset)
@@ -50,7 +52,13 @@ internal fun PluginSettings(destination: SettingsPage, state: ShellState, model:
             state.error?.let { Hint(it) }
             when (destination) {
                 is SettingsPage.Index -> {
-                    SettingsSection("学校服务") { SchoolAccountLink(inventory, model) }
+                    SettingsSection("账号与授权") {
+                        SchoolAccountLink(inventory, model)
+                        if (inventory.learning.session != null || inventory.learning.damaged || inventory.entries.any { it.learningAdapter }) {
+                            SettingsRowDivider()
+                            LearningLink(inventory, model)
+                        }
+                    }
                     val items = inventory.entries.filter(inventory::configurable)
                         .sortedByDescending { it.spec.inputs.isNotEmpty() || it.spec.requests.isNotEmpty() }
                     if (items.isEmpty()) {
@@ -74,6 +82,7 @@ internal fun PluginSettings(destination: SettingsPage, state: ShellState, model:
                         Hint("在使用数据的插件里选择来源。每个插件的偏好单独保存在本机。")
                     }
                 }
+                is SettingsPage.Learning -> LearningSettings(state, model)
                 is SettingsPage.Account -> SchoolAccountPage(state, model)
                 is SettingsPage.Access -> SchoolAccessPage(inventory.byId.getValue(destination.id), state, model)
                 is SettingsPage.Plugin -> Preferences(destination, state, model)
@@ -101,6 +110,10 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
             else -> "未授权 · ${spec.permissions.joinToString("、")}"
         }
         SettingsRow(spec.id, subtitle = "$status\n$permission")
+        if (item.usesLearning) {
+            SettingsRowDivider()
+            LearningLink(inventory, model, item)
+        }
         if (spec.requests.isNotEmpty()) {
             SettingsRowDivider()
             SchoolAccessLink(item, inventory, model)
@@ -283,7 +296,7 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
                         "允许「${owner.spec.name}」调用此插件？",
                         subtitle = "运行时将发送请求内容并接收结果。提供者本地能力为${item.localAccess()}。" +
                             (if (inventory.schoolParticipants(item).isNotEmpty()) "授权后，调用方也能收到此服务返回的模拟学校数据。" else "") +
-                            "更换或撤销来源会清除旧事件。",
+                            if (item.learningAdapter) "读取记录还需在学习通账号中分别授权双方。" else "更换或撤销来源会清除旧事件。",
                     )
                     SettingActionRow("授权并选用", { model.select(owner, capability, item) })
                 }

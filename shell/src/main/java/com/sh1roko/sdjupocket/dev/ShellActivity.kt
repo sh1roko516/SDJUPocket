@@ -43,7 +43,10 @@ class ShellActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) model.stopComputation()
+        if (!isChangingConfigurations) {
+            model.stopSync()
+            model.stopComputation()
+        }
         super.onStop()
     }
 
@@ -94,6 +97,15 @@ private fun PluginHome(model: ShellModel) {
                 onEvent = model::sendEvent, onRetry = { model.retryPage(display) },
                 onBack = { if (model.ui.value.display != null) model.close() },
                 bundled = page.examples.any { it.entry.digest == entry.digest },
+                onRefresh = if (page.inventory?.canReadLearning(entry) == true) {
+                    { model.syncLearning(page) }
+                } else null,
+                onAccount = if (entry.usesLearning && (page.inventory?.learning?.session == null ||
+                        page.inventory.learning.paused)
+                ) { { model.learningFromPage(page) } } else null,
+                syncing = page.syncing,
+                syncError = page.error ?: if (entry.usesLearning && page.inventory?.learning?.paused == true)
+                    "登录已过期，当前显示本地记录。请前往账号页重新验证。" else null,
             )
         } else if (destination != null) {
             PluginSettings(destination, page, model)
@@ -145,6 +157,7 @@ private fun PluginHome(model: ShellModel) {
                             inventory.config(item).damaged -> "设置损坏"
                             !item.enabled -> "已停用"
                             pending != null -> inventory.schoolStatus(pending).label()
+                            item.usesLearning && (!inventory.canReadLearning(item) || inventory.learning.paused) -> inventory.learning.label(item)
                             inventory.resolution[item.spec.id]?.ready != true -> "缺少依赖"
                             inventory.missingSource(item) != null -> "待授权"
                             else -> "查看详情"
@@ -219,7 +232,8 @@ private fun Summary(inventory: Inventory) {
     val colors = MiuixTheme.colorScheme
     val total = inventory.entries.size
     val resolved = inventory.entries.filter { inventory.resolution.getValue(it.spec.id).ready }
-    val pending = resolved.count { inventory.missingSource(it) != null || inventory.pendingSchoolPlugin(it) != null }
+    val pending = resolved.count { inventory.missingSource(it) != null || inventory.pendingSchoolPlugin(it) != null ||
+        it.usesLearning && !inventory.canReadLearning(it) }
     val ready = resolved.size - pending
     val damaged = inventory.entries.count { inventory.config(it).damaged }
     val blocked = inventory.entries.count { it.enabled } - resolved.size
@@ -250,6 +264,7 @@ private fun Entry.pageAccess(): String {
         else "打开页面、操作控件或其他插件经授权调用其服务时运行。"
     val access = listOfNotNull(
         localAccess().takeIf { "local.storage" in spec.permissions || "local.events" in spec.permissions },
+        "经授权的学习记录（只读）".takeIf { usesLearning },
         "经授权的服务来源".takeIf { spec.inputs.isNotEmpty() },
         "经授权的模拟学校查询".takeIf { spec.requests.isNotEmpty() },
     )
@@ -341,6 +356,9 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                     onReview = { review(DetailAction.UPDATE) },
                     onConfirm = { confirm(DetailAction.UPDATE) { model.update(installed) } },
                 )
+            }
+            if (entry.usesLearning && !installing) {
+                SettingsSection("账号与授权") { LearningLink(inventory, model, entry) }
             }
             if (spec.execution != null && installed == null) {
                 ComputePanel(state, model, entry, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
@@ -457,6 +475,9 @@ private fun ComputePanel(
                         model.settings(SettingsPage.Service(entry.spec.id, missing))
                     }
                 }
+                entry.usesLearning && !inventory.canReadLearning(entry) &&
+                    (entry.learningReader || inventory.learning.session != null) ->
+                    SettingsRow("暂不可读取", subtitle = "请在学习通账号中登录并授权当前插件。")
                 else -> {
                     val result = state.outcome
                     if (inventory.schoolStatus(entry) == SchoolStatus.READY && !state.running) {

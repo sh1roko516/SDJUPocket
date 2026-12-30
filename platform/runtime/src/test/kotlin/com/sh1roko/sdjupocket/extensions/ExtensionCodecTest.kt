@@ -44,6 +44,24 @@ class ExtensionCodecTest {
         assertThrows(IllegalArgumentException::class.java) { ExtensionCodec.decode(bytes) }
     }
 
+    @Test fun learningPagesAreSeparateReadOnlyRoles() {
+        val adapter = """{"format":6,"kind":"extension","id":"example.adapter","name":"学习","version":"1.0.0",
+            "provides":["study.records.read@1"],"requires":[],"inputs":[],"dependencies":{},
+            "samples":[{"capability":"study.records.read@1","preview":"预览"}],"settings":[],
+            "permissions":["chaoxing.study.read"],"entry":"main.js","execution":"page@1","requests":[]}"""
+        val reader = adapter.replace("chaoxing.study.read", "study.read")
+            .replace("provides", "tmp").replace("requires", "provides").replace("tmp", "requires")
+            .replace("inputs", "tmp").replace("samples", "inputs").replace("tmp", "samples")
+            .replace("preview", "title")
+        for ((json, permission) in listOf(adapter to "chaoxing.study.read", reader to "study.read")) {
+            assertEquals(listOf(permission), ExtensionCodec.decode(pack(json)).permissions)
+            reject(pack(json.replace(permission, "local.storage")))
+            reject(pack(json.replace(permission, """$permission","local.events""")))
+            reject(pack(json.replace("study.records.read@1", "other.records.read@1")))
+            reject(pack(json.replace("\"dependencies\":{}", """"dependencies":{"demo.study":"1.0.0"}""")))
+        }
+    }
+
     private val toggle = """{"key":"compact","title":"紧凑","type":"toggle","default":"true"}"""
     private val choice = """{"key":"sort","title":"排序","type":"choice","options":["时间","名称"],"default":"名称"}"""
     private val range = """{"key":"items","title":"数量","type":"range","min":5,"max":505,"step":5,"default":"25"}"""
