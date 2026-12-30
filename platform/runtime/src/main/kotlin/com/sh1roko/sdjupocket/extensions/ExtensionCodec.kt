@@ -78,12 +78,25 @@ object ExtensionCodec {
             val contract = if (format == 6) "page@1" else "service@1"
             require(execution == contract) { "格式 $format 仅支持 $contract" }
             require(permissions.all { it == "local.storage" || it == "local.events" || it == "school.query" ||
-                it == adapter || it == reader }) {
+                it == "school.action" || it == adapter || it == reader }) {
                 "插件包含不支持的权限"
             }
             require(format != 5 || requests.isNotEmpty()) { "格式 5 必须声明学校查询" }
-            require(("school.query" in permissions) == requests.isNotEmpty()) {
+            require(("school.query" in permissions) == requests.any { it.mode == "query" }) {
                 "school.query 权限须与学校查询声明一致"
+            }
+            val actions = requests.filter { it.mode == "action" }
+            require(("school.action" in permissions) == actions.isNotEmpty()) {
+                "school.action 权限须与学校操作声明一致"
+            }
+            if (actions.isNotEmpty()) {
+                require(format == 6 && provides.isEmpty() && requires.isEmpty() &&
+                    permissions.toSet() == setOf("school.query", "school.action")) {
+                    "学校操作仅限独立页面，不能混用其他能力"
+                }
+                require(actions.all { action ->
+                    requests.any { it.session == action.session && it.mode == "query" }
+                }) { "学校操作须同时声明对应会话的查询" }
             }
             // labels() already rejects duplicate and undeclared capabilities.
             require(inputs.size == requires.size && samples.size == provides.size) {
@@ -106,7 +119,7 @@ object ExtensionCodec {
         val operations = mutableSetOf<Pair<String, String>>()
         return rows.map { row ->
             require(row is PluginObject) { "会话请求必须是对象" }
-            row.only("provider", "session", "operation")
+            row.only("provider", "session", "operation", "mode")
             val provider = row.string("provider")
             val session = row.string("session")
             val operation = row.string("operation")
@@ -115,7 +128,9 @@ object ExtensionCodec {
             require(validId(operation)) { "会话操作标识无效" }
             require(providers.getOrPut(session) { provider } == provider) { "同一会话只能指定一个提供者" }
             require(operations.add(session to operation)) { "会话操作重复" }
-            SessionRequest(provider, session, operation)
+            val mode = if ("mode" in row.keys) row.string("mode") else "query"
+            require(mode == "query" || mode == "action") { "学校请求模式无效" }
+            SessionRequest(provider, session, operation, mode)
         }
     }
 
