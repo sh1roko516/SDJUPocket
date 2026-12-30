@@ -49,7 +49,7 @@ internal fun PluginSurface.weekPage(
 ): WeekPage? {
     if (!active(Builtin.ScheduleView, modules) || !canOpen(page)) return null
     val rows = page.rows(plan)
-    if (rows.values.any { it.display.review || it.showsAssignment || it.showsExam || it.showsCourse || it.linksExams }) return null
+    if (rows.values.any { it.display.review || it.showsAssignment || it.showsExam || it.examSummary != null || it.showsCourse || it.linksExams }) return null
     if (rows.values.none { reads(it, modules, PluginCapability.Week) }) return null
     return WeekPage(page, rows)
 }

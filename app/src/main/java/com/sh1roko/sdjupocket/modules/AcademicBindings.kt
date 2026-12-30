@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration.Page
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration.Summary
@@ -62,7 +63,7 @@ internal val Summary.item get() = when (this) {
 
 internal fun Summary.content() = when (this) {
     Summary.Exams -> bind(AcademicViewModel::exams, usesClock = true) { state, input ->
-        ExamSummary(state, input.clock, input.options, input.open)
+        ExamSummary(state, input.clock, input.options, input.open, presentation = input.presentation as? PluginNode.ExamSummary)
     }
     Summary.Progress -> bind(AcademicViewModel::plan) { state, input ->
         PlanSummaryCard(state, input.options, input.open)

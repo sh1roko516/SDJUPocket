@@ -6,14 +6,15 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline APIs 1–6. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1–7. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
     const val COURSE_READ = "schedule.next.read"
     const val ASSIGNMENTS_READ = "study.assignments.read"
     const val WEEK_READ = "schedule.week.read"
-    const val API = 6
+    const val EXAM_SUMMARY_READ = "academic.exams.summary.read"
+    const val API = 7
 
     fun compatible(min: Int, max: Int, permissions: Set<String>): Boolean =
         min in 1..API && max >= min && permissions.all { permission ->
@@ -274,6 +275,21 @@ internal object PluginCodec {
                     obj.only("type", "page")
                     require(allowLinks) { "插件页面中的卡片不能再打开插件页面" }
                     PluginNode.OpenPage(requireNotNull(pages[obj.string("page")]) { "只能打开同一插件中已声明的页面" })
+                }
+                "examSummary" -> {
+                    obj.only("type", "details")
+                    require(depth == 1 && settings == null) { "考试摘要需独占一张卡片，沿用宿主的显示设置" }
+                    require(EXAM_SUMMARY_READ in permissions) { "组件缺少考试摘要读取权限声明" }
+                    usedPermissions += EXAM_SUMMARY_READ
+                    val rows = obj.list("details")
+                    require(rows.size in 1..4) { "考试摘要需要 1 至 4 行详情" }
+                    PluginNode.ExamSummary(rows.map { row ->
+                        require(row is List<*> && row.size in 1..4) { "每行考试详情需要 1 至 4 个字段" }
+                        row.map { field ->
+                            require(field is String) { "考试详情字段应为字符串" }
+                            field
+                        }
+                    })
                 }
                 "scheduleWeek" -> {
                     obj.only("type")

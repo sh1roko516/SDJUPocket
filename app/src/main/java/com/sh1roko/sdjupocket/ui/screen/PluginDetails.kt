@@ -30,6 +30,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal fun permissionName(permission: String) = when (permission) {
     PluginCodec.EXAMS_READ -> "读取考试安排"
+    PluginCodec.EXAM_SUMMARY_READ -> "展示考试摘要"
     PluginCodec.COURSE_READ -> "读取下一节课"
     PluginCodec.WEEK_READ -> "读取本周课表"
     PluginCodec.ASSIGNMENTS_READ -> "读取待交作业摘要"
@@ -37,6 +38,7 @@ internal fun permissionName(permission: String) = when (permission) {
 }
 
 private fun permissionNotice(permission: String) = when (permission) {
+    PluginCodec.EXAM_SUMMARY_READ -> "由口袋电机显示最近一场或三场考试的名称、时间和待考总数，按卡片设置显示地点、类型及已公布的座位号。点击可打开考试安排。"
     PluginCodec.EXAMS_READ -> "读取当前账号下一场考试的名称和时间，用于展示倒计时，可打开口袋电机的考试安排。"
     PluginCodec.COURSE_READ -> "从当前账号的离线课表读取今天或明天尚未开始的下一节课，仅展示课程名和开始时间。"
     PluginCodec.WEEK_READ -> "从当前账号的离线课表读取校区本周一至周日的课程，包含已合并的本地课程。仅展示日期、时段、课名和地点，每天最多 16 次课。"

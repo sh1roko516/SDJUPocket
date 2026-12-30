@@ -15,6 +15,7 @@ class SdkCompatibilityTest {
         val names = (0 until cases.length()).map { cases.getJSONObject(it).getString("name") }.toSet()
         assertEquals(cases.length(), names.size)
         assertTrue(names.containsAll(listOf(
+            "exam-summary-only",
             "week-only", "week-all-four", "week-old-api", "week-next-only", "week-extra-field", "week-duplicate",
             "assignment-only", "assignment-no-declarations", "assignment-old-api", "assignment-hidden",
             "assignment-hidden-ungranted", "assignment-action", "assignment-all-three", "assignment-extra-permission",
@@ -37,13 +38,19 @@ class SdkCompatibilityTest {
             val valid = try {
                 val pkg = PluginCodec.parse(output.toByteArray())
                 when (case.getString("name")) {
+                    "exam-summary-only" -> {
+                        assertEquals(7, pkg.apiMin)
+                        assertEquals(setOf(PluginCodec.EXAM_SUMMARY_READ), pkg.permissions)
+                        assertEquals(PluginNode.ExamSummary(), pkg.cards.single().root)
+                    }
                     "week-only" -> {
                         assertEquals(6, pkg.apiMin)
                         assertEquals(setOf(PluginCodec.WEEK_READ), pkg.permissions)
                         assertEquals(PluginNode.ScheduleWeek, pkg.cards.single().root)
                     }
                     "week-all-four" -> {
-                        assertEquals(PluginCapability.entries.map { it.permission }.toSet(), pkg.permissions)
+                        assertEquals(setOf(PluginCodec.WEEK_READ, PluginCodec.COURSE_READ, PluginCodec.EXAMS_READ,
+                            PluginCodec.ASSIGNMENTS_READ), pkg.permissions)
                         val nodes = (pkg.cards.single().root as PluginNode.Items).children
                         assertEquals(listOf(PluginNode.ScheduleWeek, PluginNode.NextCourse, PluginNode.NextExam,
                             PluginNode.NextAssignment), nodes)

@@ -193,7 +193,8 @@ internal fun OverviewScreen(
                     }
                     val open: (() -> Unit)? = summary.destination?.takeIf(modules::allows)?.let { target -> { onOpen(target) } }
                         ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
-                    render(SummaryInput(active && inView, courses, entry.offset, clock, entry.options, open))
+                    val presentation = surface.selectedPresentation(entry, modules)?.display?.root
+                    render(SummaryInput(active && inView, courses, entry.offset, clock, entry.options, open, presentation))
                 }
                 if (row.split) {
                     CompositionLocalProvider(LocalCompactOverview provides compact) {

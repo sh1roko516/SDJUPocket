@@ -1,7 +1,7 @@
 {
-  "revision": "2904c0cefa868369e1cbaf380c097b3edaee5084",
-  "componentSdk": "0.8.0",
-  "pluginApi": 6,
+  "revision": "7f91c176c1ee571899209c7839b574c4f7deb20a",
+  "componentSdk": "0.9.0",
+  "pluginApi": 7,
   "adapterApi": "0.2.0",
   "sha256": {
     "contracts/academic/src/main/kotlin/com/sh1roko/sdjupocket/contracts/academic/AcademicModels.kt": "8195ab1c69d85fcddb6c2bedb25002ace27f5fe6478eb70f53f6c01eaf11f5e3",
@@ -37,7 +37,7 @@
     "vendor/sdk/compat/api2/next-course.json": "5ef9f77f495eeee577272bc31ecdc018fa5af4253e107c9ffb659f24edb793ad",
     "vendor/sdk/compat/api5/next-assignment.json": "91d04c7557d2f730b29c27c590b4a00c906c2c4ad44d198c834cd116fb01d87e",
     "vendor/sdk/compat/api6/schedule-week.json": "160e5e00dfd9ea193059ee95cb497b7cff7699e7a25394ce3bc93b9a8ad271f6",
-    "vendor/sdk/compat/cases.json": "18090f4364afbb65eee2a5e9fa58d9535b68bd70a5681f7063e7ae567207560b",
+    "vendor/sdk/compat/cases.json": "a77837567e8a4c38478890e14d35a59907dd6b13acbc786eec1748ee693ebacc",
     "vendor/sdk/examples/assignment-focus/manifest.json": "9b7d133bedd2dfcee33c117b9f5fab35bc1da16823e68a5d8e7d737f7d59be0c",
     "vendor/sdk/examples/assignment-focus/views/focus.json": "df60263f3032bee971af7fa74f71ed9750e030d3e1dcd9d37926107c3cfd1ac3",
     "vendor/sdk/examples/next-course/manifest.json": "f695162ac0d615a214883bb1ac13dc7d3c9ad4bfe6599c19bf40032840012bc2",

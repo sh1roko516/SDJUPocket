@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.ui.screen.Destination
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import java.time.Instant
@@ -16,6 +17,7 @@ internal class SummaryInput(
     val clock: State<Instant>,
     val options: OverviewOptions,
     val open: (() -> Unit)?,
+    val presentation: PluginNode? = null,
 )
 
 internal class SummaryRefresh(val loading: Boolean, val request: (stillAllowed: () -> Boolean) -> Unit)

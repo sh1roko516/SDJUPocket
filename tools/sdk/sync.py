@@ -92,7 +92,7 @@ def read_sdk(repo):
 
 def validate(lock):
     if (not re.fullmatch("[a-f0-9]{40}", lock["revision"]) or
-            not re.fullmatch(VERSION, lock["componentSdk"]) or lock["pluginApi"] != 6 or
+            not re.fullmatch(VERSION, lock["componentSdk"]) or lock["pluginApi"] != 7 or
             lock["adapterApi"] != "0.2.0"):
         raise ValueError("SDK 版本无效，或接口超出宿主支持范围")
     if set(lock["sha256"]) != {path for _, path in inputs()}:

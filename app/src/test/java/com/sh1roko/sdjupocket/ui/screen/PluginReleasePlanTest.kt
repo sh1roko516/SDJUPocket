@@ -133,10 +133,10 @@ class PluginReleasePlanTest {
     }
 
     @Test fun outdatedHostAndPermissionMismatchHaveDifferentRemedies() {
-        val future = stable.copy(apiMin = 7, apiMax = 7)
+        val future = stable.copy(apiMin = PluginCodec.API + 1, apiMax = PluginCodec.API + 1)
         val invalid = stable.copy(permissions = setOf(PluginCodec.WEEK_READ))
         val unknown = stable.copy(permissions = setOf("example.read"))
-        assertTrue("API 7" in future.incompatibility())
+        assertTrue("API ${PluginCodec.API + 1}" in future.incompatibility())
         assertTrue("API 6" in invalid.incompatibility())
         assertTrue("example.read" in unknown.incompatibility())
         assertTrue(listOf(future, invalid, unknown).none { it.compatible })
