@@ -56,7 +56,7 @@ internal fun CatalogKind.verificationLabel(signed: Boolean) = when {
     else -> "已验证社区签名"
 }
 
-internal val InstalledPlugin.originLabel get() = installKind?.title ?: "本地安装"
+internal val InstalledPlugin.originLabel get() = installKind?.sourceTitle ?: "本地安装"
 
 private const val STALE = "仅供查看。请检查设备时间或更新索引。既有安全撤回仍生效。"
 private const val DAMAGED = "无法确认已保存的来源和历史撤回。该目录下的安装项已隔离，其他来源不受影响。"
@@ -151,12 +151,12 @@ internal fun CatalogSummary(
             SettingsRowDivider()
             val clearable = state.quarantined.isEmpty() && state.plugins.none { it.installKind == kind }
             if (!clearable) {
-                SettingsRow("更换社区来源", subtitle = "请先移除本目录安装的插件和来源无法确认的隔离项，再解除绑定。")
+                SettingsRow("暂时无法解除绑定", subtitle = "请先移除或切换本目录的插件，并处理来源无法确认的隔离项。")
             } else {
-                SettingNavRow("解除社区目录绑定", "忘记社区来源和更新记录。官方组件和本地安装不受影响。") {
+                SettingNavRow("解除社区目录绑定", "仅忘记当前来源和更新记录。其他来源不受影响。") {
                     if (interactive) request(PluginPrompt(
                         "解除社区目录绑定？",
-                        "本机将清除该社区来源的绑定信息、目录序号、历史撤回和跳过记录。再次导入时请从可信渠道获取最新索引并核对来源。",
+                        "${state.sourceLabel(kind)}\n本机将清除该社区来源的绑定信息、目录序号、历史撤回和跳过记录。再次导入时请从可信渠道获取最新索引并核对来源。",
                         "解除绑定", PluginChange.ForgetDirectory(kind),
                     ))
                 }
@@ -256,7 +256,7 @@ internal fun CatalogChecks(
         }
         if (indexUrl == null || snapshot.signed) {
             if (indexUrl != null) SettingsRowDivider()
-            val hint = if (indexUrl == null) "当前为离线目录。如需改用在线地址，请返回社区插件页并解除目录绑定。"
+            val hint = if (indexUrl == null) "当前为离线目录。可在社区插件页添加其他来源。"
                 else "保留在线地址，不会自动安装或升级${kind.itemName}。"
             SettingNavRow("从文件更新索引", hint) {
                 if (interactive) pick(document)
@@ -287,7 +287,7 @@ internal fun CatalogBrowser(
     var showIdentity by remember(snapshot) { mutableStateOf(false) }
     val indexUrl = if (kind == CatalogKind.Official) CatalogRemote.OFFICIAL_INDEX else directory.indexUrl
     val trust = kind.verificationLabel(snapshot.signed)
-    SettingsSection("${kind.title} · ${snapshot.source}") {
+    SettingsSection("${kind.sourceTitle} · ${snapshot.source}") {
         val host = indexUrl?.substringAfter("://")?.substringBefore('/') ?: "本地文件"
         val expiry = if (fresh) "有效至 ${catalogTime(snapshot.expiresAtMillis)}" else "索引已失效。$STALE"
         SettingNavRow("来源与审核信息", "$trust\n$host\n$expiry", if (showIdentity) "收起" else "查看") {
@@ -407,6 +407,12 @@ internal fun CatalogRelease(
     val old = item.installed?.pkg
     val status = item.restriction
     if (status != null) SettingsRow(status.first, subtitle = status.second)
+    if (status == null && item.switchFrom != null && old != null) {
+        SettingsRow(
+            "来源 ${item.switchFrom.slot} → 来源 ${item.kind.slot} · ${old.version} → ${entry.version}",
+            subtitle = "此标识已从另一社区目录安装。仅在确认换源后替换，需重新授权，不能跨来源回滚。",
+        )
+    }
     if (item.upgrade && old != null) {
         val added = entry.permissions - old.permissions
         val access = if (added.isEmpty()) "没有新增权限。"
@@ -433,13 +439,23 @@ internal fun CatalogRelease(
         CheckingDocument()
     } else {
         val document = PluginDocument.Archive(entry, item.kind)
-        val selectFile = if (item.upgrade) "从文件选择升级包" else "从文件选择安装包"
+        val selectFile = when {
+            item.switchFrom != null -> "从文件选择切换包"
+            item.upgrade -> "从文件选择升级包"
+            else -> "从文件选择安装包"
+        }
         if (indexUrl != null) {
             Button(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 enabled = interactive,
                 onClick = { onOnline(document, indexUrl) },
-            ) { Text(if (item.upgrade) "下载并预览升级" else "下载并预览") }
+            ) {
+                Text(when {
+                    item.switchFrom != null -> "下载并预览切换"
+                    item.upgrade -> "下载并预览升级"
+                    else -> "下载并预览"
+                })
+            }
             SettingNavRow(selectFile) { if (interactive) pick(document) }
         } else Button(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -456,7 +472,7 @@ private fun UpdateReminder(item: Listing, interactive: Boolean, request: (Plugin
     SettingsRow("更新提醒", subtitle = "仅影响当前渠道的此版本，仍可手动升级。", trailing = {
         TopBarAction(action, enabled = interactive) {
             request(PluginPrompt(
-                "$action？", "${item.kind.title} · ${channelName(entry.channel)} · ${entry.version}\n${entry.id}\n已安装的版本保持不变。",
+                "$action？", "${item.kind.sourceTitle} · ${channelName(entry.channel)} · ${entry.version}\n${entry.id}\n已安装的版本保持不变。",
                 action, PluginChange.SkipVersion(entry, !item.skipped, item.kind),
             ))
         }

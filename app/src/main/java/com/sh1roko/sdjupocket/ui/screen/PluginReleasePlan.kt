@@ -22,6 +22,7 @@ internal fun CatalogEntry.incompatibility(): String {
 
 internal class Listing(val entry: CatalogEntry, val kind: CatalogKind, state: PluginState) {
     val installed = state.plugins.find { it.pkg.id == entry.id }
+    val switchFrom = installed?.installKind?.takeIf { kind.canSwitchFrom(it) }
     private val channels = state.directory(kind).catalog?.entries.orEmpty().filter { it.id == entry.id }
     val minimum = channels.maxByOrNull { PluginCodec.version(it.minSafeVersion) }?.minSafeVersion ?: entry.minSafeVersion
     val withdrawn = channels.flatMap { it.revokedVersions }.distinct().sortedBy(PluginCodec::version)
@@ -30,7 +31,9 @@ internal class Listing(val entry: CatalogEntry, val kind: CatalogKind, state: Pl
         entry.status == "delisted" -> "普通下架" to "停止分发，已安装的安全版本可继续使用。\n${entry.reason}"
         !entry.compatible -> "不兼容" to entry.incompatibility()
         entry.id in state.quarantined -> "已隔离" to "请先检查并移除标识相同的损坏记录。"
-        installed == null -> null
+        switchFrom != null && state.directory(switchFrom).catalogDamaged ->
+            "目录损坏" to "请先移除原来源下已隔离的插件，并核对原目录绑定。"
+        installed == null || switchFrom != null -> null
         installed.installKind == null -> "本地安装" to "目录版本不能覆盖本地安装的插件。"
         installed.installKind != kind || installed.pkg.source != entry.source ->
             "来源冲突" to "安装来源不同，无法覆盖已安装的版本。"
@@ -40,10 +43,11 @@ internal class Listing(val entry: CatalogEntry, val kind: CatalogKind, state: Pl
             "本机版本较新" to "不能降级安装，请在${kind.itemName}详情中查看回滚选项。"
         else -> null
     }
-    val upgrade = installed != null && restriction == null
+    val upgrade = installed != null && restriction == null && switchFrom == null
     val skipped = upgrade && installed?.blocked != true && state.directory(kind).isSkipped(entry)
     val label = when {
         restriction != null -> restriction.first
+        switchFrom != null -> "可换源"
         skipped -> "已跳过"
         upgrade -> "可升级"
         else -> "未安装"

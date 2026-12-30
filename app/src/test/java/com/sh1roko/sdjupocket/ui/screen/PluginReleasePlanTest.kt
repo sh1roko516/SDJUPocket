@@ -87,6 +87,51 @@ class PluginReleasePlanTest {
         assertNull(other.versions(CatalogKind.Official, true).single().update)
     }
 
+    @Test fun anotherCommunityIsAnExplicitSwitchEvenForIdenticalBytes() {
+        val target = CatalogKind.communities.last()
+        val state = PluginState(
+            listOf(installed),
+            directories = mapOf(kind to PluginDirectory(snapshot(stable)), target to PluginDirectory(snapshot(prior))),
+        )
+        val offer = state.listings(target).single()
+        assertEquals("可换源", offer.label)
+        assertEquals(kind, offer.switchFrom)
+        assertFalse(offer.upgrade || offer.skipped)
+        assertEquals(stable, state.updateFor(installed))
+        assertTrue(state.versions(target, true).isEmpty())
+        val preview = PluginPage.Preview(installed.pkg, prior, kind = target)
+        assertEquals(kind, preview.switchFrom(installed))
+        assertNull(preview.blockedReason(installed, false, true))
+        assertTrue(preview.blockedReason(installed, false, false) != null)
+        assertTrue(preview.blockedReason(installed, true, true) != null)
+        for (protected in listOf(installed.copy(catalogKind = CatalogKind.Official), installed.copy(channel = null, catalogKind = null))) {
+            assertNull(preview.switchFrom(protected))
+            assertTrue(preview.blockedReason(protected, false, true) != null)
+        }
+        assertEquals("普通下架", Listing(prior.copy(status = "delisted"), target, state).label)
+    }
+
+    @Test fun selectionSurvivesMissingNeighboursAndRestoresToABoundSource() {
+        val second = CatalogKind.communities[1]
+        val last = CatalogKind.communities.last()
+        val state = PluginState(
+            listOf(installed.copy(catalogKind = last)),
+            directories = mapOf(second to PluginDirectory(catalogDamaged = true), last to PluginDirectory(snapshot(stable))),
+        )
+        assertEquals(ExtensionSection.Community, state.initialSection())
+        assertEquals(ExtensionSection.Community, ExtensionSection.forKind(last))
+        val selected = state.selectedCommunity(null)
+        assertEquals(last, selected)
+        assertEquals(last, state.copy(plugins = emptyList()).selectedCommunity(selected.slot))
+        assertEquals(last, state.selectedCommunity(1))
+        assertEquals(second, state.selectedCommunity(second.slot))
+        assertEquals(last, ExtensionSection.Community.source(last))
+        assertEquals(CatalogKind.Official, ExtensionSection.Official.source(last))
+        assertNull(ExtensionSection.Local.source(last))
+        assertEquals(kind, state.availableSource)
+        assertEquals(ExtensionSection.Community, state.copy(plugins = emptyList()).initialSection())
+    }
+
     @Test fun outdatedHostAndPermissionMismatchHaveDifferentRemedies() {
         val future = stable.copy(apiMin = 7, apiMax = 7)
         val invalid = stable.copy(permissions = setOf(PluginCodec.WEEK_READ))
