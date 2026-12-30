@@ -5,8 +5,6 @@ import com.sh1roko.sdjupocket.di.ScheduleHost
 import com.sh1roko.sdjupocket.data.repository.ScheduleSourceProblem
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.repository.SourceEdit
-import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
-import com.sh1roko.sdjupocket.platform.api.overlapFlags
 import com.sh1roko.sdjupocket.features.schedule.IcsImport
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import androidx.compose.runtime.getValue
@@ -219,32 +217,7 @@ class ScheduleViewModel internal constructor(
         val read = if (needsRules) currentRules?.takeIf { it.rows != null } ?: schedule.rules.first() else null
         if (needsRules && read?.rows == null) throw IllegalArgumentException("未能读取课程规则，请重试")
         val preview = withContext(Dispatchers.Default) {
-            val data = inventory.providers.apply(inventory.data, SourceEdit.Arrange(selection))
-            val snapshot = LocalSnapshot(before.revision, data, calendar, inventory.providers)
-            val missing = if (snapshot.includesSchool && inventory.school == null) listOf(ScheduleOrigin.SCHOOL)
-                else emptyList()
-            val loaded = snapshot.compose(inventory.school?.let { ScheduleLoadResult(it, 0L, true) })
-                ?: return@withContext ScheduleMergePreview(0, 0, 0, missing, publication, read?.version)
-            val view = ScheduleProjection(loaded, read?.rows.orEmpty())
-            var total = 0
-            var duplicates = 0
-            var conflicts = 0
-            for (week in 1..view.calendar.teachingWeeks) {
-                ensureActive()
-                for (date in view.calendar.datesOf(week)) {
-                    val lessons = view.rules.merged?.mergedOn(date)
-                    if (lessons == null) {
-                        val entries = view.entriesOn(date)
-                        total += entries.size
-                        conflicts += entries.overlapFlags({ it.startTime }, { it.endTime }).count { it }
-                    } else for (lesson in lessons) {
-                        total++
-                        duplicates += lesson.originals.size - 1
-                        if (lesson.conflict) conflicts++
-                    }
-                }
-            }
-            ScheduleMergePreview(total, duplicates, conflicts, missing, publication, read?.version)
+            inventory.preview(selection, calendar, read?.rows.orEmpty(), publication, read?.version)
         }
         checkTerm(term)
         require(sourceChanges.value[term] === before.change &&

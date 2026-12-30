@@ -1,6 +1,14 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
+import com.sh1roko.sdjupocket.data.repository.SourceEdit
+import com.sh1roko.sdjupocket.platform.api.overlapFlags
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
@@ -20,6 +28,42 @@ internal data class ScheduleMergePreview(
     val publication: ScheduleRevisions.Change?,
     val rulesVersion: Long?,
 )
+
+/** Read exactly one inventory and one rule snapshot. Never query an online provider during preview. */
+internal suspend fun ScheduleInventory.preview(
+    selection: List<ScheduleOrigin>,
+    calendar: SchoolCalendar,
+    rows: List<ScheduleRule>,
+    publication: ScheduleRevisions.Change?,
+    rulesVersion: Long?,
+): ScheduleMergePreview {
+    val data = providers.apply(this.data, SourceEdit.Arrange(selection))
+    val snapshot = LocalSnapshot(revision, data, calendar, providers)
+    val missing = if (snapshot.includesSchool && school == null) listOf(ScheduleOrigin.SCHOOL)
+        else emptyList()
+    val loaded = snapshot.compose(school?.let { ScheduleLoadResult(it, 0L, true) })
+        ?: return ScheduleMergePreview(0, 0, 0, missing, publication, rulesVersion)
+    val view = ScheduleProjection(loaded, rows)
+    var total = 0
+    var duplicates = 0
+    var conflicts = 0
+    for (week in 1..view.calendar.teachingWeeks) {
+        currentCoroutineContext().ensureActive()
+        for (date in view.calendar.datesOf(week)) {
+            val lessons = view.rules.merged?.mergedOn(date)
+            if (lessons == null) {
+                val entries = view.entriesOn(date)
+                total += entries.size
+                conflicts += entries.overlapFlags({ it.startTime }, { it.endTime }).count { it }
+            } else for (lesson in lessons) {
+                total++
+                duplicates += lesson.originals.size - 1
+                if (lesson.conflict) conflicts++
+            }
+        }
+    }
+    return ScheduleMergePreview(total, duplicates, conflicts, missing, publication, rulesVersion)
+}
 
 internal data class ScheduleChoice(
     val origin: ScheduleOrigin,

@@ -9,6 +9,7 @@ import com.sh1roko.sdjupocket.ui.screen.mergedCell
 import com.sh1roko.sdjupocket.ui.screen.weekDays
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleUiState
 import com.sh1roko.sdjupocket.ui.viewmodel.describe
+import com.sh1roko.sdjupocket.ui.viewmodel.preview
 import java.time.LocalTime
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -121,6 +122,26 @@ class ScheduleCompositionTest {
         assertTrue(view.schoolRulesMissing)
         assertEquals(listOf("代数", "实验"), view.entriesOn(monday).map { it.name })
         assertEquals(listOf(MANUAL, ICS), view.rules.merged!!.layers.map { it.origin })
+    }
+
+    @Test fun previewCountsBothSidesOfConflictsEvenWhenSwitchingBackToOneSource() = runBlocking {
+        val calendar = SchoolCalendar.Legacy
+        val inventory = ScheduleInventory(100, data, school.schedule)
+        val all = inventory.preview(data.order, calendar, emptyList(), null, 3)
+        assertEquals(3, all.total)
+        assertEquals(1, all.duplicates)
+        assertEquals(2, all.conflicts)
+        assertTrue(all.missing.isEmpty())
+        val partial = inventory.copy(school = null).preview(data.order, calendar, emptyList(), null, null)
+        assertEquals(2, partial.total)
+        assertEquals(0, partial.duplicates)
+        assertEquals(2, partial.conflicts)
+        assertEquals(listOf(SCHOOL), partial.missing)
+        val pair = data.ics!!.copy(lessons = listOf(imported, imported.copy(name = "另一门课")))
+        val single = inventory.copy(data = data.copy(ics = pair)).preview(listOf(ICS), calendar, emptyList(), null, null)
+        assertEquals(2, single.conflicts)
+        assertEquals(2, single.total)
+        assertTrue(single.missing.isEmpty())
     }
 
     @Test fun outOfBoundsCalendarFailsRatherThanTruncating() {

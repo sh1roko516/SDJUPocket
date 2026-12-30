@@ -372,7 +372,7 @@ private fun ScheduleMergeEditor(
     }
     val result = preview
     val ready = enabled && valid && result != null && order != sources.order
-    val apply: () -> Unit = { if (ready && order == draft && result != null) submit(order, result) }
+    val apply: () -> Unit = { if (ready && order == draft) submit(order, result) }
     val save = if (ready && order.size == 1 && sources.order.size > 1) {
         confirmAction("仅使用${order.single().title}？", "这将结束合并，其他来源的课程和规则会保留。", "仅使用", apply)
     } else apply
