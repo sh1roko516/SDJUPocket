@@ -95,7 +95,7 @@ internal object ComputeRunner {
                     app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
                 }
                 if (!bound) ComputeResult.Failure.UNAVAILABLE
-                else withTimeoutOrNull(if (exchange == null) 4_000L else 10_000L) {
+                else withTimeoutOrNull(if (exchange == null) 4_000L else SERVICE_TIMEOUT_MS) {
                     repeat(33) { index ->
                         val message = messages.receiveCatching().getOrNull()
                             ?: return@withTimeoutOrNull ComputeResult.Failure.UNAVAILABLE

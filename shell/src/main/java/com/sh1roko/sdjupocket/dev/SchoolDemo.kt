@@ -61,7 +61,7 @@ private fun scheduleFixture(cookie: String?, week: Int): String {
     val courses = when (cookie) {
         "demo=fixture-first" -> when {
             week == 18 -> "[]"
-            week % 2 == 0 -> """[{"jxb":"P103","kcmc":"大学物理","xm":"何老师","cdmc":"C301","xqj":4,"jc":"5-6"}]"""
+            week % 2 == 0 -> """[{"jxb":"P103","kcmc":"大学物理","xm":"何老师","cdmc":"C301","xqj":4,"jc":"5-5"}]"""
             else -> """[{"jxb":"M101","kcmc":"高等数学","xm":"林老师","cdmc":"A201","xqj":1,"jc":"1-2"},{"jxb":"E102","kcmc":"大学英语","xm":"陈老师","cdmc":"B202","xqj":2,"jc":"3-4"}]"""
         }
         "demo=fixture-second" -> if (week == 18) "[]" else

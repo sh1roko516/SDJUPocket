@@ -21,7 +21,7 @@ import top.yukonga.miuix.kmp.basic.TextField
 
 internal fun Entry.localAccess(): String = listOfNotNull(
     "只读学习记录".takeIf { usesLearning },
-    "模拟学校查询".takeIf { "school.query" in spec.permissions },
+    (if (jwglRead in spec.requests) "只读真实教务课表" else "模拟学校查询").takeIf { "school.query" in spec.permissions },
     "逐次确认的模拟操作".takeIf { "school.action" in spec.permissions },
     "私有存储".takeIf { "local.storage" in spec.permissions },
     "服务事件".takeIf { "local.events" in spec.permissions },
@@ -155,7 +155,7 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
         SettingsSection("本地数据") {
             SettingActionRow("清除插件数据", { clear = !clear })
             SettingsReveal(clear) {
-                SettingsRow("将删除此插件在本机所有模拟账号和本地模式中的记录及相关事件，包括保留的上一版本。偏好与来源选择会保留。")
+                SettingsRow("将删除此插件在本机所有学校账号和本地模式中的记录及相关事件，包括保留的上一版本。偏好与来源选择会保留。")
                 SettingActionRow("确认清除数据", {
                     if (!state.busy) {
                         clear = false
@@ -304,7 +304,7 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
                     SettingsRow(
                         "允许「${owner.spec.name}」调用此插件？",
                         subtitle = "运行时将发送请求内容并接收结果。提供者本地能力为${item.localAccess()}。" +
-                            (if (inventory.schoolParticipants(item).isNotEmpty()) "授权后，调用方也能收到此服务返回的模拟学校数据。" else "") +
+                            (if (inventory.schoolParticipants(item).isNotEmpty()) "授权后，调用方也能收到此服务返回的学校数据。" else "") +
                             if (item.learningAdapter) "读取记录还需在学习通账号中分别授权双方。" else "更换或撤销来源会清除旧事件。",
                     )
                     SettingActionRow("授权并选用", { model.select(owner, capability, item, state) })

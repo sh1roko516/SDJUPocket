@@ -1,0 +1,225 @@
+package com.sh1roko.sdjupocket.dev.sdju
+
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
+import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
+import com.sh1roko.sdjupocket.core.network.handleNetworkDenial
+import com.sh1roko.sdjupocket.core.storage.DeviceCipher
+import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.CasException
+import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
+import com.sh1roko.sdjupocket.data.model.ScheduleIndex
+import com.sh1roko.sdjupocket.data.model.SchoolScheduleError
+import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.remote.cas.CasClient
+import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.LocalDate
+import java.time.YearMonth
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Binary service snapshots have a separate authenticated namespace from terms and login credentials. */
+interface ProtectedRecords {
+    fun protect(snapshot: ByteArray): ByteArray
+    fun restore(envelope: ByteArray): ByteArray
+}
+
+/** The host receives only an opaque publisher and a bounded weekly projection. */
+interface CampusConnection {
+    val records: ProtectedRecords
+    suspend fun login(username: String, password: String): (profile: String, session: String) -> Unit
+    fun forgetLogin(session: String)
+    suspend fun week(
+        profile: String,
+        session: String,
+        params: Map<String, String>,
+        publish: (() -> Unit) -> Unit,
+    ): String
+}
+
+class LoginProblem(val hint: String) : Exception()
+class LoginRequired : Exception()
+class SemesterUnavailable : Exception()
+
+fun campusConnection(root: File): CampusConnection {
+    val cipher = DeviceCipher("sdjupocket.dev.sdju.v1")
+    val client by lazy {
+        val http = OkHttpClient.Builder()
+            .handleNetworkDenial()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .build()
+        JwglClient(CasClient(http), http)
+    }
+    return SdjuConnection(
+        root,
+        authenticate = { name, password -> client.fetchIdToken(name, password) },
+        fetch = { token, month -> client.fetchSchedulesRaw(token, month) },
+        seal = cipher::seal,
+        open = cipher::open,
+    )
+}
+
+internal class SdjuConnection(
+    private val root: File,
+    private val authenticate: suspend (String, String) -> String,
+    private val fetch: suspend (String, YearMonth) -> String,
+    private val seal: (String, String) -> String,
+    private val open: (String, String) -> String,
+    private val today: () -> LocalDate = { LocalDate.now(campusTimeZone) },
+) : CampusConnection {
+    override val records = object : ProtectedRecords {
+        private val scope = "services/snapshot/v2"
+
+        override fun protect(snapshot: ByteArray) =
+            seal(Base64.getEncoder().encodeToString(snapshot), scope).encodeToByteArray()
+
+        override fun restore(envelope: ByteArray): ByteArray = Base64.getDecoder().decode(
+            open(envelope.decodeToString(throwOnInvalidSequence = true), scope),
+        )
+    }
+
+    override suspend fun login(username: String, password: String): (String, String) -> Unit {
+        if (username.isBlank() || username.length > 80 || password.isBlank() || password.length > 256) {
+            throw LoginProblem("请检查学号和密码")
+        }
+        val token = try {
+            authenticate(username, password)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (invalid: CasException) {
+            throw LoginProblem(invalid.message ?: "统一认证未通过")
+        } catch (_: Exception) {
+            throw LoginProblem("未能登录教务系统，请检查校园网络后重试")
+        }
+        // A failed or superseded login never replaces another account's credentials.
+        return { profile, session -> credential(session).replace(seal(token, "$profile/$session")) }
+    }
+
+    private fun credential(session: String) = File(root, "jwgl-token-$session")
+
+    override fun forgetLogin(session: String) {
+        Files.deleteIfExists(credential(session).toPath())
+    }
+
+    override suspend fun week(
+        profile: String, session: String, params: Map<String, String>, publish: (() -> Unit) -> Unit,
+    ): String {
+        require(params.keys == setOf("week", "term", "refresh"))
+        val week = params.getValue("week").toInt()
+        require(week in 1..30 && week.toString() == params.getValue("week"))
+        val refresh = when (params.getValue("refresh")) {
+            "0" -> false
+            "1" -> true
+            else -> throw IllegalArgumentException()
+        }
+        val date = today()
+        val folder = File(root, profile)
+        val keys = folder.list().orEmpty().mapNotNull { it.removeSuffix(".term").takeIf { key -> "$key.term" == it } }
+        val choices = AcademicTerm.choices(date, keys).take(20)
+        val term = params.getValue("term").let { label ->
+            if (label.isEmpty()) AcademicTerm.current(date)
+            else choices.singleOrNull { it.fullLabel == label } ?: throw SemesterUnavailable()
+        }
+        val file = File(folder, "${term.key}.term")
+        val owner = "$profile/${term.key}"
+        if (!refresh && file.isFile) {
+            val cached = try {
+                require(file.length() in 1L..2_000_000L)
+                SdjuScheduleFormat.decode(term, open(file.readText(), owner))
+            } catch (_: Exception) {
+                null
+            }
+            if (cached != null) return cached.project(term, week, choices)
+        }
+        val token = try {
+            val login = credential(session)
+            require(login.length() in 1L..65_536L)
+            open(login.readText(), "$profile/$session")
+        } catch (_: Exception) {
+            throw LoginRequired()
+        }
+        val doc = try {
+            SdjuScheduleSource { month -> fetch(token, month) }.fetch(term)
+        } catch (_: ScheduleAuthExpiredException) {
+            // Keep the signed-in local profile and its offline term even if the JWT expires.
+            throw LoginRequired()
+        } catch (_: SchoolScheduleError) {
+            throw SemesterUnavailable()
+        }
+        val result = doc.index.project(term, week, choices)
+        val compact = SdjuScheduleFormat.compactLegacy(term, doc.payload)
+        if (compact != null) {
+            val encrypted = seal(compact, owner)
+            currentCoroutineContext().ensureActive()
+            publish { file.replace(encrypted) }
+        }
+        return result
+    }
+}
+
+// Normalize display labels only. The source document and the cached term retain their originals.
+private val spacing = Regex("""[\s\p{Z}]+""")
+private fun String.displayLabel() = replace(spacing, " ").trim()
+
+private fun ScheduleIndex.project(term: AcademicTerm, week: Int, choices: List<AcademicTerm>): String {
+    if (week !in 1..totalWeeks || totalWeeks > 30) throw SemesterUnavailable()
+    val lessons = JSONArray()
+    val counts = JSONArray()
+    for (number in 1..totalWeeks) {
+        val row = JSONArray()
+        for (date in semester.datesOf(number)) {
+            val day = entriesOn(date.toString()).filter { it.weekIndex == number }
+            row.put(day.size)
+            if (number == week) for (course in day) {
+                val lesson = JSONObject().put("day", date.dayOfWeek.value)
+                    .put("context", course.name.displayLabel()).put("place", course.place.displayLabel())
+                    .put("slot", course.slot).put("span", course.span)
+                if (course.startTime < course.endTime &&
+                    (course.startTime != calendar.slots[course.slot - 1].first ||
+                        course.endTime != calendar.slots[course.slot + course.span - 2].second)
+                ) lesson.put("startTime", course.startTime).put("endTime", course.endTime)
+                lessons.put(lesson)
+            }
+        }
+        counts.put(row)
+    }
+    val reply = JSONObject().put("term", term.fullLabel)
+        .put("terms", JSONArray(choices.map { it.fullLabel }))
+        .put("week", week).put("weeks", totalWeeks)
+        .put("start", semester.firstMonday.toString())
+        .put("counts", counts).put("lessons", lessons)
+    val catalog = courseNames().map { it.displayLabel() }.distinct()
+    if (catalog.size <= 100 && catalog.all { it.length in 1..80 }) {
+        val names = JSONArray(catalog)
+        if (names.toString().encodeToByteArray().size <= 4096) reply.put("catalog", names)
+    }
+    return reply.toString()
+}
+
+private fun File.replace(value: String) {
+    val folder = requireNotNull(parentFile)
+    check(folder.isDirectory || folder.mkdirs())
+    val pending = File(folder, "$name.pending")
+    try {
+        pending.outputStream().use {
+            it.write(value.encodeToByteArray())
+            it.fd.sync()
+        }
+        Files.move(pending.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+        pending.delete()
+    }
+}

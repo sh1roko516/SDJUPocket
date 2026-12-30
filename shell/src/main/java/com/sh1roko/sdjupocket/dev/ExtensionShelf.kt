@@ -1,5 +1,8 @@
 package com.sh1roko.sdjupocket.dev
 
+import com.sh1roko.sdjupocket.dev.sdju.CampusConnection
+import com.sh1roko.sdjupocket.dev.sdju.LoginRequired
+import com.sh1roko.sdjupocket.dev.sdju.SemesterUnavailable
 import com.sh1roko.sdjupocket.extensions.ExtensionCodec
 import com.sh1roko.sdjupocket.extensions.PluginArchive
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionResolution
@@ -114,7 +117,7 @@ internal class Inventory(
     val previous: Map<String, Entry> = emptyMap(),
     val revision: Long = ExtensionShelf.revisions.value,
     val learning: LearningAccess = LearningAccess(),
-    private val trialInput: ServiceInput? = null,
+    val trialInput: ServiceInput? = null,
 ) {
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
@@ -190,10 +193,11 @@ internal class ExtensionShelf(
     private val clock: () -> Long = System::currentTimeMillis,
     private val transport: SchoolTransport = DemoSchoolTransport,
     private val learning: LearningConnection? = null,
+    private val campus: CampusConnection? = null,
 ) {
     private val grants = LearningGrants(root)
     private val files = ConfigFiles(root)
-    private val store = ServiceStore(root)
+    private val store = ServiceStore(root, campus?.records)
     private val revisionsByInput = SourceRevision(root)
     private val selection = SimulatedSelection(root)
     private val school = SchoolSessions(root, adapterDigest, clock)
@@ -270,15 +274,54 @@ internal class ExtensionShelf(
     }
 
     fun useAccount(account: String?) = synchronized(lock) {
+        val old = school.read()
         school.useAccount(account)
         invalidate()
+        if (old.campus) campus?.forgetLogin(requireNotNull(old.sessionId))
         load()
+    }
+
+    suspend fun loginCampus(reviewed: Long, username: String, password: String): Inventory = coroutineScope {
+        val connection = requireNotNull(campus)
+        val job = currentCoroutineContext().job
+        synchronized(lock) {
+            check(reviewed == generation)
+            queries.add(job)
+        }
+        try {
+            val publish = connection.login(username, password)
+            synchronized(lock) {
+                job.ensureActive()
+                check(reviewed == generation)
+                val old = school.read()
+                store.protectExisting()
+                job.ensureActive()
+                val profile = revisionsByInput.campusProfile(username)
+                val folder = File(root, profile)
+                check(folder.isDirectory || folder.mkdirs())
+                val session = java.util.UUID.randomUUID().toString()
+                publish(profile, session)
+                try {
+                    job.ensureActive()
+                    school.useCampus(profile, session)
+                } catch (failure: Exception) {
+                    connection.forgetLogin(session)
+                    throw failure
+                }
+                queries.remove(job)
+                invalidate()
+                if (old.campus) connection.forgetLogin(requireNotNull(old.sessionId))
+                load()
+            }
+        } finally {
+            synchronized(lock) { queries.remove(job) }
+        }
     }
 
     fun resetSelection(reviewed: Inventory) = synchronized(lock) {
         val current = load().school
         require(reviewed.revision == generation && current.sessionId == reviewed.school.sessionId &&
-            current.activeAt(clock())) { "账号已变化，请重新确认" }
+            !current.campus && current.activeAt(clock())) { "账号已变化，请重新确认" }
         selection.reset(requireNotNull(current.account))
         invalidate()
         load()
@@ -294,7 +337,7 @@ internal class ExtensionShelf(
         synchronized(lock) {
             val current = load()
             require(reviewed == generation && expectedSession != null && expectedSession == current.school.sessionId) {
-                "会话已变化，请重新选择模拟账号"
+                "会话已变化，请重新检查学校账号"
             }
             require(current.byId[owner.spec.id] == owner && request in owner.spec.requests && request in supportedSchoolRequests) {
                 "插件或请求已变化，请重新检查"
@@ -361,7 +404,7 @@ internal class ExtensionShelf(
             if (!isCurrent(session) || params.isNotEmpty()) throw SchoolFailure(SchoolError.DENIED)
             selection.read(account)
         }
-        if (request != enrolments && request != scheduleRead) throw SchoolFailure(SchoolError.DENIED)
+        if (request != enrolments && request != scheduleRead && request != jwglRead) throw SchoolFailure(SchoolError.DENIED)
         return try {
             coroutineScope {
                 val job = currentCoroutineContext().job
@@ -371,7 +414,9 @@ internal class ExtensionShelf(
                 }
                 try {
                     currentCoroutineContext().ensureActive()
-                    val response = transport.query(account, request.operation, params)
+                    val response = if (request == jwglRead) {
+                        queryCampus(session, account, params, job)
+                    } else transport.query(account, request.operation, params)
                     currentCoroutineContext().ensureActive()
                     if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
                     response
@@ -388,6 +433,34 @@ internal class ExtensionShelf(
                 if (session.generation == generation && session.inventory.school.activeAt(clock())) useAccount(null)
             }
             throw failure
+        }
+    }
+
+    private suspend fun queryCampus(
+        session: ServiceSnapshot,
+        profile: String,
+        params: Map<String, String>,
+        job: Job,
+    ): String {
+        val connection = campus ?: throw SchoolFailure(SchoolError.UNAVAILABLE)
+        try {
+            return connection.week(profile, requireNotNull(session.inventory.school.sessionId), params) { persist ->
+                synchronized(lock) {
+                    job.ensureActive()
+                    if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
+                    if (session.inventory.trialInput == null) persist()
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (rejected: SchoolFailure) {
+            throw rejected
+        } catch (_: LoginRequired) {
+            throw SchoolFailure(SchoolError.REAUTH)
+        } catch (_: SemesterUnavailable) {
+            throw SchoolFailure(SchoolError.TERM)
+        } catch (_: Exception) {
+            throw SchoolFailure(SchoolError.UNAVAILABLE)
         }
     }
 
@@ -468,10 +541,15 @@ internal class ExtensionShelf(
         load()
     }
 
-    // Only migrate the exact examples packaged in Dev 44. Never replace another same-id import.
+    // Only migrate the exact examples packaged in earlier Dev builds. Never replace another same-id import.
     // Bindings and action consent belong to a version, only validated preferences may cross over.
     fun migrateScheduleExamples(asset: (String) -> Preview) = synchronized(lock) {
-        val examples = mapOf(
+        val examples = listOf(
+            "schedule.service" to "deddc2d1dbaffa01eb09c8b17460c7690a81d752cd381c7948d628226884b13e",
+            "page.schedule" to "b718da30aeac3b179968e3a0e925f8213cb1fd2f0678ef0127febf99230f9688",
+            "schedule.local" to "7efbb8a8fd81a056f18ddc14d3d7fbef8376e05f1421db9f5fb900f820e53709",
+            "schedule.service" to "2eabd33f42d833bfb05d5e7ae37d4864780cc183a68371cfae60fb366039adbd",
+            "page.schedule" to "62a8f3b43f21e1c1ecc235f1250880a393d4d15ad25baeee998658f704ea1e28",
             "schedule.local" to "0b489dfd6b0b4527925a2d8f285b71ead22301c1462664d07a6397cb5707e239",
             "schedule.service" to "a2533f5d27c736dd14fdd586406cba495e92add900041c774552f23046d5c2f5",
             "page.schedule" to "be0a7dc482cf5b405860d793a4e75a64d525d03b2bee341437858d190a3ea843",
@@ -489,7 +567,10 @@ internal class ExtensionShelf(
             if (!target.exists()) {
                 if (File(root, next.copy(enabled = !next.enabled).fileName).exists()) continue
                 val config = files.read(old, strict = true)
-                if (config.damaged || old.spec.settings != next.spec.settings) continue
+                // A changed default applies only to untouched settings. Preserve valid user overrides.
+                if (config.damaged || config.overrides.any { (key, value) ->
+                    next.spec.settings.none { it.key == key && it.accepts(value) }
+                }) continue
                 invalidate()
                 retire(next.digest, entries)
                 files.write(next, config.copy(bindings = emptyMap()))
@@ -501,6 +582,9 @@ internal class ExtensionShelf(
                     pending.delete()
                 }
             } else if (target.inputStream().use(Preview::read).entry != replacement.entry) continue
+            // Copy only local rules between exact bundled revisions. The transaction is retryable
+            // after interrupted publication. Never copy grants, queued events, or old week caches.
+            if (id == "schedule.service") store.transferRules(digest, next.digest)
             // If interrupted after publishing the replacement, finish revocation on next launch.
             invalidate()
             files.revokeSource(digest, entries)
@@ -755,6 +839,9 @@ internal class ExtensionShelf(
         val ref = trial.provider.ref().copy(actions = actions)
         val refs = if (append) {
             require(trial.owner.spec.sourceModes[key] == "multiple")
+            require(!inventory.conflictingSchoolSources(trial.owner, key, trial.provider)) {
+                "真实教务与示例课表学期不同，请替换原来源"
+            }
             val previous = config.bindings[key].orEmpty()
             require(previous.size < SOURCE_LIMIT && previous.none { it.id == trial.provider.spec.id })
             previous + ref

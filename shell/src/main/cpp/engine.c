@@ -262,7 +262,7 @@ static int run_once(const char *source, size_t script_size, const char *json,
     if (start < 0) return TIMEOUT;
     Budget budget = {
         .deadline = start + TIME_LIMIT_NS,
-        .wall_deadline = start + INT64_C(8000000000),
+        .wall_deadline = start + INT64_C(24000000000),
         .bridge = bridge,
     };
     JSRuntime *rt = JS_NewRuntime2(&allocator, &budget);

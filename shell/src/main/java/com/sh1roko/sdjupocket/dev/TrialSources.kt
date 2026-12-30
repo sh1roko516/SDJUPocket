@@ -35,7 +35,7 @@ internal fun TrialSources(owner: Entry, capability: String, state: ShellState, m
         choices.forEachIndexed { index, ref ->
             val item = inventory.byId[ref.id]?.takeIf(ref::matches)
             val active = item != null && inventory.sample(owner, capability, item) != null &&
-                inventory.sourceGap(item) == null
+                inventory.sourceGap(item) == null && inventory.pendingSchoolPlugin(item) == null
             SettingsRowDivider()
             val label = item?.spec?.name ?: ref.id
             SettingsRow(if (multiple) "${index + 1} · $label" else label,
@@ -97,7 +97,10 @@ internal fun TrialSources(owner: Entry, capability: String, state: ShellState, m
                 }
                 sample == null || gap != null -> SettingsRow("依赖未满足或存在循环")
                 else -> {
-                    val detail = if (inventory.schoolParticipants(provider).isEmpty()) "本次只读，不保存选择"
+                    val readers = inventory.schoolParticipants(provider)
+                    val detail = if (readers.isEmpty()) "本次只读，不保存选择"
+                        else if (readers.any { jwglRead in it.spec.requests })
+                            "将向「${owner.spec.name}」提供本次真实教务课表查询的结果"
                         else "将向「${owner.spec.name}」提供本次模拟学校查询的结果"
                     val action = if (linked) "重新试读" else "试读"
                     SettingNavRow("$action${provider.spec.name}", subtitle = detail) {
@@ -150,14 +153,21 @@ internal fun SourceTrialDialog(trial: SourceTrial, state: ShellState, model: She
                     else -> {
                         SettingsRow("「${owner.spec.name}」返回的摘要", subtitle = receipt.summary)
                         SettingsRowDivider()
+                        val campus = requireNotNull(state.inventory).schoolParticipants(provider)
+                            .any { jwglRead in it.spec.requests }
                         SettingsRow("允许后续调用？", subtitle =
-                            "「${owner.spec.name}」将与此来源交换请求和结果，可随时撤销授权。")
+                            "「${owner.spec.name}」将与此来源交换请求和结果，可随时撤销授权。" +
+                                if (campus) "已获准调用它的插件也可能收到真实课表数据。" else "")
                         if (owner.canSendActionsTo(provider)) {
                             SettingSwitchRow("允许本地编辑", actions, { actions = it },
                                 subtitle = "开启后，页面可在点击按钮或提交表单时请求修改来源的本地数据。")
                         }
                         if (current.isNotEmpty() && current.size < SOURCE_LIMIT && owner.spec.sourceModes[key] == "multiple") {
-                            SettingActionRow("授权并追加", { model.acceptTrial(state, receipt, true, actions) })
+                            if (requireNotNull(state.inventory).conflictingSchoolSources(owner, key, provider)) {
+                                SettingsRow("真实教务与示例课表学期不同，请替换原来源")
+                            } else {
+                                SettingActionRow("授权并追加", { model.acceptTrial(state, receipt, true, actions) })
+                            }
                         }
                         val title = if (current.isEmpty()) "授权并选用" else "替换已选来源"
                         SettingActionRow(title, { model.acceptTrial(state, receipt, false, actions) })

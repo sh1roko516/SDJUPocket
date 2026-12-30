@@ -42,11 +42,15 @@ internal fun interface ServiceInterpreter {
 private fun SchoolFailure.result() = when (reason) {
     SchoolError.DENIED -> ComputeResult.Failure.SCHOOL_DENIED
     SchoolError.EXPIRED -> ComputeResult.Failure.SCHOOL_EXPIRED
+    SchoolError.REAUTH -> ComputeResult.Failure.SCHOOL_REAUTH
+    SchoolError.TERM -> ComputeResult.Failure.SCHOOL_TERM
     SchoolError.UNAVAILABLE -> ComputeResult.Failure.SCHOOL_UNAVAILABLE
     SchoolError.SELECTION_DAMAGED -> ComputeResult.Failure.SELECTION_DAMAGED
 }
 
-private const val MAX_CALLS = 8
+// Opening a dated view may need its metadata first, then the selected window from three sources.
+// The depth, storage and per-invocation message limits remain independent.
+private const val MAX_CALLS = 1 + 2 * (1 + SOURCE_LIMIT)
 private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
 
 /** Each event goes back to the same archive and the exact account/authorization snapshot. */
@@ -72,11 +76,16 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
     /** A preview is an explicit one-shot read. All plugin writes are prohibited, even if
      * a nested provider catches a failed operation. The trial never commits a store transaction. */
     suspend fun trial(request: SourceTrial): TrialReceipt = withContext(Dispatchers.IO) {
-        withTimeoutOrNull(10_000L) {
+        withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
             val snapshot = shelf.snapshot(request.owner, request)
             val session = Session(snapshot, null, null, request)
             val reply = session.invoke(request.owner, listOf(request.owner), request.capability)
             currentCoroutineContext().ensureActive()
+            when (val failure = session.failure) {
+                ComputeResult.Failure.SCHOOL_REAUTH, ComputeResult.Failure.SCHOOL_TERM,
+                ComputeResult.Failure.SCHOOL_UNAVAILABLE -> throw SchoolTrialFailure(failure)
+                else -> Unit
+            }
             require(session.failure == null && session.called && reply is ComputeResult.Text &&
                 shelf.isCurrent(snapshot)) { "试读未通过" }
             val text = reply.value
@@ -90,7 +99,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         entry: Entry, interaction: PageInteraction? = null, resume: ChaoxingResume? = null,
     ): ComputeResult = withContext(Dispatchers.IO) {
         try {
-            withTimeoutOrNull(10_000L) {
+            withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
                 val snapshot = shelf.snapshot(entry)
                 if (resume != null && (interaction != null || !entry.learningReader ||
                     resume.digest != entry.digest || resume.generation != snapshot.generation ||
@@ -278,7 +287,10 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     if ("school.$mode" !in grants || declaration?.mode != mode ||
                         writing && (!entry.isPage || path.size != 1 || control !is PageNode.Button || proposal != null)
                     ) throw SchoolFailure(SchoolError.DENIED)
-                    if (++queries > 4) {
+                    // A composed view can read metadata and content from three selected providers.
+                    // Preserve the original budget for direct operations and proposals.
+                    val limit = if (!writing && path.size == 3) 2 * SOURCE_LIMIT else 4
+                    if (++queries > limit) {
                         failure = ComputeResult.Failure.LIMIT
                         return null
                     }

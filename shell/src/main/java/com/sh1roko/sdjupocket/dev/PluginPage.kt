@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -22,9 +23,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -54,6 +60,8 @@ import com.sh1roko.sdjupocket.platform.runtime.PageSection
 import com.sh1roko.sdjupocket.ui.component.*
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
@@ -62,7 +70,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Link
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** Only the list body belongs to the plugin. The title, origin, back and retry actions stay native. */
+/** Plugin actions always refer to the approved frame. Local imports keep a host-owned origin and exit. */
 @Composable
 @NonSkippableComposable
 internal fun PluginPage(
@@ -99,67 +107,213 @@ internal fun PluginPage(
             }
         }
     }
-    val tabs = page?.sections?.firstOrNull()?.takeIf { it.title.isEmpty() }?.nodes?.singleOrNull() as? PageNode.Tabs
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Keep the native origin visible. Reserve the longer sync label even before syncing.
-        val inline = with(LocalDensity.current) {
-            val backAndOrigin = 48.dp + 13.sp.toDp() * 4 + 32.dp
-            val account = if (onAccount == null) 0.dp else 15.sp.toDp() * 2 + 24.dp
-            val refresh = if (onRefresh == null) 0.dp else 15.sp.toDp() * 3 + 24.dp
-            maxWidth >= maxOf(backAndOrigin, account + refresh) * 2 + 22.sp.toDp() * entry.spec.name.length + 24.dp
-        }
-        val controls: @Composable RowScope.() -> Unit = {
-            if (!inline) {
-                PluginOrigin(bundled, busy && page != null)
-                Spacer(Modifier.weight(1f))
+    if (page != null && (page.title.isNotEmpty() || page.actions.isNotEmpty())) {
+        PluginWorkspace(entry, page, actions, bundled, busy, error, onRetry, onBack, onAccount, accountLabel)
+    } else {
+        val tabs = page?.sections?.firstOrNull()?.takeIf { it.title.isEmpty() }?.nodes?.singleOrNull() as? PageNode.Tabs
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Keep the native origin visible. Reserve the longer sync label even before syncing.
+            val inline = with(LocalDensity.current) {
+                val backAndOrigin = 48.dp + 13.sp.toDp() * 4 + 32.dp
+                val account = if (onAccount == null) 0.dp else 15.sp.toDp() * 2 + 24.dp
+                val refresh = if (onRefresh == null) 0.dp else 15.sp.toDp() * 3 + 24.dp
+                maxWidth >= maxOf(backAndOrigin, account + refresh) * 2 + 22.sp.toDp() * entry.spec.name.length + 24.dp
             }
-            if (onAccount != null) TopBarAction(accountLabel, !busy && !syncing, onClick = onAccount)
-            if (onRefresh != null) TopBarAction(if (syncing) "同步中" else "同步", !busy && !syncing, syncing, onRefresh)
-        }
-        InkScaffold(
-            title = entry.spec.name, onBack = onBack, actions = { if (inline) controls() },
-            navigationBadge = if (inline) { { PluginOrigin(bundled, busy && page != null) } } else null,
-        ) { insets ->
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) {
-                    InkScrollPane(insets, Modifier.pageWidth(), header = {
-                        Column {
-                            if (!inline) BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp)) {
-                                Row(
-                                    Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    content = controls,
+            val controls: @Composable RowScope.() -> Unit = {
+                if (!inline) {
+                    PluginOrigin(bundled, busy && page != null)
+                    Spacer(Modifier.weight(1f))
+                }
+                if (onAccount != null) TopBarAction(accountLabel, !busy && !syncing, onClick = onAccount)
+                if (onRefresh != null) TopBarAction(if (syncing) "同步中" else "同步", !busy && !syncing, syncing, onRefresh)
+            }
+            InkScaffold(
+                title = entry.spec.name, onBack = onBack, actions = { if (inline) controls() },
+                navigationBadge = if (inline) { { PluginOrigin(bundled, busy && page != null) } } else null,
+            ) { insets ->
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        InkScrollPane(insets, Modifier.pageWidth(), header = {
+                            Column {
+                                if (!inline) BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp)) {
+                                    Row(
+                                        Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        content = controls,
+                                    )
+                                }
+                                if (tabs != null) PluginSelection(
+                                    tabs, actions,
+                                    Modifier.guardPagePresses(actions).padding(horizontal = 16.dp, vertical = 4.dp),
                                 )
                             }
-                            if (tabs != null) PluginSelection(
-                                tabs, actions,
-                                Modifier.guardPagePresses(actions).padding(horizontal = 16.dp, vertical = 4.dp),
+                        }) { padding ->
+                            val listPadding = PaddingValues(
+                                top = padding.calculateTopPadding() + if (tabs != null) 0.dp else 4.dp,
+                                bottom = if (onExternal != null) 8.dp else padding.calculateBottomPadding() + 24.dp,
+                            )
+                            PluginBody(
+                                page, tabs, actions, listPadding, busy, error, onRetry,
+                                syncError.takeIf { onRefresh != null || onAccount != null },
                             )
                         }
-                    }) { padding ->
-                        val listPadding = PaddingValues(
-                            top = padding.calculateTopPadding() + if (tabs != null) 0.dp else 4.dp,
-                            bottom = if (onExternal != null) 8.dp else padding.calculateBottomPadding() + 24.dp,
-                        )
-                        PluginBody(
-                            page, tabs, actions, listPadding, busy, error, onRetry,
-                            syncError.takeIf { onRefresh != null || onAccount != null },
-                        )
+                    }
+                    if (onExternal != null) {
+                        val direction = LocalLayoutDirection.current
+                        Button(
+                            onClick = onExternal,
+                            modifier = Modifier.padding(
+                                start = insets.calculateStartPadding(direction),
+                                end = insets.calculateEndPadding(direction),
+                                bottom = insets.calculateBottomPadding(),
+                            ).pageWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(MiuixIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(externalLabel.ifBlank { "打开应用" })
+                            }
+                        }
                     }
                 }
-                if (onExternal != null) {
-                    val direction = LocalLayoutDirection.current
-                    Button(
-                        onClick = onExternal,
-                        modifier = Modifier.padding(
-                            start = insets.calculateStartPadding(direction),
-                            end = insets.calculateEndPadding(direction),
-                            bottom = insets.calculateBottomPadding(),
-                        ).pageWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(MiuixIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(externalLabel.ifBlank { "打开应用" })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginWorkspace(
+    entry: Entry,
+    page: NativePage,
+    actions: PageActions,
+    bundled: Boolean,
+    busy: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+    onAccount: (() -> Unit)?,
+    accountLabel: String,
+) {
+    val nodes = remember(page.sections) { page.sections.flatMap { it.nodes } }
+    val body = remember(page.sections, page.actions) {
+        page.sections.mapNotNull { section ->
+            val items = section.nodes.filterNot { it.id in page.actions }
+            if (items.isEmpty()) null else section.copy(nodes = items)
+        }
+    }
+    val controls = remember(body) { body.flatMap { it.nodes }.filterNot { it is PageNode.Text } }
+    val calendar = controls.singleOrNull() as? PageNode.Calendar
+    val table = (controls.getOrNull(1) as? PageNode.Grid)?.takeIf {
+        it.presentation == "timetable" && controls.size == 2 && controls.first() is PageNode.Pager
+    }
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) { if (!busy) refreshing = false }
+    InkScaffold(
+        title = if (bundled) page.title.ifEmpty { entry.spec.name } else entry.spec.name,
+        onBack = onBack,
+        navigationBadge = if (bundled) null else { { PluginOrigin(false, busy) } },
+        actions = {
+            Row(Modifier.guardPagePresses(actions), verticalAlignment = Alignment.CenterVertically) {
+                for (id in page.actions) key(id) {
+                    val node = nodes.first { it.id == id }
+                    val action = actions.bind(node)
+                    when (node) {
+                        is PageNode.Menu -> PluginMenu(node, action)
+                        is PageNode.Button -> if (node.label == "刷新") {
+                            RefreshAction(busy && refreshing, enabled = action != null && node.enabled) {
+                                refreshing = true
+                                action?.invoke("")
+                            }
+                        } else TopBarAction(node.label, enabled = action != null && node.enabled) { action?.invoke("") }
+                        else -> Unit
+                    }
+                }
+                if (!page.back && page.actions.isEmpty() && onAccount != null) {
+                    TopBarAction(accountLabel, !busy, onClick = onAccount)
+                }
+            }
+        },
+    ) { insets ->
+        if (calendar != null || table != null) {
+            val messages = nodes.filterIsInstance<PageNode.Text>()
+            val loading = table != null && refreshing && busy
+            val feedback: @Composable () -> Unit = {
+                if (loading || error != null || messages.isNotEmpty()) Column(
+                    Modifier.fillMaxWidth().heightIn(max = 112.dp).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                ) {
+                    if (error != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(error, modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.error)
+                        TopBarAction("重试", !busy, onClick = onRetry)
+                    }
+                    if (loading) Text(
+                        "正在刷新…", style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(vertical = 2.dp).busyShine(true),
+                    ) else for (message in messages) Text(
+                        listOf(message.label, message.hint).filter(String::isNotEmpty).joinToString(" · "),
+                        style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
+            }
+            val base = Modifier.fillMaxSize().guardPagePresses(actions)
+            if (table != null) {
+                val pager = controls.first() as PageNode.Pager
+                TimetableGrid(table, pager, actions.bind(table), actions.bind(pager), base.padding(insets), feedback)
+            } else if (calendar != null) {
+                val hasFeedback = error != null || messages.isNotEmpty()
+                val padding = if (hasFeedback) PaddingValues(bottom = insets.calculateBottomPadding()) else insets
+                Column(base.padding(top = if (hasFeedback) insets.calculateTopPadding() else 0.dp)) {
+                    feedback()
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        DateCalendar(calendar, actions.bind(calendar), padding)
+                    }
+                }
+            }
+        } else {
+            InkScrollPane(insets, Modifier.pageWidth()) { padding ->
+                PluginBody(page.copy(sections = body), null, actions, padding, busy, error, onRetry, null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginMenu(menu: PageNode.Menu, action: ((String) -> Unit)?) = key(menu) {
+    var expanded by remember { mutableStateOf(false) }
+    var height by remember { mutableIntStateOf(0) }
+    val angle by animateFloatAsState(if (expanded) -90f else 90f, label = "Menu angle")
+    val colors = MiuixTheme.colorScheme
+    Box(Modifier.onSizeChanged { height = it.height }) {
+        Row(
+            Modifier.clickable(enabled = action != null && menu.enabled, role = Role.DropdownList) { expanded = true }
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(menu.label, modifier = Modifier.widthIn(max = 94.dp), color = colors.primary,
+                style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp).rotate(angle), tint = colors.primary)
+        }
+        TopBarMenu(expanded && action != null, height, onDismiss = { expanded = false }) {
+            Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
+                LazyColumn(Modifier.heightIn(max = 280.dp).selectableGroup(), state = rememberLazyListState(menu.selected)) {
+                    items(menu.options.size) { index ->
+                        val checked = index == menu.selected
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (checked) colors.primary.copy(alpha = .1f) else Color.Transparent)
+                                .selectable(checked, role = Role.RadioButton) {
+                                    expanded = false
+                                    if (!checked) action?.invoke(index.toString())
+                                }
+                                .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(menu.options[index], modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.body2,
+                                color = if (checked) colors.primary else colors.onSurface)
+                            if (checked) Text("✓", color = colors.primary, modifier = Modifier.padding(start = 6.dp))
                         }
                     }
                 }
@@ -318,6 +472,24 @@ private fun PluginOrigin(bundled: Boolean, busy: Boolean) {
 
 @Composable
 private fun PluginSection(section: PageSection, actions: PageActions, controls: PluginControls, modifier: Modifier) {
+    val link = section.nodes.first() as? PageNode.Button
+    val toggle = section.nodes.getOrNull(1) as? PageNode.Toggle
+    if (link != null && toggle != null && section.nodes.size == 2) {
+        val open = actions.bind(link)
+        val change = actions.bind(toggle)
+        val row: @Composable ColumnScope.() -> Unit = {
+            SettingsRow(link.label, subtitle = link.hint, onClick = if (link.enabled && open != null) ({ open("") }) else null,
+                trailing = {
+                    Switch(toggle.checked, enabled = toggle.enabled && change != null,
+                        onCheckedChange = { change?.invoke(if (it) "1" else "0") },
+                        modifier = Modifier.semantics { contentDescription = toggle.label })
+                })
+        }
+        if (section.title.isNotEmpty()) SettingsSection(section.title, modifier, row)
+        else AppCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
+            insideMargin = PaddingValues(vertical = 2.dp), content = row)
+        return
+    }
     val switch = section.nodes.singleOrNull() as? PageNode.Tabs
     if (switch != null && section.title.isEmpty()) {
         Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)) {
@@ -359,6 +531,10 @@ private fun PluginSection(section: PageSection, actions: PageActions, controls: 
 @Composable
 private fun PluginRow(node: PageNode, actions: PageActions, controls: PluginControls) {
     when (node) {
+        is PageNode.Calendar -> Box(Modifier.fillMaxWidth().height(440.dp)) {
+            DateCalendar(node, actions.bind(node), PaddingValues(0.dp))
+        }
+        is PageNode.Menu -> PluginMenu(node, actions.bind(node))
         is PageNode.Pager -> PluginPager(node, actions.bind(node))
         is PageNode.Grid -> PluginGrid(node, actions.bind(node), controls.pager, controls.pager?.let(actions::bind))
         is PageNode.Form -> PluginForm(node, controls.drafts.getValue(node), actions.bind(node))

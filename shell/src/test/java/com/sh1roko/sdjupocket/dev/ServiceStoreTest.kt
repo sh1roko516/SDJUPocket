@@ -15,6 +15,24 @@ class ServiceStoreTest {
     private val other = "c".repeat(64)
     private val capability = "example.tasks@1"
 
+    @Test fun bundledUpgradeMovesOnlyRulesAndKeepsProfilesSeparateOnRetry() {
+        store.begin().apply {
+            set(owner, "rules0", "guest")
+            set(storageAddress(owner, "a"), "rules0", "first")
+            set(storageAddress(owner, "a"), "rules1", "second")
+            set(storageAddress(owner, "b"), "cache0", "course")
+            commit()
+        }
+        repeat(2) { store.transferRules(owner, provider) }
+        store.begin().apply {
+            assertEquals("guest", get(provider, "rules0"))
+            assertEquals("first", get(storageAddress(provider, "a"), "rules0"))
+            assertEquals("second", get(storageAddress(provider, "a"), "rules1"))
+            assertNull(get(storageAddress(provider, "b"), "rules0"))
+            assertNull(get(storageAddress(provider, "b"), "cache0"))
+        }
+    }
+
     @Test fun sharesOnlyExplicitEventsAndCommitsAllParticipantsTogether() {
         val tx = store.begin()
         tx.set(owner, "count", "1")

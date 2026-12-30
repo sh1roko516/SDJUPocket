@@ -116,11 +116,17 @@ private fun PluginHome(model: ShellModel) {
         val display = page.display
         if (display != null && entry != null) {
             val context = LocalContext.current
+            val bundled = page.examples.any { it.entry.digest == entry.digest }
             PluginPage(
                 entry = entry, page = display.frame?.content, busy = page.running || (page.busy && !page.syncing), error = display.error,
                 onEvent = model::sendEvent, onRetry = { model.retryPage(display) },
-                onBack = { if (model.ui.value.display != null) model.close() },
-                bundled = page.examples.any { it.entry.digest == entry.digest },
+                onBack = {
+                    if (model.ui.value.display === display) {
+                        if (bundled && display.frame?.content?.title?.isNotEmpty() == true) model.navigateBack()
+                        else model.close()
+                    }
+                },
+                bundled = bundled,
                 onRefresh = if (page.inventory?.canReadLearning(entry) == true) {
                     { model.syncLearning(page) }
                 } else null,
@@ -393,6 +399,15 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
             if (spec.execution != null && installed == null) {
                 ComputePanel(state, model, entry, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
             }
+            if (!installing && !state.running && entry.isPage && spec.sourceModes.isNotEmpty() &&
+                inventory.sourceGap(entry) == null
+            ) SettingsSection("服务来源") {
+                for ((key, label) in spec.inputs) if (key in spec.sourceModes) {
+                    SettingNavRow("配置$label", subtitle = "管理来源和授权") {
+                        model.settings(SettingsPage.Service(spec.id, key))
+                    }
+                }
+            }
             if (previous != null && !state.running) {
                 PageUpdatePanel(
                     inventory, entry, previous, rollback = true, busy = state.busy,
@@ -489,6 +504,8 @@ private fun ComputePanel(
             when {
                 installing && "school.action" in entry.spec.permissions -> SettingsRow("安装后需授权",
                     subtitle = "选择模拟账号并允许查询即可浏览。选课与退课分别授权，每次操作都需要你确认。")
+                installing && jwglRead in entry.spec.requests -> SettingsRow("上海电机学院教务课表",
+                    subtitle = "登录校园账号并单独授权后可读取真实课表。安装不会自动授予权限。")
                 installing && entry.spec.requests.isNotEmpty() -> SettingsRow("安装后需授权",
                     subtitle = "选择模拟账号并单独授权查询。安装不会自动授予学校权限。")
                 installing && entry.isPage -> SettingsRow("安装后手动打开", subtitle =
@@ -539,6 +556,10 @@ private fun ComputePanel(
                             },
                             subtitle = entry.pageAccess(),
                         )
+                        jwglRead in entry.spec.requests -> SettingsRow(
+                            if (bundled) "上海电机学院教务课表" else "发布者未验证，请核对来源",
+                            subtitle = "经授权读取已登录校园账号的课表。可在学校账号中撤销授权。",
+                        )
                         entry.spec.requests.isNotEmpty() -> SettingsRow(
                             if (bundled) "模拟教务查询" else "发布者未验证，请核对来源",
                             subtitle = "仅使用本地模拟数据，查询不会产生实际选课或退课操作。",
@@ -558,7 +579,8 @@ private fun ComputePanel(
                     if (state.running) SettingActionRow(if (entry.isService) "停止运行" else "停止计算", model::stopComputation)
                     else if (entry.isPage) SettingActionRow("打开页面", model::compute, trailingText = "原生界面")
                     else SettingActionRow(if (result == null) "运行一次" else "重新运行", model::compute,
-                        trailingText = "QuickJS · 离线")
+                        trailingText = if (inventory.schoolParticipants(entry).any { jwglRead in it.spec.requests })
+                            "QuickJS · 教务" else "QuickJS · 离线")
                 }
             }
         }
