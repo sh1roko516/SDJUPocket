@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.backup
 
 import com.sh1roko.sdjupocket.automation.ReminderCodec
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.automation.Routine
 import com.sh1roko.sdjupocket.data.local.DadaStyle
 import com.sh1roko.sdjupocket.data.local.SchoolTimestamps
 import com.sh1roko.sdjupocket.data.local.StudyCredentials
@@ -145,11 +146,14 @@ internal object BackupCodec {
     private val withScheduleView = "SDJUPKT\u000f".toByteArray()
     private val withNavigation = "SDJUPKT\u0010".toByteArray()
     private val withCardWidths = "SDJUPKT\u0011".toByteArray()
+    // v18 accepts any supported workspace and requires reminder schema 2 (at least one routine).
+    private val withRoutines = "SDJUPKT\u0012".toByteArray()
+    private fun ByteArray.requiresReminders() = contentEquals(withReminders) || contentEquals(withRoutines)
     private fun ByteArray.hasOptionalReminders() =
         contentEquals(withPluginSettings) || contentEquals(withScheduleView) ||
             contentEquals(withNavigation) || contentEquals(withCardWidths)
     private fun ByteArray.hasWorkspace() =
-        contentEquals(withWorkspace) || contentEquals(withReminders) || hasOptionalReminders()
+        contentEquals(withWorkspace) || requiresReminders() || hasOptionalReminders()
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
@@ -168,6 +172,7 @@ internal object BackupCodec {
 
     private fun AccountBackup.version(images: Boolean) = when {
         school != SchoolId.Sdju -> if (academic.isEmpty()) schoolSchedule else schoolAcademic
+        !reminders?.routines.isNullOrEmpty() -> withRoutines
         workspace != null -> workspace.version(reminders != null)
         appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
         appearance != null && appearance.widgets != WidgetAppearance() -> withWidgets
@@ -421,7 +426,6 @@ internal object BackupCodec {
         val offset = magic.size + SALT + NONCE
         val version = bytes.copyOf(magic.size)
         val scoped = version.hasSchool()
-        val requiredReminders = version.contentEquals(withReminders)
         val old = version.contentEquals(legacy)
         val hasImages = version.contentEquals(withImages)
         val hasRules = version.hasRules()
@@ -481,16 +485,16 @@ internal object BackupCodec {
                     },
                     rules = if (hasRules) readRules(savedSchool) else emptyList(),
                     workspace = if (version.hasWorkspace()) {
-                        WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES)).also {
-                            require(version.contentEquals(it.version(requiredReminders)))
-                        }
+                        WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES))
                     } else null,
                     reminders = when {
-                        requiredReminders -> readReminders()
+                        version.requiresReminders() -> readReminders()
                         version.hasOptionalReminders() && readBoolean() -> readReminders()
                         else -> null
                     },
                 )
+                // Check both inner formats together. A legacy envelope cannot carry routines.
+                if (version.hasWorkspace()) require(version.contentEquals(data.version(images = false)))
                 validate(data)
                 val attachment = if (hasImages || (hasRules && readBoolean())) WallpaperAttachment.parse(this) else null
                 require(available() == 0)
@@ -525,8 +529,8 @@ internal object BackupCodec {
 
     private fun DataInputStream.readReminders(): ReminderSettings {
         val raw = field(MAX_REMINDER_SETTINGS)
-        // The closed rule schema uses only objects and scalar fields. Bound recursion before parsing.
-        require('[' !in raw && raw.count { it == '{' } <= 16)
+        // Base settings and three rules, then one list and three containers per routine.
+        require('\u0000' !in raw && raw.count { it == '{' || it == '[' } <= 6 + 3 * Routine.MAX_RULES)
         val input = JSONTokener(raw)
         val settings = requireNotNull(ReminderCodec.decodeSettings(JSONObject(input)))
         require(input.nextClean() == '\u0000')

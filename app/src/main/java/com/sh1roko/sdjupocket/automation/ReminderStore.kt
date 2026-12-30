@@ -31,13 +31,20 @@ internal class ReminderStore(
         val rule = settings.rule(ReminderKind.ELECTRICITY)
         val keepPower = !settings.paused && rule.enabled && old.enabled &&
             old.threshold == rule.threshold && old.hysteresis == rule.hysteresis
+        val routines = settings.routines.associateBy { it.id }
+        val unchanged = settings.paused == previous.settings.paused
         // Keep sent tokens and the daily budget even after a disable/enable cycle.
         val updated = previous.copy(
             settings = settings,
             power = previous.power.takeIf { keepPower },
             last = previous.last.filterKeys { kind ->
-                settings.paused == previous.settings.paused && settings.rule(kind) == previous.settings.rule(kind)
+                unchanged && settings.rule(kind) == previous.settings.rule(kind)
             },
+            routineRecords = previous.routineRecords.filterKeys { id ->
+                unchanged && routines[id] in previous.settings.routines
+            },
+            // Editing a rule invalidates the projection but must not repeat today's action.
+            routineRuns = previous.routineRuns.filterKeys(routines::containsKey),
         )
         save(owner, updated)
         return updated

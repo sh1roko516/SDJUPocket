@@ -3,6 +3,9 @@ package com.sh1roko.sdjupocket.data.backup
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.automation.ReminderRule
 import com.sh1roko.sdjupocket.automation.ReminderSettings
+import com.sh1roko.sdjupocket.automation.Routine
+import com.sh1roko.sdjupocket.automation.RoutineAction
+import com.sh1roko.sdjupocket.automation.RoutineCondition
 import com.sh1roko.sdjupocket.contracts.academic.Credits
 import com.sh1roko.sdjupocket.contracts.academic.Exam
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
@@ -488,6 +491,51 @@ class BackupCodecTest {
             bytes[7] = 16
             assertThrows(GeneralSecurityException::class.java) {
                 BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+            }
+        }
+    }
+
+    @Test fun v18RestoresEightRoutinesDisabledWithOriginalOrGridWorkspaceAndWallpaper() {
+        val base = WorkspaceState.migrate()
+        val card = WorkspaceCard.create(OverviewItem.Clock).copy(width = CardWidth.Left)
+        val grid = base.copy(workspaces = listOf(base.active.copy(cards = listOf(card))))
+        val reminders = ReminderSettings(
+            rules = ReminderKind.entries.associateWith {
+                ReminderRule(enabled = true, quietStart = 1330, quietEnd = 420, threshold = 1.2345678901234567)
+            },
+            routines = List(Routine.MAX_RULES) { index ->
+                Routine(
+                    enabled = true, minute = 1439 - index, conditions = RoutineCondition.entries.toSet(),
+                    all = index % 2 == 0, threshold = 1.2345678901234567,
+                    action = if (index % 2 == 0) RoutineAction.NOTIFY else RoutineAction.RECORD,
+                )
+            },
+        )
+        val crop = temp.newFile().apply { writeText("wallpaper") }
+        for (layout in listOf(base, grid)) {
+            val data = AccountBackup(
+                sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(), workspace = layout, reminders = reminders,
+            )
+            val files = if (layout == grid) WallpaperFiles(crop, null, 125) else null
+            val buffer = ByteArrayOutputStream()
+            BackupCodec.write(data, password, files, {}) { buffer }
+            val bytes = buffer.toByteArray()
+            assertEquals(18, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains(reminders.routines.first().id))
+            val restoredFiles = mutableListOf<WallpaperFiles>()
+            val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner, temp.newFolder()) {
+                restoredFiles.add(it)
+            }
+            assertEquals(files?.crop?.readText(), restoredFiles.singleOrNull()?.crop?.readText())
+            assertEquals(layout, restored.workspace)
+            assertEquals(reminders.disabled(), restored.reminders)
+            assertFalse(requireNotNull(restored.reminders).active)
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("other.example"))
+            }
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decode(bytes.inputStream(), password, "other-owner")
             }
         }
     }

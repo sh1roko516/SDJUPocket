@@ -29,14 +29,24 @@ internal data class ReminderRule(
 internal data class ReminderSettings(
     val paused: Boolean = false,
     val rules: Map<ReminderKind, ReminderRule> = ReminderKind.entries.associateWith { ReminderRule() },
+    val routines: List<Routine> = emptyList(),
 ) {
+    val valid: Boolean get() = rules.values.all { it.valid } && routines.size <= Routine.MAX_RULES &&
+        routines.all { it.valid } && routines.distinctBy { it.id }.size == routines.size
+
+    fun disabled() = copy(
+        rules = rules.mapValues { it.value.copy(enabled = false) },
+        routines = routines.map { it.copy(enabled = false) },
+    )
+
     fun rule(kind: ReminderKind) = rules[kind] ?: ReminderRule()
     fun withRule(kind: ReminderKind, rule: ReminderRule) = copy(rules = rules + (kind to rule))
-    val active: Boolean get() = !paused && rules.values.any { it.enabled && it.valid }
+    val active: Boolean get() = !paused &&
+        (rules.values.any { it.enabled && it.valid } || routines.any { it.enabled && it.valid })
 }
 
 /** Ephemeral inputs. at is the start or confirmed deadline, in epoch milliseconds. */
-internal data class ReminderItem(val id: String, val at: Long, val eligible: Boolean = true)
+internal data class ReminderItem(val id: String, val at: Long, val eligible: Boolean = true, val firstSlot: Boolean = false)
 internal data class PowerReading(val value: Double, val measuredAt: Long, val sourceId: String)
 
 /** null indicates an unavailable source. A successful query may return an empty list. */
@@ -44,6 +54,9 @@ internal data class ReminderInputs(
     val courses: List<ReminderItem>? = null,
     val homework: List<ReminderItem>? = null,
     val power: PowerReading? = null,
+    // A cached term can end tonight. Tomorrow may be unavailable even when today is known.
+    val courseDays: Set<java.time.LocalDate>? = null,
+    val blockedRoutines: Set<String> = emptySet(),
 )
 
 internal data class ReminderEvent(
@@ -62,6 +75,8 @@ internal data class ReminderAction(
     val token: String,
     val item: ReminderItem?,
     val event: ReminderEvent,
+    val condition: RoutineCondition? = null,
+    val expiresAt: Long? = null,
 )
 
 internal enum class ReminderReason(val label: String) {
@@ -83,6 +98,9 @@ internal enum class ReminderReason(val label: String) {
     PERMISSION("没有通知权限，请检查系统设置"),
     FAILED("通知发送失败"),
     PARTIAL_FAILURE("部分通知发送失败，已发送"),
+    NOT_MATCHED("条件未满足"),
+    WOULD_RECORD("预计记录结果"),
+    RECORDED("已记录符合条件的结果"),
     PREVIEW("预计发送提醒"),
     SENT("已发送提醒"),
 }
@@ -113,17 +131,20 @@ internal data class ReminderState(
     val deliveries: Map<String, ReminderDelivery> = emptyMap(),
     val power: PowerCursor? = null,
     val courseSchool: SchoolId = SchoolId.Sdju,
+    val routineRecords: Map<String, ReminderRecord> = emptyMap(),
+    val routineRuns: Map<String, Long> = emptyMap(),
 ) {
-    // Settings and daily budgets are account-wide. Only the last course projection is school-specific.
+    // Keep account-wide budgets but discard outcomes evaluated against a different school.
     fun forSchool(school: SchoolId) =
-        if (courseSchool == school) this else copy(courseSchool = school, last = last - ReminderKind.COURSE)
+        if (courseSchool == school) this else copy(courseSchool = school, last = last - ReminderKind.COURSE, routineRecords = emptyMap())
 }
 
 internal data class ReminderResult(
     val state: ReminderState,
     val records: Map<ReminderKind, ReminderRecord>,
+    val routineRecords: Map<String, ReminderRecord> = state.routineRecords,
 ) {
-    val nextAt: Long? get() = records.values.mapNotNull { it.nextAt }.minOrNull()
+    val nextAt: Long? get() = (records.values + routineRecords.values).mapNotNull { it.nextAt }.minOrNull()
 }
 
 internal fun reminderDigest(vararg parts: String): String {
