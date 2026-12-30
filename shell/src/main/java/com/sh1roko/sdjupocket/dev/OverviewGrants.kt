@@ -6,10 +6,10 @@ import java.nio.file.StandardCopyOption
 
 internal const val OVERVIEW_CAPABILITY = "local.overview@1"
 internal val Entry.supportsOverview get() = isService && OVERVIEW_CAPABILITY in spec.samples
-internal fun String.hostOnly() = this == BACKUP_CAPABILITY || this == OVERVIEW_CAPABILITY
+internal fun String.hostOnly() = this == BACKUP_CAPABILITY || this == OVERVIEW_CAPABILITY || this == REMINDERS_CAPABILITY
 
 internal fun Inventory.overviewBlocker(entry: Entry): String? = when {
-    !entry.supportsOverview || !entry.enabled || byId[entry.spec.id] != entry -> "请先安装并启用插件"
+    (!entry.supportsOverview && !entry.supportsReminders) || !entry.enabled || byId[entry.spec.id] != entry -> "请先安装并启用插件"
     config(entry).damaged -> "请先重置损坏的插件设置"
     sourceGap(entry) != null -> "请先选择并授权服务来源"
     resolution[entry.spec.id]?.ready != true -> "请先补齐插件依赖"
@@ -21,10 +21,13 @@ internal fun Inventory.overviewBlocker(entry: Entry): String? = when {
 // A grant follows the exact consumer, its selected read graph and the current login.
 // No username, course, preference or credential is saved in the marker. Reordering providers
 // changes the effective source; granting local edits does not widen subscription access.
-internal fun Inventory.overviewScope(owner: Entry): String? {
+internal fun Inventory.overviewScope(owner: Entry): String? =
+    if (owner.supportsOverview) subscriptionScope(owner, OVERVIEW_CAPABILITY) else null
+
+internal fun Inventory.subscriptionScope(owner: Entry, purpose: String): String? {
     if (overviewBlocker(owner) != null) return null
     return buildString {
-        appendLine(OVERVIEW_CAPABILITY)
+        appendLine(purpose)
         if (usesProfile(owner)) appendLine("school/" + (school.sessionId ?: "guest"))
         if (owner.usesLearning) appendLine("learning/" + learning.session)
         for (entry in serviceChain(owner)) {

@@ -53,9 +53,6 @@ private fun SchoolFailure.result() = when (reason) {
     SchoolError.SELECTION_DAMAGED -> ComputeResult.Failure.SELECTION_DAMAGED
 }
 
-// Opening a dated view may need its metadata first, then the selected window from three sources.
-// The depth, storage and per-invocation message limits remain independent.
-private const val MAX_CALLS = 1 + 2 * (1 + SOURCE_LIMIT)
 private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
 private val subscriptionReads = setOf("get", "sources", "sourceRevision", "call")
 private val cacheReads = subscriptionReads + setOf("activation", "query", "chaoxing")
@@ -112,6 +109,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
     suspend fun <T> read(
         subscription: ServiceSubscription<T>, refresh: Boolean = false, now: Long? = null,
     ): Reading<T> = subscriptionLane.withLock {
+        if (refresh && subscription !is ServiceSubscription.Overview) {
+            return@withLock Reading.Failed(ComputeResult.Failure.CONTRACT)
+        }
         // Binder already serializes root workers. Waiting for another card must not use this one's budget.
         readOnce(subscription, refresh, now ?: System.currentTimeMillis())
     }
@@ -128,8 +128,11 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                 if (!subscription.approved(snapshot.inventory)) {
                     return@withTimeoutOrNull Reading.Failed(ComputeResult.Failure.STALE)
                 }
-                val session = Session(snapshot, null, null, subscription = true, preview = !refresh, now = now)
-                val payload = """{"now":$now,"refresh":$refresh}"""
+                val reminders = subscription is ServiceSubscription.Reminders
+                // A 24-hour interval can span two weeks in addition to the term metadata.
+                val session = Session(snapshot, null, null, subscription = true, preview = !refresh, now = now,
+                    windows = if (reminders) 3 else 2)
+                val payload = if (reminders) """{"now":$now}""" else """{"now":$now,"refresh":$refresh}"""
                 val result = try {
                     session.invoke(entry, listOf(entry), subscription.capability, payload)
                 } finally {
@@ -141,7 +144,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     return@withTimeoutOrNull Reading.Failed(result as? ComputeResult.Failure ?: ComputeResult.Failure.CONTRACT)
                 }
                 val value = try {
-                    subscription.decode(result.value)
+                    subscription.decode(result.value, now)
                 } catch (_: IllegalArgumentException) {
                     return@withTimeoutOrNull Reading.Failed(ComputeResult.Failure.CONTRACT)
                 }
@@ -254,6 +257,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val backEvent: Boolean = false,
         private val preview: Boolean = false,
         private val subscription: Boolean = false,
+        private val windows: Int = 2,
         private val now: Long = System.currentTimeMillis(),
     ) {
         var called = false
@@ -264,6 +268,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             private set
         private val inventory = snapshot.inventory
         private val tx = snapshot.tx
+        private val maxCalls = 1 + windows * (1 + SOURCE_LIMIT)
         private var calls = 0
         private var queries = 0
         private var probing = false
@@ -280,7 +285,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             capability: String = "",
             payload: String = "",
         ): ComputeResult {
-            if (++calls > MAX_CALLS || path.size > 3) return ComputeResult.Failure.LIMIT
+            if (++calls > maxCalls || path.size > 3) return ComputeResult.Failure.LIMIT
             val trialRoot = trial != null && path.size == 1
             if (!entry.isService || inventory.byId[entry.spec.id] != entry ||
                 inventory.resolution[entry.spec.id]?.ready != true ||
@@ -412,7 +417,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     ) throw SchoolFailure(SchoolError.DENIED)
                     // A composed view can read metadata and content from three selected providers.
                     // Preserve the original budget for direct operations and proposals.
-                    val limit = if (!writing && path.size == 3) 2 * SOURCE_LIMIT else 4
+                    val limit = if (!writing && path.size == 3) windows * SOURCE_LIMIT else 4
                     if (++queries > limit) {
                         failure = ComputeResult.Failure.LIMIT
                         return null
@@ -488,7 +493,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         require(path.size == 1 && entry.learningReader && target.learningAdapter && name == CHAOXING_RECORDS)
                         if (snapshot.learning?.fetchedAt == null) {
                             // An empty reply still counts against the shared invocation budget.
-                            if (++calls > MAX_CALLS) failure = ComputeResult.Failure.LIMIT
+                            if (++calls > maxCalls) failure = ComputeResult.Failure.LIMIT
                             return null
                         }
                     }

@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/subscription_widget_panel">
+    <TextView
+        style="@style/subscription_widget_title"
+        android:text="@string/subscription_widget_preview_title" />
+    <TextView
+        style="@style/subscription_widget_subtitle"
+        android:text="@string/subscription_widget_preview_subtitle" />
+    <include layout="@layout/subscription_widget_row" />
+</LinearLayout>

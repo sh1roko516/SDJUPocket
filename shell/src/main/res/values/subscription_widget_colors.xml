@@ -1,0 +1,8 @@
+<resources>
+    <color name="subscription_widget_paper">#FCFEFF</color>
+    <color name="subscription_widget_tint">#E1F5F0</color>
+    <color name="subscription_widget_ink">#163437</color>
+    <color name="subscription_widget_muted">#4D6468</color>
+    <color name="subscription_widget_accent">#00675F</color>
+    <color name="subscription_widget_chip">#D1EEE8</color>
+</resources>

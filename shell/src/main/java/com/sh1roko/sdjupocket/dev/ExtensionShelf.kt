@@ -61,7 +61,7 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
         require(entry.isService && !config.damaged)
         val kind = when {
             trial -> "trial"
-            capability == OVERVIEW_CAPABILITY -> "subscription"
+            capability == OVERVIEW_CAPABILITY || capability == REMINDERS_CAPABILITY -> "subscription"
             capability.isNotEmpty() -> "call"
             entry.isPage -> "page"
             else -> "run"
@@ -126,7 +126,9 @@ internal class Inventory(
     val learning: LearningAccess = LearningAccess(),
     val trialInput: ServiceInput? = null,
     private val overviewGrants: Map<String, String> = emptyMap(),
+    private val surfaceGrants: SurfaceBindings = SurfaceBindings(),
 ) {
+    val surfaces by lazy { surfaceGrants.validFor(this) }
     val overview by lazy {
         entries.filter { entry ->
             val approved = overviewGrants[entry.digest] ?: return@filter false
@@ -197,7 +199,7 @@ internal class Inventory(
         needsRecovery: Boolean = needsStoreRecovery,
         trial: ServiceInput? = null,
     ) = Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous,
-        learning = learning, trialInput = trial, overviewGrants = overviewGrants)
+        learning = learning, trialInput = trial, overviewGrants = overviewGrants, surfaceGrants = surfaceGrants)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
@@ -211,6 +213,7 @@ internal class ExtensionShelf(
 ) {
     private val grants = LearningGrants(root)
     private val cards = OverviewGrants(root)
+    private val surfaces = SurfaceStore(root)
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root, campus?.records)
     private val revisionsByInput = SourceRevision(root)
@@ -378,6 +381,14 @@ internal class ExtensionShelf(
         load()
     }
 
+    fun setSurface(entry: Entry, surface: Surface, enable: Boolean, lead: Int, reviewed: Long) = synchronized(lock) {
+        val inventory = load()
+        require(reviewed == generation && inventory.byId[entry.spec.id] == entry) { "插件或来源已变化，请重新确认" }
+        surfaces.save(inventory.surfaces.change(inventory, entry, surface, enable, lead))
+        invalidate()
+        load()
+    }
+
     fun snapshot(entry: Entry, trial: SourceTrial? = null) = synchronized(lock) {
         val current = load()
         require(current.byId[entry.spec.id] == entry)
@@ -504,6 +515,7 @@ internal class ExtensionShelf(
                     if (!cacheOnly && session.inventory.trialInput == null) {
                         persist()
                         session.published = owner
+                        campusPublications.value++
                     }
                 }
             }
@@ -605,6 +617,7 @@ internal class ExtensionShelf(
     // Bindings and action consent belong to a version, only validated preferences may cross over.
     fun migrateScheduleExamples(asset: (String) -> Preview) = synchronized(lock) {
         val examples = listOf(
+            "page.schedule" to "d7496dbc66882374d71eca90a7c76a07d388c7a5f1bd159d195715e01bc666d6",
             "page.schedule" to "90c90d1c6f8d4937937f39da8c3f0df4eb3464b0c49c9d0a9c5938550e74ff4f",
             "schedule.service" to "160f49d2949882c94f66d47b83f536a3369b0bff3e5038c4e98e1022c4f86ce5",
             "schedule.local" to "5935c5e44277f117194a60b44d3ad1536bde106d61490d5e5304befc29fdc788",
@@ -736,11 +749,15 @@ internal class ExtensionShelf(
             }
         }
         val markersByOwner = cards.read(contents)
+        val storedSurfaces = surfaces.read()
         Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to files.read(it) },
             needsStoreRecovery = damagedStore, school = school.read(), previous = previous,
             learning = grants.read(learning?.current(), entries, learning?.damaged() == true),
-            overviewGrants = markersByOwner,
-        ).also { if (markersByOwner.isNotEmpty()) cards.reconcile(markersByOwner, it.overview) }
+            overviewGrants = markersByOwner, surfaceGrants = storedSurfaces,
+        ).also {
+            if (markersByOwner.isNotEmpty()) cards.reconcile(markersByOwner, it.overview)
+            if (storedSurfaces != it.surfaces) surfaces.save(it.surfaces)
+        }
     }
 
     // Clear grants in both directions. A rollback restores preferences and records, never a session
@@ -980,18 +997,20 @@ internal class ExtensionShelf(
                 // The binding is already committed. Retry cleanup before any later grant.
             }
         }
-        if (changed && (entry.learningReader || before.overview.isNotEmpty())) load()
+        if (changed && (entry.learningReader || before.overview.isNotEmpty() || !before.surfaces.empty)) load()
         else before.update(entry, updated)
     }
 
     companion object {
         private val retirement = Regex("(?:retire|record)-[0-9a-f]{64}")
         private val lock = Any()
-        internal fun <T> withChaoxingReminderLock(block: () -> T): T = synchronized(lock, block)
+        internal fun <T> withShelfLock(block: () -> T): T = synchronized(lock, block)
         private val revision = MutableStateFlow(0L)
         private val generation get() = revision.value
         private val queries = mutableSetOf<Job>()
         private var syncJob: Job? = null
         val revisions = revision.asStateFlow()
+        private val campusPublications = MutableStateFlow(0L)
+        val campusChanges = campusPublications.asStateFlow()
     }
 }

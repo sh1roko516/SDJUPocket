@@ -22,7 +22,7 @@ internal sealed interface Reading<out T> {
 
 /** The host chooses each subscriber's decoder and grant policy. No plugin-owned timers. */
 internal sealed class ServiceSubscription<T>(val owner: Entry, val revision: Long, val capability: String) {
-    abstract fun decode(raw: String): T
+    abstract fun decode(raw: String, now: Long): T
     protected abstract fun granted(inventory: Inventory): Boolean
 
     fun approved(inventory: Inventory) = inventory.revision == revision &&
@@ -30,8 +30,20 @@ internal sealed class ServiceSubscription<T>(val owner: Entry, val revision: Lon
 
     class Overview(owner: Entry, revision: Long) :
         ServiceSubscription<OverviewCard>(owner, revision, OVERVIEW_CAPABILITY) {
-        override fun decode(raw: String) = parseOverviewCard(raw)
+        override fun decode(raw: String, now: Long) = parseOverviewCard(raw)
         override fun granted(inventory: Inventory) = owner in inventory.overview
+    }
+
+    class Widget(owner: Entry, revision: Long) :
+        ServiceSubscription<OverviewCard>(owner, revision, OVERVIEW_CAPABILITY) {
+        override fun decode(raw: String, now: Long) = parseOverviewCard(raw)
+        override fun granted(inventory: Inventory) = inventory.surfaces.widget?.owner == owner.digest
+    }
+
+    class Reminders(owner: Entry, revision: Long) :
+        ServiceSubscription<List<ReminderEvent>>(owner, revision, REMINDERS_CAPABILITY) {
+        override fun decode(raw: String, now: Long) = parseReminders(raw, now)
+        override fun granted(inventory: Inventory) = owner.digest in inventory.surfaces.reminders
     }
 }
 

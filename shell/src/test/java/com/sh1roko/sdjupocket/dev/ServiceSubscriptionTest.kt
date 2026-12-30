@@ -48,6 +48,63 @@ class ServiceSubscriptionTest {
         return consumer
     }
 
+    @Test fun grantsAreIndependentAndDoNotReturnWhenAProviderIsReenabled() = runBlocking {
+        configure()
+        fun allow(surface: Surface, enabled: Boolean = true, lead: Int = 10) =
+            shelf.setSurface(owner, surface, enabled, lead, shelf.load().revision)
+        val widget = allow(Surface.WIDGET)
+        assertTrue(widget.overview.isEmpty() && widget.surfaces.reminders.isEmpty())
+        val active = allow(Surface.REMINDERS)
+        val notice = active.surfaces.reminders.getValue(owner.digest)
+        assertNotEquals(active.surfaces.widget?.scope, notice.scope)
+        assertEquals(active.surfaces, ExtensionShelf(dir.root).load().surfaces)
+        assertThrows(IllegalArgumentException::class.java) {
+            shelf.setSurface(owner, Surface.REMINDERS, false, 5, widget.revision)
+        }
+        assertThrows(IllegalArgumentException::class.java) { allow(Surface.REMINDERS, lead = 11) }
+        assertEquals(notice.copy(lead = 15), allow(Surface.REMINDERS, lead = 15).surfaces.reminders[owner.digest])
+        enable()
+        val disabled = allow(Surface.WIDGET, false)
+        assertNull(disabled.surfaces.widget)
+        assertEquals(1, disabled.overview.size)
+        assertEquals(1, disabled.surfaces.reminders.size)
+        assertNotEquals(widget.surfaces.widget?.ticket, allow(Surface.WIDGET).surfaces.widget?.ticket)
+        shelf.toggle(local)
+        shelf.toggle(local.copy(enabled = false))
+        assertTrue(shelf.load().surfaces.empty)
+        allow(Surface.WIDGET)
+        allow(Surface.REMINDERS)
+        shelf.useAccount("a")
+        shelf.useAccount(null)
+        assertTrue(shelf.load().surfaces.empty)
+    }
+
+    @Test fun backgroundSubscriptionsCannotRefreshOrBorrowAnOverviewGrant() = runBlocking {
+        configure()
+        enable()
+        val preferences = mutableListOf<String>()
+        val runtime = ServiceRuntime(shelf) { input, _, _ ->
+            preferences.add(input.preferences.decodeToString())
+            ComputeResult.Text("""{"events":[]}""")
+        }
+        val version = shelf.load().revision
+        assertTrue(runtime.read(ServiceSubscription.Widget(owner, version)) is Reading.Failed)
+        assertTrue(runtime.read(ServiceSubscription.Reminders(owner, version)) is Reading.Failed)
+        val active = shelf.setSurface(owner, Surface.REMINDERS, true, 5, version)
+        val reminders = ServiceSubscription.Reminders(owner, active.revision)
+        assertTrue(runtime.read(reminders, refresh = true) is Reading.Failed)
+        assertTrue(preferences.isEmpty())
+        assertEquals(Reading.Ready(emptyList<ReminderEvent>()), runtime.read(reminders, now = 1234L))
+        assertTrue(preferences.single().contains(REMINDERS_CAPABILITY))
+        assertFalse(preferences.single().contains("refresh"))
+        val late = ServiceRuntime(shelf) { _, _, _ ->
+            shelf.setSurface(owner, Surface.REMINDERS, false, 5, active.revision)
+            ComputeResult.Text("""{"events":[]}""")
+        }
+        assertTrue(late.read(reminders) is Reading.Failed)
+        assertTrue(shelf.load().surfaces.empty)
+    }
+
     private fun enable(): ServiceSubscription.Overview {
         val current = shelf.subscribe(owner, true, shelf.load().revision)
         return ServiceSubscription.Overview(owner, current.revision)
@@ -80,6 +137,7 @@ class ServiceSubscriptionTest {
             """{"op":"set","key":"x","value":"a"}""",
             """{"op":"render","state":"","sections":[]}""",
             """{"op":"call","capability":"local.overview@1","payload":"{}"}""",
+            """{"op":"call","capability":"local.reminders@1","payload":"{}"}""",
             """{"op":"call","capability":"local.backup@1","payload":"{}"}""",
             """{"op":"activation"}""",
             """{"op":"propose"}""",
