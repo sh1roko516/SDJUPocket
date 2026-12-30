@@ -258,6 +258,52 @@ class ComputeChecks : Instrumentation() {
                     check(courses().totals() == listOf("0", "0", "6"))
                     shelf.useAccount(null)
                     checks.add(current)
+                    current = "schedule trial grants"
+                    val preview = install("page.schedule")
+                    val schedule = install("schedule.service")
+                    val personal = install("schedule.local")
+                    val campus = install("schedule.sdju")
+                    val sourceKey = "schedule.source@1"
+                    val serviceKey = "schedule.service@1"
+                    suspend fun tryInput(consumer: Entry, key: String, candidate: Entry) =
+                        runtime.trial(SourceTrial(consumer, key, candidate, shelf.load().revision))
+                    suspend fun weekly(click: PageInteraction? = null): ComputeResult.Page {
+                        val result = runtime.run(preview, click)
+                        check(result is ComputeResult.Page) { result.toString() }
+                        return result
+                    }
+                    val trial = tryInput(schedule, sourceKey, personal)
+                    check("程序设计" in trial.summary && shelf.load().serviceProvider(schedule, sourceKey) == null)
+                    shelf.acceptTrial(trial, false)
+                    shelf.acceptTrial(tryInput(preview, serviceKey, schedule), false)
+                    check(weekly().totals() == listOf("第 1 周", "1", "0"))
+                    checks.add(current)
+                    current = "schedule merged weekly service"
+                    val sid = shelf.useAccount("a").school.sessionId
+                    shelf.allowQuery(campus, scheduleRead, true, sid)
+                    val extra = tryInput(schedule, sourceKey, campus)
+                    check("高等数学" in extra.summary)
+                    shelf.acceptTrial(extra, true)
+                    val week = weekly()
+                    check(week.totals() == listOf("第 1 周", "3", "0"))
+                    check(week.nodes().getValue("course_0").label == "高等数学")
+                    val next = weekly(PageInteraction(week, PageEvent("next", "")))
+                    check(next.totals() == listOf("第 2 周", "2", "0"))
+                    check(next.nodes().getValue("course_1").label == "大学物理")
+                    checks.add(current)
+                    current = "schedule priority and revocation"
+                    shelf.setValue(schedule, "merge", "false")
+                    check(weekly().totals()[1] == "1")
+                    val order = shelf.load()
+                    shelf.reviseSources(schedule, sourceKey, order.config(schedule).bindings.getValue(sourceKey).reversed(), order.revision)
+                    check(weekly().totals()[1] == "2")
+                    shelf.allowQuery(campus, scheduleRead, false, sid)
+                    check(runtime.run(preview) == ComputeResult.Failure.SCHOOL_DENIED)
+                    val other = shelf.useAccount("b").school.sessionId
+                    shelf.allowQuery(campus, scheduleRead, true, other)
+                    check(weekly().nodes().getValue("course_0").label == "工程制图")
+                    shelf.useAccount(null)
+                    checks.add(current)
                     current = "chaoxing guest and grant"
                     val chaoxing = install("adapter.chaoxing")
                     suspend fun chaoxingFrame(event: PageInteraction? = null): ComputeResult.Page {

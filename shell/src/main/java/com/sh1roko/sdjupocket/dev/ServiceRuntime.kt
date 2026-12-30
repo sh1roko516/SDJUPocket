@@ -69,6 +69,23 @@ private val ServiceSnapshot.schoolSession get() = inventory.school.sessionId.tak
 
 /** One user action owns the transaction, the grant snapshot and all nested interpreter lifetimes. */
 internal class ServiceRuntime(private val shelf: ExtensionShelf, private val engine: ServiceInterpreter) {
+    /** A preview is an explicit one-shot read. All plugin writes are prohibited, even if
+     * a nested provider catches a failed operation. The trial never commits a store transaction. */
+    suspend fun trial(request: SourceTrial): TrialReceipt = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(10_000L) {
+            val snapshot = shelf.snapshot(request.owner, request)
+            val session = Session(snapshot, null, false, request)
+            val reply = session.invoke(request.owner, listOf(request.owner), request.capability)
+            currentCoroutineContext().ensureActive()
+            require(session.failure == null && session.called && reply is ComputeResult.Text &&
+                shelf.isCurrent(snapshot)) { "试读未通过" }
+            val text = reply.value
+            require(text.isNotBlank() && text == text.trim() && text.length <= 120 &&
+                text.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() })
+            TrialReceipt(request, text)
+        } ?: throw IllegalArgumentException("试读超时")
+    }
+
     suspend fun run(
         entry: Entry, interaction: PageInteraction? = null, resume: ChaoxingResume? = null,
     ): ComputeResult = withContext(Dispatchers.IO) {
@@ -122,7 +139,10 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val snapshot: ServiceSnapshot,
         private val previous: NativePage?,
         private val button: Boolean,
+        private val trial: SourceTrial? = null,
     ) {
+        var called = false
+            private set
         var proposal: SchoolProposal? = null
             private set
         var frame: NativePage? = null
@@ -145,11 +165,12 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             payload: String = "",
         ): ComputeResult {
             if (++calls > MAX_CALLS || path.size > 3) return ComputeResult.Failure.LIMIT
+            val trialRoot = trial != null && path.size == 1
             if (!entry.isService || inventory.byId[entry.spec.id] != entry ||
                 inventory.resolution[entry.spec.id]?.ready != true ||
-                inventory.missingSource(entry) != null
+                !trialRoot && inventory.sourceGap(entry) != null
             ) return ComputeResult.Failure.SOURCE
-            val input = shelf.serviceInput(snapshot, entry, capability, payload)
+            val input = shelf.serviceInput(snapshot, entry, capability, payload, trialRoot)
             return engine.invoke(input, path.lastIndex) bridge@{ raw ->
                 currentCoroutineContext().ensureActive()
                 if (failure != null) return@bridge errorReply("aborted")
@@ -205,6 +226,15 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             // A frame seals the invocation. A guest cannot alter data after proposing its UI.
             require(frame == null)
             val operation = request.string("op")
+            if (trial != null) {
+                if (path.size == 1) {
+                    require((operation == "call" || operation == "sources") &&
+                        request.string("capability") == trial.capability)
+                } else {
+                    // Providers may resolve their own authorized inputs and read simulation fixtures.
+                    require(operation == "call" || operation == "sources" || operation == "query")
+                }
+            }
             val own = address(entry)
             val grants = entry.spec.permissions
             when (operation) {
@@ -272,11 +302,24 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         tx.remove(own, key)
                     }
                 }
+                "sources" -> {
+                    request.only("op", "capability")
+                    val name = request.string("capability")
+                    require(name in entry.spec.sourceModes)
+                    return inventory.serviceProviders(entry, name).joinToString(prefix = "[", postfix = "]") {
+                        quoteJson(it.digest)
+                    }
+                }
                 "call" -> {
-                    request.only("op", "capability", "payload")
+                    request.only("op", "capability", "payload", "source")
                     val argument = request.value("payload")
                     val name = request.string("capability")
-                    val target = requireNotNull(inventory.serviceProvider(entry, name))
+                    val providers = inventory.serviceProviders(entry, name)
+                    val target = requireNotNull(if ("source" in request.keys) {
+                        require(name in entry.spec.sourceModes)
+                        val token = request.string("source")
+                        providers.singleOrNull { it.digest == token }
+                    } else providers.firstOrNull())
                     require(target !in path)
                     if (target.usesLearning || name == CHAOXING_RECORDS) {
                         require(path.size == 1 && entry.learningReader && target.learningAdapter && name == CHAOXING_RECORDS)
@@ -289,7 +332,10 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     val response = invoke(target, path + target, name, argument)
                     when (response) {
                         is ComputeResult.Page -> failure = ComputeResult.Failure.PAGE
-                        is ComputeResult.Text -> return response.value
+                        is ComputeResult.Text -> {
+                            if (trial != null && path.size == 1) called = true
+                            return response.value
+                        }
                         is ComputeResult.Failure -> if (failure == null) failure = response
                     }
                 }

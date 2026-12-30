@@ -122,10 +122,13 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
         }
         if (!config.damaged) spec.inputs.forEach { (key, label) ->
             SettingsRowDivider()
-            val ref = config.sources[key]
+            val group = config.bindings[key].orEmpty()
+            val ref = group.firstOrNull()
             val provider = inventory.byId[ref?.id]
             val summary = when {
                 ref == null -> "未选择"
+                group.size > 1 && inventory.serviceProviders(item, key).isEmpty() -> "有来源暂不可用"
+                group.size > 1 -> group.joinToString("、") { inventory.byId[it.id]?.spec?.name ?: it.id }
                 provider == null || !ref.matches(provider) -> "原来源不可用 · ${ref.id}"
                 inventory.sample(item, key, provider) == null -> "暂不可用 · ${provider.spec.name}"
                 else -> provider.spec.name
@@ -259,6 +262,10 @@ private fun PreferenceField(
 @Composable
 private fun ServiceSources(owner: Entry, capability: String, state: ShellState, model: ShellModel) {
     val inventory = requireNotNull(state.inventory)
+    if (capability in owner.spec.sourceModes) {
+        TrialSources(owner, capability, state, model)
+        return
+    }
     val selected = inventory.config(owner).sources[capability]
     val candidates = inventory.entries.filter { capability in it.spec.provides && it != owner }
     var pending by remember(owner.digest, capability, selected) { mutableStateOf<String?>(null) }
@@ -276,7 +283,7 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
         SettingsRow(current?.spec?.name ?: selected?.id ?: "尚未选择", subtitle = message)
         if (selected != null) {
             SettingsRowDivider()
-            SettingActionRow(if (owner.isService) "撤销授权" else "清除选择", { model.select(owner, capability, null) })
+            SettingActionRow(if (owner.isService) "撤销授权" else "清除选择", { model.select(owner, capability, null, state) })
         }
     }
     if (candidates.isEmpty()) {
@@ -291,7 +298,7 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
                 SettingChoiceRow(item.spec.name, current == item, {
                     if (owner.isService) {
                         pending = item.digest.takeIf { it != pending && current != item }
-                    } else if (current != item) model.select(owner, capability, item)
+                    } else if (current != item) model.select(owner, capability, item, state)
                 }, subtitle = "示例 · $sample")
                 SettingsReveal(owner.isService && pending == item.digest) {
                     SettingsRow(
@@ -300,7 +307,7 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
                             (if (inventory.schoolParticipants(item).isNotEmpty()) "授权后，调用方也能收到此服务返回的模拟学校数据。" else "") +
                             if (item.learningAdapter) "读取记录还需在学习通账号中分别授权双方。" else "更换或撤销来源会清除旧事件。",
                     )
-                    SettingActionRow("授权并选用", { model.select(owner, capability, item) })
+                    SettingActionRow("授权并选用", { model.select(owner, capability, item, state) })
                 }
             } else {
                 SettingsRow(item.spec.name, subtitle = when {

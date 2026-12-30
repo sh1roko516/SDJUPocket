@@ -16,10 +16,11 @@ internal enum class SchoolStatus { NONE, UNSUPPORTED, PROVIDER, SIGN_IN, GRANT, 
 internal const val DEMO_ADAPTER = "school.sdju"
 private const val DEMO_SESSION = "sdju.jwgl.session@1"
 internal val enrolments = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.enrolments.read")
+internal val scheduleRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.schedule.read")
 internal val selectionRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.read")
 internal val selectionAdd = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.add", mode = "action")
 internal val selectionDrop = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.drop", mode = "action")
-internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop)
+internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop, scheduleRead)
 internal val demoAccounts = listOf("a", "b")
 internal const val SESSION_DURATION = 24 * 60 * 60 * 1000L
 
@@ -67,7 +68,7 @@ internal fun Inventory.schoolParticipants(root: Entry): List<Entry> {
     fun visit(entry: Entry) {
         if (!visited.add(entry.digest)) return
         if (entry.spec.requests.isNotEmpty()) participants.add(entry)
-        entry.spec.inputs.keys.forEach { serviceProvider(entry, it)?.let(::visit) }
+        entry.spec.inputs.keys.forEach { serviceProviders(entry, it).forEach(::visit) }
     }
     visit(root)
     return participants

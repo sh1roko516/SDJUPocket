@@ -54,9 +54,10 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
         return Computation(script(), settings(config).encodeToByteArray())
     }
 
-    fun serviceInput(config: PluginConfig, capability: String, payload: String): Computation {
+    fun serviceInput(config: PluginConfig, capability: String, payload: String, trial: Boolean = false): Computation {
         require(entry.isService && !config.damaged)
         val kind = when {
+            trial -> "trial"
             capability.isNotEmpty() -> "call"
             entry.isPage -> "page"
             else -> "run"
@@ -113,6 +114,7 @@ internal class Inventory(
     val previous: Map<String, Entry> = emptyMap(),
     val revision: Long = ExtensionShelf.revisions.value,
     val learning: LearningAccess = LearningAccess(),
+    private val trialInput: ServiceInput? = null,
 ) {
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
@@ -126,15 +128,22 @@ internal class Inventory(
         val available = items.associateBy { it.spec.id }
         val selections = buildMap {
             for (entry in items) {
-                config(entry).sources.forEach { (key, source) ->
-                    val present = available[source.id]
-                    // A changed archive using the same id must be explicitly selected again.
-                    put(ServiceInput(entry.spec.id, key), if (present == null || source.matches(present)) source.id else "")
+                config(entry).bindings.forEach { (key, refs) ->
+                    put(ServiceInput(entry.spec.id, key), refs.map { source ->
+                        val present = available[source.id]
+                        if (present == null || source.matches(present)) source.id else ""
+                    })
                 }
             }
         }
         val disabled = items.filter { !it.enabled || config(it).damaged }.mapTo(mutableSetOf()) { it.spec.id }
-        return ExtensionGraph.resolve(items.map { it.spec }, disabled, selections)
+        val specs = items.map { entry ->
+            val spec = entry.spec
+            // Unrelated inputs may still be awaiting installation. Keep explicit dependencies
+            // and the candidate's entire graph, but isolate the root to the one reviewed input.
+            if (trialInput?.consumer == spec.id) spec.copy(requires = listOf(trialInput.capability)) else spec
+        }
+        return ExtensionGraph.resolve(specs, disabled, groups = selections)
     }
 
     fun affectedBy(entry: Entry): List<Entry> {
@@ -151,18 +160,27 @@ internal class Inventory(
     }
 
     /** Discovery alone never grants access, even when only one provider is installed. */
-    fun serviceProvider(owner: Entry, capability: String): Entry? {
-        if (!owner.isService) return null
-        val ref = config(owner).sources[capability] ?: return null
-        val target = byId[ref.id] ?: return null
-        return target.takeIf { ref.matches(it) && sample(owner, capability, it) != null }
+    fun serviceProviders(owner: Entry, capability: String): List<Entry> {
+        if (!owner.isService) return emptyList()
+        return config(owner).bindings[capability].orEmpty().map { ref ->
+            val target = byId[ref.id] ?: return emptyList()
+            if (!ref.matches(target) || sample(owner, capability, target) == null) return emptyList()
+            target
+        }
     }
 
-    fun missingSource(owner: Entry): String? = if (!owner.isService) null else
-        owner.spec.inputs.keys.firstOrNull { serviceProvider(owner, it) == null }
+    fun serviceProvider(owner: Entry, capability: String) = serviceProviders(owner, capability).firstOrNull()
 
-    fun update(entry: Entry, config: PluginConfig, needsRecovery: Boolean = needsStoreRecovery) =
-        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous, learning = learning)
+    fun missingSource(owner: Entry): String? = if (!owner.isService) null else
+        owner.spec.inputs.keys.firstOrNull { serviceProviders(owner, it).isEmpty() }
+
+    fun update(
+        entry: Entry,
+        config: PluginConfig,
+        needsRecovery: Boolean = needsStoreRecovery,
+        trial: ServiceInput? = null,
+    ) = Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous,
+        learning = learning, trialInput = trial)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
@@ -290,9 +308,17 @@ internal class ExtensionShelf(
             load()
         }
 
-    fun snapshot(entry: Entry) = synchronized(lock) {
-        val inventory = load()
-        require(inventory.byId[entry.spec.id] == entry)
+    fun snapshot(entry: Entry, trial: SourceTrial? = null) = synchronized(lock) {
+        val current = load()
+        require(current.byId[entry.spec.id] == entry)
+        val inventory = if (trial == null) current else {
+            require(trial.owner == entry)
+            current.checkTrial(trial)
+            // The consumer sees only the candidate, never other inputs or saved choices.
+            current.update(entry, current.config(entry).copy(
+                bindings = mapOf(trial.capability to listOf(trial.provider.ref())),
+            ), trial = ServiceInput(entry.spec.id, trial.capability))
+        }
         val participants = inventory.schoolParticipants(entry)
         for (participant in participants) {
             when (inventory.schoolStatus(participant)) {
@@ -334,7 +360,7 @@ internal class ExtensionShelf(
             if (!isCurrent(session) || params.isNotEmpty()) throw SchoolFailure(SchoolError.DENIED)
             selection.read(account)
         }
-        if (request != enrolments) throw SchoolFailure(SchoolError.DENIED)
+        if (request != enrolments && request != scheduleRead) throw SchoolFailure(SchoolError.DENIED)
         return try {
             coroutineScope {
                 val job = currentCoroutineContext().job
@@ -405,7 +431,7 @@ internal class ExtensionShelf(
         load()
     }
 
-    fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String) =
+    fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String, trial: Boolean = false) =
         synchronized(lock) {
             check(isCurrent(session))
             require(entry.enabled && session.inventory.byId[entry.spec.id] == entry)
@@ -413,7 +439,7 @@ internal class ExtensionShelf(
             val preview = if (entry.signer != null) PageSlot.read(file, entry, backups[entry.spec.id]).current
                 else file.inputStream().use { Preview.readInstalled(it, entry) }
             require(preview.entry == entry)
-            preview.serviceInput(session.inventory.config(entry), capability, payload)
+            preview.serviceInput(session.inventory.config(entry), capability, payload, trial)
         }
 
     fun commit(session: ServiceSnapshot, active: () -> Boolean) = synchronized(lock) {
@@ -522,14 +548,10 @@ internal class ExtensionShelf(
     private fun retire(digest: String, entries: List<Entry>, keep: Entry? = null) {
         grants.forget(digest)
         school.forget(digest, strict = true)
-        for (owner in entries) {
-            val config = files.read(owner, strict = true)
-            val retained = config.sources.filterValues { it.digest != digest }
-            if (retained.size != config.sources.size) files.write(owner, config.copy(sources = retained))
-        }
+        files.revokeSource(digest, entries)
         if (keep != null) {
             val config = files.read(keep, strict = true)
-            if (config.sources.isNotEmpty()) files.write(keep, config.copy(sources = emptyMap()))
+            if (config.bindings.isNotEmpty()) files.write(keep, config.copy(bindings = emptyMap()))
         } else files.clear(digest)
         store.clearVersions(setOf(digest), eventsOnly = keep != null)
     }
@@ -602,11 +624,11 @@ internal class ExtensionShelf(
             invalidate()
             return@synchronized load()
         }
-        grants.forget(preview.entry.digest)
-        school.forget(preview.entry.digest)
-        if (preview.entry.isService) store.clearPlugin(preview.entry.digest)
-        files.clear(preview.entry.digest)
         invalidate()
+        // A previously damaged consumer may have missed cleanup when this binary was removed.
+        // Reinstallation, even of the same bytes, must never restore an execution grant.
+        if (preview.entry.isService) retire(preview.entry.digest, before.entries)
+        else files.clear(preview.entry.digest)
         val temp = File(root, "import.pending")
         try {
             preview.write(temp)
@@ -658,11 +680,7 @@ internal class ExtensionShelf(
         }
         if (lastCopy && (removed == null || removed.isService)) {
             // Installing the same unverified archive later must not resurrect an execution grant.
-            for (entry in inventory.entries.filter { it.isService && it != removed }) {
-                val config = inventory.config(entry)
-                val retained = config.sources.filterValues { it.digest != digest }
-                if (retained.size != config.sources.size) files.write(entry, config.copy(sources = retained))
-            }
+            files.revokeSource(digest, inventory.entries)
             store.clearPlugin(digest)
         }
         Files.delete(File(root, name).toPath())
@@ -682,14 +700,41 @@ internal class ExtensionShelf(
         if (current.damaged) PluginConfig() else current.copy(overrides = emptyMap())
     }
 
-    fun select(owner: Entry, capability: String, provider: Entry?) = edit(owner) { inventory, current ->
+    fun acceptTrial(receipt: TrialReceipt, append: Boolean) = edit(receipt.trial.owner) { inventory, config ->
+        val trial = receipt.trial
+        inventory.checkTrial(trial)
+        val key = trial.capability
+        val refs = if (append) {
+            require(trial.owner.spec.sourceModes[key] == "multiple")
+            val previous = config.bindings[key].orEmpty()
+            require(previous.size < SOURCE_LIMIT && previous.none { it.id == trial.provider.spec.id })
+            previous + trial.provider.ref()
+        } else listOf(trial.provider.ref())
+        val updated = config.bind(key, refs)
+        val projected = inventory.update(trial.owner, updated)
+        require(projected.serviceProviders(trial.owner, key).size == refs.size) { "请先处理已失效的来源" }
+        updated
+    }
+
+    /** A reorder or a revocation can never introduce a new grant. */
+    fun reviseSources(owner: Entry, key: String, refs: List<SourceRef>, reviewed: Long) =
+        edit(owner) { inventory, config ->
+            require(inventory.revision == reviewed && key in owner.spec.sourceModes) { "配置已变化，请重新选择" }
+            val active = config.bindings[key].orEmpty()
+            require(refs.distinct().size == refs.size && active.containsAll(refs))
+            config.bind(key, refs.toList())
+        }
+
+    fun select(owner: Entry, capability: String, provider: Entry?, reviewed: Long = generation) = edit(owner) { inventory, current ->
+        require(inventory.revision == reviewed) { "配置已变化，请重新选择" }
         require(capability in owner.spec.inputs) { "此服务没有注册该来源" }
-        if (provider == null) return@edit current.copy(sources = current.sources - capability)
+        require(capability !in owner.spec.sourceModes) { "请先试读候选来源" }
+        if (provider == null) return@edit current.bind(capability, emptyList())
         // Re-read the actual installed provider under the same lock as the write.
         val actual = inventory.byId[provider.spec.id]
         require(actual != null && actual.digest == provider.digest &&
             inventory.sample(owner, capability, actual) != null) { "来源试读失败，已保留原选择" }
-        current.copy(sources = current.sources + (capability to SourceRef(actual.spec.id, actual.digest)))
+        current.bind(capability, listOf(SourceRef(actual.spec.id, actual.digest)))
     }
 
     private fun edit(
@@ -702,10 +747,10 @@ internal class ExtensionShelf(
         val current = before.config(entry)
         require(reset || !current.damaged) { "插件设置已损坏，请先重置" }
         val updated = change(before, current)
-        val changed = entry.isService && current.sources != updated.sources
+        val changed = entry.isService && current.bindings != updated.bindings
         // Purge orphaned events BEFORE any new grant. This also handles a process death
         // between publishing a revocation and cleaning up its now inaccessible events.
-        val granting = changed && updated.sources.any { (key, ref) -> current.sources[key] != ref }
+        val granting = changed && updated.bindings.any { (key, refs) -> current.bindings[key] != refs }
         if (granting) store.pruneSources(entry.digest, current.sources)
         if (changed && entry.learningReader) grants.forget(entry.digest)
         files.write(entry, updated)

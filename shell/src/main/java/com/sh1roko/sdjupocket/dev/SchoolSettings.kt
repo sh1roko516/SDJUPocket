@@ -37,6 +37,7 @@ private fun SchoolState.accountLabel() = when {
 // Permission names and descriptions must come from host policy, never from a plugin label.
 internal fun SessionRequest.title() = when (this) {
     enrolments -> "读取模拟课程与学分"
+    scheduleRead -> "读取模拟周课表"
     selectionRead -> "读取模拟可选课程和已选课程"
     selectionAdd -> "发起模拟选课"
     selectionDrop -> "发起模拟退课"
