@@ -68,6 +68,7 @@ internal class ScheduleHost(
     private val repository: ScheduleRepository,
 ) {
     val visit get() = repository.visit
+    val calendar get() = visit.adapter.calendar
     private val activation = modules.current.activation(Builtin.ScheduleData)
 
     fun current() = repository.current() &&
@@ -170,7 +171,7 @@ internal class ScheduleHost(
     }.flowOn(Dispatchers.IO)
 
     // These mutations are deliberately outside the read capability.
-    fun selectedTerm() = if (current()) repository.selectedTerm() else AcademicTerm.current()
+    fun selectedTerm() = if (current()) repository.selectedTerm() else calendar.current(LocalDate.now(calendar.zone))
 
     // User gestures are ordered on the main thread, before asynchronous date lookup or cache reads.
     private var latestChoice: Any? = null

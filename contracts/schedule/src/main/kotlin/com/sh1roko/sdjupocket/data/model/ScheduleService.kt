@@ -26,15 +26,16 @@ data class ScheduleLoadResult(
     // Local edits live in this calendar document. Copies get their own index, even at the same revision.
     // School rules can change independently of the document, so always apply the supplied rows there.
     private val localIndex = if (origin == ScheduleOrigin.SCHOOL) null else lazy {
-        ScheduleRules(localRules, schedule.semester)
+        ScheduleRules(localRules, schedule.semester, schedule.calendar)
     }
 
     internal fun rulesFor(schoolRules: List<ScheduleRule>) =
-        localIndex?.value ?: ScheduleRules(schoolRules, schedule.semester)
+        localIndex?.value ?: ScheduleRules(schoolRules, schedule.semester, schedule.calendar)
 }
 
 /** A single account's cache. readOnly consumers must not migrate, create accounts or sign in. */
 interface ScheduleSource {
+    val schoolCalendar: SchoolCalendar get() = SchoolCalendar.Legacy
     suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult?
     suspend fun cachedTermKeys(): List<String>
     suspend fun rules(): List<ScheduleRule>
@@ -74,12 +75,17 @@ class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
 class ScheduleWindow(
     terms: Map<AcademicTerm, ScheduleProjection>,
     private val unavailable: Set<AcademicTerm> = emptySet(),
+    val schoolCalendar: SchoolCalendar = terms.values.firstOrNull()?.schedule?.calendar ?: SchoolCalendar.Legacy,
 ) {
     private val terms = terms.toMap()
 
     fun termFor(date: LocalDate): AcademicTerm {
-        val nominal = AcademicTerm.current(date)
+        val nominal = schoolCalendar.current(date)
         if (terms[nominal]?.covers(date) == true) return nominal
+        // A weekly query may have loaded several candidates in another day's priority order.
+        if (terms.size > 1) {
+            schoolCalendar.adjacent(date).firstOrNull { terms[it]?.covers(date) == true }?.let { return it }
+        }
         return terms.entries.firstOrNull { it.value.covers(date) }?.key ?: nominal
     }
 

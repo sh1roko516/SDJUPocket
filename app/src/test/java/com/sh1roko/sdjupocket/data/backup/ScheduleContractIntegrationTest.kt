@@ -68,6 +68,11 @@ class ScheduleContractIntegrationTest {
     @Test fun editorAndDatabaseRejectInvalidRulesAndTrailingBytes() {
         val add = ScheduleRule(RuleKind.Add, weekday = 1, slot = 1, name = "自习", weeks = setOf(1))
         assertThrows(IllegalArgumentException::class.java) { ScheduleRuleCodec.encode(add.copy(slot = 6)) }
+        val late = add.copy(slot = 16)
+        val scoped = ScheduleRuleCodec.encode(late, 16)
+        assertEquals(late, ScheduleRuleCodec.decode(scoped, 16))
+        assertThrows(IllegalArgumentException::class.java) { ScheduleRuleCodec.decode(scoped) }
+        assertThrows(IllegalArgumentException::class.java) { ScheduleRuleCodec.encode(late.copy(slot = 17), 17) }
         val bytes = ScheduleRuleCodec.encode(add)
         assertEquals(add, ScheduleRuleCodec.decode(bytes))
         assertThrows(IllegalArgumentException::class.java) { ScheduleRuleCodec.decode(bytes + byteArrayOf(0)) }

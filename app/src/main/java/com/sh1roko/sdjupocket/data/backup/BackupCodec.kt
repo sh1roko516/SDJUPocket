@@ -256,7 +256,7 @@ internal object BackupCodec {
                     field(data.school.value, MAX_SCHOOL_BYTES)
                     field(data.owner)
                     writeCourses(data.courses)
-                    writeRules(data.rules)
+                    writeRules(data.rules, data.school)
                     if (version.contentEquals(schoolAcademic)) writeAcademic(data.academic)
                     return@apply
                 }
@@ -269,7 +269,7 @@ internal object BackupCodec {
                     if (version.hasWidgetContent()) writeUTF(appearance.widgets.encode())
                 } else data.appearance?.dada?.let { writeUTF(it.encode()) }
                 if (version.hasRules()) {
-                    writeRules(data.rules)
+                    writeRules(data.rules, data.school)
                     data.workspace?.let { field(WorkspaceCodec.encode(it), WorkspaceCodec.MAX_BYTES) }
                     if (version.contentEquals(withPluginSettings)) writeBoolean(data.reminders != null)
                     data.reminders?.let { field(ReminderCodec.encodeSettings(it).toString(), MAX_REMINDER_SETTINGS) }
@@ -345,10 +345,11 @@ internal object BackupCodec {
         }
     }
 
-    private fun DataOutputStream.writeRules(rules: List<ScheduleRule>) {
+    private fun DataOutputStream.writeRules(rules: List<ScheduleRule>, school: SchoolId) {
+        val slots = ScheduleRuleCodec.storageSlots(school)
         writeInt(rules.size)
         for (rule in rules) {
-            val bytes = ScheduleRuleCodec.encode(rule)
+            val bytes = ScheduleRuleCodec.encode(rule, slots)
             writeInt(bytes.size)
             write(bytes)
         }
@@ -429,7 +430,7 @@ internal object BackupCodec {
                 val data = if (scoped) AccountBackup(
                     owner = savedOwner, school = savedSchool,
                     room = "", readings = emptyList(), transactions = emptyList(), balances = emptyList(),
-                    courses = readCourses(), rules = readRules(),
+                    courses = readCourses(), rules = readRules(savedSchool),
                     academic = if (version.contentEquals(schoolAcademic)) {
                         readAcademic().also { require(it.isNotEmpty()) }
                     } else emptyList(),
@@ -463,7 +464,7 @@ internal object BackupCodec {
                         hasAppearance -> readAppearance()
                         else -> null
                     },
-                    rules = if (hasRules) readRules() else emptyList(),
+                    rules = if (hasRules) readRules(savedSchool) else emptyList(),
                     workspace = if (version.hasWorkspace()) {
                         WorkspaceCodec.decodeBackup(field(WorkspaceCodec.MAX_BYTES)).also {
                             require(it.hasPluginSettings == version.contentEquals(withPluginSettings))
@@ -493,10 +494,10 @@ internal object BackupCodec {
         CourseBackup(field(), readLong(), field(SchedulePayload.MAX_BYTES))
     }
 
-    private fun DataInputStream.readRules() = rows {
+    private fun DataInputStream.readRules(school: SchoolId) = rows {
         val length = readInt()
         require(length in 1..minOf(ScheduleRuleCodec.MAX_BYTES, available()))
-        ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) })
+        ScheduleRuleCodec.decode(ByteArray(length).also { readFully(it) }, ScheduleRuleCodec.storageSlots(school))
     }
 
     private fun DataInputStream.readAcademic() = rows(AcademicRow.MAX_ROWS) {

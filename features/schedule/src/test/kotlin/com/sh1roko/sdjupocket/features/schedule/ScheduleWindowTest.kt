@@ -115,6 +115,35 @@ class ScheduleWindowTest {
         assertEquals(1, revisions)
     }
 
+    @Test fun aLocalSemesterCanSpanTwoShortTermsWithoutReadingOlderCaches() = runBlocking {
+        val profile = SchoolCalendar(
+            "示例", "北校区", SchoolCalendar.Legacy.zone, SchoolCalendar.Legacy.slots,
+            listOf(9, 11, 1, 3, 5, 7).map { TermStart(it, weeks = 8) },
+        )
+        val day = LocalDate.of(2027, 1, 4)
+        val start = LocalDate.of(2026, 9, 7)
+        val index = ScheduleIndex.Builder(Semester(start, 20), profile).build()
+        val extra = ScheduleRule(RuleKind.Add, weekday = 1, slot = 1, weeks = setOf(18),
+            term = start.toString(), name = "跨学期实训")
+        val reads = mutableListOf<AcademicTerm>()
+        val local = object : ScheduleSource {
+            override val schoolCalendar = profile
+            override suspend fun cachedTermKeys() = emptyList<String>()
+            override suspend fun rules(): List<ScheduleRule> = error("local only")
+            override suspend fun cached(term: AcademicTerm, readOnly: Boolean): ScheduleLoadResult? {
+                assertTrue(readOnly)
+                reads.add(term)
+                if (term != profile.current(start)) return null
+                return ScheduleLoadResult(index, 1L, true, origin = ScheduleOrigin.MANUAL, localRules = listOf(extra))
+            }
+        }
+        val window = readScheduleWeek(local, day, false)
+        assertEquals(listOf(3, 2, 1).map { AcademicTerm(2026, it) }, reads)
+        assertEquals("跨学期实训", window.entriesOn(day)!!.single().name)
+        assertEquals(setOf(profile.current(start), profile.current(day), AcademicTerm(2026, 2)),
+            ScheduleDays(day, setOf(0), true, profile).relevantTerms(window).filter { it.startYear == 2026 }.toSet())
+    }
+
     @Test fun thirtyWeekCalendarsCanExtendIntoSpringOrLateAutumn() = runBlocking {
         for (monday in listOf(LocalDate.of(2026, 10, 26), LocalDate.of(2027, 4, 26))) {
             val term = if (monday.monthValue == 10) autumn else AcademicTerm(2026, 2)

@@ -1,7 +1,9 @@
 package com.sh1roko.sdjupocket.ui.screen
 
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -9,6 +11,12 @@ class ScheduleSummaryTest {
     private val lesson = ScheduleEntry("2026-09-14", "电路", "教学楼 B203", "08:10", "09:40", 1, 1)
     private val next = lesson.copy(name = "实验", startTime = "10:00", endTime = "11:30", slot = 2)
     private val entries = listOf(lesson, next)
+
+    @Test fun offlineTimestampUsesTheCampusDateEvenWhenTheDeviceIsElsewhere() {
+        val millis = Instant.parse("2027-05-02T15:15:00Z").toEpochMilli()
+        assertEquals("05-02 23:15", formatScheduleTime(millis))
+        assertEquals("05-03 00:15", formatScheduleTime(millis, ZoneId.of("Asia/Tokyo")))
+    }
 
     @Test fun lessonBoundariesAndRemainingMinutesShareTheSameCampusClock() {
         fun at(time: String) = lessonStatus(entries, LocalTime.parse(time), false)

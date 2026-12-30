@@ -62,6 +62,21 @@ class ScheduleArchiveTest {
         assertEquals(listOf(fall to "custom", fall to "invalid"), calls)
     }
 
+    @Test fun unsupportedSemesterKeysCannotEnterTheLegacyReader() {
+        val calls = mutableListOf<String>()
+        val permissive = object : SchoolScheduleFormat by SdjuScheduleFormat {
+            override fun acceptsBackup(term: AcademicTerm?, payload: String): Boolean {
+                calls.add(payload)
+                return true
+            }
+        }
+        val old = term(0)
+        val unsupported = CourseBackup("2026-2027-3", 1L, "unsupported")
+        val legacy = LocalScheduleArchive(SchoolId.Sdju, permissive)
+        assertEquals(listOf(old), legacy.preflight(listOf(unsupported, old)))
+        assertEquals(listOf(old.payload), calls)
+    }
+
     @Test fun unreadableNewerTermCannotDisplaceAnExistingCalendar() {
         val valid = CourseBackup("2026-2027-1", 1, """{"2026-09-07":[{"type":0,"weekIndex":1}]}""")
         val bad = valid.copy(fetchedAt = 2, payload =

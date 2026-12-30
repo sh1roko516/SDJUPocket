@@ -26,7 +26,11 @@ data class ScheduleRule(
     val id: String get() = if (kind == RuleKind.Add) "$term/add/$customId"
         else "$term/${kind.name}/$weekday/$slot/${weeks.singleOrNull() ?: 0}/$target"
 
-    fun validate() {
+    fun validate(calendar: SchoolCalendar = SchoolCalendar.Legacy) = validateSlots(calendar.slots.size)
+
+    /** School-scoped storage can check its envelope before the matching adapter is bound. */
+    fun validateSlots(slotCount: Int) {
+        require(slotCount in 1..16)
         require(updatedAt > 0 && LocalDate.parse(term).dayOfWeek.value == 1)
         require(target.length <= 512 && name.length <= 512 && (place?.length ?: 0) <= 512)
         require(teacher.length <= 80 && note.length <= 500)
@@ -34,7 +38,7 @@ data class ScheduleRule(
         if (wholeCourse) {
             require(kind != RuleKind.Add && weeks.isEmpty() && slot == 0 && span == 1)
         } else {
-            require(weekday in 1..7 && slot in 1..5 && span in 1..(6 - slot))
+            require(weekday in 1..7 && slot in 1..slotCount && span in 1..(slotCount + 1 - slot))
             require(weeks.isNotEmpty() && (kind == RuleKind.Add || weeks.size == 1))
         }
         if (kind == RuleKind.Add) {
@@ -59,7 +63,11 @@ data class ScheduleRule(
 }
 
 /** Built only when rules change. Keep the original schedule and its per-day lazy expansion intact. */
-class ScheduleRules(rules: List<ScheduleRule>, private val semester: Semester = Semester.Legacy) {
+class ScheduleRules(
+    rules: List<ScheduleRule>,
+    private val semester: Semester = Semester.Legacy,
+    private val calendar: SchoolCalendar = SchoolCalendar.Legacy,
+) {
     private class Day {
         val additions = mutableListOf<ScheduleRule>()
         val changes = mutableMapOf<Int, MutableMap<String, ScheduleRule>>()
@@ -77,6 +85,8 @@ class ScheduleRules(rules: List<ScheduleRule>, private val semester: Semester = 
         var last = 0
         for (rule in items) {
             if (!rule.enabled) continue
+            if (!rule.wholeCourse && (rule.slot !in 1..calendar.slots.size ||
+                    rule.span !in 1..(calendar.slots.size + 1 - rule.slot))) continue
             if (rule.wholeCourse) {
                 whole.record(rule)
                 continue
@@ -135,7 +145,7 @@ class ScheduleRules(rules: List<ScheduleRule>, private val semester: Semester = 
         }
         if (day?.additions.isNullOrEmpty()) return result
         for (rule in day.additions) {
-            val slots = ScheduleEntry.TIME_SLOTS
+            val slots = calendar.slots
             result += ScheduleEntry(
                 key, rule.name, rule.place.orEmpty(), slots[rule.slot - 1].first,
                 slots[rule.slot + rule.span - 2].second, week, rule.slot, rule.span,

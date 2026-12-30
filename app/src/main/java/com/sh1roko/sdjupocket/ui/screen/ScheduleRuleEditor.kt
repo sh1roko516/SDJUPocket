@@ -57,7 +57,9 @@ internal fun ScheduleRuleEditor(
     var selected by rememberSaveable { mutableStateOf(rule.weeks.toIntArray()) }
     val weeks = remember(selected) { selected.toSortedSet() }
     val total = maxOf(state.totalWeeks, rule.weeks.maxOrNull() ?: 0).coerceIn(1, 60)
-    val slots = ScheduleEntry.TIME_SLOTS
+    val slots = state.calendar.slots
+    val slotLabels = remember(slots) { (1..slots.size).map(Int::toString) }
+    val columns = minOf(slots.size, 6)
     val conflicts = remember(state.schedule, state.rules, day, weeks, start, end, enabled) {
         if (!custom || !enabled) emptySet() else weeks.filterTo(sortedSetOf()) { w ->
             val date = state.semester.mondayOf(w).plusDays(day - 1L)
@@ -68,6 +70,7 @@ internal fun ScheduleRuleEditor(
     }
     val problem = when {
         stale -> "这条规则已变更，请返回后重新打开"
+        custom && (start !in 1..slots.size || end !in start..slots.size) -> "课表节次已变更，请重新选择"
         custom && name.text.isBlank() -> "请填写课程名称"
         custom && weeks.isEmpty() -> "请至少选择一个教学周"
         rule.kind == RuleKind.Edit &&
@@ -107,14 +110,14 @@ internal fun ScheduleRuleEditor(
                 SettingsSection("上课时间") {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         RuleChoices(ruleDays.map { it.takeLast(1) }, 7, { it == day }) { day = it }
-                        RuleCaption("开始节次 · ${slots[start - 1].first}")
-                        RuleChoices((1..5).map(Int::toString), 5, { it == start }) {
-                            val span = end - start
+                        RuleCaption("开始节次 · ${slots.getOrNull(start - 1)?.first ?: "待选择"}")
+                        RuleChoices(slotLabels, columns, { it == start }) {
+                            val span = (end - start).coerceAtLeast(0)
                             start = it
-                            end = minOf(5, start + span)
+                            end = minOf(slots.size, start + span)
                         }
-                        RuleCaption("结束节次 · ${slots[end - 1].second}")
-                        RuleChoices((1..5).map(Int::toString), 5, { it == end }, start) { end = it }
+                        RuleCaption("结束节次 · ${slots.getOrNull(end - 1)?.second ?: "待选择"}")
+                        RuleChoices(slotLabels, columns, { it == end }, start) { end = it }
                     }
                 }
                 SettingsSection("教学周 · 已选 ${weeks.size} 周") {

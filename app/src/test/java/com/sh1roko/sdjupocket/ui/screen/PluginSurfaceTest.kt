@@ -27,6 +27,7 @@ import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -46,6 +47,16 @@ class PluginSurfaceTest {
         assertEquals("物理 · 时间待公布", projection("待定"))
         assertNull(projection("2025-12-01 09:02"))
         assertNull(projection())
+    }
+
+    @Test fun examProjectionUsesTheBoundCampusClockAndCountsRealMinutesAcrossDst() {
+        val zone = ZoneId.of("America/New_York")
+        fun exam(time: String, instant: String): String? {
+            val entry = Exam("物理", "", time, "", emptyMap())
+            return nextExamText(listOf(ExamGroup(false, listOf(entry), emptyList())), Instant.parse(instant), zone)
+        }
+        assertEquals("物理 · 3月8日 03:10 · 还有 20 分钟", exam("2026-03-08 03:10", "2026-03-08T06:50:00Z"))
+        assertEquals("物理 · 11月1日 01:50 · 还有 20 分钟", exam("2026-11-01 01:50", "2026-11-01T06:30:00Z"))
     }
 
     @Test fun staticCardsAndNavigationButtonsDoNotSubscribeToExamData() {

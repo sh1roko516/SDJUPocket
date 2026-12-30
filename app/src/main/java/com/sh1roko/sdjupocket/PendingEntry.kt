@@ -1,9 +1,11 @@
 package com.sh1roko.sdjupocket
 
 import com.sh1roko.sdjupocket.automation.ReminderKind
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeParseException
 
 /** Keep the calendar date chosen at receipt while unlocking or finishing an edit. */
@@ -33,15 +35,17 @@ internal data class PendingEntry(val target: EntryTarget, val date: LocalDate?) 
 internal fun scheduleEntryDate(
     request: EntryTarget,
     entryDate: LocalDate?,
-    today: LocalDate = LocalDate.now(campusTimeZone),
+    today: LocalDate = LocalDate.now(ServiceLocator.schoolCalendar.zone),
 ): LocalDate {
     val tomorrow = today.plusDays(1)
     return if (entryDate == tomorrow || (entryDate == null && request == EntryTarget.Tomorrow)) tomorrow else today
 }
 
-internal fun reminderEntryTarget(kind: String?, at: Long, today: LocalDate): EntryTarget? = when (kind) {
+internal fun reminderEntryTarget(
+    kind: String?, at: Long, today: LocalDate, zone: ZoneId = SchoolCalendar.Legacy.zone,
+): EntryTarget? = when (kind) {
     ReminderKind.COURSE.name -> {
-        val day = Instant.ofEpochMilli(at).atZone(campusTimeZone).toLocalDate()
+        val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
         if (day == today.plusDays(1)) EntryTarget.Tomorrow else EntryTarget.Schedule
     }
     ReminderKind.HOMEWORK.name -> EntryTarget.Homework

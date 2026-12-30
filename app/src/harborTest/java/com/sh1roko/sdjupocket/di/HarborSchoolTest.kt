@@ -8,6 +8,10 @@ import com.sh1roko.sdjupocket.data.backup.LocalScheduleArchive
 import com.sh1roko.sdjupocket.data.mapping.decodeIndex
 import com.sh1roko.sdjupocket.data.mapping.encodeIndex
 import com.sh1roko.sdjupocket.data.model.*
+import com.sh1roko.sdjupocket.data.repository.LocalSchedules
+import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
+import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
+import com.sh1roko.sdjupocket.data.repository.LocalTimetable
 import com.sh1roko.sdjupocket.data.session.AccountLifetime
 import com.sh1roko.sdjupocket.features.schedule.ScheduleCapabilities
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -46,7 +50,7 @@ class HarborSchoolTest {
         )),
         SchoolSource(harbor, SchoolAdapters(
             NoticeAdapter(news) { _, _ -> NoticeProviders({ news }) },
-            ScheduleAdapter(schedule) { _, _ -> schedule },
+            ScheduleAdapter(schedule, HarborSchedule.calendar) { _, _ -> schedule },
         )),
     )
     private val visits = schools.project { it.schedule }
@@ -100,15 +104,62 @@ class HarborSchoolTest {
         restored.close()
     }
 
+    @Test fun thirdTermAndSixthPeriodSurviveManualBackupAndOfflineRead() = runBlocking {
+        val term = AcademicTerm(2026, 3)
+        val day = LocalDate.parse("2027-05-03")
+        val sdju = visits.capture().adapter
+        assertFalse(sdju.format.acceptsBackup(term, "{}"))
+        assertTrue(schools.select(schools.state.value, harbor))
+        val adapter = visits.capture().adapter
+        val profile = adapter.calendar
+        assertEquals(term, profile.current(day))
+        assertEquals(term, profile.choices(day, emptyList()).first())
+        assertEquals(setOf(5, 6), profile.weekends)
+        val raw = "2026-2027-3|2027-05-03|12\n2027-05-03|F|航海实训|海港"
+        val index = adapter.format.decode(term, raw)
+        assertEquals(6, index.entriesOn(day.toString()).single().slot)
+        val rule = ScheduleRule(RuleKind.Add, weekday = 1, slot = 6, weeks = setOf(1),
+            name = "实训小组", term = day.toString())
+        val document = LocalSchedules(ScheduleOrigin.MANUAL, LocalTimetable(index.semester, rules = listOf(rule)))
+        val payload = LocalSchedulesCodec.encode(term, document, profile)
+        val archive = LocalScheduleArchive(harbor, adapter.format, profile)
+        val row = CourseBackup(LocalSchedulesCodec.key(term), 1L, payload)
+        val restored = archive.preflight(listOf(row)).single()
+        assertTrue(LocalScheduleArchive(SchoolId.Sdju, sdju.format).preflight(listOf(row)).isEmpty())
+        val snapshot = LocalSnapshot(1L, LocalSchedulesCodec.decode(term, restored.payload, profile), profile)
+        val runtime = scheduleRuntime(object : ScheduleSource {
+            override val schoolCalendar = profile
+            override suspend fun cached(term: AcademicTerm, readOnly: Boolean) =
+                if (term.number == 3 && readOnly) snapshot.result else null
+            override suspend fun cachedTermKeys() = listOf(term.key)
+            override suspend fun rules(): List<ScheduleRule> = error("No school rules for a manual timetable")
+        })
+        try {
+            val reader = runtime.app.child().service(Builtin.ScheduleData.id, ScheduleCapabilities.reader)
+            val window = reader.localWeek(day)
+            assertSame(profile, window.schoolCalendar)
+            assertEquals(term, window.termFor(day))
+            val lesson = window.entriesOn(day)!!.single()
+            assertEquals("实训小组", lesson.name)
+            assertEquals(6, lesson.slot)
+            assertEquals("19:00", lesson.startTime)
+            assertEquals("19:45", lesson.endTime)
+            assertEquals(0, scheduleReads)
+        } finally {
+            runtime.app.close()
+        }
+    }
+
     @Test fun sdkDocumentSurvivesHostBackupChecksAndOfflineWeekProjection() = runBlocking {
         assertTrue(schools.select(schools.state.value, harbor))
         val visit = visits.capture()
         val term = AcademicTerm(2026, 1)
         val doc = visit.adapter.open(accounts.generation, visit::check).fetch(term)
-        val archive = LocalScheduleArchive(harbor, visit.adapter.format)
+        val archive = LocalScheduleArchive(harbor, visit.adapter.format, visit.adapter.calendar)
         val backup = archive.forExport(CourseBackup(term.key, 1L, doc.payload))
         val row = archive.preflight(listOf(backup, backup.copy(term = "2026-2027-2"))).single()
         val local = object : ScheduleSource {
+            override val schoolCalendar = visit.adapter.calendar
             override suspend fun cached(term: AcademicTerm, readOnly: Boolean) =
                 if (term.key == row.term) ScheduleLoadResult(
                     visit.adapter.format.decode(term, row.payload), row.fetchedAt, fromCache = true,

@@ -3,14 +3,12 @@ package com.sh1roko.sdjupocket.ui.viewmodel
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.ScheduleInventory
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
 
 internal data class ScheduleSources(
     val term: AcademicTerm,
@@ -24,8 +22,10 @@ internal data class ScheduleSources(
     val schoolCount: Int?,
 )
 
-internal fun ScheduleInventory.describe(term: AcademicTerm): ScheduleSources {
-    val month = if (term.number == 1) LocalDate.of(term.startYear, 9, 1) else LocalDate.of(term.startYear + 1, 2, 15)
+internal fun ScheduleInventory.describe(
+    term: AcademicTerm,
+    calendar: SchoolCalendar = SchoolCalendar.Legacy,
+): ScheduleSources {
     val suggestion = when (data.active) {
         ScheduleOrigin.SCHOOL -> school?.semester
         ScheduleOrigin.MANUAL -> data.manual?.semester
@@ -35,8 +35,8 @@ internal fun ScheduleInventory.describe(term: AcademicTerm): ScheduleSources {
         term, revision, data.active, data.manual?.semester,
         data.manual?.rules.orEmpty().count { it.enabled && it.kind == RuleKind.Add },
         data.ics?.semester, data.ics?.lessons?.size ?: 0,
-        suggestion?.takeIf { term.containsStart(it.firstMonday) && it.teachingWeeks <= 30 }
-            ?: Semester(month.with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)), 18),
+        suggestion?.takeIf { calendar.containsStart(term, it.firstMonday) && it.teachingWeeks <= 30 }
+            ?: calendar.suggested(term).let { it.copy(teachingWeeks = minOf(it.teachingWeeks, 30)) },
         school?.size,
     )
 }

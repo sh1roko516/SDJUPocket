@@ -17,7 +17,9 @@ import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.TermStart
 import com.sh1roko.sdjupocket.data.repository.LocalSchedules
 import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
 import com.sh1roko.sdjupocket.data.repository.LocalTimetable
@@ -76,6 +78,37 @@ class SchoolBackupCodecTest {
         assertEquals(data.courses, restored.courses)
         assertEquals(data.rules, restored.rules)
         assertEquals(local, LocalSchedulesCodec.decode(term, restored.courses.last().payload))
+    }
+
+    @Test fun scopedRulesRoundTripAndAreCheckedAgainAgainstTheReceivingCalendar() {
+        val calendar = SchoolCalendar(
+            "测试学校", "东区", SchoolCalendar.Legacy.zone,
+            SchoolCalendar.Legacy.slots + ("19:30" to "20:15"),
+            listOf(TermStart(9), TermStart(1), TermStart(5)),
+        )
+        val summer = AcademicTerm(2026, 3)
+        val semester = calendar.suggested(summer)
+        val late = ScheduleRule(
+            RuleKind.Add, term = semester.firstMonday.toString(), weekday = 7, slot = 6,
+            weeks = setOf(1), name = "自习", updatedAt = 1L,
+        )
+        val local = LocalSchedules(ScheduleOrigin.MANUAL, manual = LocalTimetable(semester, rules = listOf(late)))
+        val row = CourseBackup(LocalSchedulesCodec.key(summer), 2L, LocalSchedulesCodec.encode(summer, local, calendar))
+        val data = sample(rules = listOf(late), courses = listOf(row))
+        val bytes = BackupCodec.encode(data, password)
+        val decoded = BackupCodec.decodeForSchool(bytes.inputStream(), password, owner, school)
+        val plan = BackupMerge(owner, decoded, LocalScheduleArchive(school, SdjuScheduleFormat, calendar))
+        assertEquals(listOf(late), plan.rules)
+        assertEquals(listOf(row), plan.courses)
+        assertThrows(BackupFailure::class.java) {
+            BackupMerge(owner, decoded, LocalScheduleArchive(school, SdjuScheduleFormat))
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(sample(SchoolId.Sdju, rules = listOf(late)), password)
+        }
+        assertThrows(BackupFailure::class.java) {
+            BackupCodec.encode(sample(rules = listOf(late.copy(slot = 16, span = 2))), password)
+        }
     }
 
     @Test fun sameStudentAtDifferentSchoolsCannotRestoreEachOthersCourses() {

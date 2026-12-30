@@ -31,7 +31,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.ui.viewmodel.CardSummaryState
 import com.sh1roko.sdjupocket.ui.viewmodel.CourseDay
 import com.sh1roko.sdjupocket.data.model.Semester
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
@@ -40,6 +40,7 @@ import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.ElectricitySummaryState
 import com.sh1roko.sdjupocket.ui.viewmodel.StudyUiState
 import java.time.LocalDate
+import java.time.LocalTime
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -130,33 +131,49 @@ internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomor
 
 @Composable
 private fun PreviewContent(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean) {
-    val date = remember { LocalDate.now(campusTimeZone) }
-    val now = remember { mutableStateOf(date.atTime(9, 50).atZone(campusTimeZone).toInstant()) }
-    val power = remember {
+    val school = ServiceLocator.schoolCalendar
+    val date = remember(school) { LocalDate.now(school.zone) }
+    val weeks = remember(school, date) { school.suggested(school.current(date)).teachingWeeks }
+    val demoWeek = minOf(5, weeks)
+    val now = remember(school, date) {
+        val first = school.slots.first()
+        val sample = school.slots.getOrNull(1)?.let {
+            maxOf(date.atTime(LocalTime.parse(first.second)), date.atTime(LocalTime.parse(it.first)).minusMinutes(10))
+        } ?: date.atTime(LocalTime.parse(first.first))
+        mutableStateOf(sample.atZone(school.zone).toInstant())
+    }
+    val power = remember(date) {
         ElectricitySummaryState(
             roomNo = "示例宿舍", electricityAvailable = true, remainingKwh = 86.54, estimatedDays = 14.7,
             yesterdayUsage = 4.26, powerDate = date.toString(),
         )
     }
-    val balance = remember {
+    val balance = remember(date) {
         CardSummaryState(
             cardAvailable = true, cardBalance = 56.8, balanceDate = date.toString(),
             todaySpend = 12.5, weekSpend = 63.2, monthSpend = 246.3,
         )
     }
     when (card) {
-        OverviewItem.Clock -> ClockFace(true, options, Semester(Semester.startOf(date, 5), 18))
-        OverviewItem.Schedule -> TodayScheduleCard(CourseDay(
-            entries = listOf(
-                ScheduleEntry(date.toString(), "程序设计", "实验楼 A201", "08:10", "09:40", 5, 1, teacher = "李老师"),
-                ScheduleEntry(date.toString(), "高等数学", "教学楼 C203", "10:00", "11:30", 5, 2, teacher = "陈老师", note = "带上习题册"),
-            ),
-        ), now, options, null, tomorrow)
+        OverviewItem.Clock -> ClockFace(true, options, Semester(Semester.startOf(date, demoWeek), weeks), school.zone)
+        OverviewItem.Schedule -> {
+            val preview = remember(school, date, tomorrow) {
+                val day = (if (tomorrow) date.plusDays(1) else date).toString()
+                CourseDay(entries = buildList {
+                    val (start, end) = school.slots.first()
+                    add(ScheduleEntry(day, "程序设计", "实验楼 A201", start, end, demoWeek, 1, teacher = "李老师"))
+                    school.slots.getOrNull(1)?.let { (next, finish) ->
+                        add(ScheduleEntry(day, "高等数学", "教学楼 C203", next, finish, demoWeek, 2, teacher = "陈老师", note = "带上习题册"))
+                    }
+                })
+            }
+            TodayScheduleCard(preview, now, options, null, tomorrow, school.zone)
+        }
         OverviewItem.Card -> CampusCardSummary(Modifier, balance, options, null)
         OverviewItem.Electricity -> ElectricitySummary(Modifier, power, options, null)
         OverviewItem.Station -> StationSummary(options, "2 件待取", "查看身份码与包裹详情", null)
         OverviewItem.Homework -> {
-            val state = remember {
+            val state = remember(now) {
                 val assignments = listOf("函数与极限" to "高等数学", "实验报告" to "大学物理", "阅读练习" to "大学英语")
                     .mapIndexed { i, (title, course) ->
                         StudyAssignment(title, course, null, now.value.plusSeconds(3600L * (6 + 24 * i)), false)
@@ -166,13 +183,13 @@ private fun PreviewContent(card: OverviewItem, options: OverviewOptions, tomorro
             HomeworkSummary(state, now, options, null)
         }
         OverviewItem.Exams -> {
-            val state = remember {
+            val state = remember(date) {
                 val exams = listOf("高等数学", "大学英语", "机械制图").mapIndexed { i, subject ->
                     Exam(subject, "期末考试", "${date.plusDays(i + 1L)} 09:00–11:00", "教学楼 A20$i", mapOf("座位号" to "1$i"))
                 }
                 AcademicState(listOf(ExamGroup(false, exams, emptyList())))
             }
-            ExamSummary(state, now, options, null)
+            ExamSummary(state, now, options, null, school.zone)
         }
         OverviewItem.Plan -> {
             val state = remember {

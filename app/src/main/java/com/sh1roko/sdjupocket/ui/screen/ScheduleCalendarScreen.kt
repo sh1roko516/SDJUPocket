@@ -57,7 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
-import com.sh1roko.sdjupocket.data.model.campusTimeZone
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.InkScrollPane
@@ -93,8 +93,9 @@ internal fun ScheduleCalendarScreen(
     onSelectWeek: (Int) -> Unit,
 ) {
     val clock = rememberCampusClock(active, tickMillis = 60_000L)
-    val today by remember(clock) {
-        derivedStateOf { clock.value.atZone(campusTimeZone).toLocalDate() }
+    val school = state.calendar
+    val today by remember(clock, school) {
+        derivedStateOf { clock.value.atZone(school.zone).toLocalDate() }
     }
     val semester = state.semester
     val thisWeek = semester.weekOf(today)
@@ -103,7 +104,7 @@ internal fun ScheduleCalendarScreen(
         title = "教学日历",
         onBack = onBack,
         actions = {
-            TermMenu(state.term, today, state.cachedTermKeys, onSelectTerm)
+            TermMenu(school, state.term, today, state.cachedTermKeys, onSelectTerm)
         },
     ) { insets ->
         InkScrollPane(
@@ -175,7 +176,10 @@ internal fun ScheduleCalendarScreen(
 }
 
 @Composable
-private fun TermMenu(selected: AcademicTerm, today: LocalDate, cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit) {
+private fun TermMenu(
+    school: SchoolCalendar, selected: AcademicTerm, today: LocalDate,
+    cachedKeys: List<String>, onSelect: (AcademicTerm) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     var height by remember { mutableIntStateOf(0) }
     val angle by animateFloatAsState(if (expanded) -90f else 90f, label = "term menu arrow")
@@ -194,8 +198,8 @@ private fun TermMenu(selected: AcademicTerm, today: LocalDate, cachedKeys: List<
             Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.size(14.dp).rotate(angle), tint = colors.primary)
         }
         TopBarMenu(expanded, height, onDismiss = { expanded = false }) {
-            val terms = remember(selected, today, cachedKeys) {
-                AcademicTerm.choices(today, cachedKeys + selected.key)
+            val terms = remember(school, selected, today, cachedKeys) {
+                school.choices(today, cachedKeys + selected.key)
             }
             Card(modifier = Modifier.width(248.dp), insideMargin = PaddingValues(4.dp)) {
                 LazyColumn(
@@ -262,7 +266,7 @@ private fun CalendarMonths(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
             ) {
-                MonthHeader(calendar)
+                MonthHeader(calendar, state.calendar)
                 for (week in calendar.weeks) {
                     CalendarWeekRow(month, week, weekToShow == week.number, today) { onSelectWeek(week.number) }
                 }
@@ -272,7 +276,7 @@ private fun CalendarMonths(
 }
 
 @Composable
-private fun MonthHeader(calendar: TeachingMonth) {
+private fun MonthHeader(calendar: TeachingMonth, school: SchoolCalendar) {
     val colors = MiuixTheme.colorScheme
     val month = calendar.month
     Row(
@@ -295,9 +299,9 @@ private fun MonthHeader(calendar: TeachingMonth) {
         )
     }
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        for (label in columnLabels) {
+        for ((weekday, label) in columnLabels.withIndex()) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text(label, style = MiuixTheme.textStyles.footnote2, color = colors.onSurfaceVariantSummary)
+                Text(label, style = MiuixTheme.textStyles.footnote2, color = weekdayHeaderColor(school, weekday))
             }
         }
     }
@@ -370,7 +374,7 @@ private fun CalendarWeekRow(
 
 @Composable
 private fun LessonDots(count: Int, color: Color) {
-    // More than five lessons can share the five timetable slots when courses overlap.
+    // Use a number when the narrow calendar column cannot fit more dots.
     if (count > 5) {
         Text("${count}次", style = MiuixTheme.textStyles.footnote2, color = color)
         return

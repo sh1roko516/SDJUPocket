@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.ui.component.CardFinish
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.ui.component.cardBackdrop
 import com.sh1roko.sdjupocket.ui.component.frostedFinish
 import com.sh1roko.sdjupocket.ui.component.liquid.vibrancy
@@ -58,18 +57,18 @@ internal fun BoxScope.ScheduleBackdrop(content: @Composable () -> Unit) {
 
 /** Clip one backdrop per week to the occupied cells, including multi-slot courses. */
 @Composable
-internal fun BoxScope.CourseBlur(days: List<ScheduleDay>) {
+internal fun BoxScope.CourseBlur(days: List<ScheduleDay>, slotCount: Int) {
     val backdrop = LocalScheduleBackdrop.current ?: return
     val style = LocalCardStyle.current
     if (style.effect == CardFinish.Liquid) return
     if (days.all { day -> day.cells.all { it.entry == null } }) return
     val density = LocalDensity.current
-    val mask = remember(days, density) {
+    val mask = remember(days, density, slotCount) {
         val gap = with(density) { 1.dp.roundToPx().toFloat() }
         val radius = CornerRadius(with(density) { COURSE_RADIUS.toPx() })
         GenericShape { size, direction ->
             val width = size.width / days.size
-            val height = size.height / ScheduleEntry.TIME_SLOTS.size
+            val height = size.height / slotCount
             days.forEachIndexed { index, day ->
                 val column = if (direction == LayoutDirection.Ltr) index else days.lastIndex - index
                 for (cell in day.cells) {

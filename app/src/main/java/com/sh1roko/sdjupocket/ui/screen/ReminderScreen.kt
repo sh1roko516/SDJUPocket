@@ -21,6 +21,7 @@ import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.ui.component.*
 import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -160,14 +161,14 @@ internal fun ReminderScreen(
     ) { page ->
         if (page == null) {
             ReminderList(
-                current, modules, permission, active && !locked && draft == null, back,
+                current, modules, coordinator.zone, permission, active && !locked && draft == null, back,
                 onPause = { save(saved.copy(paused = it)) },
                 onEdit = { selected = it }, onCheck = ::checkRules,
             )
         } else {
             val activation = page.kind.trialActivation(modules)
             ReminderRuleEditor(
-                page, saved, active && !locked && draft === page, operation == Operation.SAVE,
+                page, saved, coordinator.zone, active && !locked && draft === page, operation == Operation.SAVE,
                 permission, trial.takeIf { activation != null && draft === page }, back,
                 onSave = { save(saved.withRule(page.kind, page.rule)) },
                 onTrial = if (activation == null) null else ({
@@ -197,6 +198,7 @@ internal fun ReminderScreen(
 private fun ReminderList(
     state: ReminderState,
     modules: ModuleSnapshot,
+    zone: ZoneId,
     permission: @Composable () -> Unit,
     enabled: Boolean,
     back: () -> Unit,
@@ -235,12 +237,12 @@ private fun ReminderList(
                 }
             }
         }
-        SettingsSection("最近检查 · 北京时间") {
+        SettingsSection("最近检查 · ${zone.reminderLabel}") {
             ReminderKind.entries.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
                 val record = state.last[kind]
                 val last = if (settings.shouldRead(kind, modules)) record else record?.copy(nextAt = null)
-                SettingsRow(kind.title, subtitle = last?.description() ?: "尚未检查")
+                SettingsRow(kind.title, subtitle = last?.description(zone) ?: "尚未检查")
             }
             if (ReminderKind.entries.any { settings.shouldRead(it, modules) }) {
                 SettingsRowDivider()
@@ -255,11 +257,15 @@ private fun ReminderList(
     }
 }
 
-private val reminderTime = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ReminderEngine.DEFAULT_ZONE)
+internal val ZoneId.reminderLabel: String
+    get() = if (this == ReminderEngine.DEFAULT_ZONE) "北京时间" else "校区时间 · $id"
 
-internal fun ReminderRecord.description(): String = buildString {
-    append(reminderTime.format(Instant.ofEpochMilli(at)))
+private val reminderTime = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+internal fun ReminderRecord.description(zone: ZoneId = ReminderEngine.DEFAULT_ZONE): String = buildString {
+    val formatter = reminderTime.withZone(zone)
+    append(formatter.format(Instant.ofEpochMilli(at)))
     append(" · ").append(reason.label)
     if (count > 0) append(" ").append(count).append(" 条")
-    if (nextAt != null) append("\n预计下次检查 ").append(reminderTime.format(Instant.ofEpochMilli(nextAt)))
+    if (nextAt != null) append("\n预计下次检查 ").append(formatter.format(Instant.ofEpochMilli(nextAt)))
 }

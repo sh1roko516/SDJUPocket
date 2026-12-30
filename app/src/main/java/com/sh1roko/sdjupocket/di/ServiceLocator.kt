@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.di
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import android.content.Context
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
@@ -107,7 +108,7 @@ object ServiceLocator {
     private val schools by lazy {
         val sdju = SchoolAdapters(
             sdjuNotices(sessionStore) { credentialStore },
-            ScheduleAdapter(SdjuScheduleFormat) { generation, checkAccess ->
+            ScheduleAdapter(SdjuScheduleFormat, SdjuScheduleFormat.calendar) { generation, checkAccess ->
                 SdjuScheduleSource { month ->
                     checkAccess()
                     sessionManager.run(SessionManager.Scope.JWGL, generation) {
@@ -120,6 +121,8 @@ object ServiceLocator {
         )
         SchoolSources(SchoolSource(SchoolId.Sdju, sdju), onChange = CampusDataChanges::notifyChanged)
     }
+    internal val schoolCalendar: SchoolCalendar
+        get() = if (::appContext.isInitialized) schools.state.value.source.adapter.schedule.calendar else SchoolCalendar.Legacy
     internal val schoolChanges: StateFlow<SchoolSources.Visit<*>> get() = schools.state
 
     internal fun backupRepository(settings: SettingsStore): BackupRepository {

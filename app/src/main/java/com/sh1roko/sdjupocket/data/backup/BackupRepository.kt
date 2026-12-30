@@ -37,7 +37,7 @@ internal class BackupRepository(
     private val resolver = appContext.contentResolver
     private val reminders = ReminderCoordinator(appContext, owner, generation)
 
-    private val schedule = LocalScheduleArchive(visit.id, visit.adapter.format)
+    private val schedule = LocalScheduleArchive(visit.id, visit.adapter.format, visit.adapter.calendar)
     val schoolDataOnly = visit.id != SchoolId.Sdju
 
     fun isCurrent() = visit.current() && generation == session.generation && session.isLoggedIn && session.loginName == owner

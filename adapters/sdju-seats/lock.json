@@ -1,7 +1,7 @@
 {
-  "revision": "9ad0d78787e894d25b44a8eaccd20ecd552931a4",
-  "sdkRevision": "08db5f3ec6431eb9b50725dce1278c4a28f3129b",
-  "adapterApi": "0.1.0",
+  "revision": "59e5335d0566b5dbd2f16300e0f294b3ec1a8059",
+  "sdkRevision": "0ce92d18e3534617ed5ab83dfd7c90738b6801ae",
+  "adapterApi": "0.2.0",
   "version": "0.1.0",
   "contracts": {
     "SeatService.kt": "b17dfbf65ad793ed72898b2345ce85a4d3d3bfaa3cb5373f858d0382a0d0588d",

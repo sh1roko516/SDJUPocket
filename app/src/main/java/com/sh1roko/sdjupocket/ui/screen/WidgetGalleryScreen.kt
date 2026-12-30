@@ -35,10 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sh1roko.sdjupocket.data.local.SettingsStore
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
 import com.sh1roko.sdjupocket.data.model.ScheduleRules
-import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
@@ -54,7 +54,8 @@ import com.sh1roko.sdjupocket.widget.WidgetKind
 import com.sh1roko.sdjupocket.widget.WidgetPower
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.time.LocalDateTime
+import java.time.LocalDate
+import java.time.LocalTime
 
 private const val MANUAL_ADD = "长按桌面空白处，在小组件中找到「口袋电机」并拖到桌面。"
 
@@ -69,7 +70,8 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
             false
         }
     }
-    val sample = remember { previewData() }
+    val visit by ServiceLocator.schoolChanges.collectAsState()
+    val sample = remember(visit) { previewData(ServiceLocator.schoolCalendar) }
     val add: (WidgetKind) -> Unit = { kind ->
         val requested = runCatching {
             manager?.requestPinAppWidget(ComponentName(context, kind.provider), null, null) == true
@@ -192,7 +194,7 @@ private fun WidgetPreview(
     val height = if (kind == WidgetKind.Week) 296 else 144
     val label = stringResource(kind.title)
     Column(modifier) {
-        key(kind, LocalConfiguration.current) {
+        key(kind, LocalConfiguration.current, sample) {
             Crossfade(
                 targetState = style,
                 modifier = Modifier.fillMaxWidth().height(height.dp).clearAndSetSemantics { contentDescription = label },
@@ -213,7 +215,7 @@ private fun WidgetPreview(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(kind.cells, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            val modules by com.sh1roko.sdjupocket.di.ServiceLocator.modules.state.collectAsState()
+            val modules by ServiceLocator.modules.state.collectAsState()
             val paused = kind.disabledMessage(modules) != null
             TopBarAction(if (paused) "模块已停用" else "添加", enabled = !paused) { add(kind) }
         }
@@ -221,13 +223,14 @@ private fun WidgetPreview(
 }
 
 // Use the launcher's actual layout and rendering code, with a fixed, fictional teaching week.
-private fun previewData(): WidgetData {
-    val semester = Semester.Legacy
-    val dates = semester.datesOf(5)
-    val builder = ScheduleIndex.Builder(semester)
+private fun previewData(calendar: SchoolCalendar): WidgetData {
+    val semester = calendar.suggested(calendar.current(LocalDate.now(calendar.zone)))
+    val week = minOf(5, semester.teachingWeeks)
+    val dates = semester.datesOf(week)
+    val builder = ScheduleIndex.Builder(semester, calendar)
     fun lesson(day: Int, slot: Int, name: String, place: String = "") {
-        val (start, end) = ScheduleEntry.TIME_SLOTS[slot - 1]
-        builder.add(dates[day - 1].toString(), 5, name, place, start, end)
+        val (start, end) = calendar.slots.getOrNull(slot - 1) ?: return
+        builder.add(dates[day - 1].toString(), week, name, place, start, end)
     }
     lesson(1, 1, "大学英语")
     lesson(1, 4, "机械制图")
@@ -237,12 +240,13 @@ private fun previewData(): WidgetData {
     lesson(3, 2, "高等数学", "C 教学楼 203")
     lesson(3, 4, "大学英语", "B 教学楼 305")
     lesson(4, 1, "高等数学")
-    lesson(4, 5, "创新实践")
+    if (calendar.slots.size > 1) lesson(4, calendar.slots.size, "创新实践")
     lesson(5, 2, "机械制图")
     lesson(5, 3, "大学物理")
-    val now = LocalDateTime.of(dates[2], java.time.LocalTime.of(9, 50))
+    val start = LocalTime.parse((calendar.slots.getOrNull(1) ?: calendar.slots.first()).first)
+    val now = dates[2].atTime(start).minusMinutes(10).coerceAtLeast(dates[2].atStartOfDay())
     return WidgetData(
-        WidgetAgenda.from(builder.build(), ScheduleRules(emptyList(), semester), now),
+        WidgetAgenda.from(builder.build(), ScheduleRules(emptyList(), semester, calendar), now),
         WidgetPower(86.54, now.toLocalDate().toString(), 4.26),
         roomConfigured = true,
     )

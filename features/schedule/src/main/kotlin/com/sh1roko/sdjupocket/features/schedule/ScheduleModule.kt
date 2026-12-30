@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.features.schedule
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
@@ -63,14 +64,8 @@ class ScheduleModule : PocketModule {
     }
 }
 
-/** Include a late start plus up to 30 teaching weeks, as well as early August/January starts. */
-fun adjacentTerm(date: LocalDate): AcademicTerm? = when (date.monthValue) {
-    1 -> AcademicTerm(date.year - 1, 2)
-    in 2..5 -> AcademicTerm(date.year - 1, 1)
-    8 -> AcademicTerm(date.year, 1)
-    in 9..11 -> AcademicTerm(date.year - 1, 2)
-    else -> null
-}
+/** Compatibility entry point for the original two-term calendar. */
+fun adjacentTerm(date: LocalDate): AcademicTerm? = SchoolCalendar.Legacy.adjacent(date).firstOrNull()
 
 suspend fun readScheduleWindow(source: ScheduleSource, date: LocalDate, includeTomorrow: Boolean): ScheduleWindow =
     readDays(source, if (includeTomorrow) listOf(date, date.plusDays(1)) else listOf(date))
@@ -82,14 +77,18 @@ internal suspend fun readScheduleWeek(source: ScheduleSource, date: LocalDate, i
 }
 
 private suspend fun readDays(source: ScheduleSource, days: List<LocalDate>): ScheduleWindow {
-    val terms = days.mapTo(linkedSetOf()) { AcademicTerm.current(it) }
+    val calendar = source.schoolCalendar
+    val terms = days.mapTo(linkedSetOf()) { calendar.current(it) }
     val loaded = mutableMapOf<AcademicTerm, ScheduleLoadResult>()
     for (term in terms) source.cached(term, readOnly = true)?.let { loaded[term] = it }
     for (day in days) {
-        val adjacent = adjacentTerm(day) ?: continue
-        val index = loaded[AcademicTerm.current(day)]?.schedule
+        val index = loaded[calendar.current(day)]?.schedule
         if (index != null && index.semester.weekOf(day) in 1..index.totalWeeks) continue
-        if (terms.add(adjacent)) source.cached(adjacent, readOnly = true)?.let { loaded[adjacent] = it }
+        for (adjacent in calendar.adjacent(day)) {
+            if (terms.add(adjacent)) source.cached(adjacent, readOnly = true)?.let { loaded[adjacent] = it }
+            val other = loaded[adjacent]?.schedule ?: continue
+            if (other.semester.weekOf(day) in 1..other.totalWeeks) break
+        }
     }
     val school = loaded.filterValues { it.origin == ScheduleOrigin.SCHOOL }.keys
     val rows = try {
@@ -99,7 +98,7 @@ private suspend fun readDays(source: ScheduleSource, days: List<LocalDate>): Sch
     } catch (error: Exception) {
         if (school.size == loaded.size) throw error
         // Keep coverage for term selection, but never reveal a school day without its hide rules.
-        return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, emptyList()) }, unavailable = school)
+        return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, emptyList()) }, unavailable = school, schoolCalendar = calendar)
     }
-    return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, rows) })
+    return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, rows) }, schoolCalendar = calendar)
 }

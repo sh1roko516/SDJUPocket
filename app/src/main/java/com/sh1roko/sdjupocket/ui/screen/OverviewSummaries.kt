@@ -23,6 +23,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
@@ -107,19 +108,20 @@ internal fun clockTime(time: LocalTime, options: OverviewOptions): String {
 }
 
 @Composable
-internal fun ClockSummary(active: Boolean, semester: Semester?, options: OverviewOptions) {
+internal fun ClockSummary(active: Boolean, semester: Semester?, options: OverviewOptions, zone: ZoneId) {
     AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
-        ClockFace(active, options, semester)
+        ClockFace(active, options, semester, zone)
     }
 }
 
 @Composable
-internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Semester?) {
+internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Semester?, zone: ZoneId) {
     // Keep second ticks local. Course and assignment summaries run on the slower page clock.
     val seconds = options[OverviewOption.Seconds]
     val instant by rememberCampusClock(active, if (seconds) 1_000L else 60_000L)
+    // Keep the personal clock on device time. Teaching weeks follow the same date as the timetable.
     val now = instant.atZone(ZoneId.systemDefault())
-    val week = semester?.let { it.weekOf(instant.atZone(com.sh1roko.sdjupocket.data.model.campusTimeZone).toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
+    val week = semester?.let { it.weekOf(instant.atZone(zone).toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val dialSize = if (maxWidth < 260.dp) 56.dp else 76.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -174,11 +176,14 @@ private fun AcademicStatus(state: AcademicState<*>) {
 }
 
 @Composable
-internal fun ExamSummary(state: AcademicState<List<ExamGroup>>, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?) {
+internal fun ExamSummary(
+    state: AcademicState<List<ExamGroup>>, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?,
+    zone: ZoneId = ServiceLocator.schoolCalendar.zone,
+) {
     OverviewCard(OverviewItem.Exams.title, OverviewItem.Exams.icon, onOpen) {
         state.data?.let { groups ->
             val now by clock
-            val pending = remember(groups, now) { upcomingExams(groups, now.atZone(ZoneId.of("Asia/Shanghai")).toLocalDateTime()) }
+            val pending = remember(groups, now, zone) { upcomingExams(groups, now.atZone(zone).toLocalDateTime()) }
             if (pending.isEmpty()) OverviewDetail("暂无待参加的考试")
             val shown = pending.take(if (options[OverviewOption.MoreExams]) 3 else 1)
             shown.forEachIndexed { i, exam ->

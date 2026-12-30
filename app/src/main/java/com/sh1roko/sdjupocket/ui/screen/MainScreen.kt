@@ -343,6 +343,7 @@ private fun SignedInScreen(
             state = catalog,
             currentModules = { moduleStore.current },
             nextCourse = { now -> nextLocalCourse(account, generation, school, now) },
+            zone = ServiceLocator.schoolCalendar.zone,
         ) {
             school.current() && installed.value === catalog && session.generation == generation && session.loginName == account
         }

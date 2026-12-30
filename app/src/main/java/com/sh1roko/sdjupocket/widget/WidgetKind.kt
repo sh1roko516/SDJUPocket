@@ -12,7 +12,6 @@ import com.sh1roko.sdjupocket.MainActivity
 import com.sh1roko.sdjupocket.R
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.local.WidgetOption
-import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import java.util.Locale
 
 internal enum class WidgetKind(
@@ -116,10 +115,6 @@ internal enum class WidgetKind(
         const val EXTRA_KIND = "widget_kind"
         const val EXTRA_TARGET_DATE = "widget_date"
 
-        private val rows = intArrayOf(R.id.widget_row_0, R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3, R.id.widget_row_4)
-        private val times = intArrayOf(R.id.widget_time_0, R.id.widget_time_1, R.id.widget_time_2, R.id.widget_time_3, R.id.widget_time_4)
-        private val names = intArrayOf(R.id.widget_lesson_0, R.id.widget_lesson_1, R.id.widget_lesson_2, R.id.widget_lesson_3, R.id.widget_lesson_4)
-        private val places = intArrayOf(R.id.widget_place_0, R.id.widget_place_1, R.id.widget_place_2, R.id.widget_place_3, R.id.widget_place_4)
         private val days = intArrayOf(R.id.widget_day_0, R.id.widget_day_1, R.id.widget_day_2, R.id.widget_day_3, R.id.widget_day_4, R.id.widget_day_5, R.id.widget_day_6)
         private val cells = intArrayOf(R.id.widget_cell_0, R.id.widget_cell_1, R.id.widget_cell_2, R.id.widget_cell_3, R.id.widget_cell_4, R.id.widget_cell_5, R.id.widget_cell_6)
 
@@ -162,7 +157,7 @@ internal enum class WidgetKind(
         }
 
         private fun RemoteViews.daily(context: Context, palette: WidgetPalette, agenda: WidgetAgenda?, height: Int, style: WidgetAppearance) {
-            val count = dayRowCount(height, context.resources.configuration.fontScale)
+            val count = dayRowCount(height, context.resources.configuration.fontScale, agenda?.calendar?.slots?.size ?: 1)
             val hideFinished = style[WidgetOption.DayRemaining]
             val lessons = agenda?.visibleToday(count, hideFinished).orEmpty()
             val date = agenda?.now?.toLocalDate()
@@ -174,19 +169,21 @@ internal enum class WidgetKind(
             visible(R.id.widget_badge, agenda != null && style[WidgetOption.DayBadge])
             palette.badge(this, ongoing)
             setTextViewText(R.id.widget_badge, heading)
-            rows.indices.forEach { i ->
-                val entry = lessons.getOrNull(i)
-                visible(rows[i], entry != null)
-                setTextViewText(times[i], entry?.startTime?.take(5).orEmpty())
-                setTextViewText(names[i], entry?.name.orEmpty())
-                val place = entry?.place.orEmpty().takeIf { style[WidgetOption.DayPlace] }.orEmpty()
-                visible(places[i], place.isNotBlank())
-                setTextViewText(places[i], place)
-                val live = entry != null && agenda?.ongoing(entry) == true
-                palette.timeDivider(this, times[i])
-                palette.text(this, times[i], if (live) palette.secondary else palette.primary)
-                palette.text(this, names[i], if (live) palette.secondary else palette.ink)
-                palette.text(this, places[i], palette.muted)
+            removeAllViews(R.id.widget_day_grid)
+            visible(R.id.widget_day_grid, lessons.isNotEmpty())
+            lessons.forEach { entry ->
+                val row = RemoteViews(context.packageName, R.layout.widget_today_row)
+                row.setTextViewText(R.id.widget_time, entry.startTime.take(5))
+                row.setTextViewText(R.id.widget_lesson, entry.name)
+                val place = entry.place.takeIf { style[WidgetOption.DayPlace] }.orEmpty()
+                row.visible(R.id.widget_place, place.isNotBlank())
+                row.setTextViewText(R.id.widget_place, place)
+                val live = agenda?.ongoing(entry) == true
+                palette.timeDivider(row, R.id.widget_time)
+                palette.text(row, R.id.widget_time, if (live) palette.secondary else palette.primary)
+                palette.text(row, R.id.widget_lesson, if (live) palette.secondary else palette.ink)
+                palette.text(row, R.id.widget_place, palette.muted)
+                addView(R.id.widget_day_grid, row)
             }
         }
 
@@ -220,16 +217,24 @@ internal enum class WidgetKind(
                 palette.tint(this, id, R.color.widget_monet_active)
                 palette.text(this, id, if (i == agenda.dayIndex) palette.onActive else palette.muted)
             }
-            val lines = weekCellLines(height, context.resources.configuration.fontScale)
-            ScheduleEntry.TIME_SLOTS.forEachIndexed { index, (time, _) ->
+            val slots = agenda.calendar.slots
+            val scale = context.resources.configuration.fontScale
+            val ranges = weekRows(height, scale, slots.size)
+            val lines = weekCellLines(height, scale, ranges.size)
+            ranges.forEach { range ->
                 val row = RemoteViews(context.packageName, R.layout.widget_week_row)
-                row.setTextViewText(R.id.widget_slot, if (style[WidgetOption.WeekSlots]) "时段${index + 1}" else time)
+                val time = slots[range.first - 1].first
+                val label = weekSlotLabel(range, time, style[WidgetOption.WeekSlots])
+                row.setTextViewText(R.id.widget_slot, label)
+                row.setContentDescription(R.id.widget_slot, "$time 至 ${slots[range.last - 1].second}")
                 palette.text(row, R.id.widget_slot, palette.muted)
                 cells.forEachIndexed { day, id ->
-                    val matches = agenda.cell(day, index + 1)
+                    val matches = agenda.cell(day, range)
                     val first = matches.firstOrNull()
                     val live = matches.any(agenda::ongoing)
-                    val text = weekCellText(matches, style[WidgetOption.WeekPlace], lines, width)
+                    val text = weekCellText(
+                        matches, style[WidgetOption.WeekPlace], lines, width, merged = range.first != range.last,
+                    )
                     if (first != null && lines < 3) row.setInt(id, "setMaxLines", lines)
                     row.setTextViewText(id, text.label)
                     row.setContentDescription(id, text.description)

@@ -18,12 +18,13 @@ cd build/harbor
 回到口袋电机主仓根目录。以下路径假设两个仓库位于同一父目录，亦可传入绝对路径。测试会直接运行 JAR 内的 JVM 代码，只使用从已审核源码构建的示例。请选择普通运行包，源码包与包含重复接口的包均不适用。
 
 ```sh
-./gradlew :app:testDebugUnitTest -PharborAdapterJar=../SDJUPocket-SDK/build/harbor/build/libs/harbor-adapter-0.1.0.jar --tests '*HarborSchoolTest'
+./gradlew :app:testDebugUnitTest -PharborAdapterJar=../SDJUPocket-SDK/build/harbor/build/libs/harbor-adapter-0.2.0.jar --tests '*HarborSchoolTest'
 ```
 
-预期两个用例均通过。
+预期三个用例均通过。
 
 1. 在同一次学校选择中切换资讯与课表。切走再切回后，旧请求、旧文章句柄失效，已缓存的标题可在不刷新时读取。不支持的栏目不访问数据源。
 2. 按海港学院的本地日期读取课表，校验备份学期并投影到离线周视图，保留真实起止时间。整个过程仅读取一次原始课表。
+3. 用第三学期的第六时段检验校历和手动规则。恢复后仍在 19:00 至 19:45 上课，离线读取不访问教务。上海电机学院的双学期校历拒绝这份记录。
 
-`harborAdapterJar` 只影响本地单元测试。默认构建不读取 SDK 旁仓，APK 不包含该示例。当前接口沿用主应用的双学期和五时段网格。示例自行换算当地日期，主应用的全局时间、提醒与系统桌面组件仍使用原校时区。本测试不涵盖真实学校认证、线上请求或原生模块的应用内更新。
+`harborAdapterJar` 只影响本地单元测试。默认构建不读取 SDK 旁仓，APK 不包含该示例。示例使用东京时区、三个学期和六个时段，休息日为周五和周六。本测试不涵盖真实学校认证、线上请求或原生模块的应用内更新。

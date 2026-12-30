@@ -14,9 +14,12 @@ import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleRule
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.model.TermStart
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,6 +27,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetDataTest {
+    @Test fun thirdTermWeekendAndLateSlotSurviveCalendarChanges() {
+        val calendar = SchoolCalendar(
+            "测试学校", "东区", ZoneId.of("Asia/Tokyo"),
+            SchoolCalendar.Legacy.slots + ("19:30" to "20:15"),
+            listOf(TermStart(9), TermStart(1), TermStart(5)), weekends = setOf(5, 6, 7),
+        )
+        val term = AcademicTerm(2026, 3)
+        val date = LocalDate.of(2027, 5, 9) // Sunday of week one.
+        val index = ScheduleIndex.Builder(calendar.suggested(term), calendar).apply {
+            add(date.toString(), 1, "实训", "", "19:30", "20:15")
+        }.build()
+        val projection = ScheduleProjection(ScheduleLoadResult(index, 1L, true), emptyList())
+        val agenda = WidgetAgenda.from(ScheduleWindow(mapOf(term to projection)), date.atTime(19, 0))
+        assertEquals(6, agenda.calendar.slots.size)
+        assertEquals("实训", agenda.cell(6, 6).single().name)
+        assertEquals("实训", agenda.cell(6, 5..6).single().name)
+        assertEquals(date.atTime(19, 30), agenda.nextChange())
+        assertEquals(6, dayRowCount(380, 1f, agenda.calendar.slots.size))
+        assertEquals(6, weekRows(250, 1f, agenda.calendar.slots.size).size)
+        assertEquals(5, dayRowCount(380, 1f))
+    }
+
+    @Test fun compactWeekRowsCoverEverySlotOnceEvenAtLargeFontScale() {
+        for (slots in 1..16) {
+            val compact = weekRows(250, 2f, slots)
+            assertEquals((1..slots).toList(), compact.flatMap { it.toList() })
+            assertTrue(compact.all { !it.isEmpty() })
+            assertTrue(weekCellLines(250, 2f, compact.size) >= 1)
+            assertEquals(slots, weekRows(480, 1f, slots).size)
+        }
+        assertTrue(weekRows(250, 2f, 16).size < 16)
+        assertEquals(16, dayRowCount(480, 1f, 16))
+    }
+
     @Test fun tomorrowShortcutFollowsTheCampusDateAtTapTime() {
         val today = LocalDate.of(2026, 12, 31)
         val date = "2027-01-01"
@@ -76,6 +113,22 @@ class WidgetDataTest {
     private fun agenda(time: String, day: Long = 0, vararg rules: ScheduleRule): WidgetAgenda {
         val window = ScheduleWindow(mapOf(AcademicTerm.current(monday) to projection(index, *rules)))
         return WidgetAgenda.from(window, monday.plusDays(day).atTime(LocalTime.parse(time)))
+    }
+
+    @Test fun mergedRowsUseSlotRangesAndSpeakEachActualLessonTime() {
+        val range = weekRows(250, 2f, 16).first()
+        assertEquals(1..2, range)
+        for (showSlots in listOf(false, true)) {
+            assertEquals("1–2", weekSlotLabel(range, "08:10", showSlots))
+        }
+        assertEquals("08:10", weekSlotLabel(1..1, "08:10", false))
+        assertEquals("时段1", weekSlotLabel(1..1, "08:10", true))
+        val week = agenda("08:09")
+        val lateOnly = weekCellText(week.cell(1, range), false, merged = true)
+        assertEquals(WeekCellText("次日课程", "次日课程 10:00 至 11:30"), lateOnly)
+        val both = weekCellText(week.cell(0, range), true, merged = true)
+        assertEquals("课程0 08:10 至 09:40 教室，课程1 10:00 至 11:30 教室", both.description)
+        assertFalse("教室" in weekCellText(week.cell(0, range), false, merged = true).description)
     }
 
     @Test fun weeklyCellsBoundTheSizeOfOverlappingImportsAndRespectHiddenPlaces() {

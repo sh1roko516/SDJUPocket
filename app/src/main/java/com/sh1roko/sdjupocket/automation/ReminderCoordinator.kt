@@ -5,6 +5,7 @@ import android.content.Context
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,6 +16,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     private val app = context.applicationContext
     private val session = ServiceLocator.sessionStore
     private val school = ServiceLocator.schoolChanges.value
+    val zone = ServiceLocator.schoolCalendar.zone
     private val store = ReminderStore.create(app) { publish -> current { school.commit(publish) } }
     private val notifications = ReminderNotifications(app)
 
@@ -75,7 +77,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
         val modules = ServiceLocator.modules.current
         val settings = state.settings
         val revision = CampusDataChanges.revision
-        val input = reminderInputs(owner, generation, school, modules, System.currentTimeMillis(), settings)
+        val input = reminderInputs(owner, generation, school, modules, System.currentTimeMillis(), settings, zone)
         val now = System.currentTimeMillis()
         val allowed = notificationsAllowed(app)
         val active = ReminderKind.entries.filter { settings.shouldRead(it, modules) }.toSet()
@@ -96,9 +98,10 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
             ReminderStore.create(app) { publish -> account(publish) }.save(owner, it)
         }) { receipts ->
             val evaluation = ReminderEngine.evaluate(
-                owner, state, input, now, notificationsAllowed = allowed, preview = preview, receipts = receipts,
+                owner, state, input, now, zone = zone,
+                notificationsAllowed = allowed, preview = preview, receipts = receipts,
             ) { action ->
-                guarded { action.kind in active && notifications.send(action, now, input) }
+                guarded { action.kind in active && notifications.send(action, now, input, zone) }
             }
             val checked = if (allowed) evaluation else {
                 val records = evaluation.records.mapValues { (_, record) ->
@@ -112,7 +115,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
             checked
         }
         if (preview) return guarded { result }
-        val at = reminderWakeAt(result.nextAt, ReminderKind.COURSE in active, now)
+        val at = reminderWakeAt(result.nextAt, ReminderKind.COURSE in active, now, zone)
         guarded { notifications.schedule(if (allowed && active.isNotEmpty()) at else null) }
         return result
     }
@@ -147,9 +150,11 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     }
 }
 
-internal fun reminderWakeAt(next: Long?, courses: Boolean, now: Long): Long? {
+internal fun reminderWakeAt(
+    next: Long?, courses: Boolean, now: Long, zone: ZoneId = ReminderEngine.DEFAULT_ZONE,
+): Long? {
     // Day rollover may introduce a new course even when the current window is empty.
-    val tomorrow = if (courses) Instant.ofEpochMilli(now).atZone(ReminderEngine.DEFAULT_ZONE)
-        .toLocalDate().plusDays(1).atStartOfDay(ReminderEngine.DEFAULT_ZONE).toInstant().toEpochMilli() else null
+    val tomorrow = if (courses) Instant.ofEpochMilli(now).atZone(zone)
+        .toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() else null
     return listOfNotNull(next, tomorrow).minOrNull()?.coerceAtLeast(now + 30_000L)
 }

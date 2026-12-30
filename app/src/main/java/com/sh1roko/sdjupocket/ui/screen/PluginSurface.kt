@@ -28,6 +28,8 @@ import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /** Every configured instance remains tied to the exact binding admitted by this surface. */
@@ -85,6 +87,7 @@ internal class PluginSurface(
     val state: PluginState? = null,
     private val currentModules: () -> ModuleSnapshot? = { null },
     private val nextCourse: suspend (LocalDateTime) -> ScheduleEntry? = { null },
+    val zone: ZoneId = campusTimeZone,
     val current: () -> Boolean = { false },
 ) {
     val cards = buildMap<String, CardBinding> {
@@ -187,13 +190,16 @@ internal fun nextCourseText(entry: ScheduleEntry, now: LocalDateTime): String? {
 }
 
 /** Projection never carries seat, place, account identifiers, credentials or server error text. */
-internal fun nextExamText(groups: List<ExamGroup>, now: Instant): String? {
-    val local = now.atZone(campusTimeZone).toLocalDateTime()
+internal fun nextExamText(groups: List<ExamGroup>, now: Instant, zone: ZoneId = campusTimeZone): String? {
+    val current = now.atZone(zone)
+    val local = current.toLocalDateTime()
     val pending = examStarts(groups, local)
     val next = pending.firstOrNull { it.second > local && it.second.toLocalTime() != java.time.LocalTime.MAX }
         ?: return pending.firstOrNull { it.second.toLocalTime() == java.time.LocalTime.MAX }
             ?.let { "${it.first.title.limitedPluginTitle()} · 时间待公布" }
-    val minutes = Duration.between(local, next.second).minusNanos(1).toMinutes() + 1
+    // If the local hour repeats, prefer the current offset so a later start never appears overdue.
+    val start = ZonedDateTime.ofLocal(next.second, zone, current.offset).toInstant()
+    val minutes = Duration.between(now, start).minusNanos(1).toMinutes() + 1
     val hours = (minutes + 59L) / 60L
     val wait = when {
         minutes >= 1440 -> "${hours / 24} 天 ${hours % 24} 小时"
@@ -224,7 +230,9 @@ internal fun ExtensionSummary(
             val now by clock
             when {
                 exams.data != null -> {
-                    val value = remember(exams.data, now) { nextExamText(exams.data.orEmpty(), now) }
+                    val value = remember(exams.data, now, surface.zone) {
+                        nextExamText(exams.data.orEmpty(), now, surface.zone)
+                    }
                     if (exams.error == null) value else (value ?: "暂无待参加的考试") + " · 缓存，更新失败"
                 }
                 exams.error != null -> "暂时无法更新考试安排"

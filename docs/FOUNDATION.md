@@ -139,7 +139,7 @@
 
 `ScheduleService.localWindow` 按上海日期查今天和明天。`localWeek` 依次投影周一到周日，周日需要下一节时还可读取下周一。两个方法均只读，每个学期在一次投影中最多读一次。无缓存、规则不可用和当天无课分别处理。桌面周课表在密集重叠时显示前三门及剩余数量，约束标题、地点和无障碍文字的长度，详情仍保留全部课程。两个接口均供应用内模块使用。
 
-名义学期不覆盖当天时，在可能跨学期的月份尝试相邻学期。最多 30 周的本地学期可能延续至 5 月或 11 月。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
+课表使用学校访问对象绑定的校历。名义学期不覆盖当天时，先查允许提前开学的下一学期，再按时间从近到远查询仍可能覆盖该日的历史课表，一旦找到有效教学周便停止。对多个短学期，最多 30 周的本地课表可能延续到第三个学期。每个候选学期在同一周视图中只读一次。提醒忽略未来时间戳，教务缓存满七天后不再用于提醒。小组件可显示进行中的课，外部卡片只显示尚未开始的课名与时间。插件 API 2 的 `schedule.next.read` 由宿主单独授权，插件拿不到 Kotlin 服务对象、教室、教师、备注或原始课表。
 
 [ScheduleHostTest](../app/src/test/java/com/sh1roko/sdjupocket/di/ScheduleHostTest.kt)使用本地 ICS 样例和合成课表，验证可选刷新、切换、失败保留、回退与跨学期。实际文件通过 [IcsImport](../features/schedule/src/main/kotlin/com/sh1roko/sdjupocket/features/schedule/IcsImport.kt) 在 JVM 层解析，覆盖时区转换、每周重复、例外日期和去重。[内置目录](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt)登记各账号服务时核对模块 ID、账号作用域和实际提供的接口。
 
@@ -306,7 +306,7 @@ try {
 
 ## 声明式插件页面
 
-内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
+内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
 
 1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
@@ -319,4 +319,4 @@ try {
 
 [PluginAssignment](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)单次遍历当前会话的作业，生成最近一项的显示文字、剩余时间提示和总数。离开前台后停止订阅完整列表，只在转场中保留显示所需的信息。学习通绑定变化会废弃旧摘要，即使校园账号没有变化。进程重启后重新读取，提醒数据没有作业名且仅包含部分截止时间，不能用于恢复作业列表。
 
-外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/08db5f3ec6431eb9b50725dce1278c4a28f3129b/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
+外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。

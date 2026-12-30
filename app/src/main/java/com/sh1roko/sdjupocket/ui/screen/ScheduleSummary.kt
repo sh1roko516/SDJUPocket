@@ -29,8 +29,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val scheduleTimestamp = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT)
 
-internal fun formatScheduleTime(millis: Long): String = if (millis <= 0L) ""
-    else Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(scheduleTimestamp)
+internal fun formatScheduleTime(millis: Long, zone: ZoneId = campusTimeZone): String = if (millis <= 0L) ""
+    else Instant.ofEpochMilli(millis).atZone(zone).format(scheduleTimestamp)
 
 private fun String.lessonTime(): LocalTime? = try {
     LocalTime.parse(trim().take(5))
@@ -70,7 +70,7 @@ internal fun lessonStatus(entries: List<ScheduleEntry>, now: LocalTime, tomorrow
 @Composable
 internal fun TodayScheduleCard(
     day: CourseDay?, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?,
-    tomorrow: Boolean = false,
+    tomorrow: Boolean = false, zone: ZoneId = campusTimeZone,
 ) {
     OverviewCard(if (tomorrow) "明日课表" else "今日课表", TabScheduleIcon, onOpen) {
         if (day == null) {
@@ -81,14 +81,14 @@ internal fun TodayScheduleCard(
             OverviewDetail(day.error)
             return@OverviewCard
         }
-        val now = if (tomorrow) LocalTime.MIDNIGHT else clock.value.atZone(campusTimeZone).toLocalTime()
+        val now = if (tomorrow) LocalTime.MIDNIGHT else clock.value.atZone(zone).toLocalTime()
         val status = lessonStatus(day.entries, now, tomorrow)
         MetricText(status.title, style = MiuixTheme.textStyles.title3)
         if (status.detail.isNotBlank()) OverviewDetail(status.detail)
         if (day.origin != null && day.origin != ScheduleOrigin.SCHOOL) {
             OverviewDetail(day.origin.title)
         } else if (day.cachedAt != null && day.cachedAt > 0L) {
-            OverviewDetail("离线数据 · 更新于 ${formatScheduleTime(day.cachedAt)}")
+            OverviewDetail("离线数据 · 更新于 ${formatScheduleTime(day.cachedAt, zone)}")
         }
         if (options[OverviewOption.Courses] && day.entries.isNotEmpty()) {
             val courses = if (!tomorrow && options[OverviewOption.Remaining]) {

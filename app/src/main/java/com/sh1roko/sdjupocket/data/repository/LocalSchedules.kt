@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
@@ -27,8 +28,8 @@ internal data class LocalTimetable(
     val rules: List<ScheduleRule> = emptyList(),
 ) {
     /** Rules are projected separately, including every lesson on a manual timetable. */
-    fun index(): ScheduleIndex {
-        val builder = ScheduleIndex.Builder(semester)
+    fun index(calendar: SchoolCalendar = SchoolCalendar.Legacy): ScheduleIndex {
+        val builder = ScheduleIndex.Builder(semester, calendar)
         for (lesson in lessons) with(lesson) {
             builder.add(date.toString(), semester.weekOf(date), name, place, start.toString(), end.toString())
         }
@@ -43,36 +44,36 @@ internal object LocalSchedulesCodec {
 
     fun key(term: AcademicTerm) = PREFIX + term.key
 
-    fun encode(term: AcademicTerm, data: LocalSchedules): String = checked {
-        data.validate(term)
+    fun encode(term: AcademicTerm, data: LocalSchedules, calendar: SchoolCalendar = SchoolCalendar.Legacy): String = checked {
+        data.validate(term, calendar)
         JSONObject().apply {
             put("term", term.key)
             put("active", data.active.name)
-            data.manual?.let { put("manual", it.json()) }
-            data.ics?.let { put("ics", it.json()) }
+            data.manual?.let { put("manual", it.json(calendar)) }
+            data.ics?.let { put("ics", it.json(calendar)) }
         }.toString().also(SchedulePayload::checkSize)
     }
 
-    fun decode(term: AcademicTerm, raw: String): LocalSchedules = checked {
+    fun decode(term: AcademicTerm, raw: String, calendar: SchoolCalendar = SchoolCalendar.Legacy): LocalSchedules = checked {
         SchedulePayload.checkSize(raw)
         val root = boundedJsonObject(raw, maxDepth = 4)
         require(root.get("term") == term.key)
         require(root.keys().asSequence().all { it == "term" || it == "active" || it == "manual" || it == "ics" })
         LocalSchedules(
             active = ScheduleOrigin.valueOf(root.get("active") as String),
-            manual = if (root.has("manual")) root.getJSONObject("manual").timetable() else null,
-            ics = if (root.has("ics")) root.getJSONObject("ics").timetable() else null,
-        ).also { it.validate(term) }
+            manual = if (root.has("manual")) root.getJSONObject("manual").timetable(calendar) else null,
+            ics = if (root.has("ics")) root.getJSONObject("ics").timetable(calendar) else null,
+        ).also { it.validate(term, calendar) }
     }
 
-    private fun LocalSchedules.validate(term: AcademicTerm) {
-        require(AcademicTerm.parseKey(term.key) == term)
+    private fun LocalSchedules.validate(term: AcademicTerm, calendar: SchoolCalendar) {
+        require(calendar.parseKey(term.key) == term)
         require(active != ScheduleOrigin.MANUAL || manual != null)
         require(active != ScheduleOrigin.ICS || ics != null)
         manual?.let { require(it.lessons.isEmpty()) }
         ics?.let { require(it.lessons.isNotEmpty()) }
         for ((semester, lessons, rules) in listOfNotNull(manual, ics)) {
-            require(term.containsStart(semester.firstMonday) && semester.teachingWeeks in 1..30)
+            require(calendar.containsStart(term, semester.firstMonday) && semester.teachingWeeks in 1..30)
             require(lessons.size <= MAX_ITEMS && rules.size <= MAX_ITEMS)
             val endExclusive = semester.firstMonday.plusWeeks(semester.teachingWeeks.toLong())
             for (lesson in lessons) with(lesson) {
@@ -88,7 +89,7 @@ internal object LocalSchedulesCodec {
         }
     }
 
-    private fun LocalTimetable.json(): JSONObject {
+    private fun LocalTimetable.json(calendar: SchoolCalendar): JSONObject {
         val rows = JSONArray()
         for (lesson in lessons) with(lesson) {
             rows.put(JSONArray().put(date.toString()).put(name).put(place).put(start.toString()).put(end.toString()))
@@ -96,7 +97,7 @@ internal object LocalSchedulesCodec {
         val edits = JSONArray()
         var ruleBytes = 0
         for (rule in rules) {
-            val encoded = Base64.getEncoder().encodeToString(ScheduleRuleCodec.encode(rule))
+            val encoded = Base64.getEncoder().encodeToString(ScheduleRuleCodec.encode(rule, calendar.slots.size))
             ruleBytes += encoded.length
             require(ruleBytes <= SchedulePayload.MAX_BYTES)
             edits.put(encoded)
@@ -105,7 +106,7 @@ internal object LocalSchedulesCodec {
             .put("weeks", semester.teachingWeeks).put("lessons", rows).put("rules", edits)
     }
 
-    private fun JSONObject.timetable(): LocalTimetable {
+    private fun JSONObject.timetable(calendar: SchoolCalendar): LocalTimetable {
         require(length() == 4)
         val semester = Semester(LocalDate.parse(get("firstMonday") as String), get("weeks") as Int)
         val rows = getJSONArray("lessons")
@@ -120,7 +121,7 @@ internal object LocalSchedulesCodec {
             )
         }
         val rules = List(edits.length()) { i ->
-            ScheduleRuleCodec.decode(Base64.getDecoder().decode(edits.get(i) as String))
+            ScheduleRuleCodec.decode(Base64.getDecoder().decode(edits.get(i) as String), calendar.slots.size)
         }
         return LocalTimetable(semester, lessons, rules)
     }
