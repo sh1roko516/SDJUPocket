@@ -47,7 +47,8 @@ public final class FoundationPlugin implements Plugin<Project> {
         if (from.equals(to)) return false;
         if (from.equals(":app")) return true;
         if (from.equals(":shell")) {
-            return to.equals(":core:designsystem") || to.equals(":platform:runtime") || to.equals(":platform:api");
+            return to.equals(":core:designsystem") || to.equals(":core:network") ||
+                to.equals(":platform:runtime") || to.equals(":platform:api");
         }
         if (to.equals(":core:common")) return true;
         if (from.equals(":platform:runtime") || from.startsWith(":contracts:")) {

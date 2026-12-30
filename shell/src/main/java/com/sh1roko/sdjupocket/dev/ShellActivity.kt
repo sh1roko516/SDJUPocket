@@ -37,6 +37,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 class ShellActivity : ComponentActivity() {
     private val model by viewModels<ShellModel>()
 
+    override fun onStart() {
+        super.onStart()
+        model.checkExpiry()
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) model.stopComputation()
         super.onStop()
@@ -110,14 +115,32 @@ private fun PluginHome(model: ShellModel) {
                     }
                 }
                 Summary(inventory)
+                val hints = stringArrayResource(R.array.example_guide)
+                    .associate { it.substringBefore('|') to it.substringAfter('|') }
+                val (schoolExamples, available) = page.examples.filterNot { it.entry.spec.id in inventory.byId }
+                    .sortedBy { hints.keys.indexOf(it.entry.spec.id) }
+                    .partition { it.entry.spec.requests.isNotEmpty() }
+                SettingsSection("学校服务") {
+                    SchoolAccountLink(inventory, model)
+                    for (candidate in schoolExamples) {
+                        SettingsRowDivider()
+                        val item = candidate.entry
+                        SettingNavRow(item.spec.name, hints[item.spec.id], "安装预览") {
+                            model.open(item, candidate)
+                        }
+                    }
+                }
                 if (inventory.entries.isNotEmpty()) {
                     SettingsSection("已安装") {
-                        inventory.entries.forEachIndexed { i, item ->
+                        val installed = inventory.entries.sortedByDescending { it.spec.requests.isNotEmpty() }
+                        installed.forEachIndexed { i, item ->
                             if (i > 0) SettingsRowDivider()
                             val result = inventory.resolution.getValue(item.spec.id)
+                            val pending = inventory.pendingSchoolPlugin(item)
                             val status = when {
                                 inventory.config(item).damaged -> "设置损坏"
                                 !item.enabled -> "已停用"
+                                pending != null -> inventory.schoolStatus(pending).label()
                                 result.ready && inventory.missingSource(item) != null -> "待授权"
                                 result.ready -> "依赖就绪"
                                 else -> "缺少依赖"
@@ -137,10 +160,6 @@ private fun PluginHome(model: ShellModel) {
                         SettingActionRow("移除损坏的包 " + name.take(8), { model.remove(name) })
                     }
                 }
-                val hints = stringArrayResource(R.array.example_guide)
-                    .associate { it.substringBefore('|') to it.substringAfter('|') }
-                val available = page.examples.filterNot { it.entry.spec.id in inventory.byId }
-                    .sortedBy { hints.keys.indexOf(it.entry.spec.id) }
                 if (available.isNotEmpty()) SettingsSection("可安装的示例") {
                     available.forEachIndexed { i, candidate ->
                         val item = candidate.entry
@@ -161,7 +180,7 @@ private fun Summary(inventory: Inventory) {
     val colors = MiuixTheme.colorScheme
     val total = inventory.entries.size
     val resolved = inventory.entries.filter { inventory.resolution.getValue(it.spec.id).ready }
-    val pending = resolved.count { inventory.missingSource(it) != null }
+    val pending = resolved.count { inventory.missingSource(it) != null || inventory.pendingSchoolPlugin(it) != null }
     val ready = resolved.size - pending
     val damaged = inventory.entries.count { inventory.config(it).damaged }
     val blocked = inventory.entries.count { it.enabled } - resolved.size
@@ -175,7 +194,7 @@ private fun Summary(inventory: Inventory) {
             total == 0 -> stringResource(R.string.start_tip)
             damaged > 0 -> "$damaged 个插件的设置已损坏，请到插件设置中重置。"
             blocked > 0 -> "$blocked 个插件需要补齐依赖或重新选择来源，点开详情查看。"
-            pending > 0 -> "$pending 个插件等待授权，打开详情选择服务来源。"
+            pending > 0 -> "$pending 个插件待配置，打开详情查看下一步。"
             else -> "已安装 $total 个，已停用 ${total - ready} 个。"
         }, style = MiuixTheme.textStyles.body2, color = colors.onSurface)
     }
@@ -259,9 +278,17 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                     })
                 }
             }
+            if (spec.requests.isNotEmpty()) {
+                SettingsSection("申请的学校权限") {
+                    spec.requests.forEachIndexed { index, request ->
+                        if (index > 0) SettingsRowDivider()
+                        SettingsRow(request.title(), subtitle = request.description())
+                    }
+                }
+            }
             if (entry.isService) {
                 SettingsSection("本地能力") {
-                    SettingsRow(entry.localAccess(), subtitle = "只可调用用户选定并授权的来源，无法访问账号、网络和系统文件。")
+                    SettingsRow(entry.localAccess(), subtitle = "仅能使用已授权的服务。无法直接读取登录凭据、访问网络或系统文件。")
                 }
             } else if (spec.permissions.isNotEmpty()) SettingsSection("声明的权限 · 未授予") {
                 spec.permissions.forEach { SettingsRow(it) }
@@ -288,13 +315,19 @@ private fun ComputePanel(
 ) {
     val inventory = requireNotNull(state.inventory)
     val missing = if (installing) null else inventory.missingSource(entry)
+    val pending = if (installing) null else inventory.pendingSchoolPlugin(entry)
     SettingsSection(if (entry.isService) "插件服务" else "本地计算") {
         Column(Modifier.animateContentSize()) {
             when {
+                installing && entry.spec.requests.isNotEmpty() -> SettingsRow("安装后需授权",
+                    subtitle = "选择模拟账号并单独授权查询。安装不会自动授予学校权限。")
                 installing && entry.isService -> SettingsRow("安装后可手动运行",
                     subtitle = "运行时可用 · ${entry.localAccess()}。作为来源时，其他插件只有经你授权才可调用。")
                 installing -> SettingsRow("安装后可手动运行", subtitle = "在独立进程中读取此插件的设置，返回纯文本。不能访问账号、网络和文件。")
                 !enabled -> SettingsRow("暂不可运行", subtitle = "请先启用插件并确认设置正常。")
+                pending != null -> SchoolSetupRow(pending, state, model, inventory.schoolStatus(pending))
+                entry.isService && inventory.resolution[entry.spec.id]?.ready != true && missing == null ->
+                    SettingsRow("暂不可运行", subtitle = "请先补齐下方列出的依赖。")
                 missing != null -> {
                     val available = inventory.entries.any { inventory.sample(entry, missing, it) != null }
                     SettingNavRow("配置${entry.spec.inputs.getValue(missing)}", subtitle =
@@ -304,10 +337,18 @@ private fun ComputePanel(
                 }
                 else -> {
                     val result = state.outcome
+                    if (inventory.schoolStatus(entry) == SchoolStatus.READY && !state.running) {
+                        SchoolAccessLink(entry, inventory, model)
+                        SettingsRowDivider()
+                    }
                     when {
                         state.running -> SettingsRow(if (entry.isService) "正在运行…" else "正在计算…", subtitle = "离开本页将停止运行")
                         result is ComputeResult.Text -> SettingsRow("插件输出", subtitle = result.value)
                         result is ComputeResult.Failure -> SettingsRow("未完成", subtitle = result.hint)
+                        entry.spec.requests.isNotEmpty() -> SettingsRow(
+                            if (bundled) "模拟教务查询" else "发布者未验证，请核对来源",
+                            subtitle = "仅使用本地模拟数据，查询不会产生实际选课或退课操作。",
+                        )
                         entry.isService -> SettingsRow(
                             if (bundled) "在独立进程中运行" else "发布者未验证，请核对来源",
                             subtitle = "运行时可用 · ${entry.localAccess()}" +

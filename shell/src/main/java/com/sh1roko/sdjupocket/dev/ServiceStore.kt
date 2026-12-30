@@ -6,9 +6,19 @@ import java.io.EOFException
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.CheckedInputStream
 import java.util.zip.CheckedOutputStream
+
+/** A scoped key is never accepted from JS. Keep the original addresses for local-only services. */
+internal fun storageAddress(digest: String, account: String?): String {
+    if (account == null) return digest
+    require(account in demoAccounts)
+    val bytes = "demo-school/$account/$digest".encodeToByteArray()
+    return MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+}
 
 /**
  * Host-only snapshot in noBackupFilesDir. All addresses come from verified archive digests.
@@ -75,6 +85,26 @@ internal class ServiceStore(private val root: File) {
         // in this process, including those held by a different ServiceStore for this directory.
         resetEpoch = Any()
     }
+
+    // An uninstall or a source change applies to every partition, in one atomic publication.
+    fun clearPlugin(digest: String) = synchronized(lock) {
+        begin().apply {
+            clear(digest)
+            demoAccounts.forEach { clear(storageAddress(digest, it)) }
+        }.commit()
+    }
+
+    fun pruneSources(consumer: String, sources: Map<String, SourceRef>, invalidate: Boolean = false) =
+        synchronized(lock) {
+            begin().apply {
+                pruneUnbound(consumer, sources, invalidate)
+                for (account in demoAccounts) {
+                    pruneUnbound(storageAddress(consumer, account), sources.mapValues { (_, ref) ->
+                        ref.copy(digest = storageAddress(ref.digest, account))
+                    }, invalidate)
+                }
+            }.commit()
+        }
 
     fun clear(digest: String) = synchronized(lock) {
         begin().apply { clear(digest) }.commit()

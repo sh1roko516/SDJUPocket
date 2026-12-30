@@ -15,6 +15,7 @@ internal data class ServiceSnapshot(
     val inventory: Inventory,
     val generation: Long,
     val tx: ServiceStore.Transaction,
+    val account: String?,
 )
 
 internal fun quoteJson(value: String) = buildString {
@@ -31,12 +32,20 @@ internal fun interface ServiceInterpreter {
     suspend fun invoke(input: Computation, depth: Int, exchange: suspend (ByteArray) -> ByteArray): ComputeResult
 }
 
+private fun SchoolFailure.result() = when (reason) {
+    SchoolError.DENIED -> ComputeResult.Failure.SCHOOL_DENIED
+    SchoolError.EXPIRED -> ComputeResult.Failure.SCHOOL_EXPIRED
+    SchoolError.UNAVAILABLE -> ComputeResult.Failure.SCHOOL_UNAVAILABLE
+}
+
+private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
+
 /** One user action owns the transaction, the grant snapshot and all nested interpreter lifetimes. */
 internal class ServiceRuntime(private val shelf: ExtensionShelf, private val engine: ServiceInterpreter) {
     suspend fun run(entry: Entry): ComputeResult = withContext(Dispatchers.IO) {
         try {
             withTimeoutOrNull(10_000L) {
-                val snapshot = shelf.snapshot()
+                val snapshot = shelf.snapshot(entry)
                 val session = Session(snapshot)
                 val output = session.invoke(entry, listOf(entry))
                 currentCoroutineContext().ensureActive()
@@ -49,6 +58,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             } ?: ComputeResult.Failure.TIMEOUT
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (failure: SchoolFailure) {
+            failure.result()
         } catch (_: ServiceStore.Damaged) {
             ComputeResult.Failure.DAMAGED
         } catch (_: Exception) {
@@ -60,6 +71,10 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val inventory = snapshot.inventory
         private val tx = snapshot.tx
         private var calls = 0
+        private var queries = 0
+        private val addresses = mutableMapOf<String, String>()
+        private fun address(entry: Entry) =
+            addresses.getOrPut(entry.digest) { storageAddress(entry.digest, snapshot.account) }
         var failure: ComputeResult.Failure? = null
             private set
 
@@ -78,8 +93,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             return engine.invoke(input, path.lastIndex) bridge@{ raw ->
                 currentCoroutineContext().ensureActive()
                 if (failure != null) return@bridge errorReply("aborted")
-                if (!shelf.isCurrent(snapshot)) return@bridge stale()
                 try {
+                    if (!shelf.isCurrent(snapshot)) return@bridge stale()
                     require(raw.size in 1..MESSAGE_LIMIT)
                     val request = PluginJson(raw.pluginUtf8(), maxStringLength = 2048).parse()
                     val value = dispatch(request, entry, path, capability)
@@ -94,6 +109,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (denied: SchoolFailure) {
+                    failure = denied.result()
+                    errorReply("school_" + denied.reason.name.lowercase())
                 } catch (_: IllegalArgumentException) {
                     // A guest cannot commit partial writes by catching a rejected operation.
                     failure = ComputeResult.Failure.SERVICE
@@ -125,9 +143,29 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             incoming: String,
         ): String? {
             val operation = request.string("op")
-            val own = entry.digest
+            val own = address(entry)
             val grants = entry.spec.permissions
             when (operation) {
+                "query" -> {
+                    request.only("op", "session", "operation", "params")
+                    val session = request.string("session")
+                    val operation = request.string("operation")
+                    val declaration = entry.spec.requests.singleOrNull {
+                        it.session == session && it.operation == operation
+                    }
+                    if ("school.query" !in grants || declaration == null) throw SchoolFailure(SchoolError.DENIED)
+                    if (++queries > 4) {
+                        failure = ComputeResult.Failure.LIMIT
+                        return null
+                    }
+                    val params = PluginJson(request.value("params"), maxStringLength = 128).parse()
+                    require(params.keys.size <= 8)
+                    val values = params.keys.associateWith { key ->
+                        require(parameterName.matches(key))
+                        params.value(key).also { require(it.encodeToByteArray().size <= 128) }
+                    }
+                    return shelf.query(snapshot, entry, declaration, values)
+                }
                 "get", "remove", "set" -> {
                     require("local.storage" in grants)
                     val key = request.string("key")
@@ -156,14 +194,14 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     require(path.size >= 2)
                     val parent = path[path.lastIndex - 1]
                     require("local.events" in grants && "local.events" in parent.spec.permissions)
-                    tx.emit(own, parent.digest, incoming, request.string("topic"), request.value("value"))
+                    tx.emit(own, address(parent), incoming, request.string("topic"), request.value("value"))
                 }
                 "poll" -> {
                     request.only("op", "capability", "topic")
                     val name = request.string("capability")
                     val target = requireNotNull(inventory.serviceProvider(entry, name))
                     require("local.events" in grants && "local.events" in target.spec.permissions)
-                    return tx.poll(target.digest, own, name, request.string("topic"))
+                    return tx.poll(address(target), own, name, request.string("topic"))
                 }
                 else -> throw IllegalArgumentException()
             }

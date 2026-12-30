@@ -17,6 +17,9 @@ internal sealed interface ComputeResult {
         UNAVAILABLE("隔离进程无法启动或已退出，请重新运行"),
         SOURCE("请先在插件设置中选择并授权可用的服务来源"),
         SERVICE("服务调用未完成，本次数据更改已放弃"),
+        SCHOOL_DENIED("未获得学校查询权限，请检查适配器与账号授权"),
+        SCHOOL_EXPIRED("学校会话未登录或已过期，请重新选择模拟账号并授权"),
+        SCHOOL_UNAVAILABLE("学校查询暂时不可用，请稍后重试"),
         STORAGE("插件数据未能保存，请检查存储空间或重新运行"),
         DAMAGED("本地服务记录损坏，请在插件管理中重置损坏的记录"),
     }

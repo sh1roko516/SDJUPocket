@@ -25,7 +25,8 @@ internal fun Entry.localAccess(): String = listOfNotNull(
 ).joinToString("、").ifEmpty { "无额外权限" }
 
 internal fun Entry.summary() = listOfNotNull(
-    "本地服务".takeIf { isService },
+    "本地服务".takeIf { isService && spec.requests.isEmpty() },
+    spec.requests.size.takeIf { it > 0 }?.let { "$it 项学校权限" },
     spec.settings.size.takeIf { it > 0 }?.let { "$it 项设置" },
     spec.inputs.size.takeIf { it > 0 }?.let { "$it 项服务" },
 ).joinToString(" · ")
@@ -35,6 +36,8 @@ internal fun PluginSettings(destination: SettingsPage, state: ShellState, model:
     val inventory = requireNotNull(state.inventory)
     val title = when (destination) {
         is SettingsPage.Service -> "服务来源"
+        is SettingsPage.Account -> "学校账号"
+        is SettingsPage.Access -> "学校授权"
         else -> "插件设置"
     }
     val scroll = rememberScrollState(destination.scrollOffset)
@@ -46,8 +49,9 @@ internal fun PluginSettings(destination: SettingsPage, state: ShellState, model:
             state.error?.let { Hint(it) }
             when (destination) {
                 is SettingsPage.Index -> {
+                    SettingsSection("学校服务") { SchoolAccountLink(inventory, model) }
                     val items = inventory.entries.filter(inventory::configurable)
-                        .sortedByDescending { it.spec.inputs.isNotEmpty() }
+                        .sortedByDescending { it.spec.inputs.isNotEmpty() || it.spec.requests.isNotEmpty() }
                     if (items.isEmpty()) {
                         SettingsSection("还没有可配置的插件") {
                             SettingsRow("从插件管理安装「任务清单」和任务来源示例，或导入带有设置的插件。")
@@ -69,6 +73,8 @@ internal fun PluginSettings(destination: SettingsPage, state: ShellState, model:
                         Hint("在使用数据的插件里选择来源。每个插件的偏好单独保存在本机。")
                     }
                 }
+                is SettingsPage.Account -> SchoolAccountPage(state, model)
+                is SettingsPage.Access -> SchoolAccessPage(inventory.byId.getValue(destination.id), state, model)
                 is SettingsPage.Plugin -> Preferences(destination, state, model)
                 is SettingsPage.Service -> ServiceSources(
                     inventory.byId.getValue(destination.owner), destination.capability, state, model,
@@ -88,11 +94,16 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
     SettingsSection(spec.name) {
         val status = if (item.enabled) "版本 ${spec.version}" else "已停用 · 设置仍会保留"
         val permission = when {
+            spec.requests.isNotEmpty() -> "本地能力 · ${item.localAccess()}"
             item.isService -> "运行时可用 · ${item.localAccess()}"
             spec.permissions.isEmpty() -> "未申请权限"
             else -> "未授权 · ${spec.permissions.joinToString("、")}"
         }
         SettingsRow(spec.id, subtitle = "$status\n$permission")
+        if (spec.requests.isNotEmpty()) {
+            SettingsRowDivider()
+            SchoolAccessLink(item, inventory, model)
+        }
         if (!config.damaged) spec.inputs.forEach { (key, label) ->
             SettingsRowDivider()
             val ref = config.sources[key]
@@ -119,12 +130,12 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
         }
         if (spec.settings.any { it.type == "text" }) Hint("仅用于普通偏好，请勿填写账号、密码或密钥。")
     }
-    if (item.isService && spec.permissions.isNotEmpty()) {
+    if (item.isService && spec.permissions.any { it == "local.storage" || it == "local.events" }) {
         var clear by remember { mutableStateOf(false) }
         SettingsSection("本地数据") {
             SettingActionRow("清除插件数据", { clear = !clear })
             SettingsReveal(clear) {
-                SettingsRow("将删除此插件的本地记录和相关事件。偏好设置与已授权的来源会保留。")
+                SettingsRow("将删除此插件在本机所有模拟账号和本地模式中的记录及相关事件。偏好与来源选择会保留。")
                 SettingActionRow("确认清除数据", {
                     if (!state.busy) {
                         clear = false
@@ -268,7 +279,9 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
                 SettingsReveal(owner.isService && pending == item.digest) {
                     SettingsRow(
                         "允许「${owner.spec.name}」调用此插件？",
-                        subtitle = "运行时将发送请求内容并接收结果。提供者可用权限为${item.localAccess()}。更换或撤销来源会清除旧事件。",
+                        subtitle = "运行时将发送请求内容并接收结果。提供者本地能力为${item.localAccess()}。" +
+                            (if (inventory.schoolParticipants(item).isNotEmpty()) "授权后，调用方也能收到此服务返回的模拟学校数据。" else "") +
+                            "更换或撤销来源会清除旧事件。",
                     )
                     SettingActionRow("授权并选用", { model.select(owner, capability, item) })
                 }

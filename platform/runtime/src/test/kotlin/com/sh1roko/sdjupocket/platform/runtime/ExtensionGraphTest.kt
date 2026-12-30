@@ -18,6 +18,22 @@ class ExtensionGraphTest {
     private val selectable = service.copy(inputs = mapOf(source to "学习数据"))
     private val input = ServiceInput(service.id, source)
 
+    @Test fun queriesRequireTheSelectedAdapterToAdvertiseTheExactSessionVersion() {
+        val consumer = page.copy(
+            requires = emptyList(), dependencies = mapOf(adapter.id to "1.0.0"),
+            permissions = listOf("school.query"), execution = "service@1",
+            requests = listOf(SessionRequest(adapter.id, source, "demo.read")),
+        )
+        val other = adapter.copy(id = "another.adapter")
+        val newer = adapter.copy(provides = listOf("campus.study.source@2"))
+        val mismatch = ExtensionGraph.resolve(listOf(consumer, newer, other)).getValue(consumer.id)
+        assertFalse(mismatch.ready)
+        assertTrue(mismatch.issues.single().contains(source))
+        val installed = listOf(consumer, adapter, other)
+        assertTrue(ExtensionGraph.resolve(installed).getValue(consumer.id).ready)
+        assertFalse(ExtensionGraph.resolve(installed, setOf(adapter.id)).getValue(consumer.id).ready)
+    }
+
     @Test fun reverseInstallOrderPropagatesEnableAndDisableWithoutRetainingState() {
         val installed = listOf(page, service, adapter)
         val off = ExtensionGraph.resolve(installed, setOf(adapter.id))
