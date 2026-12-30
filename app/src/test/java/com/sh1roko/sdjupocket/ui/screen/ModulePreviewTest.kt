@@ -4,6 +4,10 @@ import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.automation.sourceModule
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolService
+import com.sh1roko.sdjupocket.school.SchoolServices
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,5 +36,18 @@ class ModulePreviewTest {
         val restored = off.previewMessage(Builtin.ScheduleView, true)
         assertTrue(restored.contains("上课提醒"))
         assertTrue(restored.contains("恢复本地提醒"))
+    }
+
+    @Test fun unavailableServicesDoNotTellUsersToEnableDependencies() {
+        val harbor = ModuleSnapshot(
+            services = SchoolServices(SchoolId("harbor"), setOf(SchoolService.Notices, SchoolService.Schedule)),
+        )
+        assertEquals("本校未提供", harbor.componentStatus(Builtin.Card))
+        assertEquals("本校未提供", harbor.componentStatus(Builtin.Payment))
+        assertEquals("已启用", harbor.componentStatus(Builtin.ScheduleView))
+        val disabled = harbor.changed(Builtin.ScheduleData, false)
+        assertEquals("手动停用", disabled.componentStatus(Builtin.ScheduleData))
+        assertEquals("等待依赖", disabled.componentStatus(Builtin.ScheduleView))
+        assertEquals("本校未提供", disabled.componentStatus(Builtin.Payment))
     }
 }

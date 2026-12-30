@@ -17,6 +17,9 @@ import com.sh1roko.sdjupocket.data.runtime.LoginStatus
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
 import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.school.SchoolServices
+import com.sh1roko.sdjupocket.school.SchoolSources
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -42,16 +45,36 @@ data class ElectricityLoginState(
     val failed: Boolean = false,
 )
 
+/** Account management is available independently of a user's individual feature switches. */
+internal fun SchoolSources.Visit<*>.allowsWeChat(services: SchoolServices) =
+    current() && source.id == services.school && services.weChat
+
 class ElectricityLoginViewModel(application: Application) : AndroidViewModel(application) {
     private val session = ServiceLocator.sessionStore
-    private val tokens = ServiceLocator.elecTokenStore
-    private val client = ServiceLocator.elecWxClient
+    private val tokens by lazy { ServiceLocator.elecTokenStore }
+    private val client by lazy { ServiceLocator.elecWxClient }
     private val mutableState = MutableStateFlow(ElectricityLoginState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     @Volatile private var generation = 0L
 
-    internal suspend fun accountInfo(): WeChatAccountInfo = withContext(Dispatchers.IO) {
+    private fun SchoolSources.Visit<*>.available() = allowsWeChat(ServiceLocator.modules.current.services)
+
+    internal suspend fun accountInfo(): WeChatAccountInfo {
+        val visit = ServiceLocator.schoolChanges.value
+        val generation = session.generation
+        if (!visit.available()) throw CancellationException("当前学校暂不支持微信小程序登录")
+        val info = withContext(Dispatchers.IO) {
+            session.accounts.check(generation)
+            visit.check()
+            readAccountInfo()
+        }
+        session.accounts.check(generation)
+        visit.check()
+        return info
+    }
+
+    private fun readAccountInfo(): WeChatAccountInfo {
         val staging = ElectricityRuntimeBootstrap.activeApk(getApplication())?.parentFile?.parentFile
         val runtime = staging?.let {
             when (RuntimeApkLayout.readIdentity(it)) {
@@ -61,16 +84,17 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                 null -> if (RuntimeApkLayout.hasIsolatedSession(it)) null else "WeAppDev（旧版）"
             }
         }
-        WeChatAccountInfo(runtime, tokens.authorizedExpiresAt(session.loginName))
+        return WeChatAccountInfo(runtime, tokens.authorizedExpiresAt(session.loginName))
     }
 
     fun start(apk: Uri? = null) {
-        if (mutableState.value.busy) return
+        val visit = ServiceLocator.schoolChanges.value
+        if (mutableState.value.busy || !visit.available()) return
         val requestGeneration = ++generation
         val account = session.loginName
         val sessionGeneration = session.generation
         var tokenGeneration = tokens.generation()
-        fun current() = generation == requestGeneration && session.generation == sessionGeneration &&
+        fun current() = visit.available() && generation == requestGeneration && session.generation == sessionGeneration &&
             session.loginName == account && tokens.generation() == tokenGeneration
         mutableState.value = ElectricityLoginState(
             busy = true,
@@ -152,7 +176,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                                     val auth = client.exchangeCode(status.code)
                                     current() && client.accountStudentNo(auth.token) == account && current() &&
                                         session.accounts.commit(sessionGeneration) {
-                                            tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                                            visit.commit {
+                                                generation == requestGeneration &&
+                                                    tokens.saveAuthorizedToken(auth.token, auth.expiresAtMillis, account, tokenGeneration)
+                                            }
                                         }
                                 }
                                 if (!current()) {
@@ -182,7 +209,8 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                     delay(minOf(2_000L, challenge.expiresAtMillis - System.currentTimeMillis()))
                 }
                 fail(requestGeneration, if (current()) "二维码已过期，请重新登录" else "校园账号已变更，请重新登录")
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
+                if (generation == requestGeneration) mutableState.value = ElectricityLoginState()
                 throw e
             } catch (_: Exception) {
                 fail(requestGeneration, "登录失败，请检查网络并重试")
@@ -221,11 +249,17 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun clearLogin(removeRuntime: Boolean) {
-        if (mutableState.value.busy) return
+        val visit = ServiceLocator.schoolChanges.value
+        val sessionGeneration = session.generation
+        if (mutableState.value.busy || !visit.available()) return
         cancel()
         mutableState.value = ElectricityLoginState(busy = true, clearing = true, message = "正在清除…")
         job = viewModelScope.launch {
             val cleared = ImportedElectricityRuntime.operations.withLock {
+                if (!visit.available() || session.generation != sessionGeneration) {
+                    mutableState.value = ElectricityLoginState()
+                    return@launch
+                }
                 val success = runCatching {
                     if (removeRuntime) RuntimeApkImporter(getApplication()).remove()
                     else {
@@ -239,6 +273,10 @@ class ElectricityLoginViewModel(application: Application) : AndroidViewModel(app
                 }
                 ElectricityRenewalScheduler.refresh(getApplication())
                 success
+            }
+            if (!visit.current() || session.generation != sessionGeneration) {
+                mutableState.value = ElectricityLoginState()
+                return@launch
             }
             mutableState.value = ElectricityLoginState(
                 failed = !cleared,

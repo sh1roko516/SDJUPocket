@@ -5,6 +5,9 @@ import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.extensions.*
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolService
+import com.sh1roko.sdjupocket.school.SchoolServices
 import com.sh1roko.sdjupocket.workspace.*
 import java.nio.charset.CharacterCodingException
 import org.junit.Assert.*
@@ -81,5 +84,38 @@ class WorkspaceDraftTest {
         assertThrows(CharacterCodingException::class.java) {
             (raw + byteArrayOf(-1)).inputStream().readWorkspaceTemplate()
         }
+    }
+
+    @Test fun savingUnderAnotherSchoolPreservesPreferredStartAndHiddenServicePositions() {
+        val harbor = ModuleSnapshot(
+            services = SchoolServices(SchoolId("harbor"), setOf(SchoolService.Notices, SchoolService.Schedule)),
+        )
+        val payment = checkNotNull(modules.tabId("Payment"))
+        val workspace = initial.active.copy(start = payment, actions = listOf("official.notice/open"))
+        val source = initial.updateCurrent(workspace)
+        val reordered = workspace.copy(name = "在校", tabs = workspace.tabs.reversed())
+        val draft = WorkspaceDraft(source, source.updateCurrent(reordered))
+        assertEquals(Workspace.HOME, reordered.safeStart(harbor))
+        assertFalse(payment in reordered.availableTabs(harbor))
+        val saved = draft.commit(harbor)
+        saved.validate()
+        saved.active.validate(harbor)
+        assertEquals(reordered.copy(revision = workspace.revision + 1), saved.active)
+        assertEquals(payment, saved.active.safeStart(modules))
+        assertEquals(Workspace.HOME, reordered.copy(tabs = reordered.tabs - payment).savedStart(harbor))
+        val template = WorkspaceCodec.importTemplate(WorkspaceCodec.exportTemplate(saved.active))
+        assertEquals(Workspace.HOME, template.savedStart(harbor))
+    }
+
+    @Test fun importingAWeekStartAtANoticesOnlySchoolRestoresTheWeekAtTheOriginalSchool() {
+        val notices = ModuleSnapshot(services = SchoolServices(SchoolId("harbor"), setOf(SchoolService.Notices)))
+        val week = checkNotNull(modules.tabId("Schedule"))
+        val workspace = initial.active.copy(start = week)
+        val incoming = WorkspaceCodec.importTemplate(WorkspaceCodec.exportTemplate(workspace))
+        assertEquals(Workspace.HOME, incoming.safeStart(notices))
+        assertEquals(week, incoming.savedStart(notices))
+        val state = WorkspaceState(incoming.id, initial.workspaces + incoming)
+        val restored = WorkspaceDraft(initial, state).commit(notices).active
+        assertEquals(week, restored.safeStart(modules))
     }
 }

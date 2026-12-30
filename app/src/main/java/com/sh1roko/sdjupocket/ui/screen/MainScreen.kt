@@ -50,7 +50,9 @@ import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.ViewModelProvider
 import android.app.Application
 import com.sh1roko.sdjupocket.R
+import com.sh1roko.sdjupocket.di.NoticeBinding
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.school.SchoolSources
 import com.sh1roko.sdjupocket.di.nextLocalCourse
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.TabInput
@@ -96,6 +98,7 @@ import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.sh1roko.sdjupocket.workspace.Workspace
@@ -191,7 +194,31 @@ private class SignedInWindow(
     val workspaces: StateFlow<WorkspaceState>,
 ) {
     val restorationKey = WorkspaceStore.storageKey(account) + "/" + restorationId
+
+    // The module publication always follows the school announcement. Keep the previous
+    // composition (including unrelated editors) until the next complete pair is available.
+    val screens = modules.state.mapNotNull(::resolve)
+
+    fun resolve(snapshot: ModuleSnapshot): WindowModules? {
+        val school = ServiceLocator.schoolChanges.value
+        if (snapshot !== modules.current || !school.current()) return null
+        val notice = if (snapshot.enabled(Builtin.Notice)) {
+            try {
+                ServiceLocator.notices.current()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                return null
+            }
+        } else null
+        if (snapshot !== modules.current || !school.current()) return null
+        return WindowModules(snapshot, school, notice)
+    }
 }
+
+private data class WindowModules(
+    val modules: ModuleSnapshot,
+    val school: SchoolSources.Visit<*>,
+    val notice: NoticeBinding?,
+)
 
 @Composable
 private fun SignedInScreen(
@@ -208,13 +235,14 @@ private fun SignedInScreen(
     val application = context.applicationContext as Application
     val factory = (LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory)
         ?.defaultViewModelProviderFactory ?: ViewModelProvider.AndroidViewModelFactory.getInstance(application)
-    val school = ServiceLocator.schoolChanges.collectAsState().value
+    val initial = remember(window) { window.resolve(window.modules.state.value) }
+    val (modules, school, binding) = window.screens.collectAsState(initial).value ?: return
+    val noticeBinding = remember(binding?.reader) { binding }
     val schoolKey = rememberSchoolKey(school)
     val backup = remember(school) { BackupState() }
     var dataRevision by rememberSaveable { mutableIntStateOf(0) }
     val account = window.account
     val moduleStore = window.modules
-    val modules = moduleStore.state.collectAsState().value
     val session = ServiceLocator.sessionStore
     val workspaces = ServiceLocator.workspaces
     val workspaceState = window.workspaces.collectAsState().value
@@ -240,9 +268,6 @@ private fun SignedInScreen(
         else configured + extra
     }
     // Retire school-bound readers and editors together. Unrelated modules keep their state.
-    val noticeBinding = if (modules.enabled(Builtin.Notice)) {
-        rememberNoticeBinding(ServiceLocator.notices, modules.activation(Builtin.Notice))
-    } else null
     // Academic columns consume per-section restore versions. Preserve the version they saw
     // before import, or returning from backup would issue a new online refresh over the restore.
     val owners = Builtin.entries.map { owner ->
@@ -285,19 +310,23 @@ private fun SignedInScreen(
     val back = { destination = null }
     val effectiveTab = selectedTab.takeIf { it in tabs } ?: start
     val route = destination?.takeIf(modules::allows)
-    fun explainDisabled() {
+    fun explainDisabled(owner: Builtin) {
+        if (!modules.supported(owner)) {
+            Toast.makeText(context, "当前学校暂未提供该服务", Toast.LENGTH_SHORT).show()
+            return
+        }
         Toast.makeText(context, "对应组件已停用，可在内置组件中启用", Toast.LENGTH_SHORT).show()
         destination = Destination.Modules
     }
     fun selectTab(tab: MainTab) {
         if (moduleStore.current !== modules) return
-        if (!modules.allowsTab(tab.name)) return explainDisabled()
+        if (!modules.allowsTab(tab.name)) return explainDisabled(modules.tabOwner(tab.name))
         transientTab = tab.takeUnless { it in configured }
         selectedTab = tab
     }
     fun open(page: Destination) {
         if (moduleStore.current !== modules) return
-        if (!modules.allows(page)) return explainDisabled()
+        if (!modules.allows(page)) return explainDisabled(modules.owner(page))
         if (page == Destination.ScheduleRules) cellKey = null
         if (page == Destination.Plugins) {
             managedDigest = null
@@ -414,7 +443,7 @@ private fun SignedInScreen(
             ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
             selectTab(MainTab.Schedule)
         } else {
-            explainDisabled()
+            explainDisabled(Builtin.ScheduleView)
         }
         onEntryHandled()
     }
@@ -553,24 +582,33 @@ private fun SignedInScreen(
                     Destination.StudyAccount -> StudyAccountScreen(onBack = back, viewModel = studyModel(), active = active)
                     Destination.Account -> {
                         var account by rememberSaveable { mutableStateOf<LinkedAccount?>(null) }
+                        val weChat = modules.services.weChat
+                        val shown = account?.takeUnless { it == LinkedAccount.WeChat && !weChat }
+                        LaunchedEffect(weChat, account) {
+                            if (!weChat && account == LinkedAccount.WeChat) account = null
+                        }
                         val closeAccount = { account = null }
                         AnimatedDetailPage(
-                            target = account,
+                            target = shown,
                             isDetail = { it != null },
                             label = "linked account",
                             previousPage = { null },
                             active = active,
                             onBack = closeAccount,
                         ) { linked ->
-                            val visible = active && linked == account
+                            val visible = active && linked == shown
                             when (linked) {
                                 LinkedAccount.Study -> StudyAccountScreen(onBack = closeAccount, viewModel = studyModel(), active = visible)
-                                LinkedAccount.WeChat -> WeChatAccountScreen(closeAccount, active = visible)
+                                LinkedAccount.WeChat -> if (weChat) key(schoolKey) {
+                                    WeChatAccountScreen(closeAccount, active = visible)
+                                }
                                 LinkedAccount.Taobao -> TaobaoAccountScreen(closeAccount, active = visible)
                                 null -> AccountInfoScreen(
                                     onBack = back,
                                     onStudy = { account = LinkedAccount.Study },
-                                    onWeChat = { account = LinkedAccount.WeChat },
+                                    onWeChat = if (weChat) ({
+                                        if (school.current()) account = LinkedAccount.WeChat
+                                    }) else null,
                                     onTaobao = { account = LinkedAccount.Taobao },
                                     onLogout = onLogout,
                                 )

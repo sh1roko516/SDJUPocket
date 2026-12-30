@@ -26,7 +26,7 @@ internal class BackupRepository(
     private val session: SessionStore,
     private val settings: SettingsStore,
     private val db: AppDatabase,
-    private val electricity: ElectricityRepository,
+    loadElectricity: () -> ElectricityRepository,
     private val wallpaper: WallpaperArchive,
     private val visit: SchoolVisit<ScheduleAdapter>,
     private val invalidateSchedule: (Set<String>) -> Unit,
@@ -34,6 +34,7 @@ internal class BackupRepository(
     private val generation: Long,
     private val workspace: WorkspaceStore,
 ) {
+    private val electricity by lazy(loadElectricity)
     private val resolver = appContext.contentResolver
     private val reminders = ReminderCoordinator(appContext, owner, generation)
 
@@ -189,7 +190,7 @@ internal class BackupRepository(
                         if (files.original == null) "已恢复壁纸图片" else "已恢复壁纸和可重新裁剪的原图"
                     }
                 }
-                if (data.room.isNotBlank()) report.step("房间号") {
+                if (!schoolDataOnly && data.room.isNotBlank()) report.step("房间号") {
                     publish {
                         if (electricity.roomNo.isBlank()) check(electricity.saveRoomNo(data.room, generation, expectedRoom = ""))
                     }

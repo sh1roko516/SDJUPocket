@@ -48,6 +48,7 @@ import com.sh1roko.sdjupocket.widget.supportsWidgetMonet
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.widget.disabledMessage
+import com.sh1roko.sdjupocket.widget.supportedWidgets
 import com.sh1roko.sdjupocket.widget.WidgetAgenda
 import com.sh1roko.sdjupocket.widget.WidgetData
 import com.sh1roko.sdjupocket.widget.WidgetKind
@@ -71,8 +72,19 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
         }
     }
     val visit by ServiceLocator.schoolChanges.collectAsState()
+    val modules by ServiceLocator.modules.state.collectAsState()
+    val kinds = remember(modules) { modules.supportedWidgets() }
+    if (kinds.isEmpty()) {
+        InkScaffold(title = "桌面小组件", onBack = onBack) { insets ->
+            PageContent(insets) {
+                Text("本校暂未提供可用的小组件，已保留原有设置。", style = MiuixTheme.textStyles.body1)
+            }
+        }
+        return
+    }
     val sample = remember(visit) { previewData(ServiceLocator.schoolCalendar) }
-    val add: (WidgetKind) -> Unit = { kind ->
+    val add: (WidgetKind) -> Unit = add@{ kind ->
+        if (!active || !visit.current() || kind.disabledMessage(ServiceLocator.modules.current) != null) return@add
         val requested = runCatching {
             manager?.requestPinAppWidget(ComponentName(context, kind.provider), null, null) == true
         }.getOrDefault(false)
@@ -95,7 +107,7 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
         ) { insets ->
             PageContent(insets, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (detail) {
-                    WidgetOptions(style, sample, store::setWidgetAppearance)
+                    WidgetOptions(kinds, style, sample, store::setWidgetAppearance)
                     return@PageContent
                 }
                 Text(
@@ -108,13 +120,14 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 val pin = if (!canPin) null else add
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (kind in listOf(WidgetKind.Next, WidgetKind.Power)) {
-                        WidgetPreview(kind, sample, style, pin, Modifier.weight(1f))
+                val compact = kinds.filter { it == WidgetKind.Next || it == WidgetKind.Power }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    for (kind in compact) {
+                        val size = if (compact.size == 1) Modifier.widthIn(max = 180.dp) else Modifier.weight(1f)
+                        WidgetPreview(kind, sample, style, pin, size)
                     }
                 }
-                WidgetPreview(WidgetKind.Day, sample, style, pin)
-                WidgetPreview(WidgetKind.Week, sample, style, pin)
+                for (kind in kinds) if (kind !in compact) WidgetPreview(kind, sample, style, pin)
                 Text(
                     "小组件显示本机缓存，点击可打开对应页面。开启应用锁后，桌面会隐藏具体内容。",
                     style = MiuixTheme.textStyles.footnote1,
@@ -126,13 +139,23 @@ internal fun WidgetGalleryScreen(onBack: () -> Unit, active: Boolean) {
 }
 
 @Composable
-private fun WidgetOptions(style: WidgetAppearance, sample: WidgetData, update: (WidgetAppearance) -> Unit) {
-    var kind by rememberSaveable { mutableStateOf(WidgetKind.Next) }
+private fun WidgetOptions(
+    kinds: List<WidgetKind>, style: WidgetAppearance, sample: WidgetData, update: (WidgetAppearance) -> Unit,
+) {
+    var selectedKind by rememberSaveable { mutableStateOf(WidgetKind.Next) }
+    val kind = selectedKind.takeIf { it in kinds } ?: kinds.first()
     val options = kind.options
-    SegmentedTextSwitch(
-        options = listOf("下节课", "今日", "本周", "电量"),
-        selectedIndex = kind.ordinal,
-        onSelect = { kind = WidgetKind.entries[it] },
+    if (kinds.size > 1) SegmentedTextSwitch(
+        options = kinds.map {
+            when (it) {
+                WidgetKind.Next -> "下节课"
+                WidgetKind.Day -> "今日"
+                WidgetKind.Week -> "本周"
+                WidgetKind.Power -> "电量"
+            }
+        },
+        selectedIndex = kinds.indexOf(kind),
+        onSelect = { selectedKind = kinds[it] },
         modifier = Modifier.fillMaxWidth(),
         equalWidth = true,
     )

@@ -38,17 +38,26 @@ internal class SchoolSources<T : Any>(
 
     /** Resolve only known IDs and reject stale selection events, including A → B → A. */
     fun select(expected: Visit<T>, id: SchoolId): Boolean {
-        synchronized(this) {
-            if (active !== expected) return false
-            val target = registered[id] ?: return false
-            if (target === expected.source) return true
-            active = Visit(this, target, expected.sequence + 1L)
-        }
-        // An observer can resume inline. Never call it under the disk publication lock or
-        // notify it of an older choice if another selection meanwhile completed.
+        val target = registered[id] ?: return false
+        if (target === expected.source) return current(expected)
+        if (!advance(expected, id)) return false
+        announce()
+        return true
+    }
+
+    /** A host can retire module admissions and change schools under the same commit guard. */
+    @Synchronized
+    internal fun advance(expected: Visit<T>, id: SchoolId): Boolean {
+        if (active !== expected) return false
+        val target = registered[id] ?: return false
+        active = Visit(this, target, expected.sequence + 1L)
+        return true
+    }
+
+    internal fun announce() {
+        // Never resume an observer under the disk publication lock.
         selected.update { active }
         onChange()
-        return true
     }
 
     /** Projections share a single publication and one identity, including on A → B → A. */

@@ -43,20 +43,25 @@ class HarborSchoolTest {
         "1|2026-09-01|新学期|正文"
     }
     private val harbor = SchoolId("harbor")
-    private val schools = SchoolSources(
-        SchoolSource(SchoolId.Sdju, SchoolAdapters(
+    private val modules = ModuleStore(ModuleSnapshot(), {})
+    private val schools = SchoolDirectory(
+        modules,
+        SchoolAdapters(
+            SchoolServices.Sdju,
             NoticeAdapter(SdjuNoticeDirectory) { _, _ -> error("Do not start SDJU login") },
             ScheduleAdapter(SdjuScheduleFormat) { _, _ -> error("Do not start SDJU login") },
-        )),
-        SchoolSource(harbor, SchoolAdapters(
+            AcademicAdapter(),
+        ),
+        SchoolAdapters(
+            SchoolServices(harbor, setOf(SchoolService.Schedule, SchoolService.Notices)),
             NoticeAdapter(news) { _, _ -> NoticeProviders({ news }) },
             ScheduleAdapter(schedule, HarborSchedule.calendar) { _, _ -> schedule },
-        )),
+        ),
     )
     private val visits = schools.project { it.schedule }
     private val rows = mutableMapOf<String, String>()
     private val notices = NoticeBindings(
-        accounts, ModuleStore(ModuleSnapshot(), {}), schools.project { it.notices }, { "fixture" },
+        accounts, modules, schools.project { it.notices }, { "fixture" },
     ) { access ->
         object : NoticeIndexStore {
             override suspend fun read(category: NoticeCategory) = rows[access.owner.key(category)]?.let {
@@ -72,6 +77,30 @@ class HarborSchoolTest {
 
     @After fun close() {
         accounts.rotate(accounts.generation) {}
+    }
+
+    @Test fun thirdPartySchoolOnlyExposesItsOwnCapabilities() = runBlocking {
+        val old = checkNotNull(modules.admission(Builtin.ScheduleData))
+        val card = checkNotNull(modules.admission(Builtin.Card))
+        val neutral = checkNotNull(modules.admission(Builtin.Study))
+        assertTrue(schools.select(schools.state.value, harbor))
+        val selected = modules.current
+        assertEquals(harbor, selected.services.school)
+        assertTrue(selected.enabled(Builtin.Notice))
+        assertTrue(selected.enabled(Builtin.ScheduleView))
+        assertFalse(selected.services.portal)
+        assertFalse(selected.services.weChat)
+        assertFalse(selected.supported(Builtin.Academic))
+        assertFalse(selected.supported(Builtin.MapLocation))
+        assertNull(modules.admission(Builtin.Card))
+        assertNull(modules.admission(Builtin.SeatBooking))
+        assertFalse(modules.setEnabled(Builtin.Electricity, true, selected))
+        assertTrue(schools.select(schools.state.value, SchoolId.Sdju))
+        assertTrue(modules.current.enabled(Builtin.Card))
+        assertThrows(CancellationException::class.java) { old.commit { fail() } }
+        assertThrows(CancellationException::class.java) { card.commit { fail() } }
+        assertTrue(neutral.commit { true })
+        assertEquals(0, scheduleReads + noticeReads)
     }
 
     @Test fun bothProvidersMoveTogetherAndOldReadersStayRevokedAfterReturn() = runBlocking {

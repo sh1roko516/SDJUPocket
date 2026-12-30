@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AtomicFile
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
+import com.sh1roko.sdjupocket.school.SchoolServices
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -56,7 +57,7 @@ internal class ModuleStore internal constructor(
     suspend fun setEnabled(module: Builtin, enabled: Boolean, expected: ModuleSnapshot): Boolean =
         withContext(Dispatchers.IO) {
             transitions.withLock {
-                if (expected !== current || module == Builtin.Host) return@withLock false
+                if (expected !== current || module == Builtin.Host || !expected.supported(module)) return@withLock false
                 val next = expected.changed(module, enabled)
                 if (expected.disabled == next.disabled) return@withLock true
                 withContext(NonCancellable) change@{
@@ -67,30 +68,55 @@ internal class ModuleStore internal constructor(
                     } catch (_: IOException) {
                         return@change false
                     }
-                    val retired = synchronized(lock) {
-                        current = next
-                        subscriptions.filterNot { next.enabled(it.owner) }
-                            .sortedByDescending { it.owner.requires.size }
-                            .also { subscriptions.removeAll(it.toSet()) }
-                    }
-                    for (listener in retired) {
-                        try {
-                            listener.stop()
-                        } catch (_: Exception) {
-                            // Failed cleanup cannot retain admission or block other subscribers.
-                        }
-                    }
-                    published.value = next
-                    try {
-                        refresh(expected, next)
-                    } catch (_: Exception) {
-                        // Admission has changed. The next process start reconciles system tasks.
-                        android.util.Log.w("Modules", "Background refresh deferred")
-                    }
-                    true
+                    publish(expected, next)
                 }
             }
         }
+
+    /** School selection shares the same transition queue as preference changes, without a disk write. */
+    internal suspend fun selectSchool(
+        services: SchoolServices,
+        move: () -> Boolean,
+        announce: () -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
+        transitions.withLock {
+            val before = current
+            val next = ModuleSnapshot(before.disabled, before, services)
+            withContext(NonCancellable) { publish(before, next, move, announce) }
+        }
+    }
+
+    private fun publish(
+        before: ModuleSnapshot,
+        next: ModuleSnapshot,
+        move: () -> Boolean = { true },
+        announce: () -> Unit = {},
+    ): Boolean {
+        // Lock order matches account operations. Never run a flow observer under either lock.
+        val retired = synchronized(lock) {
+            if (!move()) return false
+            current = next
+            subscriptions.filter { before.activation(it.owner) !== next.activation(it.owner) }
+                .sortedByDescending { it.owner.requires.size }
+                .also { subscriptions.removeAll(it.toSet()) }
+        }
+        announce()
+        for (listener in retired) {
+            try {
+                listener.stop()
+            } catch (_: Exception) {
+                // Failed cleanup cannot retain admission or block other subscribers.
+            }
+        }
+        published.value = next
+        try {
+            refresh(before, next)
+        } catch (_: Exception) {
+            // Admission has changed. The next process start reconciles system tasks.
+            android.util.Log.w("Modules", "Background refresh deferred")
+        }
+        return true
+    }
 
     companion object {
         @Volatile private var instance: ModuleStore? = null

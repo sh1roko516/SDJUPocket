@@ -6,7 +6,6 @@ import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleFormat
 import com.sh1roko.sdjupocket.adapters.sdju.schedule.SdjuScheduleSource
 import com.sh1roko.sdjupocket.data.backup.BackupRepository
 import com.sh1roko.sdjupocket.data.backup.LocalWallpaperArchive
-import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.CredentialStore
 import com.sh1roko.sdjupocket.data.local.ElecTokenStore
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
@@ -47,8 +46,7 @@ import com.sh1roko.sdjupocket.features.study.StudyCapabilities
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.school.ScheduleAdapter
-import com.sh1roko.sdjupocket.school.SchoolId
-import com.sh1roko.sdjupocket.school.SchoolSource
+import com.sh1roko.sdjupocket.school.SchoolServices
 import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlinx.coroutines.flow.StateFlow
 import com.sh1roko.sdjupocket.contracts.card.CardService
@@ -107,6 +105,7 @@ object ServiceLocator {
     // resolves a credential, opens a network client or requests an authenticated session.
     private val schools by lazy {
         val sdju = SchoolAdapters(
+            SchoolServices.Sdju,
             sdjuNotices(sessionStore) { credentialStore },
             ScheduleAdapter(SdjuScheduleFormat, SdjuScheduleFormat.calendar) { generation, checkAccess ->
                 SdjuScheduleSource { month ->
@@ -119,16 +118,16 @@ object ServiceLocator {
             },
             sdjuAcademics(sessionStore) { credentialStore },
         )
-        SchoolSources(SchoolSource(SchoolId.Sdju, sdju), onChange = CampusDataChanges::notifyChanged)
+        SchoolDirectory(modules, sdju)
     }
     internal val schoolCalendar: SchoolCalendar
-        get() = if (::appContext.isInitialized) schools.state.value.source.adapter.schedule.calendar else SchoolCalendar.Legacy
+        get() = if (::appContext.isInitialized) schools.state.value.source.adapter.calendar else SchoolCalendar.Legacy
     internal val schoolChanges: StateFlow<SchoolSources.Visit<*>> get() = schools.state
 
     internal fun backupRepository(settings: SettingsStore): BackupRepository {
         val repository = schedules.repository()
         return BackupRepository(
-            appContext, sessionStore, settings, appDatabase, electricityRepository,
+            appContext, sessionStore, settings, appDatabase, { electricityRepository },
             LocalWallpaperArchive(settings.wallpaper), repository.visit, repository::invalidateSchedule,
             repository.owner, repository.generation, workspaces,
         )
@@ -211,7 +210,7 @@ object ServiceLocator {
     }
 
     private val sessionManager: SessionManager by lazy {
-        SessionManager(credentialStore, sessionStore, cookieJar, jwglSession) { epaySession }
+        SessionManager(credentialStore, sessionStore, cookieJar, jwglSession, { schoolChanges.value }) { epaySession }
     }
 
     // ---------------- 本地库（宿舍用电 / 校园卡） ----------------

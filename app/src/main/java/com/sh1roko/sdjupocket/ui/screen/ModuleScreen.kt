@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.automation.ReminderKind
 import com.sh1roko.sdjupocket.automation.sourceModule
+import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
@@ -53,10 +54,14 @@ private enum class ComponentFilter(val title: String) {
 }
 
 private fun ModuleSnapshot.statusOf(module: Builtin) = when {
+    !supported(module) -> ComponentFilter.Blocked
     enabled(module) -> ComponentFilter.Active
     module.id in disabled -> ComponentFilter.Disabled
     else -> ComponentFilter.Blocked
 }
+
+internal fun ModuleSnapshot.componentStatus(module: Builtin): String =
+    if (supported(module)) statusOf(module).title else "本校未提供"
 
 private fun Builtin.business() = when (this) {
     Builtin.Host -> "基础功能"
@@ -115,10 +120,14 @@ private fun ComponentList(
 ) {
     var filter by rememberSaveable { mutableStateOf(ComponentFilter.All) }
     val byStatus = remember(snapshot) { managedModules.groupBy(snapshot::statusOf) }
+    val limited = remember(snapshot) { managedModules.any { !snapshot.supported(it) } }
+    val schoolName = remember(snapshot) { ServiceLocator.schoolCalendar.schoolName }
+    // Keep four segments even on narrow phones. A blocked row explains its own cause.
+    fun label(option: ComponentFilter) = if (limited && option == ComponentFilter.Blocked) "暂不可用" else option.title
     InkScaffold("内置组件", onBack) { insets ->
         InkScrollPane(insets, Modifier.pageWidth(), header = {
             SegmentedTextSwitch(
-                options = ComponentFilter.entries.map { it.title },
+                options = ComponentFilter.entries.map { label(it) },
                 selectedIndex = filter.ordinal,
                 onSelect = { filter = ComponentFilter.entries[it] },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -145,16 +154,19 @@ private fun ComponentList(
                 ) {
                     item(key = "summary") {
                         val guidance = when (page) {
-                            ComponentFilter.All -> "组件随应用更新，设置对本机所有账号生效。停用会保留数据和布局。"
+                            ComponentFilter.All -> "当前学校为$schoolName。开关对本机所有账号生效，停用会保留数据和布局。"
                             ComponentFilter.Active -> "只想隐藏页面时，可单独停用页面入口，保留数据服务。"
                             ComponentFilter.Disabled -> if (groups.isEmpty()) "没有手动停用的组件。"
                                 else "点开组件即可重新启用。只恢复依赖项不会打开手动停用的组件。"
-                            ComponentFilter.Blocked -> if (groups.isEmpty()) "没有因依赖而暂停的组件。"
-                                else "恢复依赖后这些组件会自动启用。也可直接点开组件，一并启用所需的依赖。"
+                            ComponentFilter.Blocked -> when {
+                                limited -> "本校未提供的服务会保留设置。等待依赖的组件可点开查看所需服务。"
+                                groups.isEmpty() -> "没有因依赖而暂停的组件。"
+                                else -> "恢复依赖后这些组件会自动启用。也可直接点开组件，一并启用所需的依赖。"
+                            }
                         }
                         Text(
                             ComponentFilter.entries.drop(1).joinToString(" · ") {
-                                "${it.title} ${byStatus[it].orEmpty().size}"
+                                "${label(it)} ${byStatus[it].orEmpty().size}"
                             } + "\n" + guidance,
                             style = MiuixTheme.textStyles.footnote2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -165,14 +177,16 @@ private fun ComponentList(
                         SettingsSection(business, Modifier.animateItem()) {
                             components.forEachIndexed { index, item ->
                                 if (index > 0) SettingsRowDivider(startInset = 64.dp)
-                                val status = snapshot.statusOf(item)
-                                val summary = if (status == ComponentFilter.Blocked) {
-                                    "需要启用" + snapshot.blockers(item).joinToString("、") { "“${it.title}”" }
-                                } else item.displaySummary()
+                                val summary = when {
+                                    !snapshot.supported(item) -> "已保留原有设置"
+                                    snapshot.statusOf(item) == ComponentFilter.Blocked ->
+                                        "需要启用" + snapshot.blockers(item).joinToString("、") { "“${it.title}”" }
+                                    else -> item.displaySummary()
+                                }
                                 SettingNavRow(
                                     item.title,
                                     subtitle = "${item.roleTitle()} · $summary",
-                                    value = status.title,
+                                    value = snapshot.componentStatus(item),
                                     leading = { FeatureIcon(item.icon()) },
                                 ) { onOpen(item) }
                             }
@@ -193,17 +207,18 @@ private fun ModuleDetail(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val supported = snapshot.supported(module)
     val enabled = snapshot.enabled(module)
     val blockers = snapshot.blockers(module)
     val dependents = remember(module) { managedModules.filter { module in it.requires } }
     // The direct graph and the actual change differ for chains and manually disabled children.
-    val affected = remember(module, snapshot) { snapshot.affected(module, !enabled) }
+    val affected = remember(module, snapshot) { if (supported) snapshot.affected(module, !enabled) else emptyList() }
     // Keep an immutable preview. A second window may change a dependency while it is open.
-    var preview by remember { mutableStateOf<ModuleSnapshot?>(null) }
+    var preview by remember(module, snapshot) { mutableStateOf<ModuleSnapshot?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun applyChange(expected: ModuleSnapshot, target: Boolean) {
-        if (!active || saving) return
+        if (!active || saving || !supported) return
         error = null
         saving = true
         scope.launch {
@@ -236,7 +251,14 @@ private fun ModuleDetail(
         }
     }
     SubPageScaffold(module.title, onBack) {
-        SettingsSection("${module.business()} · ${module.roleTitle()} · ${snapshot.statusOf(module).title}") {
+        SettingsSection("${module.business()} · ${module.roleTitle()} · ${snapshot.componentStatus(module)}") {
+            if (!supported) {
+                SettingsRow(
+                    title = "当前学校暂未提供此服务",
+                    subtitle = "已保留组件设置和布局。切换到支持此服务的学校后，将沿用原有设置。",
+                )
+                return@SettingsSection
+            }
             SettingSwitchRow(
                 title = if (saving) "正在更新…" else "启用组件",
                 checked = enabled,
@@ -256,7 +278,7 @@ private fun ModuleDetail(
             SettingsRowDivider()
             SettingValueRow("生效范围", "本机所有账号")
         }
-        SettingsSection(if (enabled) "停用影响" else "启用影响") {
+        if (supported) SettingsSection(if (enabled) "停用影响" else "启用影响") {
             val effect = when {
                 affected.isEmpty() -> "其他组件状态不变"
                 enabled -> "以下组件将一同暂停"
@@ -277,7 +299,7 @@ private fun ModuleDetail(
         if (module.requires.isNotEmpty() || dependents.isNotEmpty()) {
             SettingsSection("依赖关系") {
                 fun describe(items: List<Builtin>) = items.joinToString("\n") {
-                    "${it.title} · ${snapshot.statusOf(it).title}"
+                    "${it.title} · ${snapshot.componentStatus(it)}"
                 }
                 if (module.requires.isNotEmpty()) {
                     SettingsRow(title = "需要的组件", subtitle = describe(module.requires))

@@ -568,7 +568,15 @@ python -B tools/sdk/sdju.py --check
 
 ### 验证其他学校实现
 
-按[海港学院示例](../tools/sdk/README-harbor.md)在独立工程生成课表和资讯实现，再将本地 JAR 仅接到宿主单元测试。[学校装配](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt)共享同一学校选择，未配置的教务访问只读取本地。学校切换后旧读取器无法再次发布结果。课表检验学期和周数范围，公告检验栏目、标题地址和分页位置。正式应用只注册上海电机学院。示例另验证第三学期、第六节课和手动规则的备份恢复。其他真实学校的登录与业务仍需单独接入。
+按[海港学院示例](../tools/sdk/README-harbor.md)在独立工程生成课表和资讯实现，再将本地 JAR 仅接到宿主单元测试。[学校装配](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt)共享同一学校选择，没有教务适配器时不开放教务入口。需要只读本地教务时须显式注册 `AcademicAdapter()`。学校切换后旧读取器无法再次发布结果。课表检验学期和周数范围，公告检验栏目、标题地址和分页位置。正式应用只注册上海电机学院。示例另验证第三学期、第六节课和手动规则的备份恢复。其他真实学校的登录与业务仍需单独接入。
+
+#### 声明学校支持的服务
+
+1. 在宿主组装阶段创建 [SchoolServices](../app/src/main/java/com/sh1roko/sdjupocket/school/SchoolServices.kt)，按学校 ID 明确列出已接入的服务。`Notices`、`Schedule`、`Academic` 各自要求对应适配器，缺少课表时仍需传入校历。禁止从请求失败、插件声明或磁盘偏好推断学校支持范围。其他学校不能复用上海电机学院专用的门户、用电、校园卡、付款、预约或地图实现。
+2. `SchoolDirectory` 初始注册与 `ModuleStore` 使用同一份服务声明。新增学校时同时提供自己的数据源、账号策略和校历。付款依赖校园卡，地图定位依赖地图，提交预约依赖预约查询。只接入查询时保留只读视图。学习通、菜鸟、时钟的可用性由各自的账号、权限和组件开关决定。
+3. [ModuleSnapshot](../app/src/main/java/com/sh1roko/sdjupocket/modules/Builtins.kt) 先按学校服务和依赖计算 `supported`，再叠加用户开关及依赖计算 `enabled`。管理页按前者解释不可用原因，页面、操作、后台任务及数据访问均按后者准入。只持久化用户停用的 ID，保留未知 ID 和暂时隐藏的布局项。备份恢复不能修改学校支持范围。
+4. 选择学校时向 `SchoolDirectory.select` 传入原访问对象和目标 ID。它与开关写入共用串行队列，先更换学校访问对象和组件准入，再通知观察者并停止旧订阅，最后发布新组件快照。账号、组件、学校按此顺序获取提交锁，锁内不得发请求或通知观察者。主窗口只消费相匹配的访问对象与组件快照，避免刷新过程中销毁无关编辑状态。
+5. 即使再次选中同一学校，离开前的请求也必须失效。服务在调度前捕获访问对象，提交时核对登录代次、组件激活和学校访问对象。校方同步 HTTP 请求用 `SchoolCookieScope` 传递这次访问，迟到的令牌和 Cookie 不得写回。新增异步客户端时须单独传递并检查访问对象。参见 [SchoolDirectoryTest](../app/src/test/java/com/sh1roko/sdjupocket/di/SchoolDirectoryTest.kt) 与 [SchoolSessionTest](../app/src/test/java/com/sh1roko/sdjupocket/data/session/SchoolSessionTest.kt)。
 
 #### 声明校区校历
 

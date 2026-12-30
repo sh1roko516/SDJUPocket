@@ -131,7 +131,7 @@ internal fun ReminderScreen(
     }
 
     val saved = current.settings
-    val draft = selected?.let { kind ->
+    val draft = selected?.takeIf { modules.supported(it.sourceModule) }?.let { kind ->
         rememberSaveable(kind, saver = ReminderDraft.saver) { ReminderDraft(kind, saved.rule(kind)) }
     }
     val dirty = draft != null && draft.rule != saved.rule(draft.kind)
@@ -165,7 +165,7 @@ internal fun ReminderScreen(
                 onPause = { save(saved.copy(paused = it)) },
                 onEdit = { selected = it }, onCheck = ::checkRules,
             )
-        } else {
+        } else if (modules.supported(page.kind.sourceModule)) {
             val activation = page.kind.trialActivation(modules)
             ReminderRuleEditor(
                 page, saved, coordinator.zone, active && !locked && draft === page, operation == Operation.SAVE,
@@ -207,6 +207,7 @@ private fun ReminderList(
     onCheck: () -> Unit,
 ) {
     val settings = state.settings
+    val kinds = modules.supportedReminders()
     SubPageScaffold("本地提醒", back) {
         SettingsSection("当前账号") {
             SettingSwitchRow(
@@ -217,7 +218,7 @@ private fun ReminderList(
             permission()
         }
         SettingsSection("提醒规则") {
-            ReminderKind.entries.forEachIndexed { index, kind ->
+            kinds.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
                 val rule = settings.rule(kind)
                 val source = kind.sourceModule
@@ -238,17 +239,22 @@ private fun ReminderList(
             }
         }
         SettingsSection("最近检查 · ${zone.reminderLabel}") {
-            ReminderKind.entries.forEachIndexed { index, kind ->
+            kinds.forEachIndexed { index, kind ->
                 if (index > 0) SettingsRowDivider()
                 val record = state.last[kind]
                 val last = if (settings.shouldRead(kind, modules)) record else record?.copy(nextAt = null)
                 SettingsRow(kind.title, subtitle = last?.description(zone) ?: "尚未检查")
             }
-            if (ReminderKind.entries.any { settings.shouldRead(it, modules) }) {
+            if (kinds.any { settings.shouldRead(it, modules) }) {
                 SettingsRowDivider()
                 SettingsRow("立即检查", subtitle = "符合条件时会发送通知", onClick = onCheck.takeIf { enabled })
             }
         }
+        if (kinds.size < ReminderKind.entries.size) Text(
+            "仅显示当前学校可用的提醒，其他规则已保留。",
+            style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
+        )
         Text(
             "提醒只读取本机已有数据，不会联网刷新。锁屏只显示概括提示。系统节电可能延迟通知，无法保证准时送达。",
             style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
