@@ -418,6 +418,26 @@ class PluginCatalogStoreTest {
         assertEquals(1, accountDir.listFiles()!!.count { it.extension == "sdplugin" })
     }
 
+    @Test fun damagedSourceCannotBeReboundOrSwitchedPastMissingWithdrawalHistory() {
+        val other = CatalogKind.communities[1]
+        val peer = key()
+        val store = open()
+        store.installEnabled()
+        store.apply(index(2, row(second, minimum = "2.0.0")))
+        assertTrue(store.plugin().blocked)
+        cache.writeBytes(byteArrayOf(1))
+        val broken = open()
+        broken.reject(index(1).copy(kind = other))
+        broken.reject(index(3, row(first, peer), publisher = peer, previous = signer).copy(kind = other))
+        broken.apply(index(1, row(first, peer), publisher = peer).copy(kind = other))
+        broken.reject(InstallFromCatalog(first, broken.entry(kind = other), hash(first), other, CatalogKind.Community))
+        assertTrue(open().plugin().blocked)
+        broken.apply(PluginChange.Remove(ID))
+        broken.apply(PluginChange.ForgetCatalog)
+        broken.apply(InstallFromCatalog(first, broken.entry(kind = other), kind = other))
+        assertEquals(other, open().plugin().installKind)
+    }
+
     @Test fun switchingCannotTakeOverAnOfficialOrManualInstallation() {
         fun resource(path: String) =
             requireNotNull(javaClass.getResourceAsStream("/" + path.substringAfterLast('/'))).use { it.readBytes() }

@@ -391,6 +391,8 @@ internal class PluginStore(
                 require(request.kind.canSwitchFrom(switchFrom) && old?.origin?.kind == switchFrom) {
                     "已安装来源变化，无法切换，请重新预览"
                 }
+                require(switchFrom !in damaged) { "原目录记录损坏，不能直接切换来源" }
+                files.checkCatalog(switchFrom, currentCatalog(switchFrom))
                 // A source switch is a fresh installation. Publish just one new pointer so a
                 // cancelled write preserves all of the original grants and recovery bytes.
                 save(PluginRecord(pkg, origin = origin), whileFresh(requireNotNull(index), publish), bytes)

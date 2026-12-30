@@ -71,7 +71,18 @@ internal fun PluginState.checkDirectoryBinding(kind: CatalogKind, index: Catalog
     for (bound in communitySources) {
         if (bound == kind) continue
         val other = directory(bound)
-        val old = other.catalog ?: continue
+        val old = other.catalog
+        if (old == null) {
+            // A damaged index may have withdrawn the offered version. The installed pointer
+            // can still identify its last signed publisher, even after a key rotation.
+            if (index.signed) {
+                val issuers = (index.retiredKeys + index.fingerprint).mapTo(mutableSetOf()) { "catalog:$it" }
+                require(plugins.none {
+                    it.installKind == bound && it.pkg.source == index.source && it.settingsIssuer in issuers
+                }) { "来源 ${bound.slot} 的目录已损坏，请先处理原安装并解除绑定。" }
+            }
+            continue
+        }
         val duplicate = when {
             address != null && address == other.indexUrl -> true
             index.source != old.source -> false
