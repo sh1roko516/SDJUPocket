@@ -24,6 +24,7 @@ import com.sh1roko.sdjupocket.contracts.academic.TrainingPlan
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
+import com.sh1roko.sdjupocket.data.mapping.timing
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.extensions.PluginNode
@@ -188,30 +189,21 @@ private fun CompactClockDetails(date: LocalDate?, year: Boolean, week: String?, 
     }
 }
 
-private val datePattern = Regex("""(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})""")
-private val timePattern = Regex("""(\d{1,2})[:：](\d{2})""")
-
 internal fun upcomingExams(groups: List<ExamGroup>, now: LocalDateTime) = examStarts(groups, now).map { it.first }
 
 internal fun examStarts(groups: List<ExamGroup>, now: LocalDateTime): List<Pair<Exam, LocalDateTime>> =
     groups.filterNot { it.finished }.flatMap { it.entries }.mapNotNull { exam ->
-        val date = datePattern.find(exam.time)?.groupValues?.let {
-            runCatching { LocalDate.of(it[1].toInt(), it[2].toInt(), it[3].toInt()) }.getOrNull()
-        } ?: return@mapNotNull exam to LocalDateTime.MAX
-        val times = timePattern.findAll(exam.time).mapNotNull {
-            runCatching { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }.getOrNull()
-        }.toList()
-        val end = times.getOrNull(1) ?: LocalTime.MAX
-        if (!date.atTime(end).isAfter(now)) return@mapNotNull null
-        exam to date.atTime(times.firstOrNull() ?: LocalTime.MAX)
+        val timing = exam.timing()
+        if (timing.end.isAfter(now)) exam to timing.start else null
     }.sortedBy { it.second }
 
 @Composable
 private fun AcademicStatus(state: AcademicState<*>) {
+    state.sourceHint?.let { OverviewDetail(it) }
     when {
         state.data == null && state.error == null -> LoadingHint("正在读取教务数据")
         state.data == null -> OverviewDetail(state.error.orEmpty())
-        state.error != null -> OverviewDetail(state.error + " · " + state.updated.orEmpty())
+        state.error != null -> OverviewDetail(listOfNotNull(state.error, state.updated).joinToString(" · "))
         state.loading && state.updated != null -> OverviewDetail("更新中 · 缓存于 ${state.updated}")
     }
 }

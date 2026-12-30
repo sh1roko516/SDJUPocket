@@ -20,6 +20,7 @@ internal class AcademicState<T>(
     val updated: String? = null,
     val error: String? = null,
     val fetchedAt: Long = 0,
+    val sourceHint: String? = null,
 ) {
     fun needsRefresh(): Boolean = !loading &&
         (data == null || error != null || System.currentTimeMillis() - fetchedAt !in 0L..60_000L)
@@ -30,13 +31,16 @@ internal class AcademicColumn<T : Any>(
     private val current: () -> Boolean,
     revisions: () -> StateFlow<Long>,
     private val launch: (suspend CoroutineScope.() -> Unit) -> Job,
+    project: ((StateFlow<AcademicState<T>>) -> StateFlow<AcademicState<T>>)? = null,
     private val read: suspend (
         version: Long, localOnly: Boolean, onlineAllowed: () -> Boolean, onCached: (AcademicSnapshot<T>) -> Unit,
     ) -> AcademicSnapshot<T>?,
 ) {
     private val changes by lazy(revisions)
     private val mutable = MutableStateFlow(AcademicState<T>())
-    val state = mutable.asStateFlow()
+    // A view-only layer may fill an empty column. Refresh policy must use the original snapshot.
+    val original = mutable.asStateFlow()
+    val state = project?.invoke(original) ?: original
     private var seen: Long? = null
     private class Request(var direct: (() -> Boolean)?) {
         var job: Job? = null
@@ -55,7 +59,7 @@ internal class AcademicColumn<T : Any>(
         if (allowed == null) request?.direct = always
         try {
             val restored = seen != null && seen != changes.value
-            if (!restored && (automatic || interrupted) && state.value.needsRefresh()) {
+            if (!restored && (automatic || interrupted) && mutable.value.needsRefresh()) {
                 start(localOnly = false, direct = if (allowed == null) always else null)
             }
             changes.collect { revision ->
@@ -82,11 +86,11 @@ internal class AcademicColumn<T : Any>(
     private fun start(localOnly: Boolean, direct: (() -> Boolean)?) {
         if (!current()) return
         val version = changes.value
-        if (seen == version && state.value.loading) {
+        if (seen == version && mutable.value.loading) {
             if (direct != null && request?.direct == null) request?.direct = direct
             return
         }
-        val previous = state.value.takeIf { seen == version }
+        val previous = mutable.value.takeIf { seen == version }
         seen = version
         interrupted = false
         val old = request
@@ -136,7 +140,7 @@ internal class AcademicColumn<T : Any>(
     }
 
     private fun finish(error: String?) {
-        val last = state.value
+        val last = mutable.value
         mutable.value = AcademicState(last.data, updated = last.updated, error = error, fetchedAt = last.fetchedAt)
     }
 

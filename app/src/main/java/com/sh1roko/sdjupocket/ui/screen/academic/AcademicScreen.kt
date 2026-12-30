@@ -102,6 +102,8 @@ internal fun AcademicScreen(plan: Boolean, active: Boolean, onBack: () -> Unit, 
     val grades = model.grades.state.collectSection(!plan)
     val training = model.plan.state.collectSection(plan)
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var sources by remember(model) { mutableStateOf(false) }
+    if (sources && !plan && tab == 0 && active) ExamSourceDialog(model) { sources = false }
     val state = when {
         plan -> training
         tab == 0 -> exams
@@ -140,7 +142,10 @@ internal fun AcademicScreen(plan: Boolean, active: Boolean, onBack: () -> Unit, 
     InkScaffold(
         title = if (plan) "培养方案" else "考试与成绩",
         onBack = onBack,
-        actions = { RefreshAction(state.loading, enabled = active, onClick = column::refresh) },
+        actions = {
+            RefreshAction(state.loading, enabled = active, onClick = column::refresh)
+            if (!plan && tab == 0) TopBarAction("来源", enabled = active) { sources = true }
+        },
     ) { insets ->
         InkScrollPane(insets, Modifier.pageWidth(), header = {
             if (!plan) {
@@ -171,6 +176,9 @@ internal fun AcademicScreen(plan: Boolean, active: Boolean, onBack: () -> Unit, 
                         bottom = padding.calculateBottomPadding() + 24.dp,
                     ),
                 ) {
+                    pageState.sourceHint?.let { hint ->
+                        item(key = "source") { Meta(hint, Modifier.padding(bottom = 10.dp)) }
+                    }
                     if (pageState.error != null) {
                         item(key = "error") {
                             RecordCard(modifier = Modifier.animateItem().padding(bottom = 12.dp)) {
@@ -377,9 +385,14 @@ private fun LazyListScope.examList(
                 else -> {
                     val exam = group.entries[index]
                     RecordCard(modifier) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Heading(exam.title, Modifier.weight(1f))
-                            Badge(exam.type)
+                        if (exam.type.length > 5) {
+                            Heading(exam.title)
+                            Meta(exam.type)
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Heading(exam.title, Modifier.weight(1f))
+                                Badge(exam.type)
+                            }
                         }
                         Text(
                             exam.time.ifBlank { "考试时间待公布" }, style = MiuixTheme.textStyles.body1,

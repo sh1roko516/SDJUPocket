@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.contracts.academic.AcademicReader
 import com.sh1roko.sdjupocket.contracts.academic.AcademicService
+import com.sh1roko.sdjupocket.data.local.db.ExamTableStore
 import com.sh1roko.sdjupocket.data.session.launchFor
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -21,16 +22,22 @@ internal class AcademicViewModel(
     private val binding = ServiceLocator.academic
     private val admitted = binding.boundTo(visit, generation, activation)
     private val updates = binding.updates
-    val exams = column({ updates.exams }) { exams }
+    private val files = ExamTableStore(visit, ServiceLocator.sessionStore, modules, { ServiceLocator.appDatabase }) {
+        admitted && binding.current()
+    }
+    val sources = ExamSources(viewModelScope, files, ServiceLocator.schoolCalendar.zone)
+    val exams = column({ updates.exams }, sources::project) { exams }
     val grades = column({ updates.grades }) { grades }
     val plan = column({ updates.plan }) { plan }
 
     private fun <T : Any> column(
         revisions: () -> StateFlow<Long>,
+        project: ((StateFlow<AcademicState<T>>) -> StateFlow<AcademicState<T>>)? = null,
         section: AcademicService.() -> AcademicReader<T>,
     ) = AcademicColumn<T>(
         current = { admitted && binding.current() },
         revisions = revisions,
+        project = project,
         launch = { viewModelScope.launchFor(modules, Builtin.Academic, it) },
         read = { version, localOnly, onlineAllowed, onCached ->
             binding.read {
