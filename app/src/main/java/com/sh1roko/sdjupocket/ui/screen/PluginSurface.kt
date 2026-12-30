@@ -275,7 +275,9 @@ internal fun ExtensionSummary(
         !modules.supported(Builtin.ScheduleData) -> "本校未提供课程数据"
         !modules.enabled(Builtin.ScheduleData) -> "课程数据已停用"
         !surface.readsCourse(binding, modules) -> "未授权"
-        else -> data.course?.value?.valueFor(PluginCapability.Course) ?: "正在读取离线课表"
+        // A taller placeholder can bring a short card back into view and start a read loop.
+        else -> data.course?.value?.valueFor(PluginCapability.Course)
+            ?: if (LocalCompactOverview.current) "读取课表中" else "正在读取离线课表"
     }
     val week = if (!binding.showsWeek) null else {
         val reason = when {

@@ -57,19 +57,31 @@ internal fun PluginSummary(
     val card = binding.card
     if (!plugin.enabled || card !in plugin.pkg.cards) return
     val locked = !plugin.ready
-    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+    val compact = LocalCompactOverview.current
+    @Composable
+    fun title(modifier: Modifier) {
+        Column(modifier) {
+            if (onManage != null) Text(
+                "${plugin.originLabel} · ${plugin.pkg.name}",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Text(binding.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
+        }
+    }
+    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(if (compact) 12.dp else 16.dp)) {
+        if (compact) title(Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                if (onManage != null) Text(
-                    "${plugin.originLabel} · ${plugin.pkg.name}",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Text(binding.title, style = MiuixTheme.textStyles.title4, modifier = Modifier.semantics { heading() })
-            }
+            if (!compact) title(Modifier.weight(1f))
             if (onSettings != null) TopBarAction("设置", onClick = onSettings)
             if (onManage != null) TopBarAction(
-                if (locked) "管理权限" else if (onSettings != null) "管理" else "管理扩展", onClick = onManage,
+                when {
+                    compact && onSettings != null -> "管理"
+                    locked -> "管理权限"
+                    onSettings != null -> "管理"
+                    else -> "管理扩展"
+                },
+                onClick = onManage,
             )
         }
         // Drop the entire protected subtree synchronously on revocation. No remembered

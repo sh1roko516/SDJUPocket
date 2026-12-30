@@ -88,11 +88,16 @@ internal fun TodayScheduleCard(
             // A partial projection cannot tell us the user has no more classes today.
             LessonStatus(if (day.entries.isEmpty()) "本地暂无课程" else "本地共 ${day.entries.size} 节课", day.missingSchool)
         } else lessonStatus(day.entries, now, tomorrow)
-        MetricText(status.title, style = MiuixTheme.textStyles.title3)
+        val compact = LocalCompactOverview.current
+        MetricText(
+            if (compact) status.title.replaceFirst(" · ", "\n") else status.title,
+            style = if (compact) MiuixTheme.textStyles.body1 else MiuixTheme.textStyles.title3,
+        )
         if (status.detail.isNotBlank()) OverviewDetail(status.detail)
         if (day.origins.any { it != ScheduleOrigin.SCHOOL }) OverviewDetail(day.origins.sourceLabel())
         if (day.cachedAt != null && day.cachedAt > 0L) {
-            OverviewDetail("教务缓存 · 更新于 ${formatScheduleTime(day.cachedAt, zone)}")
+            val prefix = if (compact) "教务缓存更新于\n" else "教务缓存 · 更新于 "
+            OverviewDetail(prefix + formatScheduleTime(day.cachedAt, zone))
         }
         if (options[OverviewOption.Courses] && day.entries.isNotEmpty()) {
             val courses = if (!tomorrow && options[OverviewOption.Remaining]) {
@@ -100,7 +105,7 @@ internal fun TodayScheduleCard(
             } else day.entries
             if (courses.isNotEmpty()) {
                 Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    courses.forEach { CourseTimelineRow(it, options) }
+                    courses.forEach { CourseTimelineRow(it, options, compact) }
                 }
             }
         }
@@ -108,32 +113,44 @@ internal fun TodayScheduleCard(
 }
 
 @Composable
-private fun CourseTimelineRow(course: ScheduleEntry, options: OverviewOptions) {
+private fun CourseTimelineRow(course: ScheduleEntry, options: OverviewOptions, compact: Boolean) {
     val colors = MiuixTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    @Composable fun TimeBadge() {
         Box(Modifier.background(colors.primary.copy(alpha = 0.10f), RoundedCornerShape(8.dp))) {
             Text(
                 if (options[OverviewOption.EndTime] && course.endTime.isNotBlank()) {
-                    course.startTime + "\n" + course.endTime
+                    course.startTime + (if (compact) "–" else "\n") + course.endTime
                 } else course.startTime,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                modifier = if (compact) Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    else Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.primary,
             )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(course.name, style = MiuixTheme.textStyles.footnote1)
-            val details = listOfNotNull(
-                course.place.trim().let { if (options[OverviewOption.FullPlace]) it else it.substringAfterLast(' ') }
-                    .takeIf { it.isNotBlank() },
-                course.teacher.takeIf { options[OverviewOption.Teacher] && it.isNotBlank() },
-            )
-            if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
-            if (options[OverviewOption.LessonNote] && course.note.isNotBlank()) OverviewDetail(course.note)
+    }
+    @Composable fun Details() {
+        Text(course.name, style = MiuixTheme.textStyles.footnote1)
+        val details = listOfNotNull(
+            course.place.trim().let { if (options[OverviewOption.FullPlace]) it else it.substringAfterLast(' ') }
+                .takeIf { it.isNotBlank() },
+            course.teacher.takeIf { options[OverviewOption.Teacher] && it.isNotBlank() },
+        )
+        if (details.isNotEmpty()) OverviewDetail(details.joinToString(if (compact) "\n" else " · "))
+        if (options[OverviewOption.LessonNote] && course.note.isNotBlank()) OverviewDetail(course.note)
+    }
+    if (compact) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            TimeBadge()
+            Details()
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TimeBadge()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { Details() }
         }
     }
 }

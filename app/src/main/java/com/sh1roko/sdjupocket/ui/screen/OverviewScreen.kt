@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -31,6 +32,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -102,18 +104,20 @@ internal fun OverviewScreen(
         cards.mapNotNull { it.item?.let(modules::summary) }.distinct()
     }
     val renderers = summaries.associateWith { summary -> key(summary) { summary.bind(active) } }
-    val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible)
-    val clock = rememberCampusClock(active && (data.examVisible || visible.any {
-        modules.summary(it)?.usesClock == true
-    }))
-    val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val wide = maxWidth >= 612.dp && LocalDensity.current.fontScale <= 1.25f
-        val rows = remember(cards, wide) { overviewRows(cards, wide) { it.item } }
-        // Jump once to the actual row after filtering and wide-screen pairing. Ordinary tab
+        val scale = LocalDensity.current.fontScale
+        val rows = remember(cards, maxWidth, scale) { overviewGrid(cards, maxWidth, scale) }
+        val compact = overviewHalfWidth(maxWidth) < 266.dp * scale.coerceAtLeast(1f)
+        val viewport = remember(rows, maxWidth, scale) { OverviewViewport(rows) }
+        val data = rememberPluginProjections(active, pluginRows, modules, scroll, visible, viewport)
+        val clock = rememberCampusClock(active && (data.examVisible || visible.any {
+            modules.summary(it)?.usesClock == true
+        }))
+        val courses = rememberCourseSummaries(active, modules, cards, clock, onOpenSchedule)
+        // Jump once to the actual row after filtering and grid placement. Ordinary tab
         // switches continue to restore their own scroll positions.
         if (active && focus != null) LaunchedEffect(focus, rows, shortcuts) {
-            val row = rows.indexOfFirst { group -> group.any { it.instance == focus.instance } }
+            val row = rows.indexOfFirst { group -> group.cards.any { it.instance == focus.instance } }
             if (row >= 0) scroll.scrollToItem(row + 1 + if (shortcuts.isEmpty()) 0 else 1)
             focus.consumed()
         }
@@ -122,7 +126,7 @@ internal fun OverviewScreen(
             state = scroll,
             modifier = Modifier.fillMaxSize().padding(top = if (scrollUnderTopBar) 0.dp else top),
             contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = if (scrollUnderTopBar) top + 12.dp else 12.dp,
+                start = overviewMargin, end = overviewMargin, top = if (scrollUnderTopBar) top + 12.dp else 12.dp,
                 bottom = contentPadding.calculateBottomPadding() + 16.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -159,23 +163,28 @@ internal fun OverviewScreen(
                     OverviewDetail(if (paused) "卡片所属模块均已停用，点此重新启用" else "所有卡片均已隐藏，点此选择要显示的卡片")
                 }
             }
-            items(rows, key = { it.first().instance }) { row ->
-                val instance = row.first()
-                val card = instance.item
-                if (card == null) {
-                    if (!instance.supported) return@items
-                    val binding = pluginRows[instance.instance] ?: return@items
-                    ExtensionSummary(
-                        binding, modules, clock, data, onOpen,
-                        rowKey = instance.instance, openPage = onOpenPlugin, manage = { onManagePlugin(binding, instance.instance) },
-                    )
-                    return@items
-                }
-                val inView by remember(instance.instance) {
-                    derivedStateOf { scroll.layoutInfo.visibleItemsInfo.any { it.key == instance.instance } }
-                }
+            items(rows, key = { it.key }) { row ->
                 @Composable
                 fun renderCard(entry: WorkspaceCard) {
+                    if (entry.item == null) {
+                        val binding = pluginRows[entry.instance] ?: return
+                        if (!entry.supported) return
+                        ExtensionSummary(
+                            binding, modules, clock, data, onOpen,
+                            rowKey = entry.instance, openPage = onOpenPlugin, manage = { onManagePlugin(binding, entry.instance) },
+                        )
+                        return
+                    }
+                    val inView by remember(scroll, viewport, row.key, entry.instance) {
+                        derivedStateOf {
+                            val layout = scroll.layoutInfo
+                            layout.visibleItemsInfo.any { item ->
+                                item.key == row.key && viewport.visible(
+                                    row, entry, item.offset, layout.viewportStartOffset, layout.viewportEndOffset,
+                                )
+                            }
+                        }
+                    }
                     val summary = entry.item?.let(modules::summary)
                     val render = renderers[summary]
                     if (summary == null || render == null) {
@@ -186,33 +195,28 @@ internal fun OverviewScreen(
                         ?: summary.tab?.let(modules::resolveTab)?.let { name -> { onOpenTab(name) } }
                     render(SummaryInput(active && inView, courses, entry.offset, clock, entry.options, open))
                 }
-                if (row.size == 2) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { entry -> key(entry.instance) {
-                            Box(Modifier.weight(1f)) { renderCard(entry) }
-                        } }
+                if (row.split) {
+                    CompositionLocalProvider(LocalCompactOverview provides compact) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Absolute.spacedBy(overviewGap)) {
+                            if (row.rightOnly) Spacer(Modifier.weight(1f))
+                            row.cards.forEach { entry ->
+                                key(entry.instance) {
+                                    Box(Modifier.weight(1f).onSizeChanged { viewport.measured(entry, it.height) }) {
+                                        renderCard(entry)
+                                    }
+                                }
+                            }
+                            if (!row.rightOnly && row.second == null) Spacer(Modifier.weight(1f))
+                        }
                     }
-                } else renderCard(instance)
+                } else renderCard(row.first)
             }
         }
     }
 }
 
-// Preserve the tablet pair only if the user kept these two summaries adjacent.
-internal fun overviewRows(visible: List<OverviewItem>, wide: Boolean) = overviewRows(visible, wide) { it }
-
-private fun <T> overviewRows(visible: List<T>, wide: Boolean, kind: (T) -> OverviewItem?): List<List<T>> {
-    val compact = setOf(OverviewItem.Electricity, OverviewItem.Card)
-    return buildList {
-        var i = 0
-        while (i < visible.size) {
-            val first = visible[i++]
-            val next = visible.getOrNull(i)?.let(kind)
-            if (wide && kind(first) in compact && next in compact && kind(first) != next) add(listOf(first, visible[i++]))
-            else add(listOf(first))
-        }
-    }
-}
+// Shared by the host and extension renderers. Full-width screens retain their normal styling.
+internal val LocalCompactOverview = staticCompositionLocalOf { false }
 
 @Composable
 internal fun StationSummary(options: OverviewOptions, count: String?, hint: String, onOpen: (() -> Unit)?) {
@@ -261,7 +265,7 @@ internal fun ElectricitySummary(modifier: Modifier, state: ElectricitySummarySta
             }
             state.electricityAvailable -> {
                 fun energy(kwh: Double) = if (options[OverviewOption.PrecisePower]) format2(kwh) else format1(kwh)
-                MetricText("${energy(state.remainingKwh)} 度")
+                OverviewMetric("${energy(state.remainingKwh)} 度")
                 if (options[OverviewOption.Yesterday]) {
                     OverviewDetail(state.yesterdayUsage?.let { "昨日用电 ${energy(it)} 度" } ?: "暂无昨日用电记录")
                 }
@@ -283,7 +287,7 @@ internal fun CampusCardSummary(modifier: Modifier, state: CardSummaryState, opti
     OverviewCard("校园卡", MiuixIcons.BankCards, onOpen, modifier) {
         if (state.cardAvailable) {
             if (options[OverviewOption.Balance]) {
-                MetricText(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据")
+                OverviewMetric(state.cardBalance?.let { "¥${format2(it)}" } ?: "暂无余额数据")
             }
             if (options[OverviewOption.Balance] && options[OverviewOption.BalanceDate] && state.balanceDate.isNotBlank()) {
                 OverviewDetail("余额更新于 ${state.balanceDate}")
@@ -327,14 +331,20 @@ internal fun OverviewCard(
     }
     AppCard(
         modifier = modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onOpen)),
-        insideMargin = PaddingValues(16.dp),
+        insideMargin = PaddingValues(if (LocalCompactOverview.current) 12.dp else 16.dp),
     ) {
         Column(Modifier.fillMaxWidth().animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FeatureCardHeader(title, icon, navigates = onOpen != null)
+            FeatureCardHeader(title, icon, navigates = onOpen != null, compact = LocalCompactOverview.current)
             Spacer(Modifier.height(2.dp))
             content()
         }
     }
+}
+
+@Composable
+private fun OverviewMetric(text: String) {
+    val styles = MiuixTheme.textStyles
+    MetricText(text, style = if (LocalCompactOverview.current) styles.title3 else styles.title2)
 }
 
 @Composable

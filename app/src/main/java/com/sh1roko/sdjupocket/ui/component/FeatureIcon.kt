@@ -31,17 +31,20 @@ internal fun FeatureCardHeader(
     title: String,
     icon: ImageVector,
     navigates: Boolean = false,
+    compact: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FeatureIcon(icon)
+        if (compact) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MiuixTheme.colorScheme.onSurface)
+        } else FeatureIcon(icon)
         Text(
             title,
             modifier = Modifier.weight(1f),
-            style = MiuixTheme.textStyles.title4,
+            style = if (compact) MiuixTheme.textStyles.body1 else MiuixTheme.textStyles.title4,
             color = MiuixTheme.colorScheme.onSurface,
         )
         if (navigates) {

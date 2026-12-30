@@ -138,8 +138,17 @@ private fun WeekTabs(week: WeekDisplay, selected: Int, select: (Int) -> Unit) {
 @Composable
 private fun WeekLessonRow(lesson: WeekLesson) {
     val colors = MiuixTheme.colorScheme
+    val modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
+    if (LocalCompactOverview.current) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("${lesson.start} – ${lesson.end}", style = MiuixTheme.textStyles.footnote1, color = colors.primary)
+            Text(lesson.name, style = MiuixTheme.textStyles.body1)
+            if (lesson.place.isNotBlank()) OverviewDetail(lesson.place)
+        }
+        return
+    }
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
