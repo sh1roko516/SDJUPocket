@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.model.*
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin.*
+import com.sh1roko.sdjupocket.extensions.displayWeek
 import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
@@ -65,6 +66,11 @@ class ScheduleCompositionTest {
         val hide = ScheduleRule.forCourse(lesson.originals.getValue(SCHOOL), RuleKind.Hide, false)
         assertEquals(setOf(MANUAL), first(hide).originals.keys)
         assertEquals(add.customId, first(hide).entry.customId)
+        val hidden = ScheduleRule.forCourse(school.schedule.entriesOn(monday.toString()).last(), RuleKind.Hide, true)
+        val week = ScheduleWindow(mapOf(term to ScheduleProjection(result, listOf(hide, hidden)))).displayWeek(monday)
+        assertEquals(listOf("代数", "实验"), week.days.first().items.map { it.name })
+        assertFalse(week.days.first().partial)
+        assertTrue(week.days.last().known && week.days.last().items.isEmpty())
         assertEquals(2, school.schedule.size)
         assertEquals(add, reversed.manual!!.rules.single())
     }
@@ -74,6 +80,9 @@ class ScheduleCompositionTest {
         val partial = snapshot.result!!
         assertNotNull(partial.error)
         assertTrue(partial.includesSchool && !partial.hasSchoolData)
+        val week = ScheduleWindow(mapOf(term to ScheduleProjection(partial, emptyList()))).displayWeek(monday)
+        assertTrue(week.days.first().partial)
+        assertEquals(listOf("代数", "实验"), week.days.first().items.map { it.name })
         assertEquals(listOf("代数", "实验"), ScheduleProjection(partial, emptyList()).entriesOn(monday).map { it.name })
         assertEquals(3, ScheduleProjection(snapshot.compose(school)!!, emptyList()).entriesOn(monday).size)
         val localOnly = LocalSnapshot(100, data.copy(overlays = listOf(ICS)))

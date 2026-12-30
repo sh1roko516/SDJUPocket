@@ -29,6 +29,7 @@ import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
+import com.sh1roko.sdjupocket.extensions.WeekDisplay
 import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
@@ -36,7 +37,12 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal class PluginValues(val exam: String?, val course: String?, val assignment: AssignmentDisplay?)
+internal class PluginValues(
+    val exam: String?,
+    val course: String?,
+    val assignment: AssignmentDisplay?,
+    val week: WeekDisplay? = null,
+)
 
 @Composable
 internal fun PluginSummary(
@@ -88,6 +94,7 @@ internal fun PluginCardPreview(pkg: PluginPackage, display: PluginDisplay) {
                 exam = "示例数学 · 1月6日 09:30 · 还有 2 天 2 小时",
                 course = "示例物理 · 1月4日 08:10",
                 assignment = AssignmentDisplay.example,
+                week = WeekDisplay.example,
             ),
             onExams = null,
         )
@@ -158,6 +165,7 @@ private fun PluginContent(
             }
         }
         PluginNode.NextAssignment -> AssignmentContent(values.assignment ?: AssignmentDisplay.loading)
+        PluginNode.ScheduleWeek -> PluginWeekContent(values.week)
         PluginNode.NextCourse -> if (values.course == null) {
             OverviewDetail("暂无下一节课信息")
         } else Text(values.course, style = styles.body1, color = colors.primary)

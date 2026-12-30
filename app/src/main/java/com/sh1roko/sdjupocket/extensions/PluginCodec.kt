@@ -6,27 +6,18 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Offline APIs 1–5. Decoding makes no account, network or filesystem calls. */
+/** Offline APIs 1–6. Decoding makes no account, network or filesystem calls. */
 internal object PluginCodec {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
     const val EXAMS_READ = "academic.exams.read"
-    private const val EXAMS = "academic.exams"
     const val COURSE_READ = "schedule.next.read"
-    private const val COURSE = "schedule.next"
     const val ASSIGNMENTS_READ = "study.assignments.read"
-    private const val ASSIGNMENTS = "study.assignments"
-    const val API = 5
-    private val capabilities = mapOf(EXAMS to EXAMS_READ, COURSE to COURSE_READ, ASSIGNMENTS to ASSIGNMENTS_READ)
-    private val capabilityVersion = Version(1, 0, 0)
+    const val WEEK_READ = "schedule.week.read"
+    const val API = 6
 
     fun compatible(min: Int, max: Int, permissions: Set<String>): Boolean =
-        min in 1..API && max >= min && permissions.all {
-            when (it) {
-                EXAMS_READ -> true
-                COURSE_READ -> min >= 2
-                ASSIGNMENTS_READ -> min >= 5
-                else -> false
-            }
+        min in 1..API && max >= min && permissions.all { permission ->
+            PluginCapability.forPermission(permission)?.let { min >= it.minApi } == true
         }
 
     private val pluginId = Regex("""[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+""")
@@ -156,16 +147,16 @@ internal object PluginCodec {
     private fun permissions(manifest: PluginObject): Set<String> {
         val permissions = manifest.list("permissions")
         val requires = manifest.obj("requires")
-        requires.only(*capabilities.keys.toTypedArray())
+        requires.only(*PluginCapability.entries.map { it.capability }.toTypedArray())
         val declared = mutableSetOf<String>()
-        for ((capability, permission) in capabilities) {
-            if (capability !in requires) continue
-            val bounds = requires.string(capability).split(" <", limit = 2)
+        for (read in PluginCapability.entries) {
+            if (read.capability !in requires) continue
+            val bounds = requires.string(read.capability).split(" <", limit = 2)
             require(bounds.size == 2 && bounds[0].startsWith(">=")) { "插件依赖版本范围无效" }
             val low = version(bounds[0].removePrefix(">="))
             val high = version(bounds[1])
-            require(low < high && capabilityVersion in VersionRange(low, high)) { "插件依赖版本不兼容" }
-            declared += permission
+            require(low < high && read.version in VersionRange(low, high)) { "插件依赖版本不兼容" }
+            declared += read.permission
         }
         require(permissions.size == declared.size && permissions.toSet() == declared) {
             "插件依赖与权限声明不匹配或不受支持"
@@ -203,9 +194,11 @@ internal object PluginCodec {
         private val usedPermissions = mutableSetOf<String>()
         private val usedFields = mutableSetOf<String>()
         private var nodes = 0
+        private var hasWeek = false
 
         fun parse(raw: String, settings: PluginSettings?, allowLinks: Boolean): PluginNode {
             nodes = 0
+            hasWeek = false
             usedFields.clear()
             val root = node(PluginJson(raw).parse(), 1, allowLinks, settings)
             require(usedFields.size == (settings?.fields?.size ?: 0)) { "卡片包含未使用的设置" }
@@ -281,6 +274,15 @@ internal object PluginCodec {
                     obj.only("type", "page")
                     require(allowLinks) { "插件页面中的卡片不能再打开插件页面" }
                     PluginNode.OpenPage(requireNotNull(pages[obj.string("page")]) { "只能打开同一插件中已声明的页面" })
+                }
+                "scheduleWeek" -> {
+                    obj.only("type")
+                    require(WEEK_READ in permissions) { "组件缺少本周课表读取权限声明" }
+                    // Count every branch before evaluating local settings; one week can show up to 112 rows.
+                    require(!hasWeek) { "每张卡片最多显示一份本周课表" }
+                    hasWeek = true
+                    usedPermissions += WEEK_READ
+                    PluginNode.ScheduleWeek
                 }
                 "nextAssignment" -> {
                     obj.only("type")

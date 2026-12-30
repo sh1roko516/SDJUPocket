@@ -39,4 +39,5 @@ internal sealed interface PluginNode {
     data object NextExam : PluginNode
     data object NextCourse : PluginNode
     data object NextAssignment : PluginNode
+    data object ScheduleWeek : PluginNode
 }

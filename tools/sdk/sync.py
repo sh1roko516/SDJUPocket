@@ -26,10 +26,10 @@ CONTRACTS = {
                  "data/model/SchoolCalendar", "data/model/SchoolSchedule"],
     "seats": ["contracts/seats/SeatService", "data/remote/seat/SeatModels"],
 }
-EXAMPLES = {"quick-note": "note", "next-course": "next", "assignment-focus": "focus"}
+EXAMPLES = {"quick-note": "note", "next-course": "next", "assignment-focus": "focus", "week-schedule": "week"}
 COMPAT = (
     "cases.json", "api1/schema.json", "api1/packages.json", "api1/examples/hello-world/resources/hello.txt",
-    "api2/next-course.json", "api5/next-assignment.json",
+    "api2/next-course.json", "api5/next-assignment.json", "api6/schedule-week.json",
 )
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
@@ -92,7 +92,7 @@ def read_sdk(repo):
 
 def validate(lock):
     if (not re.fullmatch("[a-f0-9]{40}", lock["revision"]) or
-            not re.fullmatch(VERSION, lock["componentSdk"]) or lock["pluginApi"] != 5 or
+            not re.fullmatch(VERSION, lock["componentSdk"]) or lock["pluginApi"] != 6 or
             lock["adapterApi"] != "0.2.0"):
         raise ValueError("SDK 版本无效，或接口超出宿主支持范围")
     if set(lock["sha256"]) != {path for _, path in inputs()}:

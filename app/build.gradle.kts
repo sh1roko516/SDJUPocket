@@ -17,6 +17,7 @@ val pluginExamples = mapOf(
     "quick-note" to "note",
     "next-course" to "next",
     "assignment-focus" to "focus",
+    "week-schedule" to "week",
 ).map { (template, view) ->
     tasks.register<Zip>("bundlePlugin" + template.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }) {
         from(rootProject.file("vendor/sdk/examples/$template")) { include("manifest.json", "views/$view.json") }

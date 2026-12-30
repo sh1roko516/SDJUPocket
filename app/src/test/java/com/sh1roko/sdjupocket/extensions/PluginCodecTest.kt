@@ -262,6 +262,47 @@ class PluginCodecTest {
         rejects(duplicate)
     }
 
+    @Test fun readCapabilitiesHaveUniqueLookupsAndStableStoragePositions() {
+        assertEquals(mapOf(
+            1 to "academic.exams.read", 2 to "schedule.next.read",
+            3 to "study.assignments.read", 4 to "schedule.week.read",
+        ), PluginCapability.entries.associate { it.flag to it.permission })
+        assertEquals(PluginCapability.entries.size, PluginCapability.entries.map { it.flag }.distinct().size)
+        for (read in PluginCapability.entries) {
+            assertEquals(read, PluginCapability.forPermission(read.permission))
+            assertEquals(read, PluginCapability.forCapability(read.capability))
+            assertTrue(PluginCodec.compatible(read.minApi, PluginCodec.API, setOf(read.permission)))
+            assertTrue(!PluginCodec.compatible(read.minApi - 1, PluginCodec.API, setOf(read.permission)))
+        }
+    }
+
+    @Test fun weekRequiresItsOwnApiCapabilityAndPermissionWithoutAnyParameters() {
+        val node = """{"type":"scheduleWeek"}"""
+        val next = """{"type":"nextCourse"}"""
+        val base = manifest.replace(""""min":1,"max":1""", """"min":6,"max":6""")
+        val week = base.replace(""""requires":{}""", """"requires":{"schedule.week":">=1.0.0 <2.0.0"}""")
+            .replace(""""permissions":[]""", """"permissions":["schedule.week.read"]""")
+        val parsed = PluginCodec.parse(pack(week, node))
+        assertEquals(setOf(PluginCodec.WEEK_READ), parsed.permissions)
+        assertEquals(PluginNode.ScheduleWeek, parsed.cards.single().root)
+        rejects(pack(week.replace(""""min":6""", """"min":5"""), node))
+        rejects(pack(week.replace(">=1.0.0", ">=1.0.1"), node))
+        rejects(pack(base, node))
+        rejects(pack(week.replace("schedule.week.read", "schedule.next.read"), node))
+        rejects(pack(week.replace("schedule.week", "schedule.next"), node))
+        rejects(pack(week, next))
+        rejects(pack(week, plain))
+        rejects(pack(week, """{"type":"scheduleWeek","date":"2027-01-01"}"""))
+        rejects(pack(week, group(listOf(node, group(listOf(node))))))
+        val toggle = """"settings":{"version":1,"fields":[{"type":"toggle","id":"show","label":"显示","default":"off"}]}"""
+        val conditional = week.replace(card, "${card.dropLast(1)},$toggle}")
+        val hidden = """{"type":"ifSetting","field":"show","equals":"on","children":[$node]}"""
+        assertTrue(PluginCodec.parse(pack(conditional, hidden)).cards.single().root is PluginNode.IfSetting)
+        rejects(pack(conditional, group(listOf(node, hidden))))
+        val twoCards = week.replace("[$card]", """[$card,{"id":"other","view":"$VIEW"}]""")
+        assertEquals(2, PluginCodec.parse(pack(twoCards, node)).cards.size)
+    }
+
     @Test fun newerApiOffersAnUpgradePathWithoutEchoingUnknownPermissions() {
         val future = PluginCodec.API + 1
         val newer = manifest.replace(""""min":1,"max":1""", """"min":$future,"max":$future""")

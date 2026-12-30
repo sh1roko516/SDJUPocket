@@ -57,7 +57,7 @@ class SyncTests(unittest.TestCase):
 
     def test_rejects_unknown_input_or_incompatible_api(self):
         with self.assertRaises(ValueError):
-            sync.update(self.root, dict(self.lock, pluginApi=6), self.files)
+            sync.update(self.root, dict(self.lock, pluginApi=self.lock["pluginApi"] + 1), self.files)
         with self.assertRaises(ValueError):
             sync.update(self.root, dict(self.lock, adapterApi="2.0.0"), self.files)
         (self.root / "vendor/sdk/examples/extra.txt").write_bytes(b"extra")

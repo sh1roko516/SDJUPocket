@@ -29,7 +29,7 @@ class PluginExampleTest {
             assertEquals(sample == PluginExample.Note, item.ready)
             assertTrue(store.observe("sample/other").value.plugins.isEmpty())
         }
-        assertEquals(3, PluginStore(folder.root).observe(owner).value.plugins.size)
+        assertEquals(PluginExample.entries.size, PluginStore(folder.root).observe(owner).value.plugins.size)
     }
 
     @Test fun noteIsEditableAndExamplesCannotBeInterchanged() {

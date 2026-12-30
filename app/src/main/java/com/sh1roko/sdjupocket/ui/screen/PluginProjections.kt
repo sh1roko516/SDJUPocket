@@ -20,11 +20,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.CampusDataChanges
 import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.extensions.PluginCapability
+import com.sh1roko.sdjupocket.extensions.WeekDisplay
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.studyModel
+import com.sh1roko.sdjupocket.platform.api.ReadSnapshot
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicState
 import com.sh1roko.sdjupocket.ui.viewmodel.AcademicViewModel
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
@@ -33,10 +37,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 internal class PluginProjections(
-    val course: State<String?>?,
+    val course: State<ReadSnapshot<PluginCapability, String>?>?,
+    val week: State<ReadSnapshot<PluginCapability, WeekDisplay>?>?,
     val exams: StateFlow<AcademicState<List<ExamGroup>>>?,
     val examVisible: Boolean,
     val assignment: AssignmentReader?,
@@ -54,7 +60,15 @@ internal fun rememberPluginProjections(
     val surface = LocalPlugins.current
     val courses = remember(surface, rows, modules) { rows.filterValues { surface.readsCourse(it, modules) } }
     val exams = remember(surface, rows, modules) { rows.filterValues { surface.readsExams(it, modules) } }
-    val course = rememberVisibleCourse(active, courses, modules, scroll)
+    val weeks = remember(surface, rows, modules) { rows.filterValues { surface.reads(it, modules, PluginCapability.Week) } }
+    val course = rememberVisibleRead(active, courses, modules, scroll, PluginCapability.Course,
+        onFailure = { "暂时无法读取离线课表" },
+        nextTick = { it.truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(60) },
+    ) { owner, time -> surface.courseText(owner, modules, time) }
+    val week = rememberVisibleRead(active, weeks, modules, scroll, PluginCapability.Week,
+        onFailure = { WeekDisplay(it.toLocalDate(), notice = "暂时无法读取本周课表，请重新打开") },
+        nextTick = { it.atZone(surface.zone).toLocalDate().plusDays(1).atStartOfDay(surface.zone).toInstant() },
+    ) { owner, time -> surface.weekDisplay(owner, modules, time.toLocalDate()) }
     val assignments = remember(surface, rows, modules) { rows.filterValues { surface.readsAssignments(it, modules) } }
     val reader = rememberVisibleAssignments(active, OverviewItem.Homework !in builtins, assignments, modules, scroll)
     val column = if (exams.isEmpty()) null else viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic)).exams
@@ -86,7 +100,9 @@ internal fun rememberPluginProjections(
         }
     }
     val inView = active && column != null && visible != null
-    return remember(course, column, inView, reader) { PluginProjections(course, column?.state, inView, reader) }
+    return remember(course, week, column, inView, reader) {
+        PluginProjections(course, week, column?.state, inView, reader)
+    }
 }
 
 internal class AssignmentReader(
@@ -117,26 +133,30 @@ private fun rememberVisibleAssignments(
     val study = studyModel()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val epoch = study.bindingRevisions.collectAsState().value
-    return key(study, epoch) {
+    return key(study, epoch, surface, modules.activation(Builtin.Study)) {
         // Only retain a display snapshot during transitions. A hidden tab does not
         // observe the full study state. A relink immediately drops this snapshot.
-        val frame = remember { mutableStateOf<AssignmentFrame?>(null) }
-        val grant by rememberUpdatedState(remember(surface, owner, modules) {
-            { surface.readsAssignments(owner, modules) }
+        val frame = remember { mutableStateOf<ReadSnapshot<PluginCapability, AssignmentFrame>?>(null) }
+        val permit by rememberUpdatedState(remember(surface, owner, modules) {
+            surface.access(owner, modules, PluginCapability.Assignments).restrictedTo { study.ownsBinding(epoch) }
         })
-        val current by rememberUpdatedState(newValue = { study.ownsBinding(epoch) && grant() })
+        val current = remember { { permit.current() } }
         val foreground by rememberUpdatedState(active)
         // A refresh can finish between catalog publication and recomposition. Restart
         // on each new surface to replay any final state rejected by the old guard.
         if (active) LaunchedEffect(surface, lifecycle, automatic, modules.activation(Builtin.Study)) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // A ViewModel sync can outlive the last visible card. Limit only this auto-reader
+                // to its RESUMED job. Other consumers can still join and keep the same sync alive.
+                val visibleJob = coroutineContext.job
+                val autoRead = { visibleJob.isActive && foreground && current() }
                 // Each frame identifies the revision it belongs to, even across two empty accounts.
                 study.state.collectLatest { ui ->
                     if (ui.bindingRevision != epoch || !current() || study.state.value !== ui) return@collectLatest
-                    if (automatic && ui.needsAssignments()) study.loadIfNeeded(grant)
+                    if (automatic && ui.needsAssignments()) study.loadIfNeeded(autoRead)
                     while (current() && study.state.value === ui) {
                         val next = ui.assignmentFrame(Instant.now())
-                        frame.value = next
+                        frame.value = permit.capture(next)
                         delay(next.nextTickMillis ?: break)
                     }
                 }
@@ -144,57 +164,70 @@ private fun rememberVisibleAssignments(
         }
         remember {
             AssignmentReader(
-                frame = { if (current()) frame.value else null },
-                refreshNow = { if (foreground && current()) study.refreshIf(grant) },
+                frame = { if (current()) frame.value?.valueFor(PluginCapability.Assignments) else null },
+                refreshNow = { if (foreground && current()) study.refreshIf(current) },
             )
         }
     }
 }
 
-/** Do not start the timetable UI or sync. Share one local read while any approved card is visible. */
+/** Share one local projection per capability and visible surface. No reads for lazy-list prefetch. */
 @Composable
-private fun rememberVisibleCourse(
+private fun <T : Any> rememberVisibleRead(
     active: Boolean,
     candidates: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
-): State<String?>? {
+    capability: PluginCapability,
+    onFailure: (LocalDateTime) -> T,
+    nextTick: (Instant) -> Instant,
+    load: suspend (CardBinding, LocalDateTime) -> T?,
+): State<ReadSnapshot<PluginCapability, T>?>? {
     if (candidates.isEmpty()) return null
     val surface = LocalPlugins.current
     val visible by remember(scroll, surface, candidates) {
-        derivedStateOf {
-            scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] }
-        }
+        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] } }
     }
     val binding = visible ?: return null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // Scrolling between visible cards changes who authorizes the next read, not the shared
-    // projection. Losing the last visible card, account, grant or activation drops both.
-    return key(surface, modules) {
+    return key(surface, modules, capability) {
         val reader by rememberUpdatedState(binding)
         val foreground by rememberUpdatedState(active)
-        produceState<String?>(null, lifecycle) {
+        produceState<ReadSnapshot<PluginCapability, T>?>(null, lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 try {
-                    // Retain already visible text through a child transition. Stop reads
-                    // while covered, and clear on pause, revocation or loss of the last card.
                     snapshotFlow { foreground }.collectLatest { shown ->
                         if (!shown) return@collectLatest
                         CampusDataChanges.events.onSubscription { emit(Unit) }.collectLatest {
+                            // Invalidate the old value before switching dispatchers, including on restore.
+                            value = null
                             while (true) {
+                                val revision = CampusDataChanges.revision
                                 val owner = reader
-                                if (!surface.readsCourse(owner, modules)) break
-                                val text = try {
-                                    withContext(Dispatchers.IO) {
-                                        surface.courseText(owner, modules, LocalDateTime.now(surface.zone))
-                                    }
+                                val access = surface.access(owner, modules, capability)
+                                if (!access.current()) break
+                                val at = Instant.now()
+                                val until = nextTick(at)
+                                val grant = access.restrictedTo {
+                                    CampusDataChanges.revision == revision && nextTick(Instant.now()) == until
+                                }
+                                val time = at.atZone(surface.zone).toLocalDateTime()
+                                val result = try {
+                                    withContext(Dispatchers.IO) { grant.read { load(owner, time) } }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
                                 } catch (_: Exception) {
-                                    "暂时无法读取离线课表"
+                                    grant.capture(onFailure(time))
                                 }
-                                value = text.takeIf { surface.readsCourse(reader, modules) }
-                                delay(60_000L - System.currentTimeMillis() % 60_000L)
+                                if (!surface.reads(reader, modules, capability)) break
+                                value = result
+                                // Check wall-clock changes without reloading a whole week every minute.
+                                while (true) {
+                                    val now = Instant.now()
+                                    if (nextTick(now) != until) break
+                                    delay(Duration.between(now, until).toMillis().coerceIn(1L, 60_000L))
+                                }
+                                value = null
                             }
                             value = null
                         }
