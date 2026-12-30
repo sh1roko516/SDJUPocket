@@ -1,9 +1,9 @@
 package com.sh1roko.sdjupocket.dev
 
-/** The only input besides the source is the current plugin's own non-secret preferences. */
+/** Input JSON carries private preferences and, for service calls, the authorized request. */
 internal data class Computation(val source: ByteArray, val preferences: ByteArray) {
     init {
-        require(source.size in 1..128 * 1024 && preferences.size in 2..16 * 1024)
+        require(source.size in 1..128 * 1024 && preferences.size in 2..32 * 1024)
     }
 }
 
@@ -13,8 +13,12 @@ internal sealed interface ComputeResult {
         SCRIPT("脚本有语法错误或执行时遇到异常"),
         TIMEOUT("计算超时，已停止本次运行"),
         LIMIT("计算超出资源限制，已停止本次运行"),
-        CONTRACT("请检查 compute 入口，返回值应为 1 至 4096 字节的纯文本"),
+        CONTRACT("请检查插件入口，返回值应为 1 至 4096 字节的纯文本"),
         UNAVAILABLE("隔离进程无法启动或已退出，请重新运行"),
+        SOURCE("请先在插件设置中选择并授权可用的服务来源"),
+        SERVICE("服务调用未完成，本次数据更改已放弃"),
+        STORAGE("插件数据未能保存，请检查存储空间或重新运行"),
+        DAMAGED("本地服务记录损坏，请在插件管理中重置损坏的记录"),
     }
 
     companion object {

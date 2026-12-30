@@ -19,7 +19,13 @@ import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.TextField
 
+internal fun Entry.localAccess(): String = listOfNotNull(
+    "私有存储".takeIf { "local.storage" in spec.permissions },
+    "服务事件".takeIf { "local.events" in spec.permissions },
+).joinToString("、").ifEmpty { "无额外权限" }
+
 internal fun Entry.summary() = listOfNotNull(
+    "本地服务".takeIf { isService },
     spec.settings.size.takeIf { it > 0 }?.let { "$it 项设置" },
     spec.inputs.size.takeIf { it > 0 }?.let { "$it 项服务" },
 ).joinToString(" · ")
@@ -81,7 +87,11 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
     var reset by rememberSaveable(item.digest) { mutableStateOf(false) }
     SettingsSection(spec.name) {
         val status = if (item.enabled) "版本 ${spec.version}" else "已停用 · 设置仍会保留"
-        val permission = if (spec.permissions.isEmpty()) "未申请权限" else "未授权 · ${spec.permissions.joinToString("、")}"
+        val permission = when {
+            item.isService -> "运行时可用 · ${item.localAccess()}"
+            spec.permissions.isEmpty() -> "未申请权限"
+            else -> "未授权 · ${spec.permissions.joinToString("、")}"
+        }
         SettingsRow(spec.id, subtitle = "$status\n$permission")
         if (!config.damaged) spec.inputs.forEach { (key, label) ->
             SettingsRowDivider()
@@ -108,6 +118,21 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
             }
         }
         if (spec.settings.any { it.type == "text" }) Hint("仅用于普通偏好，请勿填写账号、密码或密钥。")
+    }
+    if (item.isService && spec.permissions.isNotEmpty()) {
+        var clear by remember { mutableStateOf(false) }
+        SettingsSection("本地数据") {
+            SettingActionRow("清除插件数据", { clear = !clear })
+            SettingsReveal(clear) {
+                SettingsRow("将删除此插件的本地记录和相关事件。偏好设置与已授权的来源会保留。")
+                SettingActionRow("确认清除数据", {
+                    if (!state.busy) {
+                        clear = false
+                        model.clearData(item)
+                    }
+                }, danger = true)
+            }
+        }
     }
     if (config.overrides.isNotEmpty() || config.damaged) {
         SettingsSection(if (config.damaged) "设置已损坏，已暂停使用此插件" else "重置") {
@@ -208,19 +233,22 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
     val inventory = requireNotNull(state.inventory)
     val selected = inventory.config(owner).sources[capability]
     val candidates = inventory.entries.filter { capability in it.spec.provides && it != owner }
+    var pending by remember(owner.digest, capability, selected) { mutableStateOf<String?>(null) }
     val current = candidates.firstOrNull { selected?.matches(it) == true }
     val preview = current?.let { inventory.sample(owner, capability, it) }
     SettingsSection(owner.spec.inputs.getValue(capability)) {
         val message = when {
             !owner.enabled -> "请先在插件管理启用 ${owner.spec.name}"
+            owner.isService && selected == null -> "选择并授权后，运行插件时才会调用提供者"
             selected == null -> "选择一个提供者以查看离线示例"
             preview == null -> "原来源不可用，已保留选择。可重新启用或选择其他来源。"
+            owner.isService -> "已授权 · 可在运行时调用"
             else -> "示例数据 · $preview"
         }
         SettingsRow(current?.spec?.name ?: selected?.id ?: "尚未选择", subtitle = message)
         if (selected != null) {
             SettingsRowDivider()
-            SettingActionRow("清除选择", { model.select(owner, capability, null) })
+            SettingActionRow(if (owner.isService) "撤销授权" else "清除选择", { model.select(owner, capability, null) })
         }
     }
     if (candidates.isEmpty()) {
@@ -233,13 +261,23 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
         SettingsSection("${item.spec.id} · ${item.digest.take(10)}") {
             if (sample != null) {
                 SettingChoiceRow(item.spec.name, current == item, {
-                    if (current != item) model.select(owner, capability, item)
+                    if (owner.isService) {
+                        pending = item.digest.takeIf { it != pending && current != item }
+                    } else if (current != item) model.select(owner, capability, item)
                 }, subtitle = "示例 · $sample")
+                SettingsReveal(owner.isService && pending == item.digest) {
+                    SettingsRow(
+                        "允许「${owner.spec.name}」调用此插件？",
+                        subtitle = "运行时将发送请求内容并接收结果。提供者可用权限为${item.localAccess()}。更换或撤销来源会清除旧事件。",
+                    )
+                    SettingActionRow("授权并选用", { model.select(owner, capability, item) })
+                }
             } else {
                 SettingsRow(item.spec.name, subtitle = when {
                     damaged -> "设置已损坏，请先重置"
                     !item.enabled -> "提供者已停用"
                     !owner.enabled -> "服务已停用"
+                    owner.isService && !item.isService -> "此来源仅供预览，不能运行"
                     capability !in item.spec.samples -> "没有离线示例，暂不可试读"
                     else -> "依赖未满足或存在循环"
                 })
@@ -247,8 +285,11 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
             if (!damaged) {
                 SettingsRowDivider()
                 SettingSwitchRow("启用此插件", item.enabled, { model.toggleSource(item) },
-                    subtitle = if (item.spec.permissions.isEmpty()) "影响所有使用它的服务 · 未申请权限"
-                        else "影响所有使用它的服务 · 权限未授予", enabled = !state.busy)
+                    subtitle = when {
+                        item.isService -> "影响所有使用它的服务 · ${item.localAccess()}"
+                        item.spec.permissions.isEmpty() -> "影响所有使用它的服务 · 未申请权限"
+                        else -> "影响所有使用它的服务 · 权限未授予"
+                    }, enabled = !state.busy)
             }
             if (inventory.configurable(item) && settingsPage !in state.pages) {
                 SettingsRowDivider()
@@ -256,5 +297,7 @@ private fun ServiceSources(owner: Entry, capability: String, state: ShellState, 
             }
         }
     }
-    Hint("${owner.spec.id} · $capability\n当前只试读包内的静态示例，不会访问网络或账号。")
+    val note = if (owner.isService) "授权仅适用于所选安装包。此页的示例来自插件声明，不会运行脚本。"
+        else "当前只试读包内的静态示例，不会访问网络或账号。"
+    Hint("${owner.spec.id} · $capability\n$note")
 }

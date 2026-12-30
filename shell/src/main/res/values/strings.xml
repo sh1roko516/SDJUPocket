@@ -2,6 +2,8 @@
     <string name="app_name">口袋电机 Dev</string>
     <color name="ic_launcher_background">#124D67</color>
     <string-array name="example_guide">
+        <item>demo.planner|从书目服务获取推荐，累计阅读页数</item>
+        <item>demo.library|提供书目和阅读事件，可更换推荐书名</item>
         <item>demo.focus|设置专注时长和轮数，运行插件计算总时长</item>
         <item>demo.tasks|选择数据来源，调整排序和每页数量</item>
         <item>demo.campus|提供校园任务样例，可设置小组任务</item>
@@ -11,5 +13,5 @@
         <item>demo.course-selection|同时依赖学校适配器和教务会话</item>
         <item>school.sdju|提供校内教务会话能力</item>
     </string-array>
-    <string name="start_tip">安装「专注计划」，再打开插件详情，点击「运行一次」。</string>
+    <string name="start_tip">安装「学习计划」和「书目服务」，在学习计划中配置推荐书目，再运行一次。</string>
 </resources>

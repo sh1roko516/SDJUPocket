@@ -101,6 +101,14 @@ private fun PluginHome(model: ShellModel) {
                     SettingActionRow("重新读取插件", model::reload)
                 }
                 val inventory = page.inventory ?: return@PageContent
+                if (page.damagedStore) SettingsSection("本地服务记录损坏") {
+                    var confirm by remember { mutableStateOf(false) }
+                    SettingActionRow("重置损坏的记录", { confirm = !confirm })
+                    SettingsReveal(confirm) {
+                        SettingsRow("会清空所有插件的本地记录和待收事件。已安装的插件、偏好和来源选择将保留。")
+                        SettingActionRow("确认重置所有服务记录", model::resetDamagedData, danger = true)
+                    }
+                }
                 Summary(inventory)
                 if (inventory.entries.isNotEmpty()) {
                     SettingsSection("已安装") {
@@ -110,11 +118,16 @@ private fun PluginHome(model: ShellModel) {
                             val status = when {
                                 inventory.config(item).damaged -> "设置损坏"
                                 !item.enabled -> "已停用"
+                                result.ready && inventory.missingSource(item) != null -> "待授权"
                                 result.ready -> "依赖就绪"
                                 else -> "缺少依赖"
                             }
                             val source = if (page.examples.any { it.entry.digest == item.digest }) "示例" else "本地"
-                            val origin = if (item.spec.execution != null) "$source · 计算" else source
+                            val origin = when {
+                                item.isService -> "$source · 服务"
+                                item.spec.execution != null -> "$source · 计算"
+                                else -> source
+                            }
                             SettingNavRow(item.spec.name, "$origin · ${item.spec.id}", status) { model.open(item) }
                         }
                     }
@@ -137,7 +150,7 @@ private fun PluginHome(model: ShellModel) {
                         }
                     }
                 }
-                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n计算插件仅在手动运行时读取自己的设置。其他插件仅供预览。")
+                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n插件仅在手动运行或被授权调用时执行。")
             }
         }
     }
@@ -147,19 +160,22 @@ private fun PluginHome(model: ShellModel) {
 private fun Summary(inventory: Inventory) {
     val colors = MiuixTheme.colorScheme
     val total = inventory.entries.size
-    val ready = inventory.resolution.values.count { it.ready }
+    val resolved = inventory.entries.filter { inventory.resolution.getValue(it.spec.id).ready }
+    val pending = resolved.count { inventory.missingSource(it) != null }
+    val ready = resolved.size - pending
     val damaged = inventory.entries.count { inventory.config(it).damaged }
-    val blocked = inventory.entries.count { it.enabled } - ready
+    val blocked = inventory.entries.count { it.enabled } - resolved.size
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         .background(Brush.linearGradient(listOf(colors.primary.copy(alpha = .16f),
             colors.primary.copy(alpha = .05f))), RoundedCornerShape(24.dp))
         .animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (total == 0) "试试本地计算" else "$ready 个插件依赖就绪",
+        Text(if (total == 0) "体验插件协作" else "$ready 个插件已就绪",
             color = colors.primary, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
         Text(when {
             total == 0 -> stringResource(R.string.start_tip)
             damaged > 0 -> "$damaged 个插件的设置已损坏，请到插件设置中重置。"
             blocked > 0 -> "$blocked 个插件需要补齐依赖或重新选择来源，点开详情查看。"
+            pending > 0 -> "$pending 个插件等待授权，打开详情选择服务来源。"
             else -> "已安装 $total 个，已停用 ${total - ready} 个。"
         }, style = MiuixTheme.textStyles.body2, color = colors.onSurface)
     }
@@ -202,8 +218,8 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                 }
             }
             if (state.error != null) Hint(state.error)
-            if (spec.execution == "compute@1" && !collision) {
-                ComputePanel(state, model, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
+            if (spec.execution != null && !collision) {
+                ComputePanel(state, model, entry, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
             }
             if (!installing && inventory.configurable(entry)) {
                 SettingsSection("个性化") {
@@ -221,6 +237,7 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                     SettingsRow(when {
                         inventory.config(entry).damaged -> "设置损坏，请在插件设置中恢复默认"
                         !entry.enabled -> "已停用"
+                        !installing && resolution.ready && inventory.missingSource(entry) != null -> "服务来源待授权"
                         resolution.ready -> "依赖已满足"
                         else -> "等待补齐依赖"
                     }, subtitle = resolution.issues.takeIf { entry.enabled && !inventory.config(entry).damaged && it.isNotEmpty() }?.joinToString("\n"))
@@ -242,7 +259,11 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                     })
                 }
             }
-            if (spec.permissions.isNotEmpty()) SettingsSection("声明的权限 · 未授予") {
+            if (entry.isService) {
+                SettingsSection("本地能力") {
+                    SettingsRow(entry.localAccess(), subtitle = "只可调用用户选定并授权的来源，无法访问账号、网络和系统文件。")
+                }
+            } else if (spec.permissions.isNotEmpty()) SettingsSection("声明的权限 · 未授予") {
                 spec.permissions.forEach { SettingsRow(it) }
             }
             if (spec.execution == null) Hint("此格式仅供预览，不运行插件代码。")
@@ -262,18 +283,36 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
 }
 
 @Composable
-private fun ComputePanel(state: ShellState, model: ShellModel, installing: Boolean, enabled: Boolean, bundled: Boolean) {
-    SettingsSection("本地计算") {
+private fun ComputePanel(
+    state: ShellState, model: ShellModel, entry: Entry, installing: Boolean, enabled: Boolean, bundled: Boolean,
+) {
+    val inventory = requireNotNull(state.inventory)
+    val missing = if (installing) null else inventory.missingSource(entry)
+    SettingsSection(if (entry.isService) "插件服务" else "本地计算") {
         Column(Modifier.animateContentSize()) {
             when {
+                installing && entry.isService -> SettingsRow("安装后可手动运行",
+                    subtitle = "运行时可用 · ${entry.localAccess()}。作为来源时，其他插件只有经你授权才可调用。")
                 installing -> SettingsRow("安装后可手动运行", subtitle = "在独立进程中读取此插件的设置，返回纯文本。不能访问账号、网络和文件。")
                 !enabled -> SettingsRow("暂不可运行", subtitle = "请先启用插件并确认设置正常。")
+                missing != null -> {
+                    val available = inventory.entries.any { inventory.sample(entry, missing, it) != null }
+                    SettingNavRow("配置${entry.spec.inputs.getValue(missing)}", subtitle =
+                        if (available) "选择并授权一个来源后即可运行" else "暂无可用来源，请先安装或启用提供者") {
+                        model.settings(SettingsPage.Service(entry.spec.id, missing))
+                    }
+                }
                 else -> {
                     val result = state.outcome
                     when {
-                        state.running -> SettingsRow("正在计算…", subtitle = "离开本页将停止运行")
+                        state.running -> SettingsRow(if (entry.isService) "正在运行…" else "正在计算…", subtitle = "离开本页将停止运行")
                         result is ComputeResult.Text -> SettingsRow("插件输出", subtitle = result.value)
                         result is ComputeResult.Failure -> SettingsRow("未完成", subtitle = result.hint)
+                        entry.isService -> SettingsRow(
+                            if (bundled) "在独立进程中运行" else "发布者未验证，请核对来源",
+                            subtitle = "运行时可用 · ${entry.localAccess()}" +
+                                if (entry.spec.inputs.isEmpty()) "" else "，可调用已授权的来源",
+                        )
                         else -> SettingsRow(
                             "在独立进程中运行",
                             subtitle = if (bundled) "仅使用此插件已保存的设置，返回纯文本。"
@@ -281,7 +320,7 @@ private fun ComputePanel(state: ShellState, model: ShellModel, installing: Boole
                         )
                     }
                     SettingsRowDivider()
-                    if (state.running) SettingActionRow("停止计算", model::stopComputation)
+                    if (state.running) SettingActionRow(if (entry.isService) "停止运行" else "停止计算", model::stopComputation)
                     else SettingActionRow(if (result == null) "运行一次" else "重新运行", model::compute,
                         trailingText = "QuickJS · 离线")
                 }

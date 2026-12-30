@@ -12,6 +12,8 @@ import android.os.Process
 import android.os.RemoteException
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -19,40 +21,50 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A short-lived capability to return only one bounded UTF-8 message to the waiting call. */
+/** Each interpreter gets one unguessable callback. No Binder thread waits for a provider. */
 internal object ComputeRunner {
-    private val lane = Mutex()
+    private val workers = listOf(ComputeService::class.java, ProviderService::class.java, NestedProviderService::class.java)
+    private val lanes = workers.map { Mutex() }
+    private data class Message(val code: Int, val bytes: ByteArray)
 
     suspend fun run(
         context: Context,
         input: Computation,
         // Instrumentation also exercises the fallback on newer Android versions.
         legacyBinding: Boolean = false,
-    ): ComputeResult = lane.withLock {
+        depth: Int = 0,
+        exchange: (suspend (ByteArray) -> ByteArray)? = null,
+    ): ComputeResult = lanes[depth].withLock {
         withContext(Dispatchers.Main.immediate) {
-            val result = CompletableDeferred<ComputeResult>()
+            val messages = Channel<Message>(1)
+            var worker: IBinder? = null
             val useLegacy = legacyBinding || Build.VERSION.SDK_INT < 29
             var workerDeath: CompletableDeferred<Unit>? = null
             val callback = object : Binder() {
                 override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-                    if (code != COMPLETE) return super.onTransact(code, data, reply, flags)
+                    if (code != COMPLETE && !(code == REQUEST && exchange != null)) {
+                        return super.onTransact(code, data, reply, flags)
+                    }
                     data.enforceInterface(PROTOCOL)
                     val uid = getCallingUid()
                     if (uid == Process.myUid() || (Build.VERSION.SDK_INT >= 34 && !Process.isIsolatedUid(uid))) {
                         return false
                     }
-                    if (result.isCompleted || data.dataAvail() !in 5..ComputeResult.MAX_REPLY + 7) return false
+                    val limit = if (code == COMPLETE) ComputeResult.MAX_REPLY else MESSAGE_LIMIT
+                    if (data.dataAvail() !in 5..limit + 7) return false
                     val bytes = data.createByteArray() ?: return false
-                    return data.dataAvail() == 0 && result.complete(ComputeResult.decode(bytes))
+                    return bytes.size in 1..limit && data.dataAvail() == 0 &&
+                        messages.trySend(Message(code, bytes)).isSuccess
                 }
             }
             val connection = object : ServiceConnection {
-                private fun unavailable() { result.complete(ComputeResult.Failure.UNAVAILABLE) }
+                private fun unavailable() { messages.close() }
                 override fun onServiceDisconnected(name: ComponentName) = unavailable()
                 override fun onBindingDied(name: ComponentName) = unavailable()
                 override fun onNullBinding(name: ComponentName) = unavailable()
                 override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                    if (result.isCompleted) return
+                    if (!isActive || worker != null) return
+                    worker = service
                     val data = Parcel.obtain()
                     try {
                         if (useLegacy) {
@@ -64,7 +76,8 @@ internal object ComputeRunner {
                         data.writeStrongBinder(callback)
                         data.writeByteArray(input.source)
                         data.writeByteArray(input.preferences)
-                        if (!service.transact(EXECUTE, data, null, IBinder.FLAG_ONEWAY)) unavailable()
+                        val op = if (exchange == null) EXECUTE else INVOKE
+                        if (!service.transact(op, data, null, IBinder.FLAG_ONEWAY)) unavailable()
                     } catch (_: RemoteException) {
                         unavailable()
                     } finally {
@@ -73,7 +86,7 @@ internal object ComputeRunner {
                 }
             }
             val app = context.applicationContext
-            val intent = Intent(app, ComputeService::class.java)
+            val intent = Intent(app, workers[depth])
             try {
                 val bound = if (Build.VERSION.SDK_INT >= 29 && !legacyBinding) {
                     val instance = "job" + UUID.randomUUID().toString().replace("-", "")
@@ -82,13 +95,35 @@ internal object ComputeRunner {
                     app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
                 }
                 if (!bound) ComputeResult.Failure.UNAVAILABLE
-                else withTimeoutOrNull(4_000L) { result.await() } ?: ComputeResult.Failure.TIMEOUT
+                else withTimeoutOrNull(if (exchange == null) 4_000L else 10_000L) {
+                    repeat(33) { index ->
+                        val message = messages.receiveCatching().getOrNull()
+                            ?: return@withTimeoutOrNull ComputeResult.Failure.UNAVAILABLE
+                        if (message.code == COMPLETE) return@withTimeoutOrNull ComputeResult.decode(message.bytes)
+                        if (exchange == null || index >= 32) return@withTimeoutOrNull ComputeResult.Failure.LIMIT
+                        val response = withContext(Dispatchers.IO) { exchange(message.bytes) }
+                        if (response.size !in 1..MESSAGE_LIMIT) return@withTimeoutOrNull ComputeResult.Failure.CONTRACT
+                        val data = Parcel.obtain()
+                        try {
+                            data.writeInterfaceToken(PROTOCOL)
+                            data.writeByteArray(response)
+                            if (worker?.transact(RESPONSE, data, null, IBinder.FLAG_ONEWAY) != true) {
+                                return@withTimeoutOrNull ComputeResult.Failure.UNAVAILABLE
+                            }
+                        } finally {
+                            data.recycle()
+                        }
+                    }
+                    ComputeResult.Failure.LIMIT
+                } ?: ComputeResult.Failure.TIMEOUT
+            } catch (_: RemoteException) {
+                ComputeResult.Failure.UNAVAILABLE
             } catch (_: SecurityException) {
                 ComputeResult.Failure.UNAVAILABLE
             } catch (_: IllegalArgumentException) {
                 ComputeResult.Failure.UNAVAILABLE
             } finally {
-                result.cancel()
+                messages.cancel()
                 try {
                     app.unbindService(connection)
                 } catch (_: IllegalArgumentException) {

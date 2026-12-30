@@ -18,6 +18,7 @@ private const val MAX_ITEMS = 32
 private val stored = Regex("[0-9a-f]{64}\\.(on|off)")
 
 internal data class Entry(val spec: ExtensionSpec, val digest: String, val enabled: Boolean = true) {
+    val isService get() = spec.execution == "service@1"
     val fileName get() = digest + if (enabled) ".on" else ".off"
 }
 
@@ -29,15 +30,22 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
 
     fun computation(config: PluginConfig): Computation {
         require(entry.spec.execution == "compute@1" && !config.damaged) { "无法运行此插件" }
-        // Both keys and values are validated, single-line strings without control characters.
-        fun quoted(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-        val settings = entry.spec.settings.joinToString(",", "{", "}") { field ->
-            val value = config.value(field)
-            require(field.accepts(value))
-            quoted(field.key) + ":" + quoted(value)
-        }
-        val script = PluginArchive(bytes).files(extension = true).getValue("main.js")
-        return Computation(script.encodeToByteArray(), settings.encodeToByteArray())
+        return Computation(script(), settings(config).encodeToByteArray())
+    }
+
+    fun serviceInput(config: PluginConfig, capability: String, payload: String): Computation {
+        require(entry.isService && !config.damaged)
+        val kind = if (capability.isEmpty()) "run" else "call"
+        val input = """{"settings":${settings(config)},"kind":"$kind","capability":${quoteJson(capability)},"payload":${quoteJson(payload)}}"""
+        return Computation(script(), input.encodeToByteArray())
+    }
+
+    private fun script() = PluginArchive(bytes).files(extension = true).getValue("main.js").encodeToByteArray()
+
+    private fun settings(config: PluginConfig) = entry.spec.settings.joinToString(",", "{", "}") { field ->
+        val value = config.value(field)
+        require(field.accepts(value))
+        quoteJson(field.key) + ":" + quoteJson(value)
     }
 
     companion object {
@@ -63,6 +71,7 @@ internal class Inventory(
     val entries: List<Entry>,
     val damaged: List<String>,
     private val configurations: Map<String, PluginConfig> = emptyMap(),
+    val needsStoreRecovery: Boolean = false,
 ) {
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
@@ -70,7 +79,7 @@ internal class Inventory(
     fun config(entry: Entry) = configurations[entry.digest] ?: PluginConfig()
 
     fun configurable(entry: Entry) = entry.spec.settings.isNotEmpty() ||
-        entry.spec.inputs.isNotEmpty() || config(entry).damaged
+        entry.spec.inputs.isNotEmpty() || entry.isService || config(entry).damaged
 
     fun resolve(items: List<Entry>): Map<String, ExtensionResolution> {
         val available = items.associateBy { it.spec.id }
@@ -92,20 +101,66 @@ internal class Inventory(
         return entries.filter { it != entry && resolution.getValue(it.spec.id).ready && !after.getValue(it.spec.id).ready }
     }
 
-    /** The only supported read in this preview is a validated static sample supplied by a provider. */
+    /** Browsing a source never executes its code. */
     fun sample(owner: Entry, capability: String, provider: Entry): String? {
         if (capability !in owner.spec.inputs || !owner.enabled || config(owner).damaged) return null
+        if (owner.isService && !provider.isService) return null
         val eligible = resolution.getValue(owner.spec.id).providers[capability].orEmpty()
         return provider.spec.samples[capability]?.takeIf { provider.spec.id in eligible }
     }
 
-    fun update(entry: Entry, config: PluginConfig) =
-        Inventory(entries, damaged, configurations + (entry.digest to config))
+    /** Discovery alone never grants access, even when only one provider is installed. */
+    fun serviceProvider(owner: Entry, capability: String): Entry? {
+        if (!owner.isService) return null
+        val ref = config(owner).sources[capability] ?: return null
+        val target = byId[ref.id] ?: return null
+        return target.takeIf { ref.matches(it) && sample(owner, capability, it) != null }
+    }
+
+    fun missingSource(owner: Entry): String? = if (!owner.isService) null else
+        owner.spec.inputs.keys.firstOrNull { serviceProvider(owner, it) == null }
+
+    fun update(entry: Entry, config: PluginConfig, needsRecovery: Boolean = needsStoreRecovery) =
+        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
 internal class ExtensionShelf(private val root: File) {
     private val files = ConfigFiles(root)
+    private val store = ServiceStore(root)
+
+    // All service actions share a snapshot. Even a disable/re-enable pair invalidates an in-flight call.
+    fun snapshot() = synchronized(lock) { ServiceSnapshot(load(), generation, store.begin()) }
+
+    fun isCurrent(session: ServiceSnapshot) = synchronized(lock) { session.generation == generation }
+
+    fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String) =
+        synchronized(lock) {
+            check(session.generation == generation)
+            require(entry.enabled && session.inventory.byId[entry.spec.id] == entry)
+            val preview = File(root, entry.fileName).inputStream().use(Preview::read)
+            require(preview.entry == entry)
+            preview.serviceInput(session.inventory.config(entry), capability, payload)
+        }
+
+    fun commit(session: ServiceSnapshot, active: () -> Boolean) = synchronized(lock) {
+        check(session.generation == generation && active())
+        session.tx.commit(active)
+    }
+
+    fun resetDamagedData() = synchronized(lock) {
+        store.resetDamaged()
+        generation++
+        load()
+    }
+
+    fun clearData(entry: Entry) = synchronized(lock) {
+        val inventory = load()
+        require(entry.isService && inventory.byId[entry.spec.id] == entry)
+        store.clear(entry.digest)
+        generation++
+        inventory
+    }
 
     fun load(): Inventory = synchronized(lock) {
         check(root.isDirectory || root.mkdirs())
@@ -143,7 +198,9 @@ internal class ExtensionShelf(private val root: File) {
         require(before.entries.size + before.damaged.size < MAX_ITEMS) { "最多保存 $MAX_ITEMS 个插件，请先移除部分插件" }
         val destination = File(root, preview.entry.fileName)
         require(!destination.exists()) { "同名文件损坏，请先清理" }
+        if (preview.entry.isService) store.clear(preview.entry.digest)
         files.clear(preview.entry.digest)
+        generation++
         val temp = File(root, "import.pending")
         try {
             preview.write(temp)
@@ -159,13 +216,27 @@ internal class ExtensionShelf(private val root: File) {
         val destination = File(root, updated.fileName)
         require(!destination.exists()) { "状态有冲突，请检查损坏的插件" }
         Files.move(File(root, entry.fileName).toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        generation++
         load()
     }
 
     fun remove(name: String) = synchronized(lock) {
         require(stored.matches(name))
-        Files.delete(File(root, name).toPath())
         val digest = name.substringBefore('.')
+        val inventory = load()
+        val removed = inventory.entries.firstOrNull { it.fileName == name }
+        generation++
+        val lastCopy = !File(root, digest + if (name.endsWith(".on")) ".off" else ".on").exists()
+        if (lastCopy && (removed == null || removed.isService)) {
+            // Installing the same unverified archive later must not resurrect an execution grant.
+            for (entry in inventory.entries.filter { it.isService && it != removed }) {
+                val config = inventory.config(entry)
+                val retained = config.sources.filterValues { it.digest != digest }
+                if (retained.size != config.sources.size) files.write(entry, config.copy(sources = retained))
+            }
+            store.clear(digest)
+        }
+        Files.delete(File(root, name).toPath())
         // A damaged duplicate with the other activation suffix may share a live configuration.
         if (!File(root, "$digest.on").exists() && !File(root, "$digest.off").exists()) {
             files.clear(digest)
@@ -203,9 +274,28 @@ internal class ExtensionShelf(private val root: File) {
         require(reset || !current.damaged) { "插件设置已损坏，请先重置" }
         val updated = change(before, current)
         val after = before.update(entry, updated)
+        val changed = entry.isService && current.sources != updated.sources
+        // Purge orphaned events BEFORE any new grant. This also handles a process death
+        // between publishing a revocation and cleaning up its now inaccessible events.
+        val granting = changed && updated.sources.any { (key, ref) -> current.sources[key] != ref }
+        if (granting) store.pruneUnbound(entry.digest, current.sources)
         files.write(entry, updated)
+        generation++
+        if (changed || entry.isService && current.damaged) {
+            try {
+                store.pruneUnbound(entry.digest, updated.sources, invalidate = true)
+            } catch (_: ServiceStore.Damaged) {
+                // Revocation must not require erasing other plugins' records first.
+                return@synchronized before.update(entry, updated, needsRecovery = true)
+            } catch (_: java.io.IOException) {
+                // The binding is already committed. Retry cleanup before any later grant.
+            }
+        }
         after
     }
 
-    private companion object { val lock = Any() }
+    private companion object {
+        val lock = Any()
+        var generation = 0L
+    }
 }

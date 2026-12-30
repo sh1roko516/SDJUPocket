@@ -63,6 +63,72 @@ class ComputeChecks : Instrumentation() {
                     check(ComputeRunner.run(targetContext, input, legacyBinding = true) == ComputeResult.Text("rebound"))
                 }
                 checks.add(current)
+
+                current = "promise bridge"
+                val asyncScript = """
+                    export async function invoke(input, exchange) {
+                        const next = await Promise.resolve(input.name)
+                        const reply = await Promise.resolve(JSON.parse(exchange('{"op":"get","key":"test"}')))
+                        return next + reply.value
+                    }
+                """.trimIndent()
+                suspend fun service(source: String, bridge: suspend (ByteArray) -> ByteArray) =
+                    ComputeRunner.run(targetContext, Computation(source.encodeToByteArray(),
+                        """{"name":"学校🎓"}""".encodeToByteArray()), exchange = bridge)
+                check(service(asyncScript) {
+                    check(it.decodeToString() == """{"op":"get","key":"test"}""")
+                    kotlinx.coroutines.delay(510L)
+                    """{"ok":true,"value":"5"}""".encodeToByteArray()
+                } == answer)
+                checks.add(current)
+                current = "escaped bridge payload"
+                val frame = quoteJson("\n".repeat(2048)).encodeToByteArray()
+                check(service("""export function invoke(input, exchange) {
+                    const response = exchange('"' + '\\u000a'.repeat(2048) + '"')
+                    return JSON.parse(response).length.toString()
+                }""") {
+                    check(it.contentEquals(frame))
+                    frame
+                } == ComputeResult.Text("2048"))
+                checks.add(current)
+                current = "promise bounds"
+                check(service("export function invoke(){ return new Promise(() => {}) }") { byteArrayOf() }
+                    == ComputeResult.Failure.CONTRACT)
+                check(service("export async function invoke(){while(true) await Promise.resolve()}") { byteArrayOf() }
+                    == ComputeResult.Failure.LIMIT)
+                checks.add(current)
+                current = "bridge cancel"
+                check(withTimeoutOrNull(300L) {
+                    service(asyncScript) { kotlinx.coroutines.delay(2_000L); byteArrayOf() }
+                } == null)
+                checks.add(current)
+                current = "isolated service and storage"
+                val root = java.nio.file.Files.createTempDirectory(targetContext.cacheDir.toPath(), "bridge").toFile()
+                try {
+                    val shelf = ExtensionShelf(root)
+                    fun install(name: String) = targetContext.assets.open("examples/$name.sdplugin")
+                        .use(Preview::read).also { shelf.install(it) }.entry
+                    val owner = install("demo.planner")
+                    val library = install("demo.library")
+                    val runtime = ServiceRuntime(shelf) { bytes, depth, bridge ->
+                        ComputeRunner.run(targetContext, bytes, depth = depth, exchange = bridge)
+                    }
+                    val capability = "demo.books.read@1"
+                    check(runtime.run(owner) == ComputeResult.Failure.SOURCE)
+                    shelf.select(owner, capability, library)
+                    val first = runtime.run(owner)
+                    check(first is ComputeResult.Text && first.value.contains("累计阅读 20 页")) { first.toString() }
+                    checks.add(current)
+                    current = "revoke and recover"
+                    shelf.select(owner, capability, null)
+                    check(runtime.run(owner) == ComputeResult.Failure.SOURCE)
+                    shelf.select(owner, capability, library)
+                    val second = runtime.run(owner)
+                    check(second is ComputeResult.Text && second.value.contains("累计阅读 40 页"))
+                    checks.add(current)
+                } finally {
+                    root.deleteRecursively()
+                }
             }
             output.putString("passed", checks.joinToString())
             finish(Activity.RESULT_OK, output)
