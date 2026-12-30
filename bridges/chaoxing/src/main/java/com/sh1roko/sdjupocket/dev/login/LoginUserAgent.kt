@@ -1,0 +1,6 @@
+package com.sh1roko.sdjupocket.data.remote
+
+// Match the desktop login form in :app without pulling its campus clients into :shell.
+internal const val USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"

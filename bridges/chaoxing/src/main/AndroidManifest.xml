@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application>
+        <service android:name="com.sh1roko.sdjupocket.data.remote.study.StudyLoginService"
+            android:exported="false" android:process=":studyLogin" />
+    </application>
+</manifest>
