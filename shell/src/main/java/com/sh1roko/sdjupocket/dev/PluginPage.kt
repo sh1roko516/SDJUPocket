@@ -74,6 +74,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 @NonSkippableComposable
 internal fun PluginPage(
+    neighbours: PagerWindow,
     entry: Entry,
     page: NativePage?,
     busy: Boolean,
@@ -108,7 +109,7 @@ internal fun PluginPage(
         }
     }
     if (page != null && (page.title.isNotEmpty() || page.actions.isNotEmpty())) {
-        PluginWorkspace(entry, page, actions, bundled, busy, error, onRetry, onBack, onAccount, accountLabel)
+        PluginWorkspace(entry, page, neighbours, actions, bundled, busy, error, onRetry, onBack, onAccount, accountLabel)
     } else {
         val tabs = page?.sections?.firstOrNull()?.takeIf { it.title.isEmpty() }?.nodes?.singleOrNull() as? PageNode.Tabs
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -184,6 +185,7 @@ internal fun PluginPage(
 private fun PluginWorkspace(
     entry: Entry,
     page: NativePage,
+    neighbours: PagerWindow,
     actions: PageActions,
     bundled: Boolean,
     busy: Boolean,
@@ -202,9 +204,7 @@ private fun PluginWorkspace(
     }
     val controls = remember(body) { body.flatMap { it.nodes }.filterNot { it is PageNode.Text } }
     val calendar = controls.singleOrNull() as? PageNode.Calendar
-    val table = (controls.getOrNull(1) as? PageNode.Grid)?.takeIf {
-        it.presentation == "timetable" && controls.size == 2 && controls.first() is PageNode.Pager
-    }
+    val table = remember(page) { page.timetable() }
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(busy) { if (!busy) refreshing = false }
     InkScaffold(
@@ -259,8 +259,8 @@ private fun PluginWorkspace(
             }
             val base = Modifier.fillMaxSize().guardPagePresses(actions)
             if (table != null) {
-                val pager = controls.first() as PageNode.Pager
-                TimetableGrid(table, pager, actions.bind(table), actions.bind(pager), base.padding(insets), feedback)
+                TimetableGrid(table.grid, table.pager, neighbours, actions.bind(table.grid), actions.bind(table.pager),
+                    base.padding(insets), feedback)
             } else if (calendar != null) {
                 val hasFeedback = error != null || messages.isNotEmpty()
                 val padding = if (hasFeedback) PaddingValues(bottom = insets.calculateBottomPadding()) else insets

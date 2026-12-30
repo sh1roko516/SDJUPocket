@@ -45,6 +45,7 @@ internal class OpenPage(
     val proposal: SchoolProposal? = null,
     val failedEvent: PageEvent? = null,
     val error: String? = null,
+    val neighbours: PagerWindow = PagerWindow(),
 )
 
 internal data class ShellState(
@@ -459,6 +460,16 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         if (state.value.display == null) execute(null)
     }
 
+    suspend fun preload(display: OpenPage) {
+        val current = state.value
+        val entry = current.selected ?: return
+        val page = display.frame ?: return
+        if (current.display !== display || current.busy || display.error != null || display.proposal != null ||
+            page.generation != current.inventory?.revision || entry.usesLearning
+        ) return
+        display.neighbours.populate(services, entry, page)
+    }
+
     fun sendEvent(frame: NativePage, event: PageEvent) {
         val display = state.value.display ?: return
         // Late callbacks from an outgoing composition must not run against another frame.
@@ -492,7 +503,8 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
             !entry.enabled || entry.spec.execution == null) return
         // A reload after interruption requests a fresh render without replaying the gesture.
         val lastFrame = interaction?.previous ?: current.display?.frame
-        val opening = if (entry.isPage) OpenPage(lastFrame) else null
+        val prepared = current.display?.neighbours?.take(entry, interaction)
+        val opening = if (entry.isPage) OpenPage(lastFrame, neighbours = PagerWindow(prepared?.target)) else null
         val submission = interaction != null && interaction.previous.content.sections.any { section ->
             section.nodes.any { it is PageNode.Form && it.id == interaction.event.target }
         }
@@ -501,7 +513,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         state.value = current.copy(busy = true, running = true, display = opening, outcome = null, error = syncError)
         computation = viewModelScope.launch {
             val result = try {
-                if (entry.isService) services.run(entry, interaction, resume) else {
+                if (entry.isService) services.run(entry, interaction, resume, prepared) else {
                     val input = withContext(Dispatchers.IO) { shelf.prepare(entry) }
                     ComputeRunner.run(getApplication(), input)
                 }
@@ -548,6 +560,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopComputation() {
+        state.value.display?.neighbours?.stop()
         state.value.display?.proposal?.let { cancelProposal(it) }
         if (state.value.trial != null) state.value = state.value.copy(trial = null, receipt = null)
         if (state.value.running) {

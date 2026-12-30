@@ -36,6 +36,8 @@ internal object ComputeRunner {
         exchange: (suspend (ByteArray) -> ByteArray)? = null,
     ): ComputeResult = lanes[depth].withLock {
         withContext(Dispatchers.Main.immediate) {
+            val resultLimit = if (exchange != null && (depth > 0 || input.extendedResult))
+                ComputeResult.SERVICE_REPLY else ComputeResult.MAX_REPLY
             val messages = Channel<Message>(1)
             var worker: IBinder? = null
             val useLegacy = legacyBinding || Build.VERSION.SDK_INT < 29
@@ -50,7 +52,7 @@ internal object ComputeRunner {
                     if (uid == Process.myUid() || (Build.VERSION.SDK_INT >= 34 && !Process.isIsolatedUid(uid))) {
                         return false
                     }
-                    val limit = if (code == COMPLETE) ComputeResult.MAX_REPLY else MESSAGE_LIMIT
+                    val limit = if (code == COMPLETE) resultLimit else MESSAGE_LIMIT
                     if (data.dataAvail() !in 5..limit + 7) return false
                     val bytes = data.createByteArray() ?: return false
                     return bytes.size in 1..limit && data.dataAvail() == 0 &&
@@ -99,10 +101,10 @@ internal object ComputeRunner {
                     repeat(33) { index ->
                         val message = messages.receiveCatching().getOrNull()
                             ?: return@withTimeoutOrNull ComputeResult.Failure.UNAVAILABLE
-                        if (message.code == COMPLETE) return@withTimeoutOrNull ComputeResult.decode(message.bytes)
+                        if (message.code == COMPLETE) return@withTimeoutOrNull ComputeResult.decode(message.bytes, resultLimit)
                         if (exchange == null || index >= 32) return@withTimeoutOrNull ComputeResult.Failure.LIMIT
                         val response = withContext(Dispatchers.IO) { exchange(message.bytes) }
-                        if (response.size !in 1..MESSAGE_LIMIT) return@withTimeoutOrNull ComputeResult.Failure.CONTRACT
+                        if (response.size !in 1..RESPONSE_LIMIT) return@withTimeoutOrNull ComputeResult.Failure.CONTRACT
                         val data = Parcel.obtain()
                         try {
                             data.writeInterfaceToken(PROTOCOL)

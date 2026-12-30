@@ -299,7 +299,10 @@ class ComputeChecks : Instrumentation() {
                         suspend fun ComputeResult.Page.tap(id: String, value: String = "") =
                             weekly(PageInteraction(this, PageEvent(id, value)))
                         check(week.hasCourse("高等数学"))
-                        val next = week.tap("week", "next")
+                        val turn = PageInteraction(week, PageEvent("week", "next"))
+                        val candidate = checkNotNull(runtime.prepareTurn(preview, turn))
+                        val next = runtime.run(preview, turn, prepared = candidate) as ComputeResult.Page
+                        check(next === candidate.page)
                         check(next.grid().cells.size == 2 && (next.nodes()["week"] as PageNode.Pager).index == 2)
                         check(next.hasCourse("大学物理"))
                         checks.add(current)
@@ -334,10 +337,18 @@ class ComputeChecks : Instrumentation() {
                         shelf.acceptTrial(tryInput(schedule, sourceKey, campus), true)
                         check(weekly().hasCourse("新课") && weekly().hasCourse("高等数学"))
                         checks.add(current)
+                        current = "encrypted backup and restore"
+                        val savedRules = exportScheduleFixture(targetContext, shelf, schedule)
                         current = "rule management"
                         val rule = weekly().tap("rules").tap("rule_0")
                         rule.tap("delete").tap("confirm")
                         check(!weekly().hasCourse("新课"))
+                        current = "encrypted restore and deduplication"
+                        restoreScheduleFixture(targetContext, shelf, schedule, savedRules)
+                        check(weekly().hasCourse("新课"))
+                        weekly().tap("rules").tap("rule_0").tap("delete").tap("confirm")
+                        checks.add(current)
+                        current = "rule management"
                         val hidden = weekly().tap("grid", "0,0").tap("hide").tap("confirm")
                         check(!hidden.hasCourse("高等数学"))
                         hidden.tap("rules").tap("rule_0").tap("delete").tap("confirm")

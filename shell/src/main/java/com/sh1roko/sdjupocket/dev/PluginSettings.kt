@@ -149,6 +149,9 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
         }
         if (spec.settings.any { it.type == "text" }) Hint("仅用于普通偏好，请勿填写账号、密码或密钥。")
     }
+    if (item.supportsBackup && item.enabled && !config.damaged) {
+        key(item.digest, inventory.revision) { PluginBackupSection(item, state, model) }
+    }
     val permissions = spec.permissions + inventory.previous[spec.id]?.spec?.permissions.orEmpty()
     if (item.isService && permissions.any { it == "local.storage" || it == "local.events" }) {
         var clear by remember { mutableStateOf(false) }

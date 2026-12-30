@@ -242,6 +242,14 @@ async function serve(service, request3, handler) {
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
+    if (input.kind === "backup" || input.capability === "local.backup@1") {
+      if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
+      const { storage } = connect({}, exchange);
+      const deny = async () => {
+        throw new ServiceError("read_only");
+      };
+      return plugin.backup({ storage: input.payload ? storage : { get: storage.get, set: deny, remove: deny } }, input.payload);
+    }
     const trial = input.kind === "trial" ? { capability: input.capability, called: false } : void 0;
     if (trial && (input.payload !== "" || typeof trial.capability !== "string" || trial.capability.indexOf("@") > 80 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+@[1-9][0-9]{0,3}$/.test(trial.capability))) {
       throw new ServiceError("invalid_trial");
@@ -263,6 +271,8 @@ function definePlugin(plugin) {
     }
   };
 }
+var MAX_WEEKLY_COURSES = 35;
+var MAX_SCHEDULE_REPLY_BYTES = 12 * 1024;
 function check2(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
 }
@@ -312,6 +322,7 @@ function course2(value) {
 function reply2(value, query) {
   const metadata = value;
   const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.updatedAt !== void 0) keys.push("updatedAt");
   if (metadata?.terms !== void 0) keys.push("terms");
   if (metadata?.counts !== void 0) keys.push("counts");
   if (metadata?.catalog !== void 0) keys.push("catalog");
@@ -324,11 +335,12 @@ function reply2(value, query) {
   const weeks = integer2(value.weeks, 30);
   const week = integer2(value.week, weeks);
   if (query) check2(week === query.week);
-  check2(Array.isArray(value.courses) && value.courses.length <= 20);
+  check2(Array.isArray(value.courses) && value.courses.length <= MAX_WEEKLY_COURSES);
   const courses = Array.from(value.courses, course2);
   check2(new Set(courses.map((item) => item.id)).size === courses.length);
   if (query?.term !== void 0) check2(query.term === term);
-  const { terms, counts, catalog } = metadata;
+  const { terms, counts, catalog, updatedAt } = metadata;
+  if (updatedAt !== void 0) integer2(updatedAt, 253402300799999);
   if (catalog !== void 0) {
     check2(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
   }
@@ -348,11 +360,12 @@ function reply2(value, query) {
     weeks,
     week,
     courses,
+    ...updatedAt === void 0 ? {} : { updatedAt },
     ...catalog === void 0 ? {} : { catalog },
     ...terms === void 0 ? {} : { terms },
     ...counts === void 0 ? {} : { counts }
   };
-  check2(utf8Size(JSON.stringify(result)) <= 4096);
+  check2(utf8Size(JSON.stringify(result)) <= MAX_SCHEDULE_REPLY_BYTES);
   return result;
 }
 var scheduleSource = {
@@ -379,7 +392,16 @@ async function read(ctx, query) {
     const { day, slot, span, context, place } = row;
     if (typeof slot !== "number" || typeof span !== "number" || !Number.isInteger(span) || span < 1 || slot + span > 6) throw new TypeError("Invalid slot");
     const time = row.startTime === void 0 && row.endTime === void 0 ? {} : { startTime: row.startTime, endTime: row.endTime };
-    return { id: String(id + 1), name: context, room: place, day, first: slot, last: slot + span - 1, teacher: "", ...time };
+    return {
+      id: String(id + 1),
+      name: context,
+      room: place,
+      day,
+      first: slot,
+      last: slot + span - 1,
+      teacher: row.teacher === void 0 ? "" : row.teacher,
+      ...time
+    };
   });
   const summary = {
     term: page.term,
@@ -388,7 +410,8 @@ async function read(ctx, query) {
     week: page.week,
     courses,
     terms: page.terms,
-    counts: page.counts
+    counts: page.counts,
+    ...page.updatedAt === void 0 ? {} : { updatedAt: page.updatedAt }
   };
   if (Array.isArray(page.catalog)) {
     try {

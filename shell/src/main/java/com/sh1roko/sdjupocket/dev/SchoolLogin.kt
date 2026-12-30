@@ -66,7 +66,7 @@ internal fun CampusSignIn(state: ShellState, model: ShellModel, school: SchoolSt
 }
 
 @Composable
-private fun CampusFields(state: ShellState, model: ShellModel) {
+internal fun PrivateFields(content: @Composable () -> Unit) {
     val window = LocalActivity.current?.window
     val view = LocalView.current
     DisposableEffect(window, view) {
@@ -80,7 +80,12 @@ private fun CampusFields(state: ShellState, model: ShellModel) {
             if (added) window.clearFlags(flag)
         }
     }
-    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null, content = content)
+}
+
+@Composable
+private fun CampusFields(state: ShellState, model: ShellModel) {
+    PrivateFields {
         var account by remember { mutableStateOf(TextFieldValue()) }
         var password by remember { mutableStateOf(TextFieldValue()) }
         val focus = LocalFocusManager.current

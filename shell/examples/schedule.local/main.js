@@ -242,6 +242,14 @@ async function serve(service, request3, handler) {
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
+    if (input.kind === "backup" || input.capability === "local.backup@1") {
+      if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
+      const { storage } = connect({}, exchange);
+      const deny = async () => {
+        throw new ServiceError("read_only");
+      };
+      return plugin.backup({ storage: input.payload ? storage : { get: storage.get, set: deny, remove: deny } }, input.payload);
+    }
     const trial = input.kind === "trial" ? { capability: input.capability, called: false } : void 0;
     if (trial && (input.payload !== "" || typeof trial.capability !== "string" || trial.capability.indexOf("@") > 80 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+@[1-9][0-9]{0,3}$/.test(trial.capability))) {
       throw new ServiceError("invalid_trial");
@@ -263,6 +271,8 @@ function definePlugin(plugin) {
     }
   };
 }
+var MAX_WEEKLY_COURSES = 35;
+var MAX_SCHEDULE_REPLY_BYTES = 12 * 1024;
 function check2(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
 }
@@ -312,6 +322,7 @@ function course2(value) {
 function reply2(value, query) {
   const metadata = value;
   const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.updatedAt !== void 0) keys.push("updatedAt");
   if (metadata?.terms !== void 0) keys.push("terms");
   if (metadata?.counts !== void 0) keys.push("counts");
   if (metadata?.catalog !== void 0) keys.push("catalog");
@@ -324,11 +335,12 @@ function reply2(value, query) {
   const weeks = integer2(value.weeks, 30);
   const week = integer2(value.week, weeks);
   if (query) check2(week === query.week);
-  check2(Array.isArray(value.courses) && value.courses.length <= 20);
+  check2(Array.isArray(value.courses) && value.courses.length <= MAX_WEEKLY_COURSES);
   const courses = Array.from(value.courses, course2);
   check2(new Set(courses.map((item) => item.id)).size === courses.length);
   if (query?.term !== void 0) check2(query.term === term);
-  const { terms, counts, catalog } = metadata;
+  const { terms, counts, catalog, updatedAt } = metadata;
+  if (updatedAt !== void 0) integer2(updatedAt, 253402300799999);
   if (catalog !== void 0) {
     check2(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
   }
@@ -348,11 +360,12 @@ function reply2(value, query) {
     weeks,
     week,
     courses,
+    ...updatedAt === void 0 ? {} : { updatedAt },
     ...catalog === void 0 ? {} : { catalog },
     ...terms === void 0 ? {} : { terms },
     ...counts === void 0 ? {} : { counts }
   };
-  check2(utf8Size(JSON.stringify(result)) <= 4096);
+  check2(utf8Size(JSON.stringify(result)) <= MAX_SCHEDULE_REPLY_BYTES);
   return result;
 }
 var scheduleSource = {
@@ -392,7 +405,24 @@ function summary({ term, week, courses }) {
     const { id, name, room, teacher } = course3;
     return [period(course3), name, room, teacher, clashes.has(id) ? "时间冲突" : ""].filter(Boolean).join(" · ");
   });
-  return [heading + ` · 共 ${courses.length} 次课`, ...rows].join("\n");
+  const title = heading + ` · 共 ${courses.length} 次课`;
+  const output = [title];
+  let remaining = 4096 - 120;
+  for (const line of [title, ...rows]) {
+    let bytes = 1;
+    for (const char of line) {
+      const point = char.codePointAt(0);
+      bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+    }
+    remaining -= bytes;
+    if (line === title) continue;
+    if (remaining < 0 || output.length >= 31) {
+      output.push(`另有 ${rows.length - output.length + 1} 次课，请打开课表查看`);
+      break;
+    }
+    output.push(line);
+  }
+  return output.join("\n");
 }
 function local({ settings }, { week }) {
   const { name, teacher, room, day, first, last } = settings;

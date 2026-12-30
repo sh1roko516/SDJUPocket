@@ -101,9 +101,9 @@ internal class ServiceStore(private val root: File, private val records: Protect
 
     // An uninstall or a source change applies to every partition, in one atomic publication.
     fun transferRules(previous: String, current: String) = synchronized(lock) {
-        // The two supported preview releases had only guest and demo accounts.
+        // Dev 46 added private campus profiles. Preserve their rules even when signed out.
         begin().apply {
-            for (user in listOf(null) + demoAccounts) {
+            for (user in listOf(null) + profiles()) {
                 val from = storageAddress(previous, user)
                 val to = storageAddress(current, user)
                 if (get(to, "rules0") != null) continue

@@ -39,7 +39,7 @@ class CampusAccessTest {
         }
         override fun forgetLogin(session: String) { current.remove(session) }
         override suspend fun week(
-            profile: String, session: String, params: Map<String, String>, publish: (() -> Unit) -> Unit,
+            profile: String, session: String, params: Map<String, String>, cacheOnly: Boolean, publish: (() -> Unit) -> Unit,
         ): String {
             check(current[session] == profile)
             if (expired) throw LoginRequired()
@@ -213,5 +213,26 @@ class CampusAccessTest {
         shelf.allowQuery(live.entry, jwglRead, false, shelf.load().school.sessionId)
         assertEquals(ComputeResult.Failure.SCHOOL_DENIED, call.await())
         assertEquals(0, persisted)
+    }
+
+    @Test fun campusBackupsMatchTheAuthenticatedStudentAcrossInstallationSeeds() = runBlocking {
+        val interpreter = ServiceInterpreter { input, _, _ ->
+            if (input.preferences.decodeToString().contains("profile-specific"))
+                ComputeResult.Text("""{"total":0,"added":0,"skipped":0}""")
+            else ComputeResult.Text("profile-specific")
+        }
+        val entry = service.entry
+        val password = "example-key".toCharArray()
+        val first = PluginBackup(shelf, interpreter, entry, login("fixture-one").revision, entry.digest)
+        assertThrows(AccountMismatch::class.java) { runBlocking { first.export("other", password) } }
+        val archive = first.export("fixture-one", password)
+        val other = PluginBackup(shelf, interpreter, entry, login("fixture-two").revision, entry.digest)
+        assertThrows(BackupUnreadable::class.java) { runBlocking { other.preview("fixture-two", password, archive) } }
+        val fresh = ExtensionShelf(dir.newFolder(), provider.entry.digest, campus = campus)
+        fresh.install(provider)
+        fresh.install(service)
+        val session = fresh.loginCampus(fresh.load().revision, "fixture-one", "test")
+        val backup = PluginBackup(fresh, interpreter, entry, session.revision, entry.digest)
+        assertEquals(0, backup.preview("fixture-one", password, archive).added)
     }
 }

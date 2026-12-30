@@ -52,6 +52,9 @@ private fun SchoolFailure.result() = when (reason) {
 // The depth, storage and per-invocation message limits remain independent.
 private const val MAX_CALLS = 1 + 2 * (1 + SOURCE_LIMIT)
 private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
+private val previewOperations = setOf(
+    "render", "patch", "get", "set", "remove", "query", "activation", "sources", "sourceRevision", "call",
+)
 
 /** Each event goes back to the same archive and the exact account/authorization snapshot. */
 internal class PageInteraction(val previous: ComputeResult.Page, val event: PageEvent) {
@@ -76,6 +79,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
     /** A preview is an explicit one-shot read. All plugin writes are prohibited, even if
      * a nested provider catches a failed operation. The trial never commits a store transaction. */
     suspend fun trial(request: SourceTrial): TrialReceipt = withContext(Dispatchers.IO) {
+        require(request.capability != BACKUP_CAPABILITY) { "请从插件设置管理备份" }
         withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
             val snapshot = shelf.snapshot(request.owner, request)
             val session = Session(snapshot, null, null, request)
@@ -97,9 +101,39 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
 
     suspend fun run(
         entry: Entry, interaction: PageInteraction? = null, resume: ChaoxingResume? = null,
+        prepared: PreparedTurn? = null,
+    ): ComputeResult = execute(entry, interaction, resume, prepared)
+
+    /** Stage a pager event only. No network, proposal, event queue, action grant or disk commit. */
+    suspend fun prepareTurn(entry: Entry, interaction: PageInteraction): PreparedTurn? {
+        val source = interaction.previous.content.timetable() ?: return null
+        val delta = source.step(interaction.event) ?: return null
+        var staged: ServiceSnapshot? = null
+        val result = execute(entry, interaction, null, null) { staged = it } as? ComputeResult.Page ?: return null
+        val target = result.content.timetable() ?: return null
+        if (source.pager.id != target.pager.id || source.grid.id != target.grid.id ||
+            source.pager.count != target.pager.count || source.pager.index + delta != target.pager.index
+        ) return null
+        return PreparedTurn(interaction, target, result, staged ?: return null)
+    }
+
+    private suspend fun execute(
+        entry: Entry, interaction: PageInteraction?, resume: ChaoxingResume?, prepared: PreparedTurn?,
+        stage: ((ServiceSnapshot) -> Unit)? = null,
     ): ComputeResult = withContext(Dispatchers.IO) {
         try {
             withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
+                if (prepared != null && interaction != null && resume == null && prepared.matches(entry, interaction)) {
+                    val context = currentCoroutineContext()
+                    try {
+                        // Check generation, session expiry and store revision under the same locks as a normal turn.
+                        shelf.commit(prepared.snapshot) { context.isActive }
+                        return@withTimeoutOrNull prepared.page
+                    } catch (_: IllegalStateException) {
+                        // A concurrent commit invalidates the staged snapshot. Re-evaluate with fresh data.
+                        context.ensureActive()
+                    }
+                }
                 val snapshot = shelf.snapshot(entry)
                 if (resume != null && (interaction != null || !entry.learningReader ||
                     resume.digest != entry.digest || resume.generation != snapshot.generation ||
@@ -116,7 +150,8 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     gesture.previous.content.sections.asSequence().flatMap { it.nodes.asSequence() }
                         .firstOrNull { it.id == gesture.event.target }
                 }
-                val session = Session(snapshot, previous?.content, control, backEvent = interaction?.event?.target == "@back")
+                val session = Session(snapshot, previous?.content, control,
+                    backEvent = interaction?.event?.target == "@back", preview = stage != null)
                 val payload = if (entry.isPage) interaction?.payload() ?: resume?.payload ?: pageInput() else ""
                 val output = session.invoke(entry, listOf(entry), payload = payload)
                 currentCoroutineContext().ensureActive()
@@ -129,7 +164,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     ComputeResult.Page(frame, entry.digest, snapshot.generation, snapshot.schoolSession, session.proposal)
                 } else output
                 val context = currentCoroutineContext()
-                shelf.commit(snapshot) { context.isActive }
+                if (stage == null) shelf.commit(snapshot) { context.isActive }
+                else if (shelf.isCurrent(snapshot)) stage(snapshot)
+                else return@withTimeoutOrNull ComputeResult.Failure.STALE
                 result
             } ?: ComputeResult.Failure.TIMEOUT
         } catch (cancel: CancellationException) {
@@ -151,6 +188,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val control: PageNode?,
         private val trial: SourceTrial? = null,
         private val backEvent: Boolean = false,
+        private val preview: Boolean = false,
     ) {
         var called = false
             private set
@@ -197,7 +235,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     else {
                         val encoded = value?.let(::quoteJson) ?: "null"
                         """{"ok":true,"value":$encoded}""".encodeToByteArray().also {
-                            require(it.size <= MESSAGE_LIMIT)
+                            require(it.size <= RESPONSE_LIMIT)
                         }
                     }
                 } catch (cancel: CancellationException) {
@@ -238,6 +276,10 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             // A frame seals the invocation. A guest cannot alter data after proposing its UI.
             require(frame == null)
             val operation = request.string("op")
+            // Backup has a dedicated host-mediated flow. Never route it through source or service APIs.
+            if ("capability" in request.keys) require(request.string("capability") != BACKUP_CAPABILITY)
+            // Default-deny new effects. Storage writes stay private to this uncommitted transaction.
+            if (preview) require(operation in previewOperations)
             if (trial != null) {
                 if (path.size == 1) {
                     require((operation == "call" || operation == "sources") &&
@@ -304,7 +346,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         proposal = shelf.propose(snapshot, entry, declaration, values)
                         return null
                     }
-                    return shelf.query(snapshot, entry, declaration, values)
+                    return shelf.query(snapshot, entry, declaration, values, cacheOnly = preview)
                 }
                 "get", "remove", "set" -> {
                     require("local.storage" in grants)
@@ -322,6 +364,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     request.only("op")
                     // Never pass a gesture through a second service or treat background work as a tap.
                     if (trial != null) return "trial"
+                    if (preview) return "none"
                     val caller = path.first()
                     if (activationSent || path.size != 2 || !caller.canSendActionsTo(entry) ||
                         inventory.config(caller).bindings[incoming].orEmpty().none { it.actions && it.matches(entry) }

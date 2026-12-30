@@ -3,7 +3,7 @@ package com.sh1roko.sdjupocket.dev
 import com.sh1roko.sdjupocket.platform.runtime.NativePage
 
 /** Input JSON carries private preferences and, for service calls, the authorized request. */
-internal data class Computation(val source: ByteArray, val preferences: ByteArray) {
+internal data class Computation(val source: ByteArray, val preferences: ByteArray, val extendedResult: Boolean = false) {
     init {
         require(source.size in 1..128 * 1024 && preferences.size in 2..32 * 1024)
     }
@@ -42,8 +42,10 @@ internal sealed interface ComputeResult {
 
     companion object {
         const val MAX_REPLY = 4097
-        fun decode(reply: ByteArray): ComputeResult {
-            if (reply.size !in 1..MAX_REPLY) return Failure.CONTRACT
+        const val SERVICE_REPLY = 12 * 1024 + 1
+
+        fun decode(reply: ByteArray, limit: Int = MAX_REPLY): ComputeResult {
+            if (reply.size !in 1..limit) return Failure.CONTRACT
             if (reply[0].toInt() != 0 && reply.size != 1) return Failure.CONTRACT
             return when (reply.first().toInt()) {
                 0 -> {

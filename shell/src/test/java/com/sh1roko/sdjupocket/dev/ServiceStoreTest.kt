@@ -16,7 +16,14 @@ class ServiceStoreTest {
     private val capability = "example.tasks@1"
 
     @Test fun bundledUpgradeMovesOnlyRulesAndKeepsProfilesSeparateOnRetry() {
+        val profile = "campus-" + "c".repeat(64)
+        check(File(dir.root, profile).mkdir())
+        val store = ServiceStore(dir.root, object : com.sh1roko.sdjupocket.dev.sdju.ProtectedRecords {
+            override fun protect(snapshot: ByteArray) = snapshot.reversedArray()
+            override fun restore(envelope: ByteArray) = envelope.reversedArray()
+        })
         store.begin().apply {
+            set(storageAddress(owner, profile), "rules0", "campus")
             set(owner, "rules0", "guest")
             set(storageAddress(owner, "a"), "rules0", "first")
             set(storageAddress(owner, "a"), "rules1", "second")
@@ -26,6 +33,8 @@ class ServiceStoreTest {
         repeat(2) { store.transferRules(owner, provider) }
         store.begin().apply {
             assertEquals("guest", get(provider, "rules0"))
+            assertEquals("campus", get(storageAddress(provider, profile), "rules0"))
+            assertNull(get(storageAddress(owner, profile), "rules0"))
             assertEquals("first", get(storageAddress(provider, "a"), "rules0"))
             assertEquals("second", get(storageAddress(provider, "a"), "rules1"))
             assertNull(get(storageAddress(provider, "b"), "rules0"))

@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -54,6 +55,7 @@ private val DayNames = listOf("周一", "周二", "周三", "周四", "周五", 
 internal fun TimetableGrid(
     node: PageNode.Grid,
     pager: PageNode.Pager,
+    neighbours: PagerWindow,
     action: ((String) -> Unit)?,
     change: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -91,18 +93,38 @@ internal fun TimetableGrid(
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
-            val enabled = change != null && !pending && !scroll.isScrollInProgress
-            WeekSelector(pager, enabled) { step ->
+            val enabled = change != null && !pending && !scroll.isScrollInProgress && scroll.currentPage == current
+            val previous = neighbours[pager.index - 1]
+            val next = neighbours[pager.index + 1]
+            fun adjacent(page: Int) = when {
+                page < current -> previous
+                page > current -> next
+                else -> null
+            }
+            WeekSelector(adjacent(scroll.currentPage)?.pager ?: pager, enabled) { step ->
                 if (step == 0) change?.invoke("open")
                 else scope.launch { scroll.animateScrollToPage(current + step) }
             }
-            feedback()
+            // Keep the grid height steady but never show another week's error or timestamp.
+            Box(Modifier.layout { measurable, constraints ->
+                val content = measurable.measure(constraints)
+                layout(content.width, content.height) {
+                    if (scroll.currentPage == current) content.place(0, 0)
+                }
+            }) { feedback() }
             HorizontalPager(
                 state = scroll, userScrollEnabled = change != null && !pending,
+                beyondViewportPageCount = if (previous != null || next != null) 1 else 0,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) { page ->
-                if (page == current) TimetableCells(node, action)
-                else WeekPreview(node, pager.index + page - current, pending)
+                val preview = adjacent(page)
+                when {
+                    page == current -> TimetableCells(node, action)
+                    preview != null -> Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                        TimetableCells(preview.grid, null)
+                    }
+                    else -> WeekPreview(node, pager.index + page - current, pending)
+                }
             }
         }
     }
