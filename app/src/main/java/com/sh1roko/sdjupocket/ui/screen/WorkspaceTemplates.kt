@@ -87,14 +87,15 @@ internal fun WorkspaceTemplates(
             val plugins = LocalPlugins.current
             val missing = incoming.missing(modules, plugins.cards.keys, plugins.pages.keys)
             val start = incoming.safeStart(modules)
-            val next = incoming.copy(start = start)
+            val next = incoming.copy(start = incoming.savedStart(modules))
             SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = incoming.tabs.joinToString("、", transform = ::workspaceLabel))
+            if (start != next.start) SettingsRow("保留起始页“${workspaceLabel(next.start)}”", subtitle = "本校暂未提供，切回支持的学校后自动恢复。")
             SettingsRow("新增 ${incoming.cards.size} 张独立卡片", subtitle = incoming.cards.joinToString("、") {
                 it.label + if (!it.visible) "（隐藏）" else ""
             })
             SettingsRow("快捷动作", subtitle = incoming.actions.joinToString("、", transform = plugins::actionLabel).ifEmpty { "无" })
             if (missing.isNotEmpty()) SettingsRow(
-                "缺失或已停用 · 保留位置", subtitle = missing.joinToString("、", transform = ::workspaceLabel),
+                "暂不可用 · 保留位置", subtitle = missing.joinToString("、", transform = ::workspaceLabel),
             )
             SettingsRow("仅修改草稿，点保存后生效", subtitle = "不会安装组件、授予权限或执行动作。")
             if (state.workspaces.size < WorkspaceState.MAX_WORKSPACES) {

@@ -75,19 +75,29 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     private suspend fun runCheck(previous: ReminderState, preview: Boolean): ReminderResult {
         val state = previous.forSchool(school.source.id)
         val modules = ServiceLocator.modules.current
+        require(modules.services.school == school.source.id) { "学校已变更，请重新打开提醒设置" }
         val settings = state.settings
         val revision = CampusDataChanges.revision
-        val input = reminderInputs(owner, generation, school, modules, System.currentTimeMillis(), settings, zone)
-        val now = System.currentTimeMillis()
-        val allowed = notificationsAllowed(app)
-        val active = ReminderKind.entries.filter { settings.shouldRead(it, modules) }.toSet()
-        val inbox = if (preview) null else notifications.inbox()
+        val active = settings.activeSources(modules)
         fun <T> guarded(block: () -> T): T = current {
             ServiceLocator.modules.withSnapshot { actual ->
                 require(actual === modules && CampusDataChanges.revision == revision) { "数据已变更，请重试" }
                 school.commit(block)
             }
         }
+        if (!preview && active.isEmpty()) {
+            // A school without these services must not advance the account's execution cursors.
+            val obsolete = notifications.inbox()
+            guarded {
+                notifications.schedule(null)
+                notifications.cancel(obsolete)
+            }
+            return ReminderResult(state, state.last.mapValues { it.value.copy(nextAt = null) })
+        }
+        val input = reminderInputs(owner, generation, school, modules, System.currentTimeMillis(), settings, zone)
+        val now = System.currentTimeMillis()
+        val allowed = notificationsAllowed(app)
+        val inbox = if (preview) null else notifications.inbox()
         if (!preview && !inbox.isNullOrEmpty()) {
             val obsolete = notifications.obsolete(inbox, reminderDigest(owner), active, input, settings, now)
             if (obsolete.isNotEmpty()) guarded { notifications.cancel(obsolete) }
@@ -116,7 +126,7 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
         }
         if (preview) return guarded { result }
         val at = reminderWakeAt(result.nextAt, ReminderKind.COURSE in active, now, zone)
-        guarded { notifications.schedule(if (allowed && active.isNotEmpty()) at else null) }
+        guarded { notifications.schedule(if (allowed) at else null) }
         return result
     }
 

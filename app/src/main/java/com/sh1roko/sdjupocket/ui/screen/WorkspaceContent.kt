@@ -46,7 +46,8 @@ internal fun WorkspaceLinks(
     fun title(id: String) = if (tabs) workspaceLabel(id) else plugins.actionLabel(id)
     val choices = (if (tabs) modules.tabs else modules.actions).filterNot { it.id in ids }
     val limit = if (tabs) Workspace.MAX_TABS else Workspace.MAX_ACTIONS
-    val start = workspace.safeStart(modules)
+    val start = workspace.savedStart(modules)
+    val deferred = tabs && start != workspace.safeStart(modules)
     fun update(next: List<String>) = change(
         if (tabs) workspace.copy(tabs = next, start = start.takeIf { it in next } ?: Workspace.HOME)
         else workspace.copy(actions = next),
@@ -55,9 +56,11 @@ internal fun WorkspaceLinks(
         if (tabs) "建议保留 3 至 5 项。点名称设为起始页，拖动或点按手柄排序。概览和更多始终保留。"
         else "快捷动作会在概览打开对应页面。拖动或点按手柄排序。",
     )
+    if (deferred) WorkspaceHint("本校暂未提供起始页“${workspaceLabel(start)}”，将从概览进入。切回支持的学校后自动恢复。")
     WorkspaceOrder(ids, scroll, padding, { it }, ::title, ::update) { id ->
         val enabled = if (tabs) modules.allowsTab(id) else modules.resolveAction(id) != null || id in plugins.pages
         val label = title(id) + when {
+            deferred && id == start -> " · 保留起始页"
             !enabled -> " · 暂不可用"
             tabs && id == start -> " · 起始页"
             else -> ""
@@ -80,7 +83,7 @@ internal fun WorkspaceLinks(
         choices.forEach { option ->
             SettingActionRow(option.title, { update(ids + option.id) }, trailingText = "添加")
         }
-    } else if (ids.isEmpty() && pluginOptions.isEmpty()) WorkspaceHint("暂无可用动作，可在内置组件中启用相关组件。")
+    } else if (ids.isEmpty() && pluginOptions.isEmpty()) WorkspaceHint("暂无可用动作，可在内置组件中查看支持的功能。")
     if (ids.size < limit && pluginOptions.isNotEmpty()) SettingsSection("添加扩展页面") {
         pluginOptions.forEach { page ->
             SettingActionRow(plugins.pageLabel(page), {
@@ -208,7 +211,7 @@ internal fun WorkspaceCards(
         }
     }
     if (!canAdd) WorkspaceHint("最多可以添加 ${Workspace.MAX_CARDS} 张卡片。")
-    else if (modules.cards.isEmpty()) WorkspaceHint("暂无可用卡片，可在内置组件中启用相关组件。")
+    else if (modules.cards.isEmpty()) WorkspaceHint("暂无可用卡片，可在内置组件中查看支持的功能。")
     else SettingsSection("添加卡片 · 可以重复添加") {
         modules.cards.mapNotNull { modules.resolveCard(it.id) }.forEach { item ->
             SettingActionRow(item.title, {

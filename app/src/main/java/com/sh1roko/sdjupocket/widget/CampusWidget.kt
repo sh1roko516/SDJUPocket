@@ -34,9 +34,16 @@ internal fun widgetPrivacy(locked: Boolean, loggedIn: Boolean, current: Boolean)
 }
 
 /** Schedule widgets consume course data even when the full timetable screen is hidden. */
-internal fun WidgetKind.disabledMessage(snapshot: ModuleSnapshot): String? = when (this) {
-    WidgetKind.Power -> if (snapshot.enabled(Builtin.Electricity)) null else "宿舍用电已停用"
-    else -> if (snapshot.enabled(Builtin.ScheduleData)) null else "课程服务已停用"
+private val WidgetKind.sourceModule: Builtin
+    get() = if (this == WidgetKind.Power) Builtin.Electricity else Builtin.ScheduleData
+
+internal fun ModuleSnapshot.supportedWidgets() = WidgetKind.entries.filter { supported(it.sourceModule) }
+
+internal fun WidgetKind.disabledMessage(snapshot: ModuleSnapshot): String? = when {
+    !snapshot.supported(sourceModule) -> if (this == WidgetKind.Power) "本校未提供宿舍用电" else "本校未提供课表"
+    snapshot.enabled(sourceModule) -> null
+    this == WidgetKind.Power -> "宿舍用电已停用"
+    else -> "课程服务已停用"
 }
 
 class NextLessonWidget : CampusWidget()
@@ -114,6 +121,8 @@ internal object WidgetUpdates {
         val modules = ServiceLocator.modules
         val snapshot = modules.current
         val school = ServiceLocator.schoolChanges.value
+        // A school change queues a new render. Never pair another school's data with this snapshot.
+        if (snapshot.services.school != school.source.id || !school.current()) return
         val active = widgets.keys.filter { it.disabledMessage(snapshot) == null }
         val session = ServiceLocator.sessionStore
         val owner = session.loginName
@@ -139,7 +148,7 @@ internal object WidgetUpdates {
                     else host.localWindow(date, includeTomorrow)
                 WidgetAgenda.from(window, now, wholeWeek, includeTomorrow)
             }.getOrNull() else null
-            val power = if (WidgetKind.Power in active && room.isNotBlank() &&
+            val power = if (WidgetKind.Power in active && room.isNotBlank() && school.current() &&
                 modules.current === snapshot) runCatching {
                 val date = now.toLocalDate()
                 ServiceLocator.electricity.read {

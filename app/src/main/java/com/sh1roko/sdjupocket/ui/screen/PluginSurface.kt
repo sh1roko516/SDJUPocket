@@ -222,6 +222,7 @@ internal fun ExtensionSummary(
     val examState = data.exams
     val text = when {
         !binding.showsExam -> null
+        !modules.supported(Builtin.Academic) -> "本校未提供考试安排"
         !modules.enabled(Builtin.Academic) -> "教务查询已停用"
         !surface.readsExams(binding, modules) -> "未授权"
         examState == null -> "正在读取考试安排"
@@ -242,6 +243,7 @@ internal fun ExtensionSummary(
     }
     val courseText = when {
         !binding.showsCourse -> null
+        !modules.supported(Builtin.ScheduleData) -> "本校未提供课程数据"
         !modules.enabled(Builtin.ScheduleData) -> "课程数据已停用"
         !surface.readsCourse(binding, modules) -> "未授权"
         else -> data.course?.value ?: "正在读取离线课表"

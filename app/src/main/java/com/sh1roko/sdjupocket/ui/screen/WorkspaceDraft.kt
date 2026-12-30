@@ -26,7 +26,7 @@ internal data class WorkspaceDraft(val source: WorkspaceState, val value: Worksp
         return value.copy(workspaces = value.workspaces.map { item ->
             val previous = original[item.id]
             val next = if (item.id == value.activeId || previous != item)
-                item.copy(start = item.safeStart(modules)) else item
+                item.copy(start = item.savedStart(modules)) else item
             if (previous == null || next == previous) next else next.copy(revision = previous.revision + 1)
         })
     }

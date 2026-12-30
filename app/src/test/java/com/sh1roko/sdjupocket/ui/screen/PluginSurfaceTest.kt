@@ -25,6 +25,9 @@ import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolService
+import com.sh1roko.sdjupocket.school.SchoolServices
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -348,5 +351,19 @@ class PluginSurfaceTest {
         assertEquals(3, calls)
         assertTrue(PluginSurface(state.copy(paused = true)).cards.isEmpty())
         assertTrue(PluginSurface(state.copy(plugins = listOf(plugin.copy(grants = emptySet())))).cards.isEmpty())
+    }
+
+    @Test fun grantsCannotExposeMissingSchoolServicesButOtherPluginCardsRemainAvailable() {
+        val base = withPage()
+        val button = PluginCard("demo.course/detail", "详情", PluginNode.Items(listOf(PluginNode.Button("考试"))))
+        val plugin = base.copy(pkg = base.pkg.copy(cards = base.pkg.cards + button))
+        val modules = ModuleSnapshot(
+            services = SchoolServices(SchoolId("harbor"), setOf(SchoolService.Notices, SchoolService.Schedule)),
+        )
+        val surface = PluginSurface(PluginState(listOf(plugin)), { modules }) { true }
+        assertTrue(surface.readsCourse(surface.cards.getValue("demo.course/data"), modules))
+        assertFalse(surface.readsExams(surface.cards.getValue("demo.course/exams"), modules))
+        assertFalse(surface.opensExams(surface.cards.getValue(button.id), modules))
+        assertTrue(surface.refreshSources(emptyList(), surface.cards.values, modules).isEmpty())
     }
 }

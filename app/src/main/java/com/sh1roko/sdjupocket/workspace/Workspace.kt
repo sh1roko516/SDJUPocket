@@ -89,6 +89,12 @@ internal data class Workspace(
     fun safeStart(modules: ModuleSnapshot): String =
         start.takeIf { it in tabs && modules.allowsTab(it) } ?: HOME
 
+    /** School availability is temporary. Keep the chosen tab when saving edits at another school. */
+    fun savedStart(modules: ModuleSnapshot): String {
+        val owner = catalog.tabs.firstOrNull { it.id == start }?.owner
+        return if (start in tabs && owner != null && !modules.supported(owner)) start else safeStart(modules)
+    }
+
     fun missing(
         modules: ModuleSnapshot,
         installed: Set<String> = emptySet(),
@@ -111,7 +117,7 @@ internal data class Workspace(
         require(name.toByteArray().toString(Charsets.UTF_8) == name)
         require(tabs.size in 2..MAX_TABS && tabs.size == tabs.toSet().size)
         require(HOME in tabs && MORE in tabs && tabs.all { it == HOME || it == MORE || validId(it) })
-        require(start in tabs && modules?.allowsTab(start) != false)
+        require(start in tabs && (modules == null || savedStart(modules) == start))
         require(actions.size <= MAX_ACTIONS && actions.size == actions.toSet().size && actions.all(::validId))
         require(cards.size <= MAX_CARDS && cards.distinctBy { it.instance }.size == cards.size)
         cards.forEach { it.validate() }
