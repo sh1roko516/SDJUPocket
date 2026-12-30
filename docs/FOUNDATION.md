@@ -131,6 +131,10 @@
 
 [提供器目录](../platform/runtime/src/main/kotlin/com/sh1roko/sdjupocket/platform/runtime/ProviderCatalog.kt)保留声明顺序并按稳定 ID 分派。宿主从学校装配中取得[课表提供器](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleProviders.kt)，按学校、账号和学期读取教务、手动或 ICS 快照。教务的原始响应和规则表保持原样。`course_cache` 中的 `local.v1:<学期键>` 保存该学期的使用选择、两份本地日历及其规则。手动课表通过新增规则生成课程，ICS 仅保留日期、名称、地点和起止时间。本地来源不触发教务刷新。`ScheduleProjection` 只应用对应来源的规则，即便两份课表的第一周周一相同也不会混用。
 
+[提供器组合](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/ProviderPlan.kt)在平台层共享顺序、短路读取、按键匹配、原始来源保留和区间冲突检测。课表按天合并记录，用电按既有策略尝试小程序和 epay。是否允许切换、哪些记录相同、哪些错误允许回落、权限和缓存归属均由各服务决定。参考[接入方式](DEVELOPMENT.md#注册与组合数据提供器)。
+
+[多来源课表](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleComposition.kt)仅计算从最早周一至最晚末周的显示范围，上限 60 周。日常读取只展开请求日期。不同来源先各自应用规则，再按课程名、地点、起止时间匹配。每个来源出现的第 n 条与其他来源的第 n 条匹配，不因同名删掉同一来源的不同课次。时间相交但不同的课程全部保留。合并期间读取者使用 `ScheduleProjection` 或 `rules.entriesOn`，不得直接从合并结果的空日历索引读取课次。只有参与的教务层需要教务规则和联网刷新，七天提醒时限也单独应用于这一层。
+
 手动和 ICS 提供方交出 `ScheduleLoadResult` 后必须保持课表、规则列表和周次集合只读。投影首次使用时按这份结果构建规则索引。日视图、周视图和离线读取者可以并发复用，修改或恢复时创建新结果即可失效。不要把索引按学期键或修订号放到全局缓存，不同账号可能使用相同键和修订号。教务课表与其规则分开保存，每次投影都要用独立读取的对应版本规则。
 
 [LocalSchedulesCodec](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/LocalSchedules.kt) 限制单个学期记录为 1 MiB，每份课表最多 4096 个课次和 4096 条规则。修改时在账号和模块提交锁内核对该行的 `fetchedAt`，整行替换并通知各读取方。备份独立校验本地记录，按学期取较新的完整行，不跨来源合并规则。保留空记录可防止旧备份复活已删除的来源。遇到坏记录必须由用户确认重置，重置仍要校验原版本。
