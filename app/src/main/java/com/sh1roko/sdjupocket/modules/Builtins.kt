@@ -259,7 +259,7 @@ private val catalog: Catalog = Catalog().apply {
         page("modules", Destination.Modules, "内置组件", Section.Personal, 30, "按功能启停，查看依赖与影响范围", icon = { MiuixIcons.Settings })
         page("plugins", Destination.Plugins, "扩展管理", Section.Personal, 35, "官方组件、社区插件与本地安装", icon = { MiuixIcons.Link })
         page("plugin-page", Destination.PluginPage, "扩展页面")
-        page("reminders", Destination.Reminders, "本地提醒", Section.Personal, 38, "上课、作业截止与宿舍低电量", icon = { MiuixIcons.Alarm })
+        page("reminders", Destination.Reminders, "本地提醒", Section.Personal, 38, "定时自动化、课程、作业与宿舍电量", icon = { MiuixIcons.Alarm })
         page("widgets", Destination.Widgets, "桌面小组件", Section.Personal, 40, "课表与宿舍电量")
         page("account", Destination.Account, "登录信息", Section.App, 10, icon = { MiuixIcons.ContactsCircle })
         page("backup", Destination.Backup, "备份与导出", Section.App, 20, "加密备份与同账号合并", icon = { MiuixIcons.Backup })
