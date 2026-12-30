@@ -131,12 +131,13 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
         }
         if (spec.settings.any { it.type == "text" }) Hint("仅用于普通偏好，请勿填写账号、密码或密钥。")
     }
-    if (item.isService && spec.permissions.any { it == "local.storage" || it == "local.events" }) {
+    val permissions = spec.permissions + inventory.previous[spec.id]?.spec?.permissions.orEmpty()
+    if (item.isService && permissions.any { it == "local.storage" || it == "local.events" }) {
         var clear by remember { mutableStateOf(false) }
         SettingsSection("本地数据") {
             SettingActionRow("清除插件数据", { clear = !clear })
             SettingsReveal(clear) {
-                SettingsRow("将删除此插件在本机所有模拟账号和本地模式中的记录及相关事件。偏好与来源选择会保留。")
+                SettingsRow("将删除此插件在本机所有模拟账号和本地模式中的记录及相关事件，包括保留的上一版本。偏好与来源选择会保留。")
                 SettingActionRow("确认清除数据", {
                     if (!state.busy) {
                         clear = false

@@ -256,39 +256,102 @@ private fun Entry.pageAccess(): String {
     return if (access.isEmpty()) trigger else trigger + "运行时可用 · ${access.joinToString("、")}。"
 }
 
+private enum class DetailAction { UPDATE, ROLLBACK, REMOVE }
+
+// Reopening the same action must never revalidate a callback from the previous confirmation.
+private class Confirmation(val action: DetailAction)
+
 @Composable
 private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
     val inventory = requireNotNull(state.inventory)
     val spec = entry.spec
     val installing = state.preview != null
-    val collision = installing && spec.id in inventory.byId
+    val installed = if (installing) inventory.byId[spec.id] else null
+    val previous = if (installing) null else inventory.previous[spec.id]
+    val blocker = installed?.updateBlocker(entry)
     val bundled = state.examples.any { it.entry.digest == entry.digest }
     val resolution = remember(inventory, entry, installing) {
-        if (installing && !collision) inventory.resolve(inventory.entries + entry).getValue(spec.id)
+        if (installing && installed == null) inventory.resolve(inventory.entries + entry).getValue(spec.id)
         else inventory.resolution.getValue(spec.id)
     }
-    var removing by remember { mutableStateOf(false) }
     val affected = remember(inventory, entry) {
         if (installing) emptyList() else inventory.affectedBy(entry)
     }
+    var pending by remember(state) { mutableStateOf<Confirmation?>(null) }
+    val shown = pending
+    fun review(action: DetailAction) {
+        if (state.busy || model.ui.value !== state || pending !== shown) return
+        pending = if (shown?.action == action) null else Confirmation(action)
+    }
+    fun confirm(action: DetailAction, apply: () -> Unit) {
+        if (shown?.action != action || pending !== shown || state.busy || model.ui.value !== state) return
+        pending = null
+        apply()
+    }
+    fun back() {
+        if (model.ui.value !== state) return
+        if (pending != null) pending = null else model.close()
+    }
+    BackHandler(shown != null) { back() }
     InkScaffold(
-        title = if (installing) "安装预览" else "插件详情",
-        onBack = model::close,
+        title = when {
+            installed != null -> "更新预览"
+            installing -> "安装预览"
+            else -> "插件详情"
+        },
+        onBack = ::back,
         actions = {
-            if (installing && !collision) TopBarAction("安装", !state.busy, state.busy, model::install)
+            if (installing && installed == null) TopBarAction("安装", !state.busy, state.busy) {
+                if (model.ui.value === state) model.install()
+            }
         },
     ) { insets ->
         PageContent(insets, contentPadding = PaddingValues(bottom = 30.dp)) {
-            SettingsSection(if (bundled) "内置示例" else "本地文件 · 未验证发布者") {
-                SettingsRow(spec.name, subtitle = "${spec.id}  ·  v${spec.version}")
+            SettingsSection(when {
+                bundled -> "内置示例"
+                entry.signer != null -> "本地文件 · 签名已验证"
+                else -> "本地文件 · 未验证发布者"
+            }) {
+                val version = if (installed == null) "${spec.id}  ·  v${spec.version}"
+                    else "${spec.id}\n当前 v${installed.spec.version}  →  导入 v${spec.version}"
+                SettingsRow(spec.name, subtitle = version)
+                if (installed != null && installed.spec.name != spec.name) {
+                    SettingsRow("当前名称", subtitle = installed.spec.name)
+                }
+                if (blocker != null) {
+                    SettingsRowDivider()
+                    SettingsRow("无法更新", subtitle = blocker)
+                } else if (entry.signer != null) {
+                    SettingsRowDivider()
+                    SettingsRow(
+                        if (installed != null) "签名密钥与当前版本一致" else "签名仅用于核对更新来源",
+                        subtitle = "签名不代表官方认证。请自行核对发布者身份。",
+                    )
+                }
                 if (!installing) {
                     SettingsRowDivider()
                     SettingSwitchRow("启用插件", entry.enabled, { model.toggle() }, enabled = !state.busy)
                 }
             }
             if (state.error != null) Hint(state.error)
-            if (spec.execution != null && !collision) {
+            if (installed != null && blocker == null) {
+                PageUpdatePanel(
+                    inventory, installed, entry, rollback = false, busy = state.busy,
+                    reviewing = shown?.action == DetailAction.UPDATE,
+                    onReview = { review(DetailAction.UPDATE) },
+                    onConfirm = { confirm(DetailAction.UPDATE) { model.update(installed) } },
+                )
+            }
+            if (spec.execution != null && installed == null) {
                 ComputePanel(state, model, entry, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
+            }
+            if (previous != null && !state.running) {
+                PageUpdatePanel(
+                    inventory, entry, previous, rollback = true, busy = state.busy,
+                    reviewing = shown?.action == DetailAction.ROLLBACK,
+                    onReview = { review(DetailAction.ROLLBACK) },
+                    onConfirm = { confirm(DetailAction.ROLLBACK) { model.rollback(entry, previous) } },
+                )
             }
             if (!installing && inventory.configurable(entry)) {
                 SettingsSection("个性化") {
@@ -296,12 +359,10 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                         model.settings(SettingsPage.Plugin(spec.id))
                     }
                 }
-            } else if (installing && (spec.settings.isNotEmpty() || spec.inputs.isNotEmpty())) {
-                SettingsSection("安装后可配置") { SettingsRow(entry.summary()) }
+            } else if (installing && blocker == null && (spec.settings.isNotEmpty() || spec.inputs.isNotEmpty())) {
+                SettingsSection(if (installed == null) "安装后可配置" else "更新后可配置") { SettingsRow(entry.summary()) }
             }
-            if (collision) {
-                Hint("已安装相同标识的插件。为避免替换其他来源的内容，请先移除原插件。")
-            } else {
+            if (installed == null) {
                 SettingsSection("依赖状态") {
                     SettingsRow(when {
                         inventory.config(entry).damaged -> "设置损坏，请在插件设置中恢复默认"
@@ -322,7 +383,7 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
             if (spec.dependencies.isNotEmpty() || spec.requires.isNotEmpty()) SettingsSection("所需插件与能力") {
                 spec.dependencies.forEach { (id, version) -> SettingsRow(id, subtitle = "最低版本 $version") }
                 spec.requires.forEach { capability ->
-                    val providers = if (collision) null else resolution.providers[capability]
+                    val providers = if (installed != null) null else resolution.providers[capability]
                     SettingsRow(capability, subtitle = providers?.takeIf { it.isNotEmpty() }?.joinToString("、") {
                         inventory.byId.getValue(it).spec.name
                     })
@@ -344,15 +405,19 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                 spec.permissions.forEach { SettingsRow(it) }
             }
             if (spec.execution == null) Hint("此格式仅供预览，不运行插件代码。")
-            Hint("SHA-256  ${entry.digest}")
+            entry.signer?.let { Hint("签名公钥指纹 · SHA-256\n$it") }
+            Hint("插件包 · SHA-256\n${entry.digest}")
             if (!installing && !state.running) SettingsSection("管理") {
-                SettingsReveal(!removing) {
-                    SettingActionRow("卸载插件", { removing = true })
+                SettingsReveal(shown?.action != DetailAction.REMOVE) {
+                    SettingActionRow("卸载插件", { review(DetailAction.REMOVE) })
                 }
-                SettingsReveal(removing) {
-                    SettingsRow("确认卸载？", subtitle = "将移除此插件及其设置。其他插件保留，引用此来源的服务不会自动换源。")
-                    SettingActionRow("确认卸载", { model.remove(entry.fileName) }, danger = true, trailingText = "移除")
-                    SettingActionRow("取消", { removing = false })
+                SettingsReveal(shown?.action == DetailAction.REMOVE) {
+                    val versions = if (previous == null) "此插件" else "当前版本和可回退的上一版"
+                    SettingsRow("确认卸载？", subtitle = "将移除${versions}及其设置和记录。其他插件保留，引用此来源的服务不会自动换源。")
+                    SettingActionRow("确认卸载", {
+                        confirm(DetailAction.REMOVE) { model.remove(entry.fileName, entry) }
+                    }, danger = true, trailingText = "移除")
+                    SettingActionRow("取消", { review(DetailAction.REMOVE) })
                 }
             }
         }
@@ -403,7 +468,11 @@ private fun ComputePanel(
                         result is ComputeResult.Text -> SettingsRow("插件输出", subtitle = result.value)
                         result is ComputeResult.Failure -> SettingsRow("未完成", subtitle = result.hint)
                         entry.isPage -> SettingsRow(
-                            if (bundled) "内置页面插件" else "本地插件 · 发布者未验证",
+                            when {
+                                bundled -> "内置页面插件"
+                                entry.signer != null -> "本地插件 · 签名已验证"
+                                else -> "本地插件 · 发布者未验证"
+                            },
                             subtitle = entry.pageAccess(),
                         )
                         entry.spec.requests.isNotEmpty() -> SettingsRow(

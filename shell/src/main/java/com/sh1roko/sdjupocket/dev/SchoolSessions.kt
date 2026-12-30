@@ -69,12 +69,12 @@ internal class SchoolSessions(
 ) {
     private val file = File(root, "demo-school-v1.bin")
 
-    fun read(): SchoolState {
+    fun read(strict: Boolean = false): SchoolState {
         val empty = SchoolState(adapterDigest)
         if (Files.notExists(file.toPath())) return empty
         val damaged = empty.copy(damaged = true)
         return try {
-            if (file.length() !in 5L..8192L) return damaged
+            if (Files.size(file.toPath()) !in 5L..8192L) return damaged
             val bytes = file.readBytes()
             val body = bytes.size - 4
             if (body < 1) return damaged
@@ -112,7 +112,8 @@ internal class SchoolSessions(
             }
         } catch (_: IllegalArgumentException) {
             damaged
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            if (strict && error !is java.io.EOFException && error !is java.io.UTFDataFormatException) throw error
             damaged
         }
     }
@@ -133,8 +134,8 @@ internal class SchoolSessions(
     }
 
     /** Called before removal, reinstall or disable, including a damaged package with only a digest. */
-    fun forget(digest: String) {
-        val state = read()
+    fun forget(digest: String, strict: Boolean = false) {
+        val state = read(strict)
         if (state.account == null) return
         val retained = if (digest == adapterDigest) emptySet() else state.approvals - digest
         if (retained != state.approvals) write(state.copy(approvals = retained))

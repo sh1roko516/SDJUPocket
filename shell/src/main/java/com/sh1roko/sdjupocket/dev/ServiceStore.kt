@@ -87,10 +87,15 @@ internal class ServiceStore(private val root: File) {
     }
 
     // An uninstall or a source change applies to every partition, in one atomic publication.
-    fun clearPlugin(digest: String) = synchronized(lock) {
+    fun clearPlugin(digest: String) = clearVersions(setOf(digest))
+
+    fun clearVersions(digests: Set<String>, eventsOnly: Boolean = false) = synchronized(lock) {
         begin().apply {
-            clear(digest)
-            demoAccounts.forEach { clear(storageAddress(digest, it)) }
+            for (digest in digests) {
+                for (address in listOf(digest) + demoAccounts.map { storageAddress(digest, it) }) {
+                    if (eventsOnly) clearEvents(address) else clear(address)
+                }
+            }
         }.commit()
     }
 
@@ -154,7 +159,7 @@ internal class ServiceStore(private val root: File) {
             Unit
         }
 
-        private fun clearEvents(digest: String) = access {
+        fun clearEvents(digest: String) = access {
             require(DIGEST.matches(digest)) { "插件标识无效" }
             events.removeAll { it.channel.provider == digest || it.channel.consumer == digest }
             dirty = true
