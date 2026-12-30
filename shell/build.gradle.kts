@@ -17,8 +17,8 @@ android {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
         testInstrumentationRunner = "com.sh1roko.sdjupocket.dev.ComputeChecks"
-        versionCode = 37
-        versionName = "1.0.0-dev.37"
+        versionCode = 38
+        versionName = "1.0.0-dev.38"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -33,7 +33,7 @@ android {
 // Only the two reviewed sources per example are used. No script runs at build time.
 val examples = listOf(
     "demo.chaoxing", "demo.study-page", "demo.course-selection", "school.sdju",
-    "demo.planner", "demo.library", "demo.focus", "demo.tasks", "demo.campus", "demo.personal",
+    "demo.enrolments", "demo.planner", "demo.library", "demo.focus", "demo.tasks", "demo.campus", "demo.personal",
 )
 val bundles = examples.map { id ->
     tasks.register<Zip>("bundleExample_" + id.replace('.', '_')) {
@@ -62,6 +62,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     implementation(project(":platform:runtime"))
     implementation(project(":core:designsystem"))
+    implementation(project(":core:network"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

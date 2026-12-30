@@ -6,6 +6,13 @@ import com.sh1roko.sdjupocket.platform.runtime.ExtensionResolution
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionGraph
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionSpec
 import com.sh1roko.sdjupocket.platform.runtime.ServiceInput
+import com.sh1roko.sdjupocket.platform.runtime.SessionRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -72,6 +79,7 @@ internal class Inventory(
     val damaged: List<String>,
     private val configurations: Map<String, PluginConfig> = emptyMap(),
     val needsStoreRecovery: Boolean = false,
+    val school: SchoolState = SchoolState(),
 ) {
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
@@ -121,22 +129,118 @@ internal class Inventory(
         owner.spec.inputs.keys.firstOrNull { serviceProvider(owner, it) == null }
 
     fun update(entry: Entry, config: PluginConfig, needsRecovery: Boolean = needsStoreRecovery) =
-        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery)
+        Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
-internal class ExtensionShelf(private val root: File) {
+internal class ExtensionShelf(
+    private val root: File,
+    adapterDigest: String? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val transport: SchoolTransport = DemoSchoolTransport,
+) {
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root)
+    private val school = SchoolSessions(root, adapterDigest, clock)
 
-    // All service actions share a snapshot. Even a disable/re-enable pair invalidates an in-flight call.
-    fun snapshot() = synchronized(lock) { ServiceSnapshot(load(), generation, store.begin()) }
+    // Snapshot and grant changes are serialized. Never keep the lock while awaiting a response.
+    private fun invalidate() {
+        generation++
+        queries.toList().forEach { it.cancel() }
+    }
 
-    fun isCurrent(session: ServiceSnapshot) = synchronized(lock) { session.generation == generation }
+    fun useAccount(account: String?) = synchronized(lock) {
+        school.useAccount(account)
+        invalidate()
+        load()
+    }
+
+    fun allowQuery(owner: Entry, request: SessionRequest, allowed: Boolean, expectedSession: String?) =
+        synchronized(lock) {
+            val current = load()
+            require(expectedSession != null && expectedSession == current.school.sessionId) {
+                "会话已变化，请重新选择模拟账号"
+            }
+            require(current.byId[owner.spec.id] == owner && request in owner.spec.requests && request == enrolments) {
+                "插件或请求已变化，请重新检查"
+            }
+            if (allowed) {
+                require(current.resolution[owner.spec.id]?.ready == true &&
+                    current.schoolStatus(owner) == SchoolStatus.GRANT) { "请先启用插件和内置学校适配器" }
+            }
+            school.allow(current.school, owner, allowed)
+            invalidate()
+            load()
+        }
+
+    fun snapshot(entry: Entry) = synchronized(lock) {
+        val inventory = load()
+        require(inventory.byId[entry.spec.id] == entry)
+        val participants = inventory.schoolParticipants(entry)
+        for (participant in participants) {
+            when (inventory.schoolStatus(participant)) {
+                SchoolStatus.READY -> Unit
+                SchoolStatus.SIGN_IN -> throw SchoolFailure(SchoolError.EXPIRED)
+                else -> throw SchoolFailure(SchoolError.DENIED)
+            }
+        }
+        val account = inventory.school.account.takeIf { participants.isNotEmpty() }
+        ServiceSnapshot(inventory, generation, store.begin(), account)
+    }
+
+    fun isCurrent(session: ServiceSnapshot) = synchronized(lock) {
+        if (session.account != null) {
+            if (session.generation != generation) throw SchoolFailure(SchoolError.DENIED)
+            if (!session.inventory.school.activeAt(clock())) {
+                // Persist observed expiry before dismissing an in-flight request.
+                school.read()
+                throw SchoolFailure(SchoolError.EXPIRED)
+            }
+        }
+        session.generation == generation
+    }
+
+    suspend fun query(
+        session: ServiceSnapshot,
+        owner: Entry,
+        request: SessionRequest,
+        params: Map<String, String>,
+    ): String {
+        val account = session.account ?: throw SchoolFailure(SchoolError.DENIED)
+        val state = session.inventory.school
+        if (!state.granted(owner, request)) throw SchoolFailure(SchoolError.DENIED)
+        return try {
+            coroutineScope {
+                val job = currentCoroutineContext().job
+                synchronized(lock) {
+                    if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
+                    queries.add(job)
+                }
+                try {
+                    currentCoroutineContext().ensureActive()
+                    val response = transport.query(account, request.operation, params)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
+                    response
+                } finally {
+                    synchronized(lock) { queries.remove(job) }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            // Parent cancellation still propagates. A revoked child must not publish a result.
+            currentCoroutineContext().ensureActive()
+            throw SchoolFailure(SchoolError.DENIED)
+        } catch (failure: SchoolFailure) {
+            if (failure.reason == SchoolError.EXPIRED) synchronized(lock) {
+                if (session.generation == generation && session.inventory.school.activeAt(clock())) useAccount(null)
+            }
+            throw failure
+        }
+    }
 
     fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String) =
         synchronized(lock) {
-            check(session.generation == generation)
+            check(isCurrent(session))
             require(entry.enabled && session.inventory.byId[entry.spec.id] == entry)
             val preview = File(root, entry.fileName).inputStream().use(Preview::read)
             require(preview.entry == entry)
@@ -144,21 +248,21 @@ internal class ExtensionShelf(private val root: File) {
         }
 
     fun commit(session: ServiceSnapshot, active: () -> Boolean) = synchronized(lock) {
-        check(session.generation == generation && active())
-        session.tx.commit(active)
+        check(isCurrent(session) && active())
+        session.tx.commit { active() && isCurrent(session) }
     }
 
     fun resetDamagedData() = synchronized(lock) {
         store.resetDamaged()
-        generation++
+        invalidate()
         load()
     }
 
     fun clearData(entry: Entry) = synchronized(lock) {
         val inventory = load()
         require(entry.isService && inventory.byId[entry.spec.id] == entry)
-        store.clear(entry.digest)
-        generation++
+        store.clearPlugin(entry.digest)
+        invalidate()
         inventory
     }
 
@@ -181,7 +285,8 @@ internal class ExtensionShelf(private val root: File) {
                 entries += entry
             }
         }
-        Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to this.files.read(it) })
+        Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to this.files.read(it) },
+            school = school.read())
     }
 
     /** A preview, stale selection or old-format archive never becomes an execution request. */
@@ -198,9 +303,10 @@ internal class ExtensionShelf(private val root: File) {
         require(before.entries.size + before.damaged.size < MAX_ITEMS) { "最多保存 $MAX_ITEMS 个插件，请先移除部分插件" }
         val destination = File(root, preview.entry.fileName)
         require(!destination.exists()) { "同名文件损坏，请先清理" }
-        if (preview.entry.isService) store.clear(preview.entry.digest)
+        school.forget(preview.entry.digest)
+        if (preview.entry.isService) store.clearPlugin(preview.entry.digest)
         files.clear(preview.entry.digest)
-        generation++
+        invalidate()
         val temp = File(root, "import.pending")
         try {
             preview.write(temp)
@@ -215,8 +321,12 @@ internal class ExtensionShelf(private val root: File) {
         val updated = entry.copy(enabled = !entry.enabled)
         val destination = File(root, updated.fileName)
         require(!destination.exists()) { "状态有冲突，请检查损坏的插件" }
+        if (entry.enabled) {
+            school.forget(entry.digest)
+            invalidate()
+        }
         Files.move(File(root, entry.fileName).toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        generation++
+        invalidate()
         load()
     }
 
@@ -225,8 +335,9 @@ internal class ExtensionShelf(private val root: File) {
         val digest = name.substringBefore('.')
         val inventory = load()
         val removed = inventory.entries.firstOrNull { it.fileName == name }
-        generation++
+        invalidate()
         val lastCopy = !File(root, digest + if (name.endsWith(".on")) ".off" else ".on").exists()
+        if (lastCopy) school.forget(digest)
         if (lastCopy && (removed == null || removed.isService)) {
             // Installing the same unverified archive later must not resurrect an execution grant.
             for (entry in inventory.entries.filter { it.isService && it != removed }) {
@@ -234,7 +345,7 @@ internal class ExtensionShelf(private val root: File) {
                 val retained = config.sources.filterValues { it.digest != digest }
                 if (retained.size != config.sources.size) files.write(entry, config.copy(sources = retained))
             }
-            store.clear(digest)
+            store.clearPlugin(digest)
         }
         Files.delete(File(root, name).toPath())
         // A damaged duplicate with the other activation suffix may share a live configuration.
@@ -278,12 +389,12 @@ internal class ExtensionShelf(private val root: File) {
         // Purge orphaned events BEFORE any new grant. This also handles a process death
         // between publishing a revocation and cleaning up its now inaccessible events.
         val granting = changed && updated.sources.any { (key, ref) -> current.sources[key] != ref }
-        if (granting) store.pruneUnbound(entry.digest, current.sources)
+        if (granting) store.pruneSources(entry.digest, current.sources)
         files.write(entry, updated)
-        generation++
+        invalidate()
         if (changed || entry.isService && current.damaged) {
             try {
-                store.pruneUnbound(entry.digest, updated.sources, invalidate = true)
+                store.pruneSources(entry.digest, updated.sources, invalidate = true)
             } catch (_: ServiceStore.Damaged) {
                 // Revocation must not require erasing other plugins' records first.
                 return@synchronized before.update(entry, updated, needsRecovery = true)
@@ -297,5 +408,6 @@ internal class ExtensionShelf(private val root: File) {
     private companion object {
         val lock = Any()
         var generation = 0L
+        val queries = mutableSetOf<Job>()
     }
 }

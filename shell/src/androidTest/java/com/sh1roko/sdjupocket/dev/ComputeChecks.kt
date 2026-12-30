@@ -105,7 +105,9 @@ class ComputeChecks : Instrumentation() {
                 current = "isolated service and storage"
                 val root = java.nio.file.Files.createTempDirectory(targetContext.cacheDir.toPath(), "bridge").toFile()
                 try {
-                    val shelf = ExtensionShelf(root)
+                    val pin = targetContext.assets.open("examples/school.sdju.sdplugin")
+                        .use(Preview::read).entry.digest
+                    val shelf = ExtensionShelf(root, pin)
                     fun install(name: String) = targetContext.assets.open("examples/$name.sdplugin")
                         .use(Preview::read).also { shelf.install(it) }.entry
                     val owner = install("demo.planner")
@@ -125,6 +127,36 @@ class ComputeChecks : Instrumentation() {
                     shelf.select(owner, capability, library)
                     val second = runtime.run(owner)
                     check(second is ComputeResult.Text && second.value.contains("累计阅读 40 页"))
+                    checks.add(current)
+                    current = "school session grant"
+                    install(DEMO_ADAPTER)
+                    val query = install("demo.enrolments")
+                    check(runtime.run(query) == ComputeResult.Failure.SCHOOL_EXPIRED)
+                    fun permit(allow: Boolean = true) {
+                        shelf.allowQuery(query, enrolments, allow, shelf.load().school.sessionId)
+                    }
+                    shelf.useAccount("a")
+                    check(runtime.run(query) == ComputeResult.Failure.SCHOOL_DENIED)
+                    permit()
+                    suspend fun expectCourses(summary: String) {
+                        val result = runtime.run(query)
+                        check(result is ComputeResult.Text && result.value.contains(summary)) { result.toString() }
+                    }
+                    expectCourses("合计 9 学分")
+                    checks.add(current)
+                    current = "school switch and empty term"
+                    shelf.useAccount("b")
+                    check(runtime.run(query) == ComputeResult.Failure.SCHOOL_DENIED)
+                    permit()
+                    expectCourses("合计 5 学分")
+                    shelf.setValue(query, "term", "春季学期")
+                    expectCourses("本学期暂无课程")
+                    checks.add(current)
+                    current = "school revoke and logout"
+                    permit(false)
+                    check(runtime.run(query) == ComputeResult.Failure.SCHOOL_DENIED)
+                    shelf.useAccount(null)
+                    check(runtime.run(query) == ComputeResult.Failure.SCHOOL_EXPIRED)
                     checks.add(current)
                 } finally {
                     root.deleteRecursively()

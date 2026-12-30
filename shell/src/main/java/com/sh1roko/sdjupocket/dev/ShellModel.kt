@@ -5,7 +5,9 @@ import android.net.Uri
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.platform.runtime.SessionRequest
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +22,8 @@ internal sealed class SettingsPage {
     var scrollOffset = 0
 
     class Index : SettingsPage()
+    class Account : SettingsPage()
+    data class Access(val id: String) : SettingsPage()
     data class Plugin(val id: String) : SettingsPage() {
         val drafts = mutableStateMapOf<String, String>()
     }
@@ -40,19 +44,75 @@ internal data class ShellState(
 )
 
 internal class ShellModel(app: Application) : AndroidViewModel(app) {
-    private val shelf = ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"))
-    private val services = ServiceRuntime(shelf) { input, depth, exchange ->
-        ComputeRunner.run(app, input, depth = depth, exchange = exchange)
+    // Initialize on the IO dispatcher. A missing bundled adapter never trusts a local replacement.
+    private val shelf by lazy {
+        val digest = try {
+            app.assets.open("examples/$DEMO_ADAPTER.sdplugin").use(Preview::read).entry.digest
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"), digest)
+    }
+    private val services by lazy {
+        ServiceRuntime(shelf) { input, depth, exchange ->
+            ComputeRunner.run(app, input, depth = depth, exchange = exchange)
+        }
     }
     private val state = MutableStateFlow(ShellState())
     val ui = state.asStateFlow()
 
     private var pendingDocument: Uri? = null
     private var computation: Job? = null
+    private var expiry: Job? = null
 
     init { reload() }
 
     fun reload() = runIo { readInventory() }
+
+    fun installSchoolAdapter() = runIo { previous ->
+        val inventory = requireNotNull(previous.inventory)
+        val sample = previous.examples.single { inventory.school.trusted(it.entry) }
+        previous.copy(inventory = shelf.install(sample))
+    }
+
+    fun useAccount(account: String?) = runIo { previous ->
+        require(previous.pages.lastOrNull() is SettingsPage.Account)
+        previous.copy(inventory = shelf.useAccount(account))
+    }
+
+    fun allowQuery(owner: Entry, request: SessionRequest, allow: Boolean) = runIo { previous ->
+        require(previous.pages.lastOrNull() == SettingsPage.Access(owner.spec.id))
+        val expected = previous.inventory?.school?.sessionId
+        previous.copy(inventory = shelf.allowQuery(owner, request, allow, expected))
+    }
+
+    private fun watchExpiry() {
+        expiry?.cancel()
+        val school = state.value.inventory?.school ?: return
+        if (school.sessionId == null) return
+        // A failed disk read must not spin on an expired snapshot.
+        if (!school.activeAt(System.currentTimeMillis()) && state.value.error != null) return
+        expiry = viewModelScope.launch {
+            while (school.activeAt(System.currentTimeMillis())) {
+                delay((school.expiresAt - System.currentTimeMillis()).coerceIn(1, 60_000))
+            }
+            if (state.value.inventory?.school?.sessionId == school.sessionId) checkExpiry()
+        }
+    }
+
+    fun checkExpiry() {
+        val current = state.value
+        val inventory = current.inventory ?: return
+        val school = inventory.school
+        if (school.sessionId == null || school.activeAt(System.currentTimeMillis())) return
+        val selected = current.selected
+        if (current.running && (selected == null || inventory.schoolParticipants(selected).isEmpty())) return
+        if (current.running) stopComputation()
+        if (state.value.busy) return // Recheck after the pending edit.
+        runIo { it.copy(inventory = shelf.load()) }
+    }
 
     private fun readInventory(): ShellState {
         val inventory = shelf.load()
@@ -111,8 +171,14 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 ComputeResult.Failure.UNAVAILABLE
             }
             ensureActive()
-            state.value = current.copy(outcome = result, error = null,
-                damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED)
+            if (result == ComputeResult.Failure.SCHOOL_EXPIRED) {
+                state.value = current.copy(outcome = null)
+                runIo { it.copy(inventory = shelf.load(), error = ComputeResult.Failure.SCHOOL_EXPIRED.hint) }
+            } else {
+                state.value = current.copy(outcome = result, error = null,
+                    damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED)
+                checkExpiry()
+            }
         }
     }
 
@@ -162,7 +228,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
             } catch (_: IllegalArgumentException) {
                 // A document provider can control its own exception messages.
-                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 至 4 的 .sdplugin 文件（不超过 256 KiB）")
+                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 至 5 的 .sdplugin 文件（不超过 256 KiB）")
             }
             current.copy(selected = preview.entry, preview = preview)
         }
@@ -203,6 +269,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 previous.copy(error = "无法读取或保存插件，请检查文件与可用空间后重试")
             }
+            watchExpiry()
             pendingDocument?.let {
                 pendingDocument = null
                 importFile(it)

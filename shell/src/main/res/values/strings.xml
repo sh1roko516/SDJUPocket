@@ -2,6 +2,8 @@
     <string name="app_name">口袋电机 Dev</string>
     <color name="ic_launcher_background">#124D67</color>
     <string-array name="example_guide">
+        <item>demo.enrolments|模拟学期课程与学分查询</item>
+        <item>school.sdju|为教务查询提供模拟学校会话</item>
         <item>demo.planner|从书目服务获取推荐，累计阅读页数</item>
         <item>demo.library|提供书目和阅读事件，可更换推荐书名</item>
         <item>demo.focus|设置专注时长和轮数，运行插件计算总时长</item>
@@ -11,7 +13,6 @@
         <item>demo.study-page|依赖任一学习数据提供者</item>
         <item>demo.chaoxing|提供作业与考试查询能力</item>
         <item>demo.course-selection|同时依赖学校适配器和教务会话</item>
-        <item>school.sdju|提供校内教务会话能力</item>
     </string-array>
-    <string name="start_tip">安装「学习计划」和「书目服务」，在学习计划中配置推荐书目，再运行一次。</string>
+    <string name="start_tip">从「教务查询」体验模拟校园服务，或安装「学习计划」和「书目服务」试用插件协作。</string>
 </resources>
