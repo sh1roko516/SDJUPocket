@@ -170,15 +170,15 @@ internal fun BackupScreen(onBack: () -> Unit, state: BackupState, restoreOnOpen:
             if (repository.schoolDataOnly) {
                 SettingsRow(
                     title = "课表、课程规则与教务记录",
-                    subtitle = if (importing) "仅限同校同账号。按学期、规则和教务栏目合并，保留较新的记录。"
-                    else "包含本校的课表、来源选择和课程规则，以及考试安排、各学期成绩和培养方案。",
+                    subtitle = if (importing) "仅限同校同账号。按学期、规则和教务栏目保留较新记录，考试表格仅补充缺失的场次。"
+                    else "包含本校的课表、来源选择和课程规则，以及考试安排、本地考试表格、各学期成绩和培养方案。",
                 )
                 return@SettingsSection
             }
             SettingsRow(
                 title = "教务数据、宿舍用电与校园卡",
-                subtitle = if (importing) "仅导入同校同账号备份。自动跳过重复流水，补齐缺失电量，保留较新的课表、规则、考试、各学期成绩和培养方案。"
-                else "包含课表与本地规则、考试安排、已公布成绩、培养方案、各房间用电记录、校园卡交易与余额快照。",
+                subtitle = if (importing) "仅导入同校同账号备份。自动跳过重复流水，补齐缺失电量和本地表格考试，保留较新的课表、规则、考试、各学期成绩和培养方案。"
+                else "包含课表及来源、课程规则、考试安排与本地表格、已公布成绩、培养方案、各房间用电记录、校园卡交易与余额快照。",
             )
             SettingsRowDivider()
             SettingSwitchRow(

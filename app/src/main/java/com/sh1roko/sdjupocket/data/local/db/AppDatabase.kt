@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.update
  * - balance_snapshot(accountId, date, balance) UNIQUE(accountId, date)
  * - course_cache、schedule_rule 的建表与历史迁移见 [createScheduleTables]。
  * - academic_cache 按学校、账号和栏目隔离，分学期成绩保留独立采集时间。
+ * - exam_tables 只保存用户确认导入的考试表格，与教务缓存分开维护。
  */
 class AppDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -115,6 +116,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_balance_account_date ON balance_snapshot(accountId, date)")
         createScheduleTables(db)
         createAcademicCache(db)
+        createExamTables(db)
     }
 
     /**
@@ -124,10 +126,12 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
      * v5：新增教务缓存。v6：新增账号隔离的课表规则，保留原始教务课表。
      * v7：按学校与账号隔离课表、来源和课程规则。旧数据归上海电机学院。
      * v8：考试、成绩目录、每学期成绩和培养方案采用同一归属规则。
+     * v9：独立的本地考试表格。升级后保持为空，教务缓存原样保留。
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 7) createScheduleTables(db, oldVersion)
         if (oldVersion < 8) createAcademicCache(db, oldVersion)
+        if (oldVersion < 9) createExamTables(db)
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE elec_reading RENAME TO elec_reading_old")
             db.execSQL("""
@@ -145,6 +149,17 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
             db.execSQL("DROP TABLE elec_reading_old")
             db.execSQL("CREATE INDEX idx_elec_account_date ON elec_reading(accountId, date)")
         }
+    }
+
+    private fun createExamTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE exam_tables (
+                accountId INTEGER NOT NULL,
+                schoolId TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                PRIMARY KEY(accountId, schoolId)
+            )""",
+        )
     }
 
     private fun createAcademicCache(db: SQLiteDatabase, oldVersion: Int = 0) {
@@ -640,7 +655,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "sdjupocket.db"
-        private const val DB_VERSION = 8
+        private const val DB_VERSION = 9
     }
 }
 

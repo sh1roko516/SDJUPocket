@@ -43,6 +43,8 @@ import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.data.local.db.ExamTables
+import com.sh1roko.sdjupocket.data.local.db.FileExam
 import com.sh1roko.sdjupocket.workspace.CardPresentation
 import com.sh1roko.sdjupocket.workspace.CardWidth
 import com.sh1roko.sdjupocket.workspace.NavShortcut
@@ -494,6 +496,45 @@ class BackupCodecTest {
                 BackupCodec.decode(bytes.inputStream(), password, sample.owner)
             }
         }
+    }
+
+    @Test fun v20ProtectsBothSourcesAndKeepsOriginalSchoolAndOwnerBoundaries() {
+        val exam = FileExam("考试", java.time.LocalDate.of(2027, 1, 3), java.time.LocalTime.NOON,
+            java.time.LocalTime.of(13, 0), "A301", "笔试", "12")
+        val tables = ExamTables.EMPTY.append(listOf(exam)).toggle(0, false)
+        val course = CourseBackup("local.v1:2026-2027-1", 1234, """{"table":{}}""")
+        val school = SchoolId("other.example")
+        for (source in listOf(SchoolId.Sdju, school)) {
+            for (scheduleOnly in listOf(true, false)) {
+                val data = AccountBackup(
+                    sample.owner, "", emptyList(), emptyList(), emptyList(), listOf(course),
+                    school = source, examTables = if (scheduleOnly) ExamTables.EMPTY else tables,
+                )
+                val bytes = BackupCodec.encode(data, password)
+                assertEquals(20, bytes[7].toInt())
+                val restored = BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, source)
+                assertArrayEquals(data.examTables.encode(), restored.examTables.encode())
+                assertEquals(data.courses, restored.courses)
+                assertEquals(if (scheduleOnly) 1 else 2, restored.size)
+                assertThrows(BackupFailure::class.java) {
+                    BackupCodec.decodeForSchool(bytes.inputStream(), password, "wrong", source)
+                }
+                assertThrows(BackupFailure::class.java) {
+                    BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("third.example"))
+                }
+            }
+        }
+        val reminders = ReminderSettings(routines = listOf(Routine(enabled = true, minute = 600)))
+        val data = AccountBackup(
+            sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses, examTables = tables,
+            appearance = UserSettings(), workspace = WorkspaceState.migrate(), reminders = reminders,
+        )
+        val bytes = BackupCodec.encode(data, password)
+        assertEquals(20, bytes[7].toInt())
+        val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+        assertEquals(reminders.disabled(), restored.reminders)
+        assertArrayEquals(tables.encode(), restored.examTables.encode())
+        assertEquals(data.workspace, restored.workspace)
     }
 
     @Test fun v19PreservesCardPresentationWithAndWithoutRoutinesButNeverExportsGrants() {

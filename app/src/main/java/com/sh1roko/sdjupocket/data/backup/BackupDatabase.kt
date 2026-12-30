@@ -12,6 +12,10 @@ import com.sh1roko.sdjupocket.data.local.db.AcademicHeader
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
 import com.sh1roko.sdjupocket.data.local.db.AppDatabase
 import com.sh1roko.sdjupocket.data.local.db.SchoolAccountId
+import com.sh1roko.sdjupocket.data.local.db.EXAM_TABLES_KEY
+import com.sh1roko.sdjupocket.data.local.db.ExamTables
+import com.sh1roko.sdjupocket.data.local.db.examTables
+import com.sh1roko.sdjupocket.data.local.db.mergeExamTables
 import com.sh1roko.sdjupocket.data.local.db.academicHeaders
 import com.sh1roko.sdjupocket.data.local.db.academicRows
 import com.sh1roko.sdjupocket.data.local.db.scheduleRules
@@ -52,6 +56,7 @@ internal fun AppDatabase.snapshot(
     val courses: List<CourseBackup>
     val source: SchoolAccountId
     val academic: AcademicExport
+    val tables: ExamTables
     val rules: List<ScheduleRule>
     synchronized(this) {
         val id = findAccount(owner)?.id ?: -1L
@@ -84,6 +89,11 @@ internal fun AppDatabase.snapshot(
         val headers = academicHeaders(source, BackupCodec.MAX_ROWS + 1)
         academic = academicForExport(headers, skipFutureHistory) { keys -> academicRows(source, keys) }
         rules = scheduleRules(source)
+        tables = try {
+            examTables(source)
+        } catch (_: IllegalArgumentException) {
+            throw BackupFailure("本地考试表格异常，请在「考试安排 → 来源」检查后重新导出")
+        }
     }
     // The exported rows are frozen. Do not hold the database monitor while decoding old history,
     // checking the session or observing cancellation.
@@ -97,6 +107,7 @@ internal fun AppDatabase.snapshot(
         balances = balances,
         courses = courses.map(schedule::forExport),
         academic = academic.rows,
+        examTables = tables,
         omittedGradeTerms = academic.omittedCount,
         omittedFutureTerms = academic.futureCount,
         rules = rules,
@@ -278,6 +289,15 @@ internal fun AppDatabase.merge(
                     source.args(rule.id, rule.updatedAt.toString()),
                 )
                 if (changed) rulesModified = true
+            }
+            val newExams = try {
+                db.mergeExamTables(source, data.examTables)
+            } catch (_: IllegalArgumentException) {
+                throw BackupFailure("考试表格无法合并，请检查本机数据或移除不需要的批次后重试")
+            }
+            if (newExams > 0) {
+                inserted += newExams
+                academicModified.add(EXAM_TABLES_KEY)
             }
             data.academic.forEach { row ->
                 val changed = mergeNewer(

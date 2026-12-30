@@ -9,7 +9,10 @@ import com.sh1roko.sdjupocket.data.local.StudyCredentials
 import com.sh1roko.sdjupocket.data.local.UserSettings
 import com.sh1roko.sdjupocket.data.local.WidgetAppearance
 import com.sh1roko.sdjupocket.data.local.WidgetOption
+import com.sh1roko.sdjupocket.core.common.boundedJsonObject
 import com.sh1roko.sdjupocket.data.local.db.AcademicRow
+import com.sh1roko.sdjupocket.data.local.db.ExamTables
+import com.sh1roko.sdjupocket.data.repository.LocalSchedulesCodec
 import com.sh1roko.sdjupocket.data.mapping.validate
 import com.sh1roko.sdjupocket.data.model.BalanceSnapshot
 import com.sh1roko.sdjupocket.data.model.CardTx
@@ -67,8 +70,17 @@ internal class AccountBackup(
     val omittedGradeTerms: Int = 0,
     val omittedFutureTerms: Int = 0,
     val school: SchoolId = SchoolId.Sdju,
+    val examTables: ExamTables = ExamTables.EMPTY,
 ) {
-    val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size
+    val size get() = readings.size + transactions.size + balances.size + courses.size + academic.size + rules.size + examTables.count
+
+    val hasTables get() = examTables.count > 0 || courses.any { course ->
+        course.term.startsWith(LocalSchedulesCodec.PREFIX) && try {
+            boundedJsonObject(course.payload, maxDepth = 4).has("table")
+        } catch (_: IllegalArgumentException) {
+            false // schedule preflight handles unreadable terms independently
+        }
+    }
 
     // Older archives only carried the overview. Reuse the stable migration IDs on every import.
     fun workspaceForRestore(): WorkspaceState? =
@@ -139,7 +151,7 @@ internal object BackupCodec {
     private val withWorkspace = "SDJUPKT\u000a".toByteArray()
     private val withReminders = "SDJUPKT\u000b".toByteArray()
     private val withPluginSettings = "SDJUPKT\u000c".toByteArray()
-    // Only v13 and v14 carry an explicit non-SDJU school. v14 adds a nonempty academic list.
+    // Base layouts v13 and v14 carry an explicit non-SDJU school. v14 adds a nonempty academic list.
     private val schoolSchedule = "SDJUPKT\u000d".toByteArray()
     private val schoolAcademic = "SDJUPKT\u000e".toByteArray()
     // v15–v17 use the SDJU v12 layout with workspace schema 3–5 and optional reminders.
@@ -150,6 +162,9 @@ internal object BackupCodec {
     private val withRoutines = "SDJUPKT\u0012".toByteArray()
     // v19 carries workspace schema 6 with optional reminders, including routines.
     private val withPresentations = "SDJUPKT\u0013".toByteArray()
+    // v20 authenticates the base layout code and adds the bounded exam layer after the owner.
+    // Table-only schedule backups also use v20 so older readers cannot silently skip an entire term.
+    private val withTables = "SDJUPKT\u0014".toByteArray()
     private fun ByteArray.requiresReminders() = contentEquals(withReminders) || contentEquals(withRoutines)
     private fun ByteArray.hasOptionalReminders() =
         contentEquals(withPluginSettings) || contentEquals(withScheduleView) ||
@@ -160,7 +175,7 @@ internal object BackupCodec {
     private fun ByteArray.hasWidgets() = contentEquals(withWidgets) || hasWidgetContent()
     private fun ByteArray.hasRules() = contentEquals(withRules) || contentEquals(withDada) || hasWidgets()
     private fun ByteArray.hasSchool() = contentEquals(schoolSchedule) || contentEquals(schoolAcademic)
-    private fun ByteArray.hasLengthPrefix() = contentEquals(withImages) || hasRules() || hasSchool()
+    private fun ByteArray.hasLengthPrefix() = contentEquals(withTables) || contentEquals(withImages) || hasRules() || hasSchool()
 
     // Use the earliest format that can preserve all selected settings.
     private fun WorkspaceState.version(reminders: Boolean) = when {
@@ -251,7 +266,7 @@ internal object BackupCodec {
         if (data.school != SchoolId.Sdju && files != null) throw BackupFailure("当前学校不支持备份壁纸")
         data.checkAcademicTimes()
         files?.let(WallpaperAttachment::create).use { images ->
-            val version = data.version(images != null)
+            val version = if (data.hasTables) withTables else data.version(images != null)
             val records = encodeData(data, password, images, version)
             checkActive()
             DataOutputStream(open()).use { output ->
@@ -268,21 +283,25 @@ internal object BackupCodec {
         }
     }
 
-    private fun encodeData(data: AccountBackup, password: CharArray, images: WallpaperAttachment?, version: ByteArray): ByteArray {
+    private fun encodeData(data: AccountBackup, password: CharArray, images: WallpaperAttachment?, envelope: ByteArray): ByteArray {
+        val version = data.version(images != null)
         require(password.size in 8..128 && password.any { !it.isWhitespace() })
         val buffer = LimitedBytes()
         try {
             validate(data)
             DataOutputStream(buffer).apply {
+                val tables = envelope.contentEquals(withTables)
+                if (tables) writeByte(version.last().toInt())
                 if (version.hasSchool()) {
                     field(data.school.value, MAX_SCHOOL_BYTES)
                     field(data.owner)
+                    if (tables) writeTableLayer(data.examTables)
                     writeCourses(data.courses)
                     writeRules(data.rules, data.school)
                     if (version.contentEquals(schoolAcademic)) writeAcademic(data.academic)
                     return@apply
                 }
-                writeData(data)
+                writeData(data, tables)
                 if (version.hasWidgets()) {
                     val appearance = requireNotNull(data.appearance)
                     writeUTF(appearance.dada?.encode().orEmpty())
@@ -309,13 +328,20 @@ internal object BackupCodec {
         val random = SecureRandom()
         val salt = ByteArray(SALT).also(random::nextBytes)
         val nonce = ByteArray(NONCE).also(random::nextBytes)
-        val header = version + salt + nonce
+        val header = envelope + salt + nonce
         if (buffer.size() > MAX_BYTES - header.size - TAG) throw BackupFailure("备份文件超过 16 MB 限制")
-        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, version), header)
+        return buffer.encrypt(cipher(Cipher.ENCRYPT_MODE, password, salt, nonce, envelope), header)
     }
 
-    private fun DataOutputStream.writeData(data: AccountBackup) {
+    private fun DataOutputStream.writeTableLayer(tables: ExamTables) {
+        val bytes = tables.encode()
+        writeInt(bytes.size)
+        write(bytes)
+    }
+
+    private fun DataOutputStream.writeData(data: AccountBackup, tables: Boolean) {
         field(data.owner)
+        if (tables) writeTableLayer(data.examTables)
         field(data.room)
         writeInt(data.readings.size)
         data.readings.forEach {
@@ -427,37 +453,47 @@ internal object BackupCodec {
         school: SchoolId,
     ): Pair<AccountBackup, WallpaperAttachment?> {
         val offset = magic.size + SALT + NONCE
-        val version = bytes.copyOf(magic.size)
-        val scoped = version.hasSchool()
-        val old = version.contentEquals(legacy)
-        val hasImages = version.contentEquals(withImages)
-        val hasRules = version.hasRules()
-        val hasAppearance = hasRules || hasImages || version.contentEquals(magic)
-        val hasAcademic = hasAppearance || version.contentEquals(v3)
-        if (bytes.size <= offset + TAG || (!old && !version.contentEquals(v2) && !hasAcademic && !scoped)) {
+        val envelope = bytes.copyOf(magic.size)
+        val tables = envelope.contentEquals(withTables)
+        if (bytes.size <= offset + TAG || !envelope.copyOf(magic.size - 1).contentEquals(magic.copyOf(magic.size - 1)) ||
+            envelope.last().toInt() !in 1..20) {
             throw BackupFailure("文件不完整或备份版本不支持")
         }
         val salt = bytes.copyOfRange(magic.size, magic.size + SALT)
         val nonce = bytes.copyOfRange(magic.size + SALT, offset)
-        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce, version)
+        val plain = cipher(Cipher.DECRYPT_MODE, password, salt, nonce, envelope)
             .doFinal(bytes, offset, bytes.size - offset)
         try {
             return DataInputStream(ByteArrayInputStream(plain)).run {
+                val version = if (!tables) envelope else magic.copyOf().also {
+                    it[it.lastIndex] = readByte().also { tag -> require(tag.toInt() in 4..19) }
+                }
+                val scoped = version.hasSchool()
+                val old = version.contentEquals(legacy)
+                val hasImages = version.contentEquals(withImages)
+                val hasRules = version.hasRules()
+                val hasAppearance = hasRules || hasImages || version.contentEquals(magic)
+                val hasAcademic = hasAppearance || version.contentEquals(v3)
                 // Authenticate first, then verify both identifiers before reading any other account data.
                 val savedSchool = if (scoped) {
                     SchoolId(field(MAX_SCHOOL_BYTES)).also { require(it != SchoolId.Sdju) }
                 } else SchoolId.Sdju
                 val savedOwner = field()
                 checkBackupOwner(savedOwner, savedSchool, owner, school)
+                val examTables = if (tables) {
+                    val length = readInt()
+                    require(length in 1..minOf(available(), ExamTables.MAX_BYTES))
+                    ExamTables.decode(ByteArray(length).also { readFully(it) })
+                } else ExamTables.EMPTY
                 val data = if (scoped) AccountBackup(
-                    owner = savedOwner, school = savedSchool,
+                    owner = savedOwner, examTables = examTables, school = savedSchool,
                     room = "", readings = emptyList(), transactions = emptyList(), balances = emptyList(),
                     courses = readCourses(), rules = readRules(savedSchool),
                     academic = if (version.contentEquals(schoolAcademic)) {
                         readAcademic().also { require(it.isNotEmpty()) }
                     } else emptyList(),
                 ) else AccountBackup(
-                    owner = savedOwner,
+                    owner = savedOwner, examTables = examTables,
                     room = field(),
                     readings = rows { ElecReading(field(), field(), readDouble(), if (readBoolean()) readDouble() else null) },
                     transactions = rows { CardTx(field(), field(), field(), readDouble(), field()) },
@@ -497,9 +533,11 @@ internal object BackupCodec {
                     },
                 )
                 // Check both inner formats together to prevent an older envelope from claiming new features.
+                require(data.hasTables == tables)
                 if (version.hasWorkspace()) require(version.contentEquals(data.version(images = false)))
                 validate(data)
                 val attachment = if (hasImages || (hasRules && readBoolean())) WallpaperAttachment.parse(this) else null
+                if (tables) require(version.contentEquals(data.version(images = attachment != null)))
                 require(available() == 0)
                 data to attachment
             }
