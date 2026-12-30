@@ -409,6 +409,64 @@ class PluginStoreTest {
         assertEquals("0000", pointer.readText().split(' ')[3])
     }
 
+    @Test fun extraWeekFlagOnAnOlderRecordIsQuarantinedInsteadOfGrantingOrCrashing() {
+        val store = open()
+        store.installEnabled()
+        val raw = pointer.readText()
+        pointer.writeText(raw.replace(" 11 ", " 11001 "))
+        assertEquals(setOf(ID), open().state().quarantined)
+    }
+
+    @Test fun weekDoesNotInheritPreviousPermissionsOrSurviveRollback() {
+        val store = open()
+        store.apply(Install(pack(course = true, assignments = true)))
+        for (permission in listOf(READ, COURSE, ASSIGNMENTS)) store.apply(Grant(ID, permission, true))
+        store.apply(Enable(ID, true))
+        val legacy = store.single().pkg
+        assertEquals("1111", pointer.readText().split(' ')[3])
+        assertFalse(open().state().allows(legacy, WEEK))
+        store.reject(Grant(ID, WEEK, true))
+        store.apply(Install(pack(version = "2.0.0", course = true, assignments = true, week = true), legacy.sha256))
+        assertEquals("00000", pointer.readText().split(' ')[3])
+        for (permission in listOf(READ, COURSE, ASSIGNMENTS)) store.apply(Grant(ID, permission, true))
+        store.reject(Enable(ID, true))
+        val next = open()
+        assertEquals(legacy.permissions, next.single().grants)
+        next.apply(Grant(ID, WEEK, true))
+        next.apply(Enable(ID, true))
+        val expanded = next.single().pkg
+        assertTrue(open().state().allows(expanded, WEEK))
+        next.apply(Rollback(ID))
+        assertEquals(InstalledPlugin(legacy, false, emptySet(), false), open().single())
+        assertEquals("0000", pointer.readText().split(' ')[3])
+        next.reject(Grant(ID, WEEK, true))
+    }
+
+    @Test fun weekRemainsIndependentAndOldReadsCannotReturnAfterRegrant() {
+        val store = open()
+        val bytes = pack(exams = false, week = true)
+        store.apply(Install(bytes))
+        store.reject(Grant(ID, COURSE, true))
+        store.apply(Grant(ID, WEEK, true))
+        store.apply(Enable(ID, true))
+        assertEquals("10001", pointer.readText().split(' ')[3])
+        val pkg = store.single().pkg
+        assertTrue(open().state().allows(pkg, WEEK))
+        assertFalse(store.state().allows(pkg, COURSE))
+        val issued = store.state()
+        store.apply(Grant(ID, WEEK, false))
+        assertFalse(open().single().enabled)
+        assertEquals("00000", pointer.readText().split(' ')[3])
+        store.apply(Grant(ID, WEEK, true))
+        store.apply(Enable(ID, true))
+        assertTrue(store.state().allows(pkg, WEEK))
+        assertFalse(store.state().allows(pkg, WEEK, issued.revision))
+        store.apply(Install(bytes), B)
+        assertFalse(store.state(B).allows(pkg, WEEK))
+        store.apply(Enable(ID, false))
+        assertTrue(open().single().grants.isEmpty())
+    }
+
     private fun pack(
         version: String = "1.2.0",
         source: String = "test.author",
@@ -417,13 +475,15 @@ class PluginStoreTest {
         course: Boolean = false,
         settings: Boolean = false,
         assignments: Boolean = false,
+        week: Boolean = false,
     ): ByteArray {
-        val api = if (assignments) 5 else if (settings) 4 else if (course) 2 else 1
+        val api = if (week) 6 else if (assignments) 5 else if (settings) 4 else if (course) 2 else 1
         val fields = if (settings) ""","settings":{"version":1,"fields":[{"type":"text","id":"note","label":"备注","default":"test"}]}""" else ""
         val capabilities = buildList {
             if (exams) add("academic.exams")
             if (course) add("schedule.next")
             if (assignments) add("study.assignments")
+            if (week) add("schedule.week")
         }
         val requires = capabilities.joinToString(",", "{", "}") { """"$it":">=1.0.0 <2.0.0"""" }
         val permissions = capabilities.joinToString(",", "[", "]") { """"$it.read"""" }
@@ -438,6 +498,7 @@ class PluginStoreTest {
                     if (exams) add("""{"type":"nextExam"}""")
                     if (course) add("""{"type":"nextCourse"}""")
                     if (assignments) add("""{"type":"nextAssignment"}""")
+                    if (week) add("""{"type":"scheduleWeek"}""")
                 }
                 nodes.singleOrNull() ?: nodes.joinToString(",", """{"type":"list","children":[""", "]}")
             }
@@ -462,5 +523,6 @@ class PluginStoreTest {
         const val READ = PluginCodec.EXAMS_READ
         const val COURSE = PluginCodec.COURSE_READ
         const val ASSIGNMENTS = PluginCodec.ASSIGNMENTS_READ
+        const val WEEK = PluginCodec.WEEK_READ
     }
 }

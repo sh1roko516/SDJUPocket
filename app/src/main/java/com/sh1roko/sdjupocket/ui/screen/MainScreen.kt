@@ -54,6 +54,7 @@ import com.sh1roko.sdjupocket.di.NoticeBinding
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.school.SchoolSources
 import com.sh1roko.sdjupocket.di.nextLocalCourse
+import com.sh1roko.sdjupocket.di.localCourseWeek
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.TabInput
 import com.sh1roko.sdjupocket.modules.Builtin
@@ -372,9 +373,11 @@ private fun SignedInScreen(
             state = catalog,
             currentModules = { moduleStore.current },
             nextCourse = { now -> nextLocalCourse(account, generation, school, now) },
+            week = { today -> localCourseWeek(account, generation, school, today) },
             zone = ServiceLocator.schoolCalendar.zone,
         ) {
-            school.current() && installed.value === catalog && session.generation == generation && session.loginName == account
+            school.current() && installed.value === catalog && session.isLoggedIn &&
+                session.generation == generation && session.loginName == account
         }
     }
     fun openPluginPage(page: PluginPageBinding) {

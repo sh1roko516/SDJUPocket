@@ -318,17 +318,15 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             previousDigest = previous,
             enabled = fields[3].startsWith("1"),
             grants = buildSet {
-                if (fields[3].getOrNull(1) == '1') add(PluginCodec.EXAMS_READ)
-                if (fields[3].getOrNull(2) == '1') add(PluginCodec.COURSE_READ)
-                if (fields[3].getOrNull(3) == '1') add(PluginCodec.ASSIGNMENTS_READ)
+                for (read in PluginCapability.entries) {
+                    if (fields[3].getOrNull(read.flag) == '1') add(read.permission)
+                }
             },
             origin = kind?.let { origin(it, fields[4]) },
             previousOrigin = if (kind != null && previous != null) origin(kind, fields[5]) else null,
             settingsAnchor = if (anchored) fields[4] else null,
         )
         require(raw == encode(record))
-        require(pkg.permissions.containsAll(record.grants))
-        require(!record.enabled || record.grants == pkg.permissions)
         return if (previous != null) {
             record.copy(previousPackage = readOrNull { previous(record) })
         } else record
@@ -352,17 +350,16 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     private fun CatalogOrigin.encode() = "$channel:$sequence:$publisher"
 
     private fun encode(record: PluginRecord): String {
-        // Preserve legacy checksums. Only API 5 assignment readers get a fourth flag,
-        // with an explicit course placeholder so older grants can never imply this one.
-        val assignments = PluginCodec.ASSIGNMENTS_READ in record.pkg.permissions
-        val flags = buildString {
-            append(if (record.enabled) '1' else '0')
-            append(if (PluginCodec.EXAMS_READ in record.grants) '1' else '0')
-            if (assignments || PluginCodec.COURSE_READ in record.pkg.permissions) {
-                append(if (PluginCodec.COURSE_READ in record.grants) '1' else '0')
-            }
-            if (assignments) append(if (PluginCodec.ASSIGNMENTS_READ in record.grants) '1' else '0')
-        }
+        // Check the declared set before indexing flags, including when validating damaged pointers.
+        require(record.pkg.permissions.containsAll(record.grants))
+        require(!record.enabled || record.grants == record.pkg.permissions)
+        // Old checksums cover enabled + exams even for zero permissions. Append only the
+        // positions needed by this package. Undeclared and not-yet-granted positions stay zero.
+        val last = record.pkg.permissions.maxOfOrNull { checkNotNull(PluginCapability.forPermission(it)).flag } ?: 1
+        val flags = CharArray(last + 1) { '0' }.apply {
+            if (record.enabled) this[0] = '1'
+            for (grant in record.grants) this[checkNotNull(PluginCapability.forPermission(grant)).flag] = '1'
+        }.concatToString()
         val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
         val payload = when {
             record.origin != null -> {

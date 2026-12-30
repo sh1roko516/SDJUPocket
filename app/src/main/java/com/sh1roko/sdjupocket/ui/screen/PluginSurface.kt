@@ -13,20 +13,23 @@ import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginCard
-import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginPageSpec
+import com.sh1roko.sdjupocket.extensions.PluginCapability
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.SavedCardPreferences
+import com.sh1roko.sdjupocket.extensions.WeekDisplay
 import com.sh1roko.sdjupocket.extensions.display
 import com.sh1roko.sdjupocket.extensions.limitedPluginTitle
 import com.sh1roko.sdjupocket.extensions.visibleCourseName
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
+import com.sh1roko.sdjupocket.platform.api.ReadAccess
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -49,6 +52,7 @@ internal class CardBinding private constructor(
     val showsExam = display.root?.containsExam() == true
     val linksExams = display.root?.anyNode { it is PluginNode.Button } == true
     val showsAssignment = display.root?.anyNode { it == PluginNode.NextAssignment } == true
+    val showsWeek = display.root?.anyNode { it == PluginNode.ScheduleWeek } == true
     val showsCourse = display.root?.anyNode { it == PluginNode.NextCourse } == true
 
     fun configured(saved: SavedCardPreferences?): CardBinding =
@@ -88,6 +92,7 @@ internal class PluginSurface(
     private val currentModules: () -> ModuleSnapshot? = { null },
     private val nextCourse: suspend (LocalDateTime) -> ScheduleEntry? = { null },
     val zone: ZoneId = campusTimeZone,
+    private val week: suspend (LocalDate) -> WeekDisplay? = { null },
     val current: () -> Boolean = { false },
 ) {
     val cards = buildMap<String, CardBinding> {
@@ -140,16 +145,36 @@ internal class PluginSurface(
             binding.display.root?.anyNode { it is PluginNode.OpenPage && it.page === page } == true && canOpen(it)
     }
 
-    private fun permits(binding: CardBinding, modules: ModuleSnapshot, owner: Builtin, permission: String): Boolean =
-        cards[binding.card.id] === binding.origin && modules.enabled(owner) && current() &&
-            currentModules()?.activation(owner) === modules.activation(owner) &&
-            state?.allows(binding.install.pkg, permission) == true
+    private fun permits(binding: CardBinding, modules: ModuleSnapshot, capability: PluginCapability): Boolean {
+        val owner = when (capability) {
+            PluginCapability.Week, PluginCapability.Course -> Builtin.ScheduleData
+            PluginCapability.Exams -> Builtin.Academic
+            PluginCapability.Assignments -> Builtin.Study
+        }
+        return binding.install.pkg.apiMin >= capability.minApi && cards[binding.card.id] === binding.origin &&
+            modules.enabled(owner) && current() && currentModules()?.activation(owner) === modules.activation(owner) &&
+            state?.allows(binding.install.pkg, capability.permission) == true
+    }
+
+    /** A button may open a page without entitling its card to any data on that page. */
+    fun reads(binding: CardBinding, modules: ModuleSnapshot, capability: PluginCapability): Boolean {
+        val requested = when (capability) {
+            PluginCapability.Week -> binding.showsWeek
+            PluginCapability.Course -> binding.showsCourse
+            PluginCapability.Exams -> binding.showsExam
+            PluginCapability.Assignments -> binding.showsAssignment
+        }
+        return requested && permits(binding, modules, capability)
+    }
+
+    fun access(binding: CardBinding, modules: ModuleSnapshot, capability: PluginCapability) =
+        ReadAccess(capability) { reads(binding, modules, capability) }
 
     fun readsExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.showsExam && permits(binding, modules, Builtin.Academic, PluginCodec.EXAMS_READ)
+        reads(binding, modules, PluginCapability.Exams)
 
     fun opensExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.linksExams && permits(binding, modules, Builtin.Academic, PluginCodec.EXAMS_READ)
+        binding.linksExams && permits(binding, modules, PluginCapability.Exams)
 
     fun refreshSources(
         sources: List<OverviewItem>, rows: Collection<CardBinding>, modules: ModuleSnapshot,
@@ -160,17 +185,18 @@ internal class PluginSurface(
     }
 
     fun readsAssignments(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.showsAssignment && permits(binding, modules, Builtin.Study, PluginCodec.ASSIGNMENTS_READ)
+        reads(binding, modules, PluginCapability.Assignments)
 
     fun readsCourse(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.showsCourse && permits(binding, modules, Builtin.ScheduleData, PluginCodec.COURSE_READ)
+        reads(binding, modules, PluginCapability.Course)
 
-    suspend fun courseText(binding: CardBinding, modules: ModuleSnapshot, now: LocalDateTime): String? {
-        if (!readsCourse(binding, modules)) return null
-        val entry = nextCourse(now)
-        if (!readsCourse(binding, modules)) return null
-        return entry?.let { nextCourseText(it, now) } ?: "今天和明天暂无后续课程或缺少离线课表"
-    }
+    suspend fun courseText(binding: CardBinding, modules: ModuleSnapshot, now: LocalDateTime): String? =
+        access(binding, modules, PluginCapability.Course).read {
+            nextCourse(now)?.let { nextCourseText(it, now) } ?: "今天和明天暂无后续课程或缺少离线课表"
+        }?.valueFor(PluginCapability.Course)
+
+    suspend fun weekDisplay(binding: CardBinding, modules: ModuleSnapshot, today: LocalDate): WeekDisplay? =
+        access(binding, modules, PluginCapability.Week).read { week(today) }?.valueFor(PluginCapability.Week)
 }
 
 internal val LocalPlugins = compositionLocalOf { PluginSurface() }
@@ -246,7 +272,17 @@ internal fun ExtensionSummary(
         !modules.supported(Builtin.ScheduleData) -> "本校未提供课程数据"
         !modules.enabled(Builtin.ScheduleData) -> "课程数据已停用"
         !surface.readsCourse(binding, modules) -> "未授权"
-        else -> data.course?.value ?: "正在读取离线课表"
+        else -> data.course?.value?.valueFor(PluginCapability.Course) ?: "正在读取离线课表"
+    }
+    val week = if (!binding.showsWeek) null else {
+        val reason = when {
+            !modules.supported(Builtin.ScheduleData) -> "本校未提供课程数据"
+            !modules.enabled(Builtin.ScheduleData) -> "课程数据已停用"
+            !surface.reads(binding, modules, PluginCapability.Week) -> "未授权"
+            else -> null
+        }
+        if (reason != null) WeekDisplay(LocalDate.now(surface.zone), notice = reason)
+        else data.week?.value?.valueFor(PluginCapability.Week)
     }
     val assignment = when {
         !binding.showsAssignment -> null
@@ -257,7 +293,7 @@ internal fun ExtensionSummary(
     if (!surface.current()) return
     val controls = LocalPluginControls.current
     PluginSummary(
-        binding, PluginValues(text, courseText, assignment),
+        binding, PluginValues(text, courseText, assignment, week),
         onSettings = if (binding.card.settings == null && !binding.display.review) null else ({
             if (surface.current()) controls.open(binding, rowKey)
         }),

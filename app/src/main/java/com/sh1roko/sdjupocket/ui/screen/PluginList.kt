@@ -228,6 +228,7 @@ private fun PluginExamples(
                 val description = when (example) {
                     PluginExample.Note -> "无需授权 · 在概览写一条提醒"
                     PluginExample.Course -> "读取课表 · 查看下一节课和开始时间"
+                    PluginExample.Week -> "读取本周离线课表 · 按天查看课程、时间和地点"
                     PluginExample.Homework -> "读取作业摘要 · 查看待交数量和最近截止时间"
                 }
                 SettingNavRow(example.title, description, value = if (reading == example) "检查中" else null) {

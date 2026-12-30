@@ -520,16 +520,18 @@ PowerShell 用 `.\gradlew.bat` 和 `python`，并将命令中的 `$JAVA_HOME` �
 
 - `extensions/PluginCodec` 从受限的 ZIP32 字节流生成封闭的节点树。限制归档 4 MiB、展开 8 MiB、256 个文件、每卡 64 节点与 16 层深度。每账号最多 16 个包，共享 24 MiB，计入上版和暂存的新包。首版关闭脚本、联网与任意动作。样例位于 `app/src/test/resources/plugins/exam-countdown`。
 - `PluginStore` 按账号串行处理、按快照身份检查并发。在 IO 线程校验和同步暂存文件，进入会话提交锁后只发布指针。替换须确认被替换包的摘要，原权限不继承。上一版损坏时禁止回滚，当前包损坏时整项隔离，移除后再安装。安全启动仅在进入管理页时读取安装目录。
-- `PluginSurface` 只对启用并已获授权的包构造卡片和页面。插件应用于概览和独立页的方式见[声明式插件页面](FOUNDATION.md#声明式插件页面)。宿主按权限显示下一场考试、下一节课或待交作业摘要，不把原始课程、教室、凭据或接口响应交给插件。
+- `PluginSurface` 只对启用并已获授权的包构造卡片和页面。插件应用于概览和独立页的方式见[声明式插件页面](FOUNDATION.md#声明式插件页面)。宿主按独立权限渲染下一场考试、下一节课、本周课表或待交作业摘要。只有本周课表节点能显示上课地点。插件不能接收原始课程、凭据或接口响应。
 - 页面由包内卡片 ID 组成，无单独权限。引入页面需声明最低 API 3。入口卡不能再用于构成任何页面。`openPage` 只指向同包页面。`openExams` 进入宿主考试页，不向插件返回数据。
 - 引入 `settings`、`ifSetting` 或 `settingText` 需最低 API 4。每个配置版本是卡片自己的正整数。安装时校验全部分支，显示时由 `CardBinding.configured` 解析当前实例。隐藏的子树不会单独触发课程、考试、作业读取或动作。顶栏刷新与页面展示使用同一组配置，内置观察者的生命周期保持独立。
+- 新增读取能力先在 SDK 定义依赖、最低 API、权限和显示范围，再在 `PluginCapability` 登记。安装指针按显式位号分配，不能重用已有位或依赖枚举顺序。宿主先检查包、账号、来源和模块启用周期，再以实际可见节点决定是否读取。流式更新用 `capture`，挂起读取用 `read`，消费时用 `valueFor` 核对能力与有效期。禁止将快照写入插件配置、备份或日志。
+- `scheduleWeek` 要求 API 6、`schedule.week` 1.0.0 与 `schedule.week.read`。每卡最多一个节点，隐藏分支也计入。日期由宿主按照校园时区确定，不接受插件传入的日期或来源。通过 `localWeek` 获取同一份离线合并结果，过滤无效名称与时段后，每日最多渲染 16 次课，超出部分提示数量。对照 [SDK 周课表样本](../vendor/sdk/compat/api6/schedule-week.json)检查跨年、同时间排序、字段清理和未缓存日期。
 - `nextAssignment` 从 API 5 起可用，必须声明 `study.assignments` 依赖和 `study.assignments.read` 权限。只有宿主能在当前账号下同步学习通。独立插件页和概览与学习标签共用学习模块的 `StudyViewModel`，不创建插件专用客户端、不持久化作业列表。概览已有内置作业卡时沿用它的加载策略。插件的显示开关不影响内置卡。
 - [作业摘要](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)按学习页相同的 `isDue` 和 `isUrgent` 规则处理，过滤当前时刻已截止的记录，同刻截止取原列表第一项。标题和课程名归并空白及控制字符，分别限 80 个 UTF-16 码元。时间按上海时区格式化，剩余时间按整分钟向下取整。时间变动只在本地重算，不触发服务请求。
 - `PluginEditorKey` 将恢复的输入绑定到本次登录、工作区及其修订、具体卡位、包摘要和安装来源。`SessionStore` 的随机窗口标识保留至本次登录结束，自动续期不变。它仅用于 UI 恢复，写入仍要核对账号代次、模块和原始快照。工作区里的「应用」只写草稿，概览或插件页的「保存」直接更新当前方案。
 - 私有工作区有插件设置才用 v2。每方案最多 64 个概览实例和 512 个页面卡片设置。页内用完整页面 ID 和完整卡片 ID 定位，概览用实例 UUID 定位。复制方案和卡片后分别编辑。公开模板导出不会携带这些字段，移除插件不会删除保留位置的备注。
-- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
+- 复验时按 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/README.md#把几张卡片组合成插件页面)生成课前手册。在测试账号中安装、授权并启用，分别从「更多」、概览卡片和工作区动作打开页面。进入考试详情和扩展管理后返回，确认停留位置。撤权后隐藏所有入口，重新启用后检查快捷动作排序和卡片位置。恢复模板到空设备，确认安装包与权限没有被恢复。
 
-在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
+在 [作业便签示例](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/README.md#展示最近一份待交作业)中复验两份概览卡片与插件页。在「工作区 → 卡片」中隐藏内置「作业」卡和其他读取作业的卡片，添加两份示例卡并保存工作区。关闭它们各自的「显示待交作业」开关，确认两张卡上都只显示提示，手动刷新概览时不发起作业查询。再进入插件页，核对最近作业、课程、待交总数与学习页一致。模拟断网时，已有结果应标记更新失败，结果过期后仍要保留失败提示。首次无数据时应提供重试入口。切换学习通账号、撤权或停用模块后不能展示旧账号的作业。
 
 ## 上海电机学院数据适配器
 
@@ -676,11 +678,11 @@ python -B -m unittest discover -s tools/sdk
 
 ## 声明式 SDK
 
-[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.6.0 支持声明式 API 1 至 5，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/README.md)。学校适配器使用 [JVM 接口 0.2.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
+[SDJUPocket-SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 独立维护两套接口。组件工具 0.7.0 支持声明式 API 1 至 6，开发示例与离线预览见 [SDK 指南](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/README.md)。学校适配器使用 [JVM 接口 0.2.0](https://github.com/sh1roko516/SDJUPocket-SDK/tree/5b75fce4e081846caa5dc312786acba32611e62f/adapter-api)，随应用编译。适配器接口版本与组件 API 级别分别演进。两者都不改变应用对脚本和外部可执行代码的限制。
 
 构建 Android 应用只需本仓库。`vendor/sdk/` 保存应用使用的示例和兼容样本，`contracts/` 保存应用编译所需的接口。在仓库根目录运行 `python tools/sdk/sync.py --check` 和 `python tools/sdk/sdju.py --check` 即可校验同步文件，不需要访问网络或检出 SDK 仓库。
 
-**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
+**更新 SDK 时**，把两个仓库放在同一父目录，先在 SDK 仓库完成变更和验证。清单与节点定义由 [Schema](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/schema.json) 维护。若修改协议，在 `SDJUPocket-SDK/sdk/` 下用 `python -B sdplugin generate` 重建 API 参考和类型提示，再运行 `python -B sdplugin generate --check` 和 `python -B -m unittest discover -s tests`。提交 SDK 变更后，在应用仓库根目录运行以下命令。
 
 ```shell
 python tools/sdk/sync.py --from ../SDJUPocket-SDK
@@ -694,9 +696,9 @@ git diff
 
 ### 从示例安装到概览
 
-[应用构建](../app/build.gradle.kts)中的 `preparePluginExamples` 从 `vendor/sdk/examples/` 选取 `quick-note`、`next-course`、`assignment-focus` 的 `manifest.json` 和各自的一份视图。每个 `Zip` 任务固定顺序并去除源文件时间戳，之后 `Sync` 清理已不再选择的产物。生成目录同时供应用资源和 JVM 测试读取。Android 构建不执行 Python。调试预览、私有配置和 SDK 工具不要放进 APK。
+[应用构建](../app/build.gradle.kts)中的 `preparePluginExamples` 从 `vendor/sdk/examples/` 选取 `quick-note`、`next-course`、`assignment-focus`、`week-schedule` 的 `manifest.json` 和各自的一份视图。每个 `Zip` 任务固定顺序并去除源文件时间戳，之后 `Sync` 清理已不再选择的产物。生成目录同时供应用资源和 JVM 测试读取。Android 构建不执行 Python。调试预览、私有配置和 SDK 工具不要放进 APK。
 
-[PluginExample](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginExample.kt) 定义三个固定来源及其预期标识、标题和权限。仅当用户选择示例才读取 APK 中的对应文件，经过 `PluginCodec` 和本地安装确认。普通文件、内置示例与签名目录分别保留入口和失败重试方式。只在本地安装且整包摘要相同时直达原详情。示例安装不替换同标识的其他包，也不参与应用升级时的数据迁移。
+[PluginExample](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginExample.kt) 定义四个固定来源及其预期标识、标题和权限。仅当用户选择示例才读取 APK 中的对应文件，经过 `PluginCodec` 和本地安装确认。普通文件、内置示例与签名目录分别保留入口和失败重试方式。只在本地安装且整包摘要相同时直达原详情。示例安装不替换同标识的其他包，也不参与应用升级时的数据迁移。
 
 [PluginPlacement](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginPlacement.kt) 按当前方案决定添加、显示或查看。已有多个隐藏实例时交由工作区选择。查看优先定位从概览进入的可见实例。确认写入前复核账号、安装快照和工作区，变更按原方案修订保存。工作区和插件清单不新增字段。预览、取消与查看都不写入卡片设置。
 
@@ -704,7 +706,7 @@ git diff
 
 ## 扩展目录与更新
 
-官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
+官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
 
 | 入口 | 确认来源的方法 | 升级与恢复 |
 | --- | --- | --- |

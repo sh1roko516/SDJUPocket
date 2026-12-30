@@ -12,7 +12,8 @@ internal enum class PluginExample(
 ) {
     Note("quick-note", "随身便签", "community.quicknote"),
     Course("next-course", "下一节课", "community.nextcourse", PluginCodec.COURSE_READ),
-    Homework("assignment-focus", "作业便签", "community.homework", PluginCodec.ASSIGNMENTS_READ);
+    Homework("assignment-focus", "作业便签", "community.homework", PluginCodec.ASSIGNMENTS_READ),
+    Week("week-schedule", "本周课表", "community.week", PluginCodec.WEEK_READ);
 
     val path = "plugin-examples/$template.sdplugin"
 
