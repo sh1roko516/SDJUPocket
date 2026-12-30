@@ -54,6 +54,7 @@ public final class FoundationPlugin implements Plugin<Project> {
         if (to.equals(":core:common")) return true;
         if (from.equals(":bridges:sdju")) {
             return to.equals(":adapters:sdju-schedule") || to.equals(":contracts:schedule") ||
+                to.equals(":adapters:sdju-academic") || to.equals(":contracts:academic") ||
                 to.equals(":core:storage") || to.equals(":core:network");
         }
         if (from.equals(":bridges:chaoxing")) {
