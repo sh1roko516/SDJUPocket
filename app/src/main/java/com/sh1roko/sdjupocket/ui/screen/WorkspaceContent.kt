@@ -3,7 +3,6 @@ package com.sh1roko.sdjupocket.ui.screen
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,51 +35,28 @@ internal val WorkspaceCard.label: String
     get() = if (offset == 1) "明日课表" else item?.title ?: type
 
 @Composable
-internal fun WorkspaceLinks(
-    workspace: Workspace, modules: ModuleSnapshot, tabs: Boolean, scroll: ScrollState,
+internal fun WorkspaceActions(
+    workspace: Workspace, modules: ModuleSnapshot, scroll: ScrollState,
     padding: PaddingValues, change: (Workspace) -> Unit,
 ) {
     val plugins = LocalPlugins.current
-    val ids = if (tabs) workspace.tabs else workspace.actions
-    val pluginOptions = if (tabs) emptyList() else plugins.pages.values.filterNot { it.spec.id in ids }
-    fun title(id: String) = if (tabs) workspaceLabel(id) else plugins.actionLabel(id)
-    val choices = (if (tabs) modules.tabs else modules.actions).filterNot { it.id in ids }
-    val limit = if (tabs) Workspace.MAX_TABS else Workspace.MAX_ACTIONS
-    val start = workspace.savedStart(modules)
-    val deferred = tabs && start != workspace.safeStart(modules)
-    fun update(next: List<String>) = change(
-        if (tabs) workspace.copy(tabs = next, start = start.takeIf { it in next } ?: Workspace.HOME)
-        else workspace.copy(actions = next),
-    )
-    WorkspaceHint(
-        if (tabs) "建议保留 3 至 5 项。点名称设为起始页，拖动或点按手柄排序。概览和更多始终保留。"
-        else "快捷动作会在概览打开对应页面。拖动或点按手柄排序。",
-    )
-    if (deferred) WorkspaceHint("本校暂未提供起始页“${workspaceLabel(start)}”，将从概览进入。切回支持的学校后自动恢复。")
-    WorkspaceOrder(ids, scroll, padding, { it }, ::title, ::update) { id ->
-        val enabled = if (tabs) modules.allowsTab(id) else modules.resolveAction(id) != null || id in plugins.pages
-        val label = title(id) + when {
-            deferred && id == start -> " · 保留起始页"
-            !enabled -> " · 暂不可用"
-            tabs && id == start -> " · 起始页"
-            else -> ""
-        }
-        val select = if (tabs) Modifier.selectable(id == start, enabled, Role.RadioButton) {
-            change(workspace.copy(start = id))
-        } else Modifier
+    val ids = workspace.actions
+    val pluginOptions = plugins.pages.values.filterNot { it.spec.id in ids }
+    val choices = modules.actions.filterNot { it.id in ids }
+    val limit = Workspace.MAX_ACTIONS
+    fun update(next: List<String>) = change(workspace.copy(actions = next))
+    WorkspaceHint("这里的快捷动作显示在概览。拖动或点按手柄排序。")
+    WorkspaceOrder(ids, scroll, padding, { it }, plugins::actionLabel, ::update) { id ->
+        val enabled = modules.resolveAction(id) != null || id in plugins.pages
         Text(
-            label, Modifier.weight(1f).then(select).heightIn(min = 48.dp).padding(vertical = 14.dp),
-            color = when {
-                !enabled -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                tabs && id == start -> MiuixTheme.colorScheme.primary
-                else -> MiuixTheme.colorScheme.onSurface
-            },
+            plugins.actionLabel(id) + if (enabled) "" else " · 暂不可用",
+            Modifier.weight(1f).heightIn(min = 48.dp).padding(vertical = 14.dp),
+            color = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
-        if (id != Workspace.HOME && id != Workspace.MORE) TopBarAction("移除") { update(ids - id) }
+        TopBarAction("移除") { update(ids - id) }
     }
-    if (tabs) WeekViewChoice(workspace, modules, change)
     if (ids.size == limit) WorkspaceHint("已达 $limit 项上限，移除后可以继续添加。")
-    else if (choices.isNotEmpty()) SettingsSection(if (tabs) "添加页面" else "添加快捷动作") {
+    else if (choices.isNotEmpty()) SettingsSection("添加快捷动作") {
         choices.forEach { option ->
             SettingActionRow(option.title, { update(ids + option.id) }, trailingText = "添加")
         }

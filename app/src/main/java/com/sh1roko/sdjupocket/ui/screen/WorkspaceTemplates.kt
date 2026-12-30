@@ -64,7 +64,7 @@ internal fun WorkspaceTemplates(
         }
     }
     SettingsSection("共享模板") {
-        SettingNavRow("导出模板", "公开文件，仅含方案名称、布局和内置卡片设置。插件设置和备注不会导出。分享前请检查名称。") {
+        SettingNavRow("导出模板", "公开文件，仅含方案名称、布局和内置卡片设置。底栏动作、文件夹、插件设置和备注不会导出。分享前请检查名称。") {
             try {
                 payload = WorkspaceCodec.exportTemplate(current)
                 create.launch("SDJUPocket-workspace.json")

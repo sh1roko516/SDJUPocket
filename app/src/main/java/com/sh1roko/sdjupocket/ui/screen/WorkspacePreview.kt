@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun WorkspaceDialog(
     title: String,
     dismiss: () -> Unit,
+    scroll: ScrollState = rememberScrollState(),
+    footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = dismiss) {
@@ -32,7 +35,8 @@ internal fun WorkspaceDialog(
                 Text(title, Modifier.weight(1f), style = MiuixTheme.textStyles.title3, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 TopBarAction("关闭", onClick = dismiss)
             }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), content = content)
+            footer?.invoke()
         }
     }
 }
@@ -48,9 +52,14 @@ internal fun WorkspaceHint(text: String) {
 @Composable
 internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, section: Int, dirty: Boolean) {
     val colors = MiuixTheme.colorScheme
-    val tabs = workspace.availableTabs(modules)
     val start = workspace.safeStart(modules)
     val plugins = LocalPlugins.current
+    val tabs = rememberDraftEntries(workspace, modules)
+    fun tabLabel(entry: BarEntry): String = when (entry) {
+        is BarEntry.Page -> workspaceLabel(entry.id)
+        is BarEntry.Folder -> "文件夹 · ${entry.name}"
+        is BarEntry.Action -> "动作 · ${plugins.actionLabel(entry.target.id)}"
+    }
     val external = plugins.cards
     val cards = workspace.cards.filter { it.visible && it.available(modules, external.keys) }
     fun title(card: com.sh1roko.sdjupocket.workspace.WorkspaceCard) = external[card.type]?.takeIf { card.supported }?.title ?: card.label
@@ -59,7 +68,7 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
     val labels = when (section) {
         2 -> cards.map(::title)
         3 -> actions.map(plugins::actionLabel)
-        else -> tabs.map { workspaceLabel(it) + if (it == start) " · 起始页" else "" }
+        else -> tabs.map { tabLabel(it) + if (it.id == start) " · 起始页" else "" }
     }
     AppCard(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -83,8 +92,8 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             }
         }
     }
-    if (expanded) WorkspaceDialog("概览预览 · 示例数据", { expanded = false }) {
-        SettingsRow("快捷动作", subtitle = actions.joinToString(" · ", transform = plugins::actionLabel).ifEmpty { "无" })
+    if (expanded) WorkspaceDialog("工作区预览 · 示例数据", { expanded = false }) {
+        SettingsRow("概览动作", subtitle = actions.joinToString(" · ", transform = plugins::actionLabel).ifEmpty { "无" })
         if (cards.isEmpty()) SettingsRow("未显示卡片")
         else {
             // Only compose one sample at a time, even if a template contains many clocks.
@@ -105,7 +114,10 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
                 }
             }
         }
-        SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString(" · ", transform = ::workspaceLabel))
+        SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString("、", transform = ::tabLabel))
+        for (folder in tabs.filterIsInstance<BarEntry.Folder>()) {
+            SettingsRow(folder.name, subtitle = folder.targets.joinToString("、") { plugins.actionLabel(it.id) })
+        }
         if (workspace.scheduleView != null) {
             val week = plugins.selectedWeek(workspace, modules)
             SettingsRow("课表默认视图", subtitle = week?.let { plugins.pageLabel(it.binding) } ?: "扩展暂不可用，使用内置周课表")
