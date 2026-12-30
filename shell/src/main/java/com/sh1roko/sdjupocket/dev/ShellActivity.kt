@@ -28,26 +28,33 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.viewModels
 import com.sh1roko.sdjupocket.ui.component.*
 import com.sh1roko.sdjupocket.ui.theme.PocketTheme
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class ShellActivity : ComponentActivity() {
+    private val model by viewModels<ShellModel>()
+
+    override fun onStop() {
+        if (!isChangingConfigurations) model.stopComputation()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             PocketTheme(isDark = isSystemInDarkTheme(), seed = 0xFF137C83.toInt()) {
-                PluginHome()
+                PluginHome(model)
             }
         }
     }
 }
 
 @Composable
-private fun PluginHome(model: ShellModel = viewModel()) {
+private fun PluginHome(model: ShellModel) {
     val state by model.ui.collectAsState()
     val picker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) model.importFile(uri)
@@ -106,7 +113,8 @@ private fun PluginHome(model: ShellModel = viewModel()) {
                                 result.ready -> "依赖就绪"
                                 else -> "缺少依赖"
                             }
-                            val origin = if (page.examples.any { it.entry.digest == item.digest }) "示例" else "本地"
+                            val source = if (page.examples.any { it.entry.digest == item.digest }) "示例" else "本地"
+                            val origin = if (item.spec.execution != null) "$source · 计算" else source
                             SettingNavRow(item.spec.name, "$origin · ${item.spec.id}", status) { model.open(item) }
                         }
                     }
@@ -129,7 +137,7 @@ private fun PluginHome(model: ShellModel = viewModel()) {
                         }
                     }
                 }
-                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n仅使用离线示例，不执行脚本或授予权限。")
+                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n计算插件仅在手动运行时读取自己的设置。其他插件仅供预览。")
             }
         }
     }
@@ -146,7 +154,7 @@ private fun Summary(inventory: Inventory) {
         .background(Brush.linearGradient(listOf(colors.primary.copy(alpha = .16f),
             colors.primary.copy(alpha = .05f))), RoundedCornerShape(24.dp))
         .animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (total == 0) "体验服务选源" else "$ready 个插件依赖就绪",
+        Text(if (total == 0) "试试本地计算" else "$ready 个插件依赖就绪",
             color = colors.primary, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
         Text(when {
             total == 0 -> stringResource(R.string.start_tip)
@@ -194,6 +202,9 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                 }
             }
             if (state.error != null) Hint(state.error)
+            if (spec.execution == "compute@1" && !collision) {
+                ComputePanel(state, model, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
+            }
             if (!installing && inventory.configurable(entry)) {
                 SettingsSection("个性化") {
                     SettingNavRow("插件设置", subtitle = entry.summary()) {
@@ -234,8 +245,9 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
             if (spec.permissions.isNotEmpty()) SettingsSection("声明的权限 · 未授予") {
                 spec.permissions.forEach { SettingsRow(it) }
             }
-            Hint("预览版不运行插件代码。\nSHA-256  ${entry.digest}")
-            if (!installing) SettingsSection("管理") {
+            if (spec.execution == null) Hint("此格式仅供预览，不运行插件代码。")
+            Hint("SHA-256  ${entry.digest}")
+            if (!installing && !state.running) SettingsSection("管理") {
                 SettingsReveal(!removing) {
                     SettingActionRow("卸载插件", { removing = true })
                 }
@@ -243,6 +255,35 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                     SettingsRow("确认卸载？", subtitle = "将移除此插件及其设置。其他插件保留，引用此来源的服务不会自动换源。")
                     SettingActionRow("确认卸载", { model.remove(entry.fileName) }, danger = true, trailingText = "移除")
                     SettingActionRow("取消", { removing = false })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComputePanel(state: ShellState, model: ShellModel, installing: Boolean, enabled: Boolean, bundled: Boolean) {
+    SettingsSection("本地计算") {
+        Column(Modifier.animateContentSize()) {
+            when {
+                installing -> SettingsRow("安装后可手动运行", subtitle = "在独立进程中读取此插件的设置，返回纯文本。不能访问账号、网络和文件。")
+                !enabled -> SettingsRow("暂不可运行", subtitle = "请先启用插件并确认设置正常。")
+                else -> {
+                    val result = state.outcome
+                    when {
+                        state.running -> SettingsRow("正在计算…", subtitle = "离开本页将停止运行")
+                        result is ComputeResult.Text -> SettingsRow("插件输出", subtitle = result.value)
+                        result is ComputeResult.Failure -> SettingsRow("未完成", subtitle = result.hint)
+                        else -> SettingsRow(
+                            "在独立进程中运行",
+                            subtitle = if (bundled) "仅使用此插件已保存的设置，返回纯文本。"
+                            else "来自本地文件，发布者未验证。只向它提供自己的设置，请勿填写敏感信息。",
+                        )
+                    }
+                    SettingsRowDivider()
+                    if (state.running) SettingActionRow("停止计算", model::stopComputation)
+                    else SettingActionRow(if (result == null) "运行一次" else "重新运行", model::compute,
+                        trailingText = "QuickJS · 离线")
                 }
             }
         }

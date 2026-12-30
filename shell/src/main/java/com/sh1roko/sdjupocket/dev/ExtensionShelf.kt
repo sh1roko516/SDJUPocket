@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.dev
 
 import com.sh1roko.sdjupocket.extensions.ExtensionCodec
+import com.sh1roko.sdjupocket.extensions.PluginArchive
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionResolution
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionGraph
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionSpec
@@ -24,6 +25,19 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
     fun write(file: File) = file.outputStream().use {
         it.write(bytes)
         it.fd.sync()
+    }
+
+    fun computation(config: PluginConfig): Computation {
+        require(entry.spec.execution == "compute@1" && !config.damaged) { "无法运行此插件" }
+        // Both keys and values are validated, single-line strings without control characters.
+        fun quoted(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        val settings = entry.spec.settings.joinToString(",", "{", "}") { field ->
+            val value = config.value(field)
+            require(field.accepts(value))
+            quoted(field.key) + ":" + quoted(value)
+        }
+        val script = PluginArchive(bytes).files(extension = true).getValue("main.js")
+        return Computation(script.encodeToByteArray(), settings.encodeToByteArray())
     }
 
     companion object {
@@ -113,6 +127,14 @@ internal class ExtensionShelf(private val root: File) {
             }
         }
         Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to this.files.read(it) })
+    }
+
+    /** A preview, stale selection or old-format archive never becomes an execution request. */
+    fun prepare(entry: Entry): Computation = synchronized(lock) {
+        require(entry.enabled && entry.spec.execution == "compute@1") { "请先启用可计算的插件" }
+        val installed = File(root, entry.fileName).inputStream().use(Preview::read)
+        require(installed.entry == entry) { "插件内容已变化，请重新检查" }
+        installed.computation(files.read(entry))
     }
 
     fun install(preview: Preview) = synchronized(lock) {

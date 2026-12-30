@@ -126,4 +126,40 @@ class ExtensionShelfTest {
         assertTrue(shelf.reset(owner).resolution.getValue(owner.spec.id).ready)
         assertFalse(shelf.load().config(owner).damaged)
     }
+
+    @Test fun computationRequiresActiveRevalidatedPackageAndReadsOnlyItsPreferences() {
+        val shelf = ExtensionShelf(dir.root)
+        val plugin = sample("demo.focus")
+        val entry = plugin.entry
+        assertThrows(java.io.IOException::class.java) { shelf.prepare(entry) }
+        shelf.install(plugin)
+        val legacy = sample("demo.tasks").also { shelf.install(it) }.entry
+        val older = sample("demo.chaoxing").also { shelf.install(it) }.entry
+        assertThrows(IllegalArgumentException::class.java) { shelf.prepare(legacy) }
+        assertThrows(IllegalArgumentException::class.java) { shelf.prepare(older) }
+        shelf.setValue(legacy, "heading", "private")
+        shelf.setValue(entry, "rounds", "7")
+        val computation = shelf.prepare(entry)
+        assertTrue(computation.source.decodeToString().contains("export function compute"))
+        assertEquals("""{"minutes":"25","rounds":"7","pause":"5"}""", computation.preferences.decodeToString())
+        val disabled = shelf.toggle(entry).byId.getValue(entry.spec.id)
+        assertThrows(IllegalArgumentException::class.java) { shelf.prepare(disabled) }
+        assertThrows(java.io.IOException::class.java) { shelf.prepare(entry) }
+        shelf.toggle(disabled)
+        sample("demo.campus").write(File(dir.root, entry.fileName))
+        assertThrows(IllegalArgumentException::class.java) { shelf.prepare(entry) }
+    }
+
+    @Test fun repliesAreBoundedStrictUtf8AndPlainText() {
+        val invalid = ComputeResult.Failure.CONTRACT
+        for (raw in listOf(byteArrayOf(), byteArrayOf(0), byteArrayOf(0, -1),
+            byteArrayOf(0, 0), byteArrayOf(0) + "a\u202eb".encodeToByteArray(), ByteArray(4098))) {
+            assertEquals(invalid, ComputeResult.decode(raw))
+        }
+        val text = "中文 🎓\n12"
+        assertEquals(ComputeResult.Text(text), ComputeResult.decode(byteArrayOf(0) + text.encodeToByteArray()))
+        assertEquals(invalid, ComputeResult.decode(byteArrayOf(1, 65)))
+        assertEquals(invalid, ComputeResult.decode(byteArrayOf(77)))
+        assertEquals(ComputeResult.Failure.SCRIPT, ComputeResult.decode(byteArrayOf(1)))
+    }
 }
