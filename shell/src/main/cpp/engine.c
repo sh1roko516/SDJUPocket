@@ -11,13 +11,22 @@
 enum { OK = 0, SCRIPT_ERROR = 1, TIMEOUT = 2, RESOURCE_LIMIT = 3, BAD_RESULT = 4 };
 enum {
     MAX_SCRIPT = 128 * 1024, MAX_SETTINGS = 16 * 1024, MAX_RESULT = 4096,
+    MAX_SERVICE_INPUT = 32 * 1024, MAX_MESSAGE = 16 * 1024, MAX_CALLS = 32, MAX_JOBS = 1024,
     HEAP_LIMIT = 8 * 1024 * 1024, STACK_LIMIT = 384 * 1024,
     TIME_LIMIT_NS = 400 * 1000 * 1000
 };
 
+// Only borrowed on this JNI call's thread. No global refs survive a run.
 typedef struct {
-    int64_t deadline;
-    int failure;
+    JNIEnv *env;
+    jobject receiver;
+    jmethodID exchange;
+} Bridge;
+
+typedef struct {
+    int64_t deadline, wall_deadline;
+    int failure, calls, jobs;
+    const Bridge *bridge;
 } Budget;
 
 static int64_t now_ns(void) {
@@ -30,7 +39,8 @@ static int interrupted(JSRuntime *rt, void *opaque) {
     (void)rt;
     Budget *budget = opaque;
     int64_t now = now_ns();
-    if (!budget->failure && (now < 0 || now >= budget->deadline)) budget->failure = TIMEOUT;
+    if (!budget->failure && (now < 0 || now >= budget->deadline || now >= budget->wall_deadline))
+        budget->failure = TIMEOUT;
     return budget->failure != 0;
 }
 
@@ -91,18 +101,18 @@ static int valid_text(const char *text, size_t length) {
     return length > 0;
 }
 
-static int copy_result(JSContext *ctx, JSValue result, jbyte *out, size_t *size) {
+static int copy_text(JSContext *ctx, JSValue result, jbyte *out, size_t *size, int limit) {
     if (!JS_IsString(result)) return BAD_RESULT;
     // Bound flattening/encoding work before checking the actual UTF-8 byte count.
     JSValue units = JS_GetPropertyStr(ctx, result, "length");
     int32_t count = 0;
     if (JS_IsNumber(units)) JS_ToInt32(ctx, &count, units);
     JS_FreeValue(ctx, units);
-    if (count < 1 || count > MAX_RESULT) return BAD_RESULT;
+    if (count < 1 || count > limit) return BAD_RESULT;
     size_t n;
     const char *text = JS_ToCStringLen(ctx, &n, result);
     if (!text) return RESOURCE_LIMIT;
-    int valid = n <= MAX_RESULT && valid_text(text, n);
+    int valid = n <= (size_t)limit && valid_text(text, n);
     if (valid) {
         memcpy(out, text, n);
         *size = n;
@@ -111,30 +121,129 @@ static int copy_result(JSContext *ctx, JSValue result, jbyte *out, size_t *size)
     return valid ? OK : BAD_RESULT;
 }
 
+static JSValue exchange(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    Budget *budget = JS_GetContextOpaque(ctx);
+    const Bridge *bridge = budget->bridge;
+    JNIEnv *env = bridge->env;
+    jbyteArray request = NULL, response = NULL;
+    jbyte buffer[MAX_MESSAGE];
+    size_t size;
+    JSValue value = JS_UNDEFINED;
+    int status = SCRIPT_ERROR;
+    if (interrupted(NULL, budget)) goto finish;
+    if (++budget->calls > MAX_CALLS) {
+        status = RESOURCE_LIMIT;
+        goto finish;
+    }
+    status = argc == 1 ? copy_text(ctx, argv[0], buffer, &size, MAX_MESSAGE) : BAD_RESULT;
+    if (status != OK || budget->failure) goto finish;
+    status = SCRIPT_ERROR;
+    request = (*env)->NewByteArray(env, (jsize)size);
+    if (!request) goto finish;
+    (*env)->SetByteArrayRegion(env, request, 0, (jsize)size, buffer);
+    if ((*env)->ExceptionCheck(env)) goto finish;
+
+    // Exclude only the synchronous host wait from the interpreter budget.
+    // The isolated process watchdog also covers a call that never returns.
+    int64_t start = now_ns();
+    if (start < 0 || start >= budget->deadline || start >= budget->wall_deadline) {
+        status = TIMEOUT;
+        goto finish;
+    }
+    response = (*env)->CallObjectMethod(env, bridge->receiver, bridge->exchange, request);
+    int64_t end = now_ns();
+    if (end < start || end >= budget->wall_deadline) {
+        status = TIMEOUT;
+        goto finish;
+    }
+    budget->deadline += end - start;
+    if ((*env)->ExceptionCheck(env) || !response) goto finish;
+    jsize length = (*env)->GetArrayLength(env, response);
+    if (length <= 0 || length > MAX_MESSAGE) {
+        status = BAD_RESULT;
+        goto finish;
+    }
+    (*env)->GetByteArrayRegion(env, response, 0, length, buffer);
+    if ((*env)->ExceptionCheck(env)) goto finish;
+    if (!valid_text((const char *)buffer, length)) {
+        status = BAD_RESULT;
+        goto finish;
+    }
+    value = JS_NewStringLen(ctx, (const char *)buffer, length);
+    status = OK;
+finish:
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (request) (*env)->DeleteLocalRef(env, request);
+    if (response) (*env)->DeleteLocalRef(env, response);
+    if (!budget->failure) budget->failure = status;
+    if (budget->failure) {
+        JS_FreeValue(ctx, value);
+        return JS_ThrowInternalError(ctx, "Exchange failed");
+    }
+    return value;
+}
+
+// Pump only until the requested promise settles. Unrelated queued jobs must
+// not perform side effects after the result has been produced.
+static int settle(JSContext *ctx, JSValue promise) {
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    Budget *budget = JS_GetContextOpaque(ctx);
+    while (JS_PromiseState(ctx, promise) == JS_PROMISE_PENDING) {
+        if (interrupted(rt, budget)) return budget->failure;
+        if (++budget->jobs > MAX_JOBS) return RESOURCE_LIMIT;
+        int ran = JS_ExecutePendingJob(rt, NULL);
+        if (ran <= 0) return ran == 0 ? BAD_RESULT : SCRIPT_ERROR;
+    }
+    switch (JS_PromiseState(ctx, promise)) {
+        case JS_PROMISE_FULFILLED: return OK;
+        case JS_PROMISE_REJECTED: return SCRIPT_ERROR;
+        default: return BAD_RESULT;
+    }
+}
+
 static int evaluate(JSContext *ctx, const char *source, size_t script_size,
                     const char *json, size_t json_size, jbyte *out, size_t *size) {
+    Budget *budget = JS_GetContextOpaque(ctx);
     int status = SCRIPT_ERROR;
     JSValue module = JS_UNDEFINED, init = JS_UNDEFINED, exports = JS_UNDEFINED;
     JSValue fn = JS_UNDEFINED, result = JS_UNDEFINED;
-    JSValue settings = JS_ParseJSON(ctx, json, json_size, "settings");
-    if (!JS_IsObject(settings) || JS_IsArray(ctx, settings) != 0) goto finish;
+    JSValue args[] = { JS_ParseJSON(ctx, json, json_size, "input"), JS_UNDEFINED };
+    if (!JS_IsObject(args[0]) || JS_IsArray(ctx, args[0]) != 0) goto finish;
 
-    // No module loader, CLI helpers, host functions, bytecode or job pump.
+    // No module loader, CLI helpers, global host functions or external bytecode.
     module = JS_Eval(ctx, source, script_size, "main.js",
                      JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_VALUE_GET_TAG(module) != JS_TAG_MODULE) goto finish;
     init = JS_EvalFunction(ctx, JS_DupValue(ctx, module));
-    if (JS_IsException(init) || JS_PromiseState(ctx, init) != JS_PROMISE_FULFILLED) goto finish;
+    if (JS_IsException(init)) goto finish;
+    if (budget->bridge) {
+        int settled = settle(ctx, init);
+        if (settled != OK) {
+            status = settled;
+            goto finish;
+        }
+        args[1] = JS_NewCFunction(ctx, exchange, "exchange", 1);
+        if (JS_IsException(args[1])) goto finish;
+    } else if (JS_PromiseState(ctx, init) != JS_PROMISE_FULFILLED) goto finish;
     exports = JS_GetModuleNamespace(ctx, JS_VALUE_GET_PTR(module));
     if (JS_IsException(exports)) goto finish;
-    fn = JS_GetPropertyStr(ctx, exports, "compute");
+    fn = JS_GetPropertyStr(ctx, exports, budget->bridge ? "invoke" : "compute");
     if (JS_IsException(fn)) goto finish;
     if (!JS_IsFunction(ctx, fn)) {
         status = BAD_RESULT;
         goto finish;
     }
-    result = JS_Call(ctx, fn, JS_UNDEFINED, 1, &settings);
-    if (!JS_IsException(result)) status = copy_result(ctx, result, out, size);
+    result = JS_Call(ctx, fn, JS_UNDEFINED, budget->bridge ? 2 : 1, args);
+    if (JS_IsException(result)) goto finish;
+    if (budget->bridge && JS_IsObject(result)) {
+        status = settle(ctx, result);
+        if (status != OK) goto finish;
+        JSValue resolved = JS_PromiseResult(ctx, result);
+        JS_FreeValue(ctx, result);
+        result = resolved;
+    }
+    status = copy_text(ctx, result, out, size, MAX_RESULT);
 
 finish:
     JS_FreeValue(ctx, result);
@@ -142,15 +251,20 @@ finish:
     JS_FreeValue(ctx, exports);
     JS_FreeValue(ctx, init);
     JS_FreeValue(ctx, module);
-    JS_FreeValue(ctx, settings);
+    JS_FreeValue(ctx, args[1]);
+    JS_FreeValue(ctx, args[0]);
     return status;
 }
 
 static int run_once(const char *source, size_t script_size, const char *json,
-                    size_t json_size, jbyte *out, size_t *size) {
+                    size_t json_size, const Bridge *bridge, jbyte *out, size_t *size) {
     int64_t start = now_ns();
     if (start < 0) return TIMEOUT;
-    Budget budget = { start + TIME_LIMIT_NS, 0 };
+    Budget budget = {
+        .deadline = start + TIME_LIMIT_NS,
+        .wall_deadline = start + INT64_C(8000000000),
+        .bridge = bridge,
+    };
     JSRuntime *rt = JS_NewRuntime2(&allocator, &budget);
     if (!rt) return RESOURCE_LIMIT;
     JS_SetMemoryLimit(rt, HEAP_LIMIT);
@@ -160,6 +274,7 @@ static int run_once(const char *source, size_t script_size, const char *json,
     JSContext *ctx = JS_NewContext(rt);
     int status = RESOURCE_LIMIT;
     if (ctx) {
+        JS_SetContextOpaque(ctx, &budget);
         status = evaluate(ctx, source, script_size, json, json_size, out, size);
         JS_FreeContext(ctx);
     }
@@ -167,15 +282,12 @@ static int run_once(const char *source, size_t script_size, const char *json,
     return interrupted(NULL, &budget) ? budget.failure : status;
 }
 
-JNIEXPORT jbyteArray JNICALL
-Java_com_sh1roko_sdjupocket_dev_QuickJs_compute(JNIEnv *env, jobject self,
-                                                jbyteArray script, jbyteArray settingsJson) {
-    (void)self;
+static jbyteArray execute(JNIEnv *env, jbyteArray script, jbyteArray input, const Bridge *bridge) {
     jbyte output[1 + MAX_RESULT] = { SCRIPT_ERROR };
     size_t length = 0;
     jsize a = script ? (*env)->GetArrayLength(env, script) : 0;
-    jsize b = settingsJson ? (*env)->GetArrayLength(env, settingsJson) : 0;
-    if (a > 0 && a <= MAX_SCRIPT && b > 0 && b <= MAX_SETTINGS) {
+    jsize b = input ? (*env)->GetArrayLength(env, input) : 0;
+    if (a > 0 && a <= MAX_SCRIPT && b > 0 && b <= (bridge ? MAX_SERVICE_INPUT : MAX_SETTINGS)) {
         // JS_Eval and JS_ParseJSON both require a trailing NUL. Do not pin JVM
         // arrays while running untrusted code.
         char *source = calloc((size_t)a + b + 2, 1);
@@ -183,13 +295,13 @@ Java_com_sh1roko_sdjupocket_dev_QuickJs_compute(JNIEnv *env, jobject self,
             char *json = source + a + 1;
             (*env)->GetByteArrayRegion(env, script, 0, a, (jbyte *)source);
             if (!(*env)->ExceptionCheck(env))
-                (*env)->GetByteArrayRegion(env, settingsJson, 0, b, (jbyte *)json);
+                (*env)->GetByteArrayRegion(env, input, 0, b, (jbyte *)json);
             if ((*env)->ExceptionCheck(env)) {
                 free(source);
                 return NULL;
             }
             if (valid_text(source, a) && valid_text(json, b))
-                output[0] = run_once(source, a, json, b, output + 1, &length);
+                output[0] = run_once(source, a, json, b, bridge, output + 1, &length);
             free(source);
         } else {
             output[0] = RESOURCE_LIMIT;
@@ -199,4 +311,25 @@ Java_com_sh1roko_sdjupocket_dev_QuickJs_compute(JNIEnv *env, jobject self,
     jbyteArray response = (*env)->NewByteArray(env, bytes);
     if (response) (*env)->SetByteArrayRegion(env, response, 0, bytes, output);
     return response;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_sh1roko_sdjupocket_dev_QuickJs_compute(JNIEnv *env, jobject self,
+                                                jbyteArray script, jbyteArray settingsJson) {
+    (void)self;
+    return execute(env, script, settingsJson, NULL);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_sh1roko_sdjupocket_dev_QuickJs_invoke(JNIEnv *env, jobject self, jbyteArray script,
+                                               jbyteArray input, jobject receiver) {
+    (void)self;
+    if (!receiver) return NULL;
+    jclass type = (*env)->GetObjectClass(env, receiver);
+    if (!type) return NULL;
+    jmethodID method = (*env)->GetMethodID(env, type, "exchange", "([B)[B");
+    (*env)->DeleteLocalRef(env, type);
+    if (!method) return NULL;
+    Bridge bridge = { env, receiver, method };
+    return execute(env, script, input, &bridge);
 }

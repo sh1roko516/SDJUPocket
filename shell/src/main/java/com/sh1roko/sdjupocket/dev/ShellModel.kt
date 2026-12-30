@@ -33,6 +33,7 @@ internal data class ShellState(
     val preview: Preview? = null,
     val pages: List<SettingsPage> = emptyList(),
     val busy: Boolean = false,
+    val damagedStore: Boolean = false,
     val running: Boolean = false,
     val outcome: ComputeResult? = null,
     val error: String? = null,
@@ -40,6 +41,9 @@ internal data class ShellState(
 
 internal class ShellModel(app: Application) : AndroidViewModel(app) {
     private val shelf = ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"))
+    private val services = ServiceRuntime(shelf) { input, depth, exchange ->
+        ComputeRunner.run(app, input, depth = depth, exchange = exchange)
+    }
     private val state = MutableStateFlow(ShellState())
     val ui = state.asStateFlow()
 
@@ -93,19 +97,22 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         val entry = current.selected ?: return
         if (current.busy || current.preview != null || current.pages.isNotEmpty() ||
             current.inventory?.byId?.get(entry.spec.id) != entry ||
-            !entry.enabled || entry.spec.execution != "compute@1") return
+            !entry.enabled || entry.spec.execution == null) return
         state.value = current.copy(busy = true, running = true, outcome = null, error = null)
         computation = viewModelScope.launch {
             val result = try {
-                val input = withContext(Dispatchers.IO) { shelf.prepare(entry) }
-                ComputeRunner.run(getApplication(), input)
+                if (entry.isService) services.run(entry) else {
+                    val input = withContext(Dispatchers.IO) { shelf.prepare(entry) }
+                    ComputeRunner.run(getApplication(), input)
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 ComputeResult.Failure.UNAVAILABLE
             }
             ensureActive()
-            state.value = current.copy(outcome = result, error = null)
+            state.value = current.copy(outcome = result, error = null,
+                damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED)
         }
     }
 
@@ -118,6 +125,14 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
 
     fun configure(entry: Entry, key: String, value: String) = runIo { previous ->
         previous.copy(inventory = shelf.setValue(entry, key, value))
+    }
+
+    fun resetDamagedData() = runIo { previous ->
+        previous.copy(inventory = shelf.resetDamagedData(), damagedStore = false)
+    }
+
+    fun clearData(entry: Entry) = runIo { previous ->
+        previous.copy(inventory = shelf.clearData(entry))
     }
 
     fun reset(entry: Entry) = runIo { previous ->
@@ -147,7 +162,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
             } catch (_: IllegalArgumentException) {
                 // A document provider can control its own exception messages.
-                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1、2 或 3 的 .sdplugin 文件（不超过 256 KiB）")
+                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 至 4 的 .sdplugin 文件（不超过 256 KiB）")
             }
             current.copy(selected = preview.entry, preview = preview)
         }
@@ -174,9 +189,15 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         state.value = previous.copy(busy = true)
         viewModelScope.launch {
             state.value = try {
-                withContext(Dispatchers.IO) { operation(previous) }
+                withContext(Dispatchers.IO) { operation(previous) }.let { next ->
+                    if (next.inventory?.needsStoreRecovery == true) next.copy(
+                        damagedStore = true, error = ComputeResult.Failure.DAMAGED.hint,
+                    ) else next
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (_: ServiceStore.Damaged) {
+                previous.copy(error = ComputeResult.Failure.DAMAGED.hint, damagedStore = true)
             } catch (invalid: IllegalArgumentException) {
                 previous.copy(error = invalid.message?.take(120) ?: "插件格式不正确")
             } catch (_: Exception) {

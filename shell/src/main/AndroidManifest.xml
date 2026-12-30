@@ -15,6 +15,16 @@
             android:exported="false"
             android:isolatedProcess="true"
             android:process=":compute" />
+        <service
+            android:name=".ProviderService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":provider" />
+        <service
+            android:name=".NestedProviderService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":nested" />
         <activity android:name=".ShellActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
