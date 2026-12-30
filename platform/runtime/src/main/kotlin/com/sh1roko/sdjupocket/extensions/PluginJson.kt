@@ -2,13 +2,15 @@ package com.sh1roko.sdjupocket.extensions
 
 import java.nio.charset.CharacterCodingException
 
-internal fun ByteArray.pluginUtf8(): String = try {
+fun ByteArray.pluginUtf8(): String = try {
     decodeToString(throwOnInvalidSequence = true)
 } catch (_: CharacterCodingException) {
     throw IllegalArgumentException("插件文件必须使用 UTF-8 编码")
 }
 
-internal class PluginObject(private val fields: Map<String, Any>) {
+class PluginObject(private val fields: Map<String, Any>) {
+    val keys: Set<String> get() = fields.keys
+
     fun only(vararg allowed: String) {
         require(fields.keys.all { it in allowed }) { "插件包含不支持的字段" }
     }
@@ -26,7 +28,7 @@ internal class PluginObject(private val fields: Map<String, Any>) {
  * API 1 uses only objects, arrays, strings and unsigned integers. Bound recursion before
  * constructing values and compare decoded keys, including names spelled with escapes.
  */
-internal class PluginJson(private val raw: String) {
+class PluginJson(private val raw: String) {
     private var cursor = 0
     private var values = 0
 
