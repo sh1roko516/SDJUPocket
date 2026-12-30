@@ -51,6 +51,14 @@ internal data class PagePreference(val page: String, val origin: SettingsOrigin)
     }
 }
 
+/** Select a renderer for one native card. Selection never grants an extension permission. */
+internal data class CardPresentation(val card: String, val origin: SettingsOrigin) {
+    fun validate() {
+        require(validPluginCard(card))
+        origin.validate()
+    }
+}
+
 /** Layout belongs to the host and the individual instance, independent of its provider's config. */
 internal enum class CardWidth(val wire: String?) {
     Auto(null), Full("full"), Half("half"), Left("left"), Right("right"),
@@ -65,6 +73,7 @@ internal data class WorkspaceCard(
     val configVersion: Int = VERSION,
     val preferences: SavedCardPreferences? = null,
     val width: CardWidth = CardWidth.Auto,
+    val presentation: CardPresentation? = null,
 ) {
     val supported: Boolean get() = configVersion == VERSION
     val item: OverviewItem? get() = cardTypes[type]
@@ -79,6 +88,10 @@ internal data class WorkspaceCard(
         if (preferences != null) {
             require(kind == null && supported && validPluginCard(type))
             preferences.validate()
+        }
+        if (presentation != null) {
+            require(kind != null && supported)
+            presentation.validate()
         }
         require(offset == 0 || (kind == OverviewItem.Schedule && offset == 1))
         require(OverviewItem.entries.none { it != kind && options.customized(it) })
@@ -141,10 +154,10 @@ internal data class Workspace(
     val navigation: Map<String, NavShortcut> = emptyMap(),
 ) {
     val hasPluginSettings: Boolean get() =
-        scheduleView != null || pageSettings.isNotEmpty() || cards.any { it.preferences != null }
+        scheduleView != null || pageSettings.isNotEmpty() || cards.any { it.preferences != null || it.presentation != null }
     val hasCardWidths: Boolean get() = cards.any { it.width != CardWidth.Auto }
 
-    fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && it.item == null } ||
+    fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && (it.item == null || it.presentation != null) } ||
         actions.any(::validPluginPage) || navigation.values.any { it.targets.any(::validPluginPage) }
 
     fun availableTabs(modules: ModuleSnapshot): List<String> = tabs.filter(modules::allowsTab)
@@ -243,6 +256,7 @@ internal data class WorkspaceState(
     val hasPluginSettings: Boolean get() = workspaces.any { it.hasPluginSettings }
     val hasNavigation: Boolean get() = workspaces.any { it.navigation.isNotEmpty() }
     val hasScheduleView: Boolean get() = workspaces.any { it.scheduleView != null }
+    val hasPresentations: Boolean get() = workspaces.any { plan -> plan.cards.any { it.presentation != null } }
     val hasCardWidths: Boolean get() = workspaces.any { it.hasCardWidths }
 
     /** Page edits bypass the workspace draft, so they also advance its revision for restore/merge. */

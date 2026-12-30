@@ -28,6 +28,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
+import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.ui.viewmodel.CardSummaryState
 import com.sh1roko.sdjupocket.ui.viewmodel.CourseDay
 import com.sh1roko.sdjupocket.data.model.Semester
@@ -50,6 +51,7 @@ internal fun OverviewOptionsDialog(
     card: OverviewItem,
     options: OverviewOptions,
     tomorrow: Boolean = false,
+    presentation: PluginNode? = null,
     dismiss: () -> Unit,
     save: (OverviewOptions) -> Unit,
 ) {
@@ -77,7 +79,7 @@ internal fun OverviewOptionsDialog(
                         .background(colors.primary.copy(alpha = 0.07f), RoundedCornerShape(16.dp))
                         .padding(14.dp),
                 ) { preview ->
-                    OverviewPreview(card, preview, tomorrow)
+                    OverviewPreview(card, preview, tomorrow, presentation)
                 }
                 OverviewOption.entries.filter { it.card == card && !(tomorrow && it == OverviewOption.Remaining) }.forEach { option ->
                     val visible = when (option) {
@@ -123,14 +125,16 @@ internal fun OverviewOptionsDialog(
 
 // Fixed lesson time makes the finished-course switch visible even in the evening.
 @Composable
-internal fun OverviewPreview(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean = false) {
+internal fun OverviewPreview(
+    card: OverviewItem, options: OverviewOptions, tomorrow: Boolean = false, presentation: PluginNode? = null,
+) {
     CompositionLocalProvider(LocalOverviewPreview provides true) {
-        PreviewContent(card, options, tomorrow)
+        PreviewContent(card, options, tomorrow, presentation)
     }
 }
 
 @Composable
-private fun PreviewContent(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean) {
+private fun PreviewContent(card: OverviewItem, options: OverviewOptions, tomorrow: Boolean, presentation: PluginNode?) {
     val school = ServiceLocator.schoolCalendar
     val date = remember(school) { LocalDate.now(school.zone) }
     val weeks = remember(school, date) { school.suggested(school.current(date)).teachingWeeks }
@@ -189,7 +193,7 @@ private fun PreviewContent(card: OverviewItem, options: OverviewOptions, tomorro
                 }
                 AcademicState(listOf(ExamGroup(false, exams, emptyList())))
             }
-            ExamSummary(state, now, options, null, school.zone)
+            ExamSummary(state, now, options, null, school.zone, presentation as? PluginNode.ExamSummary)
         }
         OverviewItem.Plan -> {
             val state = remember {

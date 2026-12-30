@@ -49,7 +49,7 @@ internal class WorkspaceDraftCache : ViewModel() {
         clear(owner)
         if (!draft.dirty) return null
         fun WorkspaceState.richSlots() = workspaces.sumOf { workspace ->
-            workspace.pageSettings.size + workspace.cards.count { it.preferences != null }
+            workspace.pageSettings.size + workspace.cards.count { it.preferences != null || it.presentation != null }
         }
         if (maxOf(draft.value.richSlots(), draft.source.richSlots()) < 128) {
             try {

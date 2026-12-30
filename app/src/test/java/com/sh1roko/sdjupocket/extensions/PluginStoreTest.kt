@@ -467,6 +467,60 @@ class PluginStoreTest {
         assertTrue(open().single().grants.isEmpty())
     }
 
+    @Test fun examSummaryUsesANewGrantBitWithoutExtendingExistingExamAccess() {
+        val store = open()
+        store.apply(Install(pack(course = true, assignments = true, week = true)))
+        val legacy = store.single().pkg
+        for (permission in legacy.permissions) store.apply(Grant(ID, permission, true))
+        store.apply(Enable(ID, true))
+        assertEquals("11111", pointer.readText().split(' ')[3])
+        assertFalse(open().state().allows(legacy, SUMMARY))
+        store.reject(Grant(ID, SUMMARY, true))
+
+        val update = pack("2.0.0", course = true, assignments = true, week = true, examSummary = true)
+        store.apply(Install(update, legacy.sha256))
+        assertEquals("000000", pointer.readText().split(' ')[3])
+        val current = store.single().pkg
+        for (permission in legacy.permissions) store.apply(Grant(ID, permission, true))
+        store.reject(Enable(ID, true))
+        assertFalse(open().state().allows(current, SUMMARY))
+        store.apply(Grant(ID, SUMMARY, true))
+        store.apply(Enable(ID, true))
+        assertEquals("111111", pointer.readText().split(' ')[3])
+        assertTrue(open().state().allows(current, SUMMARY))
+        val revision = store.state().revision
+        store.apply(Grant(ID, SUMMARY, false))
+        assertFalse(open().state().allows(current, READ))
+        store.apply(Grant(ID, SUMMARY, true))
+        store.apply(Enable(ID, true))
+        assertFalse(store.state().allows(current, SUMMARY, revision))
+        store.apply(Rollback(ID))
+        assertEquals(InstalledPlugin(legacy, false, emptySet(), false), open().single())
+        assertEquals("00000", pointer.readText().split(' ')[3])
+        store.reject(Grant(ID, SUMMARY, true))
+    }
+
+    @Test fun localExamSummarySelectionSurvivesConfirmedUpgradeButNotFreshInstall() {
+        val store = open()
+        store.apply(Install(pack(exams = false, examSummary = true)))
+        val first = store.single()
+        store.reject(Grant(ID, READ, true))
+        store.apply(Grant(ID, SUMMARY, true))
+        store.apply(Enable(ID, true))
+        assertEquals("100001", pointer.readText().split(' ')[3])
+        assertTrue(open().state().allows(first.pkg, SUMMARY))
+        assertFalse(store.state().allows(first.pkg, READ))
+        val update = pack("2.0.0", exams = false, examSummary = true)
+        store.apply(Install(update, first.pkg.sha256))
+        val upgraded = open().single()
+        assertTrue(upgraded.settingsOrigin.accepts(first.settingsOrigin))
+        assertTrue(upgraded.grants.isEmpty())
+        assertFalse(upgraded.enabled)
+        store.apply(Remove(ID))
+        store.apply(Install(update))
+        assertFalse(open().single().settingsOrigin.accepts(first.settingsOrigin))
+    }
+
     @Test fun aLocalWeekPageRetainsItsIdentityOnlyAcrossConfirmedUpdates() {
         val store = open()
         val first = pack(exams = false, week = true, page = true)
@@ -497,25 +551,28 @@ class PluginStoreTest {
         assignments: Boolean = false,
         week: Boolean = false,
         page: Boolean = false,
+        examSummary: Boolean = false,
     ): ByteArray {
-        val api = if (week) 6 else if (assignments) 5 else if (settings) 4 else if (course) 2 else 1
+        val api = if (examSummary) 7 else if (week) 6 else if (assignments) 5 else if (settings) 4 else if (course) 2 else 1
         val fields = if (settings) ""","settings":{"version":1,"fields":[{"type":"text","id":"note","label":"备注","default":"test"}]}""" else ""
         val capabilities = buildList {
             if (exams) add("academic.exams")
             if (course) add("schedule.next")
             if (assignments) add("study.assignments")
             if (week) add("schedule.week")
+            if (examSummary) add("academic.exams.summary")
         }
         val requires = capabilities.joinToString(",", "{", "}") { """"$it":">=1.0.0 <2.0.0"""" }
         val permissions = capabilities.joinToString(",", "[", "]") { """"$it.read"""" }
         val pages = if (page) ""","pages":[{"id":"week","title":"Week","cards":["one"]}]""" else ""
+        val summary = if (examSummary) """,{"id":"summary","view":"views/summary.json"}""" else ""
         val manifest = """
             {"id":"$id","version":"$version","source":"$source","kind":"declarative","api":{"min":$api,"max":$api},
-             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"$fields}]$pages}
+             "requires":$requires,"permissions":$permissions,"network":[],"cards":[{"id":"one","view":"views/one.json"$fields}$summary]$pages}
         """.trimIndent()
         val view = when {
             settings -> """{"type":"settingText","field":"note"}"""
-            capabilities.isNotEmpty() -> {
+            exams || course || assignments || week -> {
                 val nodes = buildList {
                     if (exams) add("""{"type":"nextExam"}""")
                     if (course) add("""{"type":"nextCourse"}""")
@@ -528,7 +585,13 @@ class PluginStoreTest {
         }
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
-            for ((name, text) in listOf("manifest.json" to manifest, "views/one.json" to view)) {
+            val files = buildList {
+                add("manifest.json" to manifest)
+                add("views/one.json" to view)
+                if (examSummary) add("views/summary.json" to
+                    """{"type":"examSummary","details":[["place","seat"],["type","count"]]}""")
+            }
+            for ((name, text) in files) {
                 zip.putNextEntry(ZipEntry(name).apply { time = 0 })
                 zip.write(text.toByteArray())
                 zip.closeEntry()
@@ -546,5 +609,6 @@ class PluginStoreTest {
         const val COURSE = PluginCodec.COURSE_READ
         const val ASSIGNMENTS = PluginCodec.ASSIGNMENTS_READ
         const val WEEK = PluginCodec.WEEK_READ
+        const val SUMMARY = PluginCodec.EXAM_SUMMARY_READ
     }
 }

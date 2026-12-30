@@ -36,6 +36,17 @@ internal sealed interface PluginNode {
     data class OpenPage(val page: PluginPageSpec) : PluginNode
     data class IfSetting(val field: String, val expected: String, val children: List<PluginNode>) : PluginNode
     data class SettingText(val field: String) : PluginNode
+    /** The host always owns exam selection, title, time, visibility controls and navigation. */
+    data class ExamSummary(
+        val details: List<List<String>> = listOf(listOf("place", "seat"), listOf("type", "count")),
+    ) : PluginNode {
+        init {
+            require(details.all { it.isNotEmpty() } && details.sumOf { it.size } == 4 &&
+                details.flatten().toSet() == setOf("place", "seat", "type", "count")) {
+                "考试摘要的地点、座位、类型和总数必须各出现一次"
+            }
+        }
+    }
     data object NextExam : PluginNode
     data object NextCourse : PluginNode
     data object NextAssignment : PluginNode

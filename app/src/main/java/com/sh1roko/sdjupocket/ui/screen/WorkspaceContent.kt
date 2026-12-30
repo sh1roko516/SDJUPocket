@@ -116,7 +116,11 @@ internal fun WorkspaceCards(
                 }
             }
         } else if (kind != null && options) {
-            OverviewOptionsDialog(kind, current.options, tomorrow = current.offset == 1, dismiss = { selected = null }) {
+            OverviewOptionsDialog(
+                kind, current.options, tomorrow = current.offset == 1,
+                presentation = plugins.selectedPresentation(current, modules)?.display?.root,
+                dismiss = { selected = null },
+            ) {
                 update(current.copy(options = it))
                 selected = null
             }
@@ -129,7 +133,19 @@ internal fun WorkspaceCards(
             }
             if (extension != null) {
                 SettingsRow(extension.install.pkg.name, subtitle = "${extension.install.originLabel} · 效果预览")
-                if (configurable) SettingNavRow("显示设置", "仅修改这张卡片") { editing = target }
+                if (extension.presentedItem != null && !plugins.canPlace(extension)) {
+                    SettingsRow("暂时无法转换", subtitle = "请检查对应内置模块和读取授权。")
+                } else if (extension.presentedItem != null) {
+                    SettingActionRow(
+                        "转换为展示组件",
+                        confirmAction("转换旧卡片？", "保留原位置、宽度和显隐状态。保存方案后原插件设置和备注将清除。", "转换") {
+                            if (plugins.canPlace(extension)) {
+                                update(extension.convertLegacy(current))
+                                selected = null
+                            }
+                        },
+                    )
+                } else if (configurable) SettingNavRow("显示设置", "仅修改这张卡片") { editing = target }
                 PluginCardPreview(extension.install.pkg, extension.configured(current.preferences).display)
             } else if (kind == null) {
                 SettingsRow("组件暂不可用", subtitle = "已保留位置和配置，组件可用后自动恢复。")
@@ -141,6 +157,7 @@ internal fun WorkspaceCards(
                     }, danger = true,
                 )
             } else {
+                CardPresentationChoice(current, modules, ::update)
                 if (kind == OverviewItem.Schedule) {
                     SettingSwitchRow("显示明天的课程", current.offset == 1, {
                         update(current.copy(offset = if (it) 1 else 0))
@@ -189,18 +206,21 @@ internal fun WorkspaceCards(
         ) {
             Icon(
                 MiuixIcons.Settings, "管理${label(card)}卡片", Modifier.size(21.dp),
-                tint = if (card.width != CardWidth.Auto || card.preferences != null || (kind != null && card.options.customized(kind))) {
+                tint = if (card.width != CardWidth.Auto || card.preferences != null || card.presentation != null || (kind != null && card.options.customized(kind))) {
                     colors.primary
                 } else colors.onSurfaceVariantSummary,
             )
         }
     }
     if (canAdd && external.isNotEmpty()) SettingsSection("扩展卡片") {
-        external.forEach { (type, binding) ->
-            SettingActionRow(binding.title + " · " + binding.install.pkg.name, {
-                if (plugins.current()) {
-                    val card = WorkspaceCard(java.util.UUID.randomUUID().toString(), type)
-                    change(workspace.copy(cards = cards + card))
+        external.values.forEach { binding ->
+            val title = binding.title + " · " + binding.install.pkg.name
+            val item = binding.presentedItem
+            if (item != null && !plugins.canPresent(binding, item, modules)) {
+                SettingsRow(title, subtitle = "当前模块或授权不可用")
+            } else SettingActionRow(title, {
+                if (plugins.current() && (item == null || plugins.canPresent(binding, item, modules))) {
+                    change(workspace.copy(cards = cards + binding.newOverviewCard()))
                 }
             }, trailingText = "添加")
         }

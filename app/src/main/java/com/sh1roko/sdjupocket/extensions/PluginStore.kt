@@ -410,8 +410,8 @@ internal class PluginStore(
             // An author's source label never carries trust or permissions across a replacement.
             val anchor = if (old == null || origin != null) null else old.settingsAnchor
                 ?: old.pkg.sha256.takeIf {
-                    // A week page can be a workspace preference even with no editable card fields.
-                    old.pkg.cards.any { it.settings != null } ||
+                    // A host presentation may be selected without any plugin-owned settings.
+                    old.pkg.cards.any { it.settings != null || it.root is PluginNode.ExamSummary } ||
                         (old.pkg.pages.isNotEmpty() && PluginCodec.WEEK_READ in old.pkg.permissions)
                 }
             val next = PluginRecord(

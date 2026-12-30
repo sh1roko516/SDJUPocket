@@ -43,6 +43,7 @@ import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.workspace.CardPresentation
 import com.sh1roko.sdjupocket.workspace.CardWidth
 import com.sh1roko.sdjupocket.workspace.NavShortcut
 import com.sh1roko.sdjupocket.workspace.PageCardKey
@@ -492,6 +493,29 @@ class BackupCodecTest {
             assertThrows(GeneralSecurityException::class.java) {
                 BackupCodec.decode(bytes.inputStream(), password, sample.owner)
             }
+        }
+    }
+
+    @Test fun v19PreservesCardPresentationWithAndWithoutRoutinesButNeverExportsGrants() {
+        val base = WorkspaceState.migrate()
+        val choice = CardPresentation("demo.publisher/summary", SettingsOrigin("demo.publisher", "b".repeat(64)))
+        val card = WorkspaceCard.create(OverviewItem.Exams).copy(
+            width = CardWidth.Left, visible = false, presentation = choice,
+            options = OverviewOptions().set(OverviewOption.MoreExams, true).set(OverviewOption.ExamSeat, true),
+        )
+        val layout = base.copy(workspaces = listOf(base.active.copy(cards = listOf(card))))
+        val settings = ReminderSettings(routines = listOf(Routine(enabled = true, minute = 600)))
+        for (reminders in listOf(null, settings)) {
+            val data = AccountBackup(
+                sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(), workspace = layout, reminders = reminders,
+            )
+            val bytes = BackupCodec.encode(data, password)
+            assertEquals(19, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains(choice.card))
+            val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+            assertEquals(layout, restored.workspace)
+            assertEquals(reminders?.disabled(), restored.reminders)
         }
     }
 

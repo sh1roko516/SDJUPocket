@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.extensions.catalog
 
+import com.sh1roko.sdjupocket.extensions.PluginCapability
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -175,6 +176,24 @@ class CatalogVerifierTest {
         rejects { CatalogVerifier.verifyPackage(different, different.entries.single(), bytes, NOW) }
     }
 
+    @Test fun examSummaryCatalogRequiresApiSevenAndItsExactPermission() {
+        val bytes = archive(examSummary = true, requires = """{"academic.exams.summary":">=1.0.0 <2.0.0"}""")
+        val reader = entry(bytes = bytes)
+            .replace(""""apiMin":1,"apiMax":1""", """"apiMin":7,"apiMax":7""")
+            .replace(""""permissions":[]""", """"permissions":["academic.exams.summary.read"]""")
+        val index = verify(sign(body(items = reader)))
+        val pkg = CatalogVerifier.verifyPackage(index, index.entries.single(), bytes, NOW)
+        assertEquals(setOf(PluginCodec.EXAM_SUMMARY_READ), pkg.permissions)
+        val old = verify(sign(body(items = reader.replace(""""apiMin":7""", """"apiMin":6"""))))
+        assertFalse(old.entries.single().compatible)
+        val wrong = verify(sign(body(items = reader.replace("academic.exams.summary.read", "academic.exams.read"))))
+        rejects { CatalogVerifier.verifyPackage(wrong, wrong.entries.single(), bytes, NOW) }
+        val all = PluginCapability.entries.joinToString(",") { """"${it.permission}"""" }
+        val extra = verify(sign(body(items = reader.replace(""""academic.exams.summary.read"""", all))))
+        assertTrue(extra.entries.single().compatible)
+        rejects { CatalogVerifier.verifyPackage(extra, extra.entries.single(), bytes, NOW) }
+    }
+
     @Test fun signedWeekRequiresExactPermissionsOnCatalogAndArchive() {
         val bytes = archive(week = true, requires = """{"schedule.week":">=1.0.0 <2.0.0"}""")
         val reader = entry(bytes = bytes)
@@ -321,10 +340,12 @@ class CatalogVerifierTest {
 
     private fun archive(
         version: String = "1.0.0", requires: String = "{}", course: Boolean = false, assignments: Boolean = false,
-        week: Boolean = false,
+        week: Boolean = false, examSummary: Boolean = false,
     ): ByteArray {
         val output = ByteArrayOutputStream()
         val (api, permissions, view) = when {
+            examSummary -> Triple(7, """["academic.exams.summary.read"]""",
+                """{"type":"examSummary","details":[["place","seat"],["type","count"]]}""")
             week -> Triple(6, """["schedule.week.read"]""", """{"type":"scheduleWeek"}""")
             assignments -> Triple(5, """["study.assignments.read"]""", """{"type":"nextAssignment"}""")
             course -> Triple(2, """["schedule.next.read"]""", """{"type":"nextCourse"}""")

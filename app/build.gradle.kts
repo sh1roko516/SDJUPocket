@@ -13,14 +13,15 @@ providers.gradleProperty("harborAdapterJar").orNull?.let { path ->
 }
 
 // Exercise the actual component without shipping it or making a sibling checkout mandatory.
-providers.gradleProperty("officialWeekPackage").orNull?.let { path ->
+for (property in listOf("officialWeekPackage", "officialExamPackage")) {
+    val path = providers.gradleProperty(property).orNull ?: continue
     val asset = rootProject.file(path)
     require(asset.isFile && asset.extension == "sdplugin" && asset.length() in 1L..4_194_304L) {
-        "officialWeekPackage must point to a built week-view .sdplugin"
+        "$property must point to a built .sdplugin"
     }
     tasks.withType<Test>().configureEach {
         inputs.file(asset)
-        systemProperty("officialWeekPackage", asset.absolutePath)
+        systemProperty(property, asset.absolutePath)
     }
 }
 

@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.extensions.PluginCard
 import com.sh1roko.sdjupocket.extensions.PluginDisplay
 import com.sh1roko.sdjupocket.extensions.PluginNode
@@ -177,6 +179,8 @@ private fun PluginContent(
             }
         }
         PluginNode.NextAssignment -> AssignmentContent(values.assignment ?: AssignmentDisplay.loading)
+        // Live summaries use ExtensionSummary. This path only supplies synthetic preview data.
+        is PluginNode.ExamSummary -> OverviewPreview(OverviewItem.Exams, OverviewOptions(), presentation = node)
         PluginNode.ScheduleWeek -> PluginWeekContent(values.week)
         PluginNode.NextCourse -> if (values.course == null) {
             OverviewDetail("暂无下一节课信息")

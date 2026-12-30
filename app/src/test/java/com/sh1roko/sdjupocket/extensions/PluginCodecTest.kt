@@ -266,6 +266,7 @@ class PluginCodecTest {
         assertEquals(mapOf(
             1 to "academic.exams.read", 2 to "schedule.next.read",
             3 to "study.assignments.read", 4 to "schedule.week.read",
+            5 to "academic.exams.summary.read",
         ), PluginCapability.entries.associate { it.flag to it.permission })
         assertEquals(PluginCapability.entries.size, PluginCapability.entries.map { it.flag }.distinct().size)
         for (read in PluginCapability.entries) {
@@ -274,6 +275,33 @@ class PluginCodecTest {
             assertTrue(PluginCodec.compatible(read.minApi, PluginCodec.API, setOf(read.permission)))
             assertTrue(!PluginCodec.compatible(read.minApi - 1, PluginCodec.API, setOf(read.permission)))
         }
+    }
+
+    @Test fun examSummaryKeepsAllFieldsAndCannotUseLegacyExamAccessOrPluginSettings() {
+        val base = manifest.replace(""""min":1,"max":1""", """"min":7,"max":7""")
+        val summary = base.replace(""""requires":{}""", """"requires":{"academic.exams.summary":">=1.0.0 <2.0.0"}""")
+            .replace(""""permissions":[]""", """"permissions":["academic.exams.summary.read"]""")
+        val node = """{"type":"examSummary","details":[["seat"],["place","type"],["count"]]}"""
+        val withPage = summary.dropLast(1) + ""","pages":[$agenda]}"""
+        val parsed = PluginCodec.parse(pack(withPage, node))
+        assertEquals(setOf(PluginCodec.EXAM_SUMMARY_READ), parsed.permissions)
+        assertEquals(listOf(parsed.cards.single().id), parsed.pages.single().cardIds)
+        assertEquals(PluginNode.ExamSummary(listOf(listOf("seat"), listOf("place", "type"), listOf("count"))),
+            parsed.cards.single().root)
+        rejects(pack(base, node))
+        rejects(pack(summary.replace("academic.exams.summary", "academic.exams"), node))
+        rejects(pack(summary.replace(""""min":7""", """"min":6"""), node))
+        rejects(pack(summary, """{"type":"nextExam"}"""))
+        rejects(pack(summary, group(listOf(node))))
+        val toggle = """"settings":{"version":1,"fields":[{"type":"toggle","id":"show","label":"显示","default":"off"}]}"""
+        rejects(pack(summary.replace(card, "${card.dropLast(1)},$toggle}"), node))
+        rejects(pack(summary, """{"type":"examSummary"}"""))
+        rejects(pack(summary, node.dropLast(1) + ""","action":"openExams"}"""))
+        for (invalid in listOf(
+            """[]""", """["place","seat","type","count"]""", """[[],["place","seat","type","count"]]""",
+            """[["place","seat","type"]]""", """[["place","seat","seat","type","count"]]""",
+            """[["place","seat","type","room"]]""", """[["place","seat","type",1]]""",
+        )) rejects(pack(summary, """{"type":"examSummary","details":$invalid}"""))
     }
 
     @Test fun weekRequiresItsOwnApiCapabilityAndPermissionWithoutAnyParameters() {

@@ -16,7 +16,8 @@ internal enum class PluginCapability(
     Exams("academic.exams", PluginCodec.EXAMS_READ, minApi = 1, flag = 1),
     Course("schedule.next", PluginCodec.COURSE_READ, minApi = 2, flag = 2),
     Assignments("study.assignments", PluginCodec.ASSIGNMENTS_READ, minApi = 5, flag = 3),
-    Week("schedule.week", PluginCodec.WEEK_READ, minApi = 6, flag = 4);
+    Week("schedule.week", PluginCodec.WEEK_READ, minApi = 6, flag = 4),
+    ExamSummary("academic.exams.summary", PluginCodec.EXAM_SUMMARY_READ, minApi = 7, flag = 5);
 
     companion object {
         fun forPermission(permission: String) = entries.firstOrNull { it.permission == permission }

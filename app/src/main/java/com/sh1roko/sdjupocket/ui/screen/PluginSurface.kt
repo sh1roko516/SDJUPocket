@@ -9,6 +9,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import com.sh1roko.sdjupocket.contracts.academic.ExamGroup
 import com.sh1roko.sdjupocket.data.local.OverviewItem
+import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
@@ -49,6 +50,7 @@ internal class CardBinding private constructor(
     val display = if (preferences != null && !install.settingsOrigin.accepts(preferences.origin)) {
         PluginDisplay(null, review = true)
     } else card.display(preferences?.choices)
+    val examSummary = display.root as? PluginNode.ExamSummary
     val showsExam = display.root?.containsExam() == true
     val linksExams = display.root?.anyNode { it is PluginNode.Button } == true
     val showsAssignment = display.root?.anyNode { it == PluginNode.NextAssignment } == true
@@ -145,13 +147,19 @@ internal class PluginSurface(
             binding.display.root?.anyNode { it is PluginNode.OpenPage && it.page === page } == true && canOpen(it)
     }
 
+    fun canPlace(binding: CardBinding): Boolean {
+        if (!current() || cards[binding.card.id] !== binding) return false
+        val item = binding.presentedItem ?: return true
+        return canPresent(binding, item, currentModules() ?: return false)
+    }
+
     fun active(owner: Builtin, modules: ModuleSnapshot): Boolean =
         modules.enabled(owner) && current() && currentModules()?.activation(owner) === modules.activation(owner)
 
     private fun permits(binding: CardBinding, modules: ModuleSnapshot, capability: PluginCapability): Boolean {
         val owner = when (capability) {
             PluginCapability.Week, PluginCapability.Course -> Builtin.ScheduleData
-            PluginCapability.Exams -> Builtin.Academic
+            PluginCapability.Exams, PluginCapability.ExamSummary -> Builtin.Academic
             PluginCapability.Assignments -> Builtin.Study
         }
         return binding.install.pkg.apiMin >= capability.minApi && cards[binding.card.id] === binding.origin &&
@@ -165,6 +173,7 @@ internal class PluginSurface(
             PluginCapability.Week -> binding.showsWeek
             PluginCapability.Course -> binding.showsCourse
             PluginCapability.Exams -> binding.showsExam
+            PluginCapability.ExamSummary -> binding.examSummary != null
             PluginCapability.Assignments -> binding.showsAssignment
         }
         return requested && permits(binding, modules, capability)
@@ -174,10 +183,11 @@ internal class PluginSurface(
         ReadAccess(capability) { reads(binding, modules, capability) }
 
     fun readsExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        reads(binding, modules, PluginCapability.Exams)
+        reads(binding, modules, if (binding.examSummary != null) PluginCapability.ExamSummary else PluginCapability.Exams)
 
     fun opensExams(binding: CardBinding, modules: ModuleSnapshot): Boolean =
-        binding.linksExams && permits(binding, modules, PluginCapability.Exams)
+        if (binding.examSummary != null) reads(binding, modules, PluginCapability.ExamSummary)
+        else binding.linksExams && permits(binding, modules, PluginCapability.Exams)
 
     fun refreshSources(
         sources: List<OverviewItem>, rows: Collection<CardBinding>, modules: ModuleSnapshot,
@@ -249,6 +259,26 @@ internal fun ExtensionSummary(
     val surface = LocalPlugins.current
     if (!surface.current() || surface.cards[binding.card.id] !== binding.origin) return
     val examState = data.exams
+    // A page can also reference the summary as a root. Its host card keeps the normal
+    // click target and status feedback. The declarative package never receives exam records.
+    val layout = binding.examSummary
+    if (layout != null) {
+        when {
+            !modules.supported(Builtin.Academic) -> OverviewDetail("本校未提供考试安排")
+            !modules.enabled(Builtin.Academic) -> OverviewDetail("教务查询已停用")
+            !surface.readsExams(binding, modules) -> OverviewDetail("未授权")
+            examState == null -> OverviewDetail("正在读取考试安排")
+            else -> key(examState) {
+                val exams by examState.collectAsState()
+                ExamSummary(exams, clock, OverviewOptions(), onOpen = {
+                    if (surface.opensExams(binding, modules) && modules.allows(Destination.ExamsAndGrades)) {
+                        open(Destination.ExamsAndGrades)
+                    }
+                }, zone = surface.zone, presentation = layout)
+            }
+        }
+        return
+    }
     val text = when {
         !binding.showsExam -> null
         !modules.supported(Builtin.Academic) -> "本校未提供考试安排"

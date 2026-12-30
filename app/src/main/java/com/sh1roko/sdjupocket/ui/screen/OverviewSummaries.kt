@@ -26,6 +26,7 @@ import com.sh1roko.sdjupocket.data.local.OverviewOption
 import com.sh1roko.sdjupocket.data.local.OverviewOptions
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.di.ServiceLocator
+import com.sh1roko.sdjupocket.extensions.PluginNode
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
@@ -215,14 +216,40 @@ private fun AcademicStatus(state: AcademicState<*>) {
     }
 }
 
+private val builtInExamLayout = PluginNode.ExamSummary()
+private val seatLabels = setOf("座位号", "座位", "座号", "座位号码", "座次")
+
+/** Project only user-visible fields. A presentation controls grouping, never the source or visibility. */
+internal fun Exam.detailLines(
+    options: OverviewOptions,
+    totalOnLastRow: Int?,
+    compact: Boolean,
+    presentation: PluginNode.ExamSummary? = null,
+): List<String> {
+    val separator = if (compact) "\n" else " · "
+    return (presentation ?: builtInExamLayout).details.mapNotNull { fields ->
+        fields.mapNotNull { field ->
+            when (field) {
+                "place" -> if (options[OverviewOption.ExamPlace]) place.ifBlank { "地点待公布" } else null
+                "seat" -> if (options[OverviewOption.ExamSeat]) this.fields.entries.firstOrNull {
+                    it.key.trim() in seatLabels && it.value.isNotBlank()
+                }?.let { "座位号 ${it.value}" } else null
+                "type" -> type.takeIf { options[OverviewOption.ExamType] && it.isNotBlank() }
+                "count" -> totalOnLastRow?.let { "共 $it 场待参加" }
+                else -> error("Unknown exam field")
+            }
+        }.takeIf { it.isNotEmpty() }?.joinToString(separator)
+    }
+}
+
 @Composable
 internal fun ExamSummary(
     state: AcademicState<List<ExamGroup>>, clock: State<Instant>, options: OverviewOptions, onOpen: (() -> Unit)?,
     zone: ZoneId = ServiceLocator.schoolCalendar.zone,
+    presentation: PluginNode.ExamSummary? = null,
 ) {
     OverviewCard(OverviewItem.Exams.title, OverviewItem.Exams.icon, onOpen) {
         val compact = LocalCompactOverview.current
-        val separator = if (compact) "\n" else " · "
         state.data?.let { groups ->
             val now by clock
             val pending = remember(groups, now, zone) { upcomingExams(groups, now.atZone(zone).toLocalDateTime()) }
@@ -234,18 +261,11 @@ internal fun ExamSummary(
                 val time = exam.time.ifBlank { "时间待公布" }
                 if (compact) Text(time, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
                 else Text(time, color = MiuixTheme.colorScheme.primary)
-                val details = buildList {
-                    if (options[OverviewOption.ExamPlace]) add(exam.place.ifBlank { "地点待公布" })
-                    if (options[OverviewOption.ExamSeat]) exam.fields.entries.firstOrNull {
-                        it.key.trim() in setOf("座位号", "座位", "座号", "座位号码", "座次") && it.value.isNotBlank()
-                    }?.let { add("座位号 ${it.value}") }
+                val total = pending.size.takeIf { i == shown.lastIndex }
+                val details = remember(exam, options, total, compact, presentation) {
+                    exam.detailLines(options, total, compact, presentation)
                 }
-                if (details.isNotEmpty()) OverviewDetail(details.joinToString(separator))
-                val info = buildList {
-                    if (options[OverviewOption.ExamType] && exam.type.isNotBlank()) add(exam.type)
-                    if (i == shown.lastIndex) add("共 ${pending.size} 场待参加")
-                }
-                if (info.isNotEmpty()) OverviewDetail(info.joinToString(separator))
+                details.forEach { OverviewDetail(it) }
             }
         }
         AcademicStatus(state)
