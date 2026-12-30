@@ -16,6 +16,7 @@ import com.sh1roko.sdjupocket.extensions.PluginChange
 import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginPackage
 import com.sh1roko.sdjupocket.extensions.PluginState
+import com.sh1roko.sdjupocket.extensions.RollbackIssue
 import com.sh1roko.sdjupocket.ui.component.SettingSwitchRow
 import com.sh1roko.sdjupocket.ui.component.SettingValueRow
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
@@ -55,6 +56,33 @@ internal fun removePluginPrompt(id: String, itemName: String = "扩展") = Plugi
 )
 
 @Composable
+internal fun PluginRollback(plugin: InstalledPlugin, interactive: Boolean, request: (PluginPrompt) -> Unit) {
+    val target = plugin.rollbackVersion
+    if (plugin.canRollback && target != null) {
+        val itemName = plugin.installKind?.itemName ?: "插件"
+        val channel = plugin.rollbackChannel?.let { " · ${channelName(it)}" }.orEmpty()
+        val notice = "仅可回滚一次。$RESET_NOTICE"
+        SettingsRow("回滚至 $target$channel", subtitle = notice, trailing = {
+            TopBarAction("回滚", enabled = interactive) {
+                request(PluginPrompt(
+                    "回滚$itemName？", "${plugin.pkg.id} · ${plugin.pkg.version} → $target$channel\n\n$notice",
+                    "回滚", PluginChange.Rollback(plugin.pkg.id),
+                ))
+            }
+        })
+    } else {
+        val reason = when (plugin.rollbackIssue) {
+            RollbackIssue.ArchiveUnavailable -> "上一版文件丢失、损坏或不再兼容。"
+            RollbackIssue.Withdrawn -> "上一版已撤回或低于最低安全版本。"
+            RollbackIssue.Unverified -> "无法核实上一版的安装来源。"
+            null -> return
+        }
+        SettingsRow("无法回滚", subtitle = reason)
+    }
+    SettingsRowDivider()
+}
+
+@Composable
 internal fun PluginDetails(
     plugin: InstalledPlugin,
     state: PluginState,
@@ -79,7 +107,8 @@ internal fun PluginDetails(
             plugin.blocked -> {
                 val reason = when {
                     directory?.catalogDamaged == true -> "目录记录损坏，来源和历史撤回无法确认。"
-                    directory?.catalog?.blocks(id, pkg.version) == true -> "当前版本已撤回或低于最低安全版本。"
+                    directory?.catalog?.blocks(id, pkg.version) == true ->
+                        directory.catalog.withdrawalNotice(id, pkg.version).orEmpty()
                     else -> "无法确认此版本的来源或目录记录。"
                 }
                 val recovery = when {
@@ -157,21 +186,7 @@ internal fun PluginDetails(
     }
     SettingsSection("版本管理") {
         InstalledCatalogRelease(plugin, state, fresh, interactive, request, onBrowse)
-        if (plugin.canRollback) {
-            val target = plugin.rollbackVersion ?: "上一版本"
-            SettingsRow(
-                "回滚至 $target", subtitle = RESET_NOTICE,
-                trailing = {
-                    TopBarAction("回滚", enabled = interactive) {
-                        request(PluginPrompt(
-                            "回滚$itemName？", "$id · ${pkg.version} → $target\n\n$RESET_NOTICE",
-                            "回滚", PluginChange.Rollback(id),
-                        ))
-                    }
-                },
-            )
-            SettingsRowDivider()
-        }
+        PluginRollback(plugin, interactive, request)
         SettingsRow("移除$itemName", subtitle = "清除当前账号的安装包、历史版本和授权。", trailing = {
             TopBarAction("移除", enabled = interactive) { request(removePluginPrompt(id, itemName)) }
         })

@@ -23,10 +23,10 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.extensions.CatalogKind
 import com.sh1roko.sdjupocket.extensions.InstalledPlugin
 import com.sh1roko.sdjupocket.extensions.PluginChange
-import com.sh1roko.sdjupocket.extensions.PluginCodec
 import com.sh1roko.sdjupocket.extensions.PluginState
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogEntry
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogRemote
+import com.sh1roko.sdjupocket.extensions.catalog.CatalogSnapshot
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.SegmentedTextSwitch
 import com.sh1roko.sdjupocket.ui.component.SettingChoiceRow
@@ -60,51 +60,6 @@ internal val InstalledPlugin.originLabel get() = installKind?.title ?: "本地�
 
 private const val STALE = "仅供查看。请检查设备时间或更新索引。既有安全撤回仍生效。"
 private const val DAMAGED = "无法确认已保存的来源和历史撤回。该目录下的安装项已隔离，其他来源不受影响。"
-
-private class Listing(val entry: CatalogEntry, val kind: CatalogKind, state: PluginState) {
-    val installed = state.plugins.find { it.pkg.id == entry.id }
-    val restriction = when {
-        entry.status == "revoked" -> "安全撤回" to entry.reason
-        entry.status == "delisted" -> "普通下架" to "停止分发，已安装的安全版本可继续使用。\n${entry.reason}"
-        !entry.compatible -> "不兼容" to "当前宿主支持 API 1 至 ${PluginCodec.API}，请核对版本范围、依赖和权限。"
-        entry.id in state.quarantined -> "已隔离" to "请先检查并移除标识相同的损坏记录。"
-        installed == null -> null
-        installed.installKind == null -> "本地安装" to "目录版本不能覆盖本地安装的插件。"
-        installed.installKind != kind || installed.pkg.source != entry.source ->
-            "来源冲突" to "安装来源不同，无法覆盖已安装的版本。"
-        installed.blocked && installed.pkg.version == entry.version -> "已隔离" to "请在详情中检查隔离原因和恢复方式。"
-        installed.pkg.version == entry.version -> "已安装" to "此版本已安装。"
-        PluginCodec.version(installed.pkg.version) > PluginCodec.version(entry.version) ->
-            "本机版本较新" to "不能降级安装，请在${kind.itemName}详情中查看回滚选项。"
-        else -> null
-    }
-    val upgrade = installed != null && restriction == null
-    val skipped = upgrade && installed?.blocked != true && state.directory(kind).isSkipped(entry)
-    val label = when {
-        restriction != null -> restriction.first
-        skipped -> "已跳过"
-        upgrade -> "可升级"
-        else -> "未安装"
-    }
-}
-
-private fun PluginState.listings(kind: CatalogKind): List<Listing> {
-    val directory = directory(kind)
-    return directory.catalog?.entries.orEmpty().filter { it.channel == directory.channel }
-        .map { Listing(it, kind, this) }
-}
-
-private fun PluginState.listingFor(plugin: InstalledPlugin): Listing? {
-    val kind = plugin.installKind ?: return null
-    val directory = directory(kind)
-    if (directory.catalogDamaged) return null
-    val entry = directory.catalog?.entries?.find { it.channel == directory.channel && it.id == plugin.pkg.id }
-    return entry?.let { Listing(it, kind, this) }
-}
-
-/** Callers also check freshness using the shared screen clock. */
-internal fun PluginState.updateFor(plugin: InstalledPlugin): CatalogEntry? =
-    listingFor(plugin)?.takeIf { it.upgrade && !it.skipped }?.entry
 
 @Composable
 internal fun InstalledCatalogRelease(
@@ -278,6 +233,39 @@ private fun CheckingDocument() {
 }
 
 @Composable
+internal fun CatalogChecks(
+    kind: CatalogKind,
+    snapshot: CatalogSnapshot,
+    indexUrl: String?,
+    reading: Boolean,
+    interactive: Boolean,
+    pick: (PluginDocument) -> Unit,
+    onOnline: (PluginDocument, String) -> Unit,
+) {
+    if (reading) CheckingDocument() else {
+        val document = PluginDocument.Index(kind)
+        if (indexUrl != null) {
+            val hint = when {
+                kind == CatalogKind.Official -> "检查 GitHub Releases，确认后更新目录。组件需单独安装。"
+                snapshot.signed -> "仅获取目录，确认后才会更新本机索引。"
+                else -> "未签名的在线目录只能从原地址更新。请先核对来源，再确认更新。"
+            }
+            SettingNavRow("检查更新", hint) {
+                if (interactive) onOnline(document, indexUrl)
+            }
+        }
+        if (indexUrl == null || snapshot.signed) {
+            if (indexUrl != null) SettingsRowDivider()
+            val hint = if (indexUrl == null) "当前为离线目录。如需改用在线地址，请返回社区插件页并解除目录绑定。"
+                else "保留在线地址，不会自动安装或升级${kind.itemName}。"
+            SettingNavRow("从文件更新索引", hint) {
+                if (interactive) pick(document)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CatalogBrowser(
     state: PluginState,
     fresh: Boolean,
@@ -317,27 +305,7 @@ internal fun CatalogBrowser(
             }
         }
         SettingsRowDivider()
-        if (reading) CheckingDocument() else {
-            val document = PluginDocument.Index(kind)
-            if (indexUrl != null) {
-                val hint = when {
-                    kind == CatalogKind.Official -> "检查 GitHub Releases，确认后更新目录。组件需单独安装。"
-                    snapshot.signed -> "仅获取目录，确认后才会更新本机索引。"
-                    else -> "未签名的在线目录只能从原地址更新。请先核对来源，再确认更新。"
-                }
-                SettingNavRow("检查更新", hint) {
-                    if (interactive) onOnline(document, indexUrl)
-                }
-            }
-            if (indexUrl == null || snapshot.signed) {
-                if (indexUrl != null) SettingsRowDivider()
-                val hint = if (indexUrl == null) "当前为离线目录。如需改用在线地址，请返回社区插件页并解除目录绑定。"
-                    else "保留在线地址，不会自动安装或升级${kind.itemName}。"
-                SettingNavRow("从文件更新索引", hint) {
-                    if (interactive) pick(document)
-                }
-            }
-        }
+        CatalogChecks(kind, snapshot, indexUrl, reading, interactive, pick, onOnline)
     }
     // Keep an expanded update in place when the user skips or restores its reminder.
     val listings = remember(state, kind) { state.listings(kind).sortedByDescending { it.upgrade } }
@@ -425,7 +393,7 @@ internal fun CatalogBrowser(
 }
 
 @Composable
-private fun CatalogRelease(
+internal fun CatalogRelease(
     item: Listing,
     fresh: Boolean,
     interactive: Boolean,
@@ -448,9 +416,9 @@ private fun CatalogRelease(
     val permissions = entry.permissions.joinToString("、", transform = ::permissionName).ifEmpty { "无" }
     SettingsRow("声明权限 · $permissions", subtitle = "作者说明的数据用途\n${entry.dataUse}")
     SettingsRow("更新于 ${catalogTime(entry.updatedAtMillis)}", subtitle = entry.changes)
-    SettingsRow("宿主 API ${entry.apiMin}–${entry.apiMax}", subtitle = "最低安全版本 ${entry.minSafeVersion}")
-    if (entry.revokedVersions.isNotEmpty()) {
-        SettingsRow("已安全撤回", subtitle = entry.revokedVersions.joinToString("、"))
+    SettingsRow("宿主 API ${entry.apiMin}–${entry.apiMax}", subtitle = "跨渠道最低安全版本 ${item.minimum}")
+    if (item.withdrawn.isNotEmpty()) {
+        SettingsRow("跨渠道安全撤回", subtitle = item.withdrawn.joinToString("、"))
     }
     SelectionContainer {
         SettingsRow("${entry.file} · ${entry.size} 字节", subtitle = "SHA-256\n${entry.sha256}")

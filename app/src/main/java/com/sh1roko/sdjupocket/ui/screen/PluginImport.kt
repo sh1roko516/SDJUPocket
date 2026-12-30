@@ -282,6 +282,7 @@ internal fun CatalogImportPreview(
             }
         }
     }
+    CatalogDiff(snapshot, previous, kind, state)
     SettingsSection("导入到当前账号") {
         if (!fresh) {
             SettingsRow("目录已失效", subtitle = "请检查系统时间，或返回并选择有效期内的索引。")
