@@ -1,0 +1,8 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="26dp" />
+    <gradient
+        android:angle="45"
+        android:startColor="@color/subscription_widget_paper"
+        android:centerColor="@color/subscription_widget_paper"
+        android:endColor="@color/subscription_widget_tint" />
+</shape>

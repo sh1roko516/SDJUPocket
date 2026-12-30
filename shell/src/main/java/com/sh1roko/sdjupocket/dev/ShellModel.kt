@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import android.net.Uri
@@ -141,6 +144,27 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { ChaoxingReminders.refresh(app, shelf) }
             }
         }
+        // Observe committed writes as well as campus snapshots which can be replaced
+        // without a service transaction. A background read never commits its own state.
+        viewModelScope.launch(Dispatchers.IO) {
+            var previous: SurfaceBindings? = null
+            val loaded = state.mapNotNull { it.inventory }.distinctUntilChangedBy { it.revision to it.surfaces }
+            combine(loaded, servicePublications, ExtensionShelf.campusChanges) { inventory, _, _ -> inventory.surfaces }
+                .collectLatest { bindings ->
+                    // Collapse bursts of local writes, but never defer removal of a grant.
+                    if (bindings == previous) delay(500)
+                    if (previous == null || !bindings.empty || bindings != previous) {
+                        try {
+                            BackgroundSubscriptions.changed(app, shelf, previous)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            BackgroundSubscriptions.request(app)
+                        }
+                    }
+                    previous = bindings
+                }
+        }
         // A different activity can revoke a grant, switch accounts or uninstall the current plugin.
         viewModelScope.launch {
             ExtensionShelf.revisions.collect { discardStaleInventory() }
@@ -187,6 +211,14 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setSurface(entry: Entry, shown: ShellState, surface: Surface, enable: Boolean, lead: Int = 10) {
+        val inventory = shown.inventory ?: return
+        if (state.value !== shown || shown.busy || shown.preview != null) return
+        runIo { before ->
+            before.copy(inventory = shelf.setSurface(entry, surface, enable, lead, inventory.revision))
+        }
+    }
+
     fun overviewFeed(entry: Entry, revision: Long) =
         SubscriptionFeed(ServiceSubscription.Overview(entry, revision)) { subscription, manual ->
             services.read(subscription, manual)
@@ -204,11 +236,32 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshReminders() {
         if (state.value.inventory != null) viewModelScope.launch(Dispatchers.IO) {
-            ChaoxingReminders.refresh(getApplication(), shelf)
+            val app = getApplication<Application>()
+            ChaoxingReminders.refresh(app, shelf)
+            if (state.value.inventory?.surfaces?.reminders?.isNotEmpty() == true) {
+                BackgroundSubscriptions.request(app)
+            }
         }
     }
 
     fun openReminder(intent: Intent) {
+        if (intent.action == OPEN_SURFACE) {
+            val ticket = intent.getStringExtra(HANDLE) ?: return
+            viewModelScope.launch {
+                val loaded = state.first { !it.busy && (it.inventory != null || it.error != null) }
+                val inventory = loaded.inventory ?: return@launch
+                val grant = inventory.surfaces.run {
+                    listOfNotNull(widget).plus(reminders.values).singleOrNull { it.ticket == ticket }
+                } ?: return@launch
+                if (!loaded.home || inventory.revision != ExtensionShelf.revisions.value) return@launch
+                val entry = inventory.entries.singleOrNull { it.digest == grant.owner } ?: return@launch
+                if (entry.isPage) {
+                    state.value = loaded.copy(selected = entry, direct = true, error = null)
+                    compute()
+                } else open(entry)
+            }
+            return
+        }
         if (intent.action != CHAOXING_REMINDER_OPEN) return
         viewModelScope.launch {
             val loaded = state.first { !it.busy && (it.inventory != null || it.error != null) }

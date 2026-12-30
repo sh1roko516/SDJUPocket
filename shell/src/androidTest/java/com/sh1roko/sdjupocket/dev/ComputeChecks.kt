@@ -10,7 +10,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Explicitly invoked on a test device. Never shipped in either application APK. */
 class ComputeChecks : Instrumentation() {
+    private var checkNotices = false
+
     override fun onCreate(arguments: Bundle?) {
+        checkNotices = arguments?.getString("localNotices") == "1"
         super.onCreate(arguments)
         start()
     }
@@ -370,9 +373,14 @@ class ComputeChecks : Instrumentation() {
                         checks.add(current)
                     }
                     verifyScheduleWorkspace()
-                    current = "campus term, overview cache and refresh, revocation"
+                    current = "campus term, overview, widget, reminders across weeks, revocation"
                     verifyCampusSchedule(shelf, runtime, install("schedule.jwgl"), campusFixture)
                     checks.add(current)
+                    if (checkNotices) {
+                        current = "local notifications and dismissal"
+                        verifyLocalNotices(targetContext)
+                        checks.add(current)
+                    }
                     current = "chaoxing guest and grant"
                     val chaoxing = install("adapter.chaoxing")
                     suspend fun chaoxingFrame(event: PageInteraction? = null): ComputeResult.Page {

@@ -30,6 +30,7 @@ internal fun Entry.localAccess(): String = listOfNotNull(
 internal fun Entry.summary() = listOfNotNull(
     "原生页面".takeIf { isPage },
     "概览卡片".takeIf { supportsOverview },
+    "事件提醒".takeIf { supportsReminders },
     "本地服务".takeIf { isService && !isPage && spec.requests.isEmpty() },
     spec.requests.size.takeIf { it > 0 }?.let { "$it 项学校权限" },
     spec.settings.size.takeIf { it > 0 }?.let { "$it 项设置" },
@@ -151,6 +152,7 @@ private fun Preferences(page: SettingsPage.Plugin, state: ShellState, model: She
         if (spec.settings.any { it.type == "text" }) Hint("仅用于普通偏好，请勿填写账号、密码或密钥。")
     }
     if (item.supportsOverview) OverviewPreference(item, state, model)
+    SurfaceSettings(item, state, model)
     if (item.supportsBackup && item.enabled && !config.damaged) {
         key(item.digest, inventory.revision) { PluginBackupSection(item, state, model) }
     }

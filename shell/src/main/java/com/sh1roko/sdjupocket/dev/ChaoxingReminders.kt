@@ -45,7 +45,7 @@ internal object ChaoxingReminders {
     fun change(
         context: Context, shelf: ExtensionShelf, reviewed: Inventory, entry: Entry,
         previous: ChaoxingReminderScope?, enable: Boolean,
-    ): Boolean = ExtensionShelf.withChaoxingReminderLock {
+    ): Boolean = ExtensionShelf.withShelfLock {
         try {
             val scope = requireNotNull(reviewed.chaoxingReminderScope(entry))
             val inventory = shelf.load()
@@ -69,7 +69,7 @@ internal object ChaoxingReminders {
     }
 
     fun refresh(context: Context, shelf: ExtensionShelf? = null) {
-        ExtensionShelf.withChaoxingReminderLock {
+        ExtensionShelf.withShelfLock {
             try {
                 current.value = dispatch(context, shelf)
             } catch (_: Exception) {
@@ -121,7 +121,7 @@ internal object ChaoxingReminders {
     /** ShellActivity is exported. An action, an ID or a stale tap alone cannot launch a reader. */
     fun consume(context: Context, intent: Intent, shelf: ExtensionShelf, inventory: Inventory): Entry? {
         if (intent.action != CHAOXING_REMINDER_OPEN) return null
-        return ExtensionShelf.withChaoxingReminderLock {
+        return ExtensionShelf.withShelfLock {
             try {
                 val files = store(context)
                 val state = requireNotNull(files.read())

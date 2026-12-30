@@ -131,24 +131,54 @@ function utf8Size(value) {
   return bytes;
 }
 var overviewCapability = "local.overview@1";
+var reminderCapability = "local.reminders@1";
+function isSubscription(capability) {
+  return capability === overviewCapability || capability === reminderCapability;
+}
 function time(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 253402300799999;
 }
 function fields2(value, allowed) {
   return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => allowed.includes(key));
 }
-function readOverviewRequest(payload) {
-  if (typeof payload !== "string" || payload.length > 64) throw new TypeError("Invalid overview request");
+function readSubscription(payload, allowed) {
+  if (typeof payload !== "string" || payload.length > 64) throw new TypeError("Invalid subscription request");
   const request4 = JSON.parse(payload);
-  if (fields2(request4, ["now", "refresh"]) && time(request4.now) && typeof request4.refresh === "boolean" && JSON.stringify(request4) === payload) {
-    return Object.freeze({ now: request4.now, refresh: request4.refresh });
+  if (!fields2(request4, allowed) || !time(request4.now) || JSON.stringify(request4) !== payload) {
+    throw new TypeError("Invalid subscription request");
   }
-  throw new TypeError("Invalid overview request");
+  return { now: request4.now, fields: request4 };
+}
+function serialized(snapshot) {
+  const text2 = JSON.stringify(snapshot);
+  if (!text2 || utf8Size(text2) > 4096) throw new TypeError("Invalid subscription size");
+  return { text: text2, value: JSON.parse(text2) };
+}
+function readReminderRequest(payload) {
+  const { now } = readSubscription(payload, ["now"]);
+  return Object.freeze({ now });
+}
+function encodeReminders(list2, now) {
+  const { text: text2, value } = serialized(list2);
+  if (!fields2(value, ["events"]) || !Array.isArray(value.events) || value.events.length > 10) {
+    throw new TypeError("Invalid reminder list");
+  }
+  const ids = /* @__PURE__ */ new Set();
+  for (const event of value.events) {
+    if (!fields2(event, ["id", "at", "title", "detail"]) || typeof event.id !== "string" || !/^[a-zA-Z0-9_.:-]{1,72}$/.test(event.id) || ids.has(event.id) || !time(event.at) || event.at <= now || event.at > now + 864e5 || !isLabel(event.title, 64) || "detail" in event && !isLabel(event.detail, 72)) {
+      throw new TypeError("Invalid reminder event");
+    }
+    ids.add(event.id);
+  }
+  return text2;
+}
+function readOverviewRequest(payload) {
+  const { now, fields: { refresh } } = readSubscription(payload, ["now", "refresh"]);
+  if (typeof refresh !== "boolean") throw new TypeError("Invalid overview request");
+  return Object.freeze({ now, refresh });
 }
 function encodeOverview(card2) {
-  const text2 = JSON.stringify(card2);
-  if (!text2 || utf8Size(text2) > 4096) throw new TypeError("Invalid overview size");
-  const value = JSON.parse(text2);
+  const { text: text2, value } = serialized(card2);
   if (!fields2(value, ["title", "subtitle", "rows", "footer", "updatedAt"]) || !isLabel(value.title, 24) || !Array.isArray(value.rows) || value.rows.length > 5 || !value.rows.length && !("subtitle" in value) || "subtitle" in value && !isLabel(value.subtitle, 72) || "footer" in value && !isLabel(value.footer, 72) || "updatedAt" in value && !time(value.updatedAt)) throw new TypeError("Invalid overview card");
   for (const row of value.rows) {
     if (!fields2(row, ["label", "title", "detail"]) || !isLabel(row.label, 16) || !isLabel(row.title, 64) || "detail" in row && !isLabel(row.detail, 72)) throw new TypeError("Invalid overview row");
@@ -171,7 +201,7 @@ function isSource(value) {
 }
 function connect(settings, exchange, trial) {
   async function send(request4) {
-    if (request4.capability === overviewCapability) throw new ServiceError("unsupported_service");
+    if (isSubscription(request4.capability)) throw new ServiceError("unsupported_service");
     if (trial && (request4.capability !== trial.capability || request4.op !== "sources" && request4.op !== "call")) {
       throw new ServiceError("trial_denied");
     }
@@ -268,14 +298,18 @@ function connect(settings, exchange, trial) {
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
-    if (input.kind === "subscription" || input.capability === overviewCapability) {
-      if (input.kind !== "subscription" || input.capability !== overviewCapability || !plugin.overview) {
-        throw new ServiceError("unsupported_service");
-      }
-      const request4 = readOverviewRequest(input.payload);
+    if (input.kind === "subscription" || isSubscription(input.capability)) {
+      if (input.kind !== "subscription") throw new ServiceError("unsupported_service");
       const { settings, storage, call, callSource, sources, sourceRevision } = connect(input.settings, exchange);
       const ctx = Object.freeze({ settings, get: storage.get, call, callSource, sources, sourceRevision });
-      return encodeOverview(await plugin.overview(ctx, request4));
+      if (input.capability === overviewCapability && plugin.overview) {
+        return encodeOverview(await plugin.overview(ctx, readOverviewRequest(input.payload)));
+      }
+      if (input.capability === reminderCapability && plugin.reminders) {
+        const request4 = readReminderRequest(input.payload);
+        return encodeReminders(await plugin.reminders(ctx, request4), request4.now);
+      }
+      throw new ServiceError("unsupported_service");
     }
     if (input.kind === "backup" || input.capability === "local.backup@1") {
       if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
@@ -494,6 +528,7 @@ function definePage(page) {
       call: page.call,
       trial: page.trial,
       overview: page.overview,
+      reminders: page.reminders,
       async run(context) {
         const event = readEvent(input.payload);
         const frame3 = JSON.stringify(await page.render(context, event));
@@ -815,6 +850,7 @@ function frame(view, ...sections) {
 }
 var days = Array.from("一二三四五六日", (day) => "周" + day);
 var dayMs = 864e5;
+var campusOffset = 8 * 36e5;
 var midnight = (date2) => Date.parse(date2 + "T00:00:00Z");
 var monday = (start, week) => midnight(start) + (week - 1) * 7 * dayMs;
 function date(value) {
@@ -839,7 +875,7 @@ function weekState({ data: { week, weeks, start, term, terms }, version }) {
   return { week, weeks, version, start, ...terms && { term } };
 }
 function campusDay(now = Date.now()) {
-  return Math.floor((now + 8 * 36e5) / dayMs) * dayMs;
+  return Math.floor((now + campusOffset) / dayMs) * dayMs;
 }
 function currentWeek(start, weeks) {
   const week = Math.floor((campusDay() - midnight(start)) / (7 * dayMs)) + 1;
@@ -1228,23 +1264,52 @@ function submission(view, values2) {
   check5(day && first && last);
   return { id: id2, target, kind, weeks, course: { name, room, teacher, day, first, last } };
 }
+async function readWeek(ctx, week, first, refresh = false) {
+  const reply4 = await ctx.call(scheduleWorkspace, {
+    op: "week",
+    week,
+    ...refresh && { refresh },
+    ...first?.terms && { term: first.term }
+  });
+  if (reply4.op === "error") return reply4;
+  if (reply4.op !== "week" || first && (reply4.data.start !== first.start || reply4.data.term !== first.term || reply4.data.weeks !== first.weeks)) {
+    throw new TypeError("Academic term changed");
+  }
+  return reply4;
+}
+function semesterDay(data, now) {
+  return (campusDay(now) - Date.parse(data.start + "T00:00:00Z")) / dayMs;
+}
+function lessonsOn(data, day, identity2) {
+  const seen = /* @__PURE__ */ new Set();
+  const lessons = data.courses.filter((course3) => course3.day === day).map((course3) => {
+    const [start, end] = timeRange(course3).split("-");
+    return { course: course3, start: start || times[course3.first - 1]?.slice(0, 5), end };
+  }).filter(({ start, course: course3 }) => {
+    if (!identity2) return true;
+    const key = start + ":" + identity2(course3);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).sort((a, b) => {
+    if (a.start === b.start) return chronological(a.course, b.course);
+    return (a.start ?? "24:00") < (b.start ?? "24:00") ? -1 : 1;
+  });
+  return lessons.map(({ course: course3, start, end }) => {
+    const clash = lessons.some((other) => other.course !== course3 && (start && end && other.start && other.end ? start < other.end && other.start < end : course3.first <= other.course.last && other.course.first <= course3.last));
+    return { course: course3, start, clash };
+  });
+}
 var title = "今日课程";
 function dateLabel(day) {
   const date2 = new Date(day * dayMs);
   return `${date2.getUTCMonth() + 1}/${date2.getUTCDate()} 周${"日一二三四五六"[date2.getUTCDay()]}`;
 }
-function card(reply4, request4, day, status) {
-  const { data: { courses, updatedAt } } = reply4;
-  const lessons = courses.filter((course3) => course3.day === day).map((course3) => {
-    const [start, end] = timeRange(course3).split("-");
-    return { course: course3, start: start || times[course3.first - 1]?.slice(0, 5), end };
-  }).sort((a, b) => {
-    if (a.start === b.start) return chronological(a.course, b.course);
-    return (a.start ?? "24:00") < (b.start ?? "24:00") ? -1 : 1;
-  });
-  const rows = lessons.slice(0, 5).map(({ course: course3, start, end }) => {
+function card(reply4, request4, day, status, heading = title) {
+  const { updatedAt } = reply4.data;
+  const lessons = lessonsOn(reply4.data, day);
+  const rows = lessons.slice(0, 5).map(({ course: course3, start, clash }) => {
     const label3 = start ?? `第${course3.first}节`;
-    const clash = lessons.some((other) => other.course !== course3 && (start && end && other.start && other.end ? start < other.end && other.start < end : course3.first <= other.course.last && other.course.first <= course3.last));
     const detail2 = [course3.room, clash ? "时间冲突" : ""].filter(Boolean).join(" · ");
     return { label: label3, title: shorten(course3.name), ...detail2 && { detail: detail2 } };
   });
@@ -1255,38 +1320,64 @@ function card(reply4, request4, day, status) {
     updatedAt && request4.now - updatedAt >= dayMs ? "超过 24 小时未更新" : ""
   ].filter(Boolean).join(" · ");
   const subtitle = status + (lessons.length ? ` · 共 ${lessons.length} 门课` : day ? " · 今天没有课" : "");
-  return { title, subtitle, rows, ...footer && { footer }, ...updatedAt && { updatedAt } };
+  return { title: heading, subtitle, rows, ...footer && { footer }, ...updatedAt && { updatedAt } };
 }
 async function overview(ctx, request4) {
-  const refresh = request4.refresh ? { refresh: true } : {};
-  const first = await ctx.call(scheduleWorkspace, { op: "week", week: 1, ...refresh });
+  const first = await readWeek(ctx, 1, void 0, request4.refresh);
   if (first.op === "error") return { title, subtitle: shorten(first.message, 72), rows: [] };
-  if (first.op !== "week") throw new TypeError("Missing academic term");
-  const { term, start, weeks, terms, courses } = first.data;
-  const today = campusDay(request4.now) / dayMs;
-  const monday2 = Date.parse(start + "T00:00:00Z") / dayMs;
-  const elapsed = today - monday2;
+  const { term, weeks, terms, courses } = first.data;
+  const elapsed = semesterDay(first.data, request4.now);
   if (elapsed < 0) {
+    const monday2 = Date.parse(first.data.start + "T00:00:00Z") / dayMs;
     const day = [...courses].sort(chronological)[0]?.day;
-    if (day === 1) return card(first, request4, day, dateLabel(monday2) + " · 开学日预览");
+    if (day === 1) return card(first, request4, day, dateLabel(monday2), "开学预览");
     const preview = day ? " · 预览 " + dateLabel(monday2 + day - 1) : " · 首周没有课";
-    return card(first, request4, day ?? 0, dateLabel(monday2) + " 开学" + preview);
+    return card(first, request4, day ?? 0, dateLabel(monday2) + " 开学" + preview, "开学预览");
   }
   if (elapsed >= weeks * 7) {
-    return card(first, request4, 0, term + "已结束" + (terms && terms.length > 1 ? "，请切换学期" : ""));
+    return card(first, request4, 0, term + "已结束" + (terms && terms.length > 1 ? "，请切换学期" : ""), "学期课程");
   }
   const week = Math.floor(elapsed / 7) + 1;
-  const reply4 = week === 1 ? first : await ctx.call(scheduleWorkspace, {
-    op: "week",
-    week,
-    ...refresh,
-    ...terms && { term }
-  });
+  const reply4 = week === 1 ? first : await readWeek(ctx, week, first.data, request4.refresh);
   if (reply4.op === "error") return { title, subtitle: shorten(reply4.message, 72), rows: [] };
-  if (reply4.op !== "week" || reply4.data.start !== start || reply4.data.term !== term || reply4.data.weeks !== weeks) {
-    throw new TypeError("Academic term changed");
+  return card(reply4, request4, elapsed % 7 + 1, `${dateLabel(campusDay(request4.now) / dayMs)} · 第 ${week} 周`);
+}
+var identity = (course3) => JSON.stringify([course3.name, course3.teacher, course3.room]);
+function occurrence(at, course3) {
+  const text2 = identity(course3);
+  let hash = 2166136261;
+  for (let i = 0; i < text2.length; i++) hash = Math.imul(hash ^ text2.charCodeAt(i), 16777619);
+  return `lesson.${at.toString(36)}.${(hash >>> 0).toString(36)}`;
+}
+async function reminders(ctx, { now }) {
+  const first = await readWeek(ctx, 1);
+  if (first.op === "error") throw new TypeError("Schedule unavailable");
+  const elapsed = semesterDay(first.data, now);
+  const midnight2 = campusDay(now) - campusOffset;
+  const events = [];
+  let week = first.data;
+  for (const offset of [0, 1]) {
+    const day = elapsed + offset;
+    if (day < 0 || day >= first.data.weeks * 7) continue;
+    const target = Math.floor(day / 7) + 1;
+    if (week.week !== target) {
+      const reply4 = await readWeek(ctx, target, first.data);
+      if (reply4.op === "error") throw new TypeError("Schedule unavailable");
+      week = reply4.data;
+    }
+    for (const { course: course3, start, clash } of lessonsOn(week, day % 7 + 1, identity)) {
+      if (!start) continue;
+      const [hours, minutes] = start.split(":").map(Number);
+      const at = midnight2 + offset * dayMs + (hours * 60 + minutes) * 6e4;
+      if (at <= now || at > now + dayMs) continue;
+      let id2 = occurrence(at, course3);
+      while (events.some((event) => event.id === id2)) id2 += "_";
+      const detail2 = [start, shorten(course3.room, 32), clash ? "时间冲突" : ""].filter(Boolean).join(" · ");
+      events.push({ id: id2, at, title: shorten(course3.name), detail: detail2 });
+      if (events.length === 10) return { events };
+    }
   }
-  return card(reply4, request4, elapsed % 7 + 1, `${dateLabel(today)} · 第 ${week} 周`);
+  return { events };
 }
 var ReadError = class extends Error {
 };
@@ -1527,6 +1618,7 @@ async function render(ctx, event) {
 }
 var invoke = definePage({
   overview,
+  reminders,
   async trial(ctx, capability) {
     if (capability !== scheduleWorkspace.capability) throw new ServiceError("unsupported_service");
     const reply4 = await ctx.call(scheduleWorkspace, { op: "week", week: 1 });

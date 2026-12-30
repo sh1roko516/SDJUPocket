@@ -89,7 +89,27 @@ internal suspend fun verifyCampusSchedule(
     gateway.offlineMiss = false
     check(lessons(monday + 7 * 86_400_000L, manual = true).rows.size == 5)
     check(gateway.network == 1)
+
+    // Desktop and reminder grants do not require a foreground card. Exercise the real
+    // packages and isolated provider chain at a deterministic campus date.
+    shelf.subscribe(page, false, subscribed.revision)
+    shelf.setSurface(page, Surface.WIDGET, true, 0, shelf.load().revision)
+    val active = shelf.setSurface(page, Surface.REMINDERS, true, 10, shelf.load().revision)
+    check(active.overview.isEmpty())
+    val widget = ServiceSubscription.Widget(page, active.revision)
+    val alarms = ServiceSubscription.Reminders(page, active.revision)
+    val home = runtime.read(widget, now = monday)
+    check(home is Reading.Ready && home.value == firstDay) { "widget: $home" }
+    val record = runtime.read(alarms, now = monday)
+    check(record is Reading.Ready && record.value.single().let {
+        it.title == "春季实训" && it.at == monday + 30 * 60_000L && it.detail?.contains("A101") == true
+    }) { "events: $record" }
+    val sunday = monday + 13 * 86_400_000L + 6 * 3_600_000L
+    val across = runtime.read(alarms, now = sunday)
+    check(across is Reading.Ready && across.value.any { it.title == "春季实训" }) { "cross week: $across" }
+    check(gateway.network == 1)
     shelf.allowQuery(adapter, jwglRead, false, sid)
+    check(shelf.load().surfaces.empty && runtime.read(alarms) is Reading.Failed && runtime.read(widget) is Reading.Failed)
     check(shelf.load().overview.isEmpty() && runtime.read(card) is Reading.Failed)
     check(runtime.run(page) == ComputeResult.Failure.SCHOOL_DENIED)
     shelf.useAccount(null)

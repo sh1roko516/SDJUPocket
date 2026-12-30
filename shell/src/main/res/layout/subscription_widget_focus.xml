@@ -1,0 +1,30 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:gravity="center_vertical"
+    android:orientation="vertical">
+    <TextView
+        android:id="@+id/subscription_widget_label"
+        style="@style/subscription_widget_text"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="@color/subscription_widget_accent"
+        android:textSize="34sp" />
+    <TextView
+        android:id="@+id/subscription_widget_item"
+        style="@style/subscription_widget_text"
+        android:layout_marginTop="6dp"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="2"
+        android:textColor="@color/subscription_widget_ink"
+        android:textSize="20sp" />
+    <TextView
+        android:id="@+id/subscription_widget_detail"
+        style="@style/subscription_widget_text"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/subscription_widget_chip"
+        android:paddingHorizontal="9dp"
+        android:paddingVertical="3dp"
+        android:textColor="@color/subscription_widget_accent"
+        android:textSize="13sp" />
+</LinearLayout>

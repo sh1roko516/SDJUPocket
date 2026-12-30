@@ -437,6 +437,7 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
             if (!installing && !state.running && entry.supportsOverview) {
                 OverviewPreference(entry, state, model)
             }
+            if (!installing && !state.running) SurfaceSettings(entry, state, model)
             if (previous != null && !state.running) {
                 PageUpdatePanel(
                     inventory, entry, previous, rollback = true, busy = state.busy,
