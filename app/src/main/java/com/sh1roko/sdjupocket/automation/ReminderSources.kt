@@ -2,7 +2,9 @@ package com.sh1roko.sdjupocket.automation
 
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.data.model.ElecReading
+import com.sh1roko.sdjupocket.data.model.ScheduleEntry
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
@@ -81,16 +83,27 @@ private inline fun <T> readLocal(block: () -> T?): T? = try {
     null
 }
 
+/** Each layer ages independently. A duplicate must keep the first valid source's reminder identity. */
+private fun ScheduleProjection.reminderEntries(date: LocalDate, now: Long): List<ScheduleEntry>? {
+    fun valid(layer: ScheduleProjection) = layer.updatedAt in 1L..now &&
+        (layer.origin != ScheduleOrigin.SCHOOL || now - layer.updatedAt < 7 * DAY_MS)
+
+    val merged = rules.merged ?: return if (valid(this)) entriesOn(date) else null
+    val active = merged.layers.filter(::valid).map { it.origin }
+    if (active.isEmpty()) return null
+    return merged.mergedOn(date).mapNotNull { lesson ->
+        lesson.originals.entries.firstOrNull { it.key in active }?.value
+    }.sortedBy { it.startTime }
+}
+
 internal fun courseReminders(
     now: Long, window: ScheduleWindow, school: SchoolId = SchoolId.Sdju,
 ): List<ReminderItem>? {
     val zone = window.schoolCalendar.zone
     val today = campusDate(now, zone)
     val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
-        val projection = window[date] ?: return@mapNotNull null
-        if (projection.updatedAt !in 1L..now) return@mapNotNull null
-        if (projection.origin == ScheduleOrigin.SCHOOL && now - projection.updatedAt >= 7 * DAY_MS) return@mapNotNull null
-        projection.entriesOn(date).mapNotNull lesson@{ entry ->
+        val entries = window[date]?.reminderEntries(date, now) ?: return@mapNotNull null
+        entries.mapNotNull lesson@{ entry ->
             val start = try {
                 LocalTime.parse(entry.startTime)
             } catch (_: DateTimeParseException) {

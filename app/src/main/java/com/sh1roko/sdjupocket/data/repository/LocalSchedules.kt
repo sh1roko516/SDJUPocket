@@ -20,7 +20,10 @@ internal data class LocalSchedules(
     val active: ScheduleOrigin = ScheduleOrigin.SCHOOL,
     val manual: LocalTimetable? = null,
     val ics: LocalTimetable? = null,
-)
+    val overlays: List<ScheduleOrigin> = emptyList(),
+) {
+    val order get() = listOf(active) + overlays
+}
 
 internal data class LocalTimetable(
     val semester: Semester,
@@ -49,6 +52,7 @@ internal object LocalSchedulesCodec {
         JSONObject().apply {
             put("term", term.key)
             put("active", data.active.name)
+            if (data.overlays.isNotEmpty()) put("overlays", data.overlays.joinToString(",") { it.name })
             data.manual?.let { put("manual", it.json(calendar)) }
             data.ics?.let { put("ics", it.json(calendar)) }
         }.toString().also(SchedulePayload::checkSize)
@@ -58,9 +62,14 @@ internal object LocalSchedulesCodec {
         SchedulePayload.checkSize(raw)
         val root = boundedJsonObject(raw, maxDepth = 4)
         require(root.get("term") == term.key)
-        require(root.keys().asSequence().all { it == "term" || it == "active" || it == "manual" || it == "ics" })
+        require(root.keys().asSequence().all { it == "term" || it == "active" || it == "manual" || it == "ics" || it == "overlays" })
         LocalSchedules(
             active = ScheduleOrigin.valueOf(root.get("active") as String),
+            overlays = if (root.has("overlays")) {
+                val keys = root.get("overlays") as String
+                require(keys.length in 1..64)
+                keys.split(',').map(ScheduleOrigin::valueOf)
+            } else emptyList(),
             manual = if (root.has("manual")) root.getJSONObject("manual").timetable(calendar) else null,
             ics = if (root.has("ics")) root.getJSONObject("ics").timetable(calendar) else null,
         ).also { it.validate(term, calendar) }
@@ -68,8 +77,9 @@ internal object LocalSchedulesCodec {
 
     private fun LocalSchedules.validate(term: AcademicTerm, calendar: SchoolCalendar) {
         require(calendar.parseKey(term.key) == term)
-        require(active != ScheduleOrigin.MANUAL || manual != null)
-        require(active != ScheduleOrigin.ICS || ics != null)
+        require(order.distinct().size == order.size)
+        require(ScheduleOrigin.MANUAL !in order || manual != null)
+        require(ScheduleOrigin.ICS !in order || ics != null)
         manual?.let { require(it.lessons.isEmpty()) }
         ics?.let { require(it.lessons.isNotEmpty()) }
         for ((semester, lessons, rules) in listOfNotNull(manual, ics)) {

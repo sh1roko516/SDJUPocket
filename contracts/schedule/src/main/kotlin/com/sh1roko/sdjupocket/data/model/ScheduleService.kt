@@ -7,6 +7,26 @@ import java.time.format.DateTimeParseException
 
 enum class ScheduleOrigin(val title: String) { SCHOOL("教务系统"), MANUAL("手动课表"), ICS("ICS 课表") }
 
+/** Original records retain their own week numbers, identifiers and rule ownership. */
+data class MergedLesson(
+    val entry: ScheduleEntry,
+    val originals: Map<ScheduleOrigin, ScheduleEntry>,
+    val conflict: Boolean,
+)
+
+interface ScheduleComposition {
+    val order: List<ScheduleOrigin>
+    val sources: List<ScheduleLoadResult>
+    /** Null excludes school records entirely if their hide/edit rules could not be loaded. */
+    fun project(rows: List<ScheduleRule>?): MergedSchedule
+}
+
+interface MergedSchedule {
+    val layers: List<ScheduleProjection>
+    val lastWeek: Int
+    fun mergedOn(date: LocalDate): List<MergedLesson>
+}
+
 /**
  * 一次课表读取的结果。
  *
@@ -22,15 +42,29 @@ data class ScheduleLoadResult(
     val origin: ScheduleOrigin = ScheduleOrigin.SCHOOL,
     val localRules: List<ScheduleRule> = emptyList(),
     val sourceRevision: Long = 0L,
+    val composition: ScheduleComposition? = null,
 ) {
+    val origins get() = composition?.order ?: listOf(origin)
+    val includesSchool get() = ScheduleOrigin.SCHOOL in origins
+    val hasSchoolData get() = composition?.sources?.any { it.origin == ScheduleOrigin.SCHOOL } ?: includesSchool
+
+    fun coversBeforeRules(date: LocalDate): Boolean =
+        composition?.sources?.any { it.coversBeforeRules(date) }
+            ?: (schedule.semester.weekOf(date) in 1..schedule.totalWeeks)
+
     // Local edits live in this calendar document. Copies get their own index, even at the same revision.
     // School rules can change independently of the document, so always apply the supplied rows there.
-    private val localIndex = if (origin == ScheduleOrigin.SCHOOL) null else lazy {
+    private val localIndex = if (composition != null || origin == ScheduleOrigin.SCHOOL) null else lazy {
         ScheduleRules(localRules, schedule.semester, schedule.calendar)
     }
 
-    internal fun rulesFor(schoolRules: List<ScheduleRule>) =
-        localIndex?.value ?: ScheduleRules(schoolRules, schedule.semester, schedule.calendar)
+    internal fun rulesFor(schoolRules: List<ScheduleRule>?): ScheduleRules {
+        require(schoolRules != null || composition != null || !includesSchool)
+        val merged = composition?.project(schoolRules)
+        return localIndex?.value ?: ScheduleRules(
+            if (merged == null) schoolRules.orEmpty() else emptyList(), schedule.semester, schedule.calendar, merged,
+        )
+    }
 }
 
 /** A single account's cache. readOnly consumers must not migrate, create accounts or sign in. */
@@ -55,10 +89,14 @@ interface ScheduleService {
     suspend fun localWeek(date: LocalDate, includeTomorrow: Boolean = false): ScheduleWindow
 }
 
-class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
+class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>?) {
     val schedule = result.schedule
     val updatedAt = result.updatedAt
     val origin = result.origin
+    val origins = result.origins
+    val includesSchool = result.includesSchool
+    val schoolRulesMissing = result.hasSchoolData && rows == null
+    val hasSchoolData = result.hasSchoolData && !schoolRulesMissing
     val rules = result.rulesFor(rows)
 
     val calendar = schedule.semester.let { semester ->
@@ -66,7 +104,8 @@ class ScheduleProjection(result: ScheduleLoadResult, rows: List<ScheduleRule>) {
         if (weeks == semester.teachingWeeks) semester else semester.copy(teachingWeeks = weeks)
     }
 
-    fun covers(date: LocalDate) = calendar.weekOf(date) in 1..calendar.teachingWeeks
+    fun covers(date: LocalDate): Boolean = rules.merged?.layers?.any { it.covers(date) }
+        ?: (calendar.weekOf(date) in 1..calendar.teachingWeeks)
 
     fun entriesOn(date: LocalDate) = rules.entriesOn(schedule, date).sortedBy { it.startTime }
 }

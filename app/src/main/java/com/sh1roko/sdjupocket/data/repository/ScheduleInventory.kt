@@ -25,19 +25,35 @@ internal class LocalSnapshot(
     private val calendar: SchoolCalendar = SchoolCalendar.Legacy,
     private val providers: ScheduleProviders = ScheduleProviders.Default,
 ) {
-    val result by lazy {
-        val table = providers.selected(data) ?: return@lazy null
-        ScheduleLoadResult(
-            table.index(calendar), revision, fromCache = true, origin = data.active,
-            localRules = table.rules, sourceRevision = revision,
-        )
+    // Resolve only on read. The inventory must still open when a saved registration disappears.
+    private val selected by lazy { providers.resolve(data) }
+    val includesSchool get() = ScheduleProvider.School in selected
+    private val locals by lazy {
+        selected.filterIsInstance<ScheduleProvider.Local>().map { provider ->
+            val table = checkNotNull(provider.read(data))
+            ScheduleLoadResult(
+                table.index(calendar), revision, fromCache = true, origin = provider.origin,
+                localRules = table.rules, sourceRevision = revision,
+            )
+        }
+    }
+
+    val result by lazy { compose(null) }
+
+    fun compose(school: ScheduleLoadResult?): ScheduleLoadResult? {
+        if (data.overlays.isEmpty()) {
+            return if (includesSchool) school?.copy(sourceRevision = revision) else locals.single()
+        }
+        val remote = school.takeIf { includesSchool }
+        val layers = (locals + listOfNotNull(remote)).sortedBy { data.order.indexOf(it.origin) }
+        return CombinedTimetable(data.order, layers).result(calendar, revision, remote)
     }
 }
 
 internal fun LocalSchedules.withRule(
     origin: ScheduleOrigin, edit: ScheduleRuleEdit, providers: ScheduleProviders = ScheduleProviders.Default,
 ): LocalSchedules {
-    require(active == origin)
+    require(origin in order)
     fun LocalTimetable.applyEdit(): LocalTimetable {
         edit.checkCalendar(semester.firstMonday)
         val rule = edit.resolve(rules.find { it.id == edit.id })

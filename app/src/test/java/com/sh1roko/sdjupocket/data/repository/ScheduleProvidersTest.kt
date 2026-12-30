@@ -37,7 +37,8 @@ class ScheduleProvidersTest {
         assertEquals(0, LocalSnapshot(4, switched, providers = reversed).result!!.schedule.size)
         assertEquals(saved, reversed.apply(switched, SourceEdit.Select(ScheduleOrigin.ICS)))
         assertEquals(manual, reversed.apply(switched, SourceEdit.Remove(ScheduleOrigin.ICS)))
-        assertNull(reversed.selected(reversed.apply(saved, SourceEdit.Select(ScheduleOrigin.SCHOOL))))
+        val selected = reversed.apply(saved, SourceEdit.Select(ScheduleOrigin.SCHOOL))
+        assertNull(LocalSnapshot(5, selected, providers = reversed).result)
     }
 
     @Test fun setupAndRemovalAreEnforcedOutsideThePicker() {
@@ -84,7 +85,7 @@ class ScheduleProvidersTest {
         val view = ScheduleInventory(0, LocalSchedules(), null, limited).describe(term)
         assertEquals(ScheduleOrigin.SCHOOL, view.active)
         assertEquals("教务维护中", view.choices.last().unavailable)
-        assertThrows(UnavailableScheduleProvider::class.java) { limited.selected(LocalSchedules()) }
+        assertThrows(UnavailableScheduleProvider::class.java) { limited.resolve(LocalSchedules()) }
         assertEquals(manual, limited.apply(LocalSchedules(), SourceEdit.CreateManual(semester)))
     }
 
