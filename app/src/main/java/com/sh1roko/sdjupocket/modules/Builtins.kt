@@ -331,6 +331,7 @@ private val catalog: Catalog = Catalog().apply {
     with(Builtin.Payment) {
         // Keep payment in the trusted host. Existing workspace IDs must continue to resolve.
         tab("${Builtin.Card.id}/pay", title, "Payment", 30)
+        page("quick", Destination.QuickPayment, title)
         page("style", Destination.DadaStyle, "自定义达达码", namespace = Builtin.Card) { active, back ->
             DadaStyleScreen(back, active)
         }

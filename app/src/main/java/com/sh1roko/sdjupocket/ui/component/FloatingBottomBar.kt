@@ -86,14 +86,15 @@ fun RowScope.FloatingBottomBarItem(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPage: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scale = LocalFloatingBottomBarTabScale.current
     Column(
         modifier
             .semantics(mergeDescendants = true) {
-                this.selected = selected
-                role = Role.Tab
+                if (isPage) this.selected = selected
+                role = if (isPage) Role.Tab else Role.Button
                 onClick {
                     onClick()
                     true
@@ -130,6 +131,7 @@ fun FloatingBottomBar(
     onSelected: (index: Int) -> Unit,
     backdrop: Backdrop?,
     tabsCount: Int,
+    isPage: (Int) -> Boolean = { true },
     isBlurEnabled: Boolean = true,
     content: @Composable RowScope.((Int) -> Unit) -> Unit
 ) {
@@ -159,6 +161,7 @@ fun FloatingBottomBar(
 
     var currentIndex by remember { mutableIntStateOf(selectedIndex) }
     val onSelectedUpdated by rememberUpdatedState(onSelected)
+    val pageAt by rememberUpdatedState(isPage)
 
     fun indexAt(positionX: Float): Int {
         if (tabWidthPx == 0f) return currentIndex
@@ -173,6 +176,7 @@ fun FloatingBottomBar(
         // A fast tap can end while Animatable is still cancelling the previous spring.
         // Decide the tab from the pointer immediately, independently of animation progress.
         var dragPosition = selectedIndex.toFloat()
+        var pressedIndex = selectedIndex
         DampedDragAnimation(
             animationScope = animationScope,
             initialValue = selectedIndex.toFloat(),
@@ -183,17 +187,26 @@ fun FloatingBottomBar(
             canDrag = { offset ->
                 offset.x in 0f..totalWidthPx
             },
+            acceptRelease = { position, size ->
+                // Page swipes remain fluid. Opening a shortcut requires an explicit tap
+                // within the same slot, never a swipe past it or a release above the bar.
+                val target = dragPosition.roundToInt()
+                pageAt(target) || (pressedIndex == target && position.x >= 0 && position.x < size.width &&
+                    position.y >= 0 && position.y < size.height && indexAt(position.x) == target)
+            },
             onDragStarted = { position ->
-                dragPosition = indexAt(position.x).toFloat()
+                pressedIndex = indexAt(position.x)
+                dragPosition = pressedIndex.toFloat()
                 updateValue(dragPosition)
             },
             onDragStopped = {
                 val targetIndex = dragPosition.roundToInt()
                 if (currentIndex != targetIndex) {
-                    currentIndex = targetIndex
+                    if (pageAt(targetIndex)) currentIndex = targetIndex
                     onSelectedUpdated(targetIndex)
                 }
-                if (dragPosition != targetIndex.toFloat()) updateValue(targetIndex.toFloat())
+                // A folder or shortcut never owns the active pill.
+                if (dragPosition != currentIndex.toFloat()) updateValue(currentIndex.toFloat())
                 animationScope.launch {
                     offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
                 }
@@ -230,10 +243,10 @@ fun FloatingBottomBar(
     val activateTab: (Int) -> Unit = { index ->
         if (index in 0 until tabsCount) {
             if (currentIndex != index) {
-                currentIndex = index
+                if (pageAt(index)) currentIndex = index
                 onSelectedUpdated(index)
             }
-            dampedDragAnimation.animateToValue(index.toFloat())
+            dampedDragAnimation.animateToValue(currentIndex.toFloat())
         }
     }
 

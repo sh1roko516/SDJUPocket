@@ -11,6 +11,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.data.local.DadaStyle
+import com.sh1roko.sdjupocket.modules.Builtin
+import com.sh1roko.sdjupocket.ui.component.AnimatedDetailPage
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
+import com.sh1roko.sdjupocket.ui.component.TopBarAction
+import com.sh1roko.sdjupocket.ui.viewmodel.SettingsViewModel
 import com.sh1roko.sdjupocket.ui.component.BusyButtonText
 import com.sh1roko.sdjupocket.ui.component.LoadingHint
 import com.sh1roko.sdjupocket.ui.component.MetricText
@@ -29,6 +34,29 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
+
+/** A shortcut leaves the current tab mounted, including its scroll and calendar position. */
+@Composable
+internal fun QuickPaymentScreen(active: Boolean, back: () -> Unit) {
+    val settings: SettingsViewModel = viewModel(moduleOwner(Builtin.Host))
+    var editing by remember { mutableStateOf(false) }
+    val closeEditor = { editing = false }
+    AnimatedDetailPage(
+        target = editing, isDetail = { it }, previousPage = { false }, active = active,
+        label = "temporary payment style", onBack = closeEditor,
+    ) { editor ->
+        if (editor) {
+            DadaStyleScreen(closeEditor, active && editing)
+        } else {
+            InkScaffold("达达码", back, actions = {
+                TopBarAction("自定义", enabled = active && !editing) { editing = true }
+            }) { padding ->
+                val current by settings.settings.collectAsState()
+                DadaCodeScreen(contentPadding = padding, custom = current.dada, active = active && !editing)
+            }
+        }
+    }
+}
 
 @Composable
 fun DadaCodeScreen(
