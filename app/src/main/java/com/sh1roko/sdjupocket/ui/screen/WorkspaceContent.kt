@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.ui.component.*
+import com.sh1roko.sdjupocket.workspace.CardWidth
 import com.sh1roko.sdjupocket.workspace.Workspace
 import com.sh1roko.sdjupocket.workspace.WorkspaceCard
 import top.yukonga.miuix.kmp.basic.Icon
@@ -73,7 +74,8 @@ internal fun WorkspaceActions(
 @Composable
 internal fun WorkspaceCards(
     owner: String, workspace: Workspace, selection: MutableState<String?>,
-    modules: ModuleSnapshot, scroll: ScrollState, padding: PaddingValues,
+    modules: ModuleSnapshot, rows: List<OverviewGridRow>, supportsGrid: Boolean,
+    scroll: ScrollState, padding: PaddingValues,
     change: (Workspace) -> Unit, remove: (WorkspaceCard) -> Unit,
 ) {
     val cards = workspace.cards
@@ -90,6 +92,9 @@ internal fun WorkspaceCards(
         return if (group.size > 1) "$title ${group.indexOf(card) + 1}" else title
     }
     val canAdd = cards.size < Workspace.MAX_CARDS
+    if (selected == EDIT_GRID) WorkspaceGridDialog(
+        workspace, rows, supportsGrid, ::label, dismiss = { selected = null }, change = change,
+    )
     val current = cards.find { it.instance == selected }
     if (current != null) key(current.instance) {
         val kind = modules.resolveCard(current.type)
@@ -116,6 +121,12 @@ internal fun WorkspaceCards(
                 selected = null
             }
         } else WorkspaceDialog(label(current), { selected = null }) {
+            var sizing by rememberSaveable { mutableStateOf(false) }
+            SettingNavRow("卡片宽度", value = current.width.label) { sizing = true }
+            if (sizing) CardWidthDialog(label(current), current.width, supportsGrid, dismiss = { sizing = false }) {
+                update(current.copy(width = it))
+                sizing = false
+            }
             if (extension != null) {
                 SettingsRow(extension.install.pkg.name, subtitle = "${extension.install.originLabel} · 效果预览")
                 if (configurable) SettingNavRow("显示设置", "仅修改这张卡片") { editing = target }
@@ -146,6 +157,13 @@ internal fun WorkspaceCards(
         }
     }
 
+    if (cards.isNotEmpty()) AppCard(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), insideMargin = PaddingValues(0.dp),
+    ) {
+        SettingNavRow("网格布局", "调整卡片宽度或交换位置", value = "${rows.size} 行") {
+            selected = EDIT_GRID
+        }
+    }
     WorkspaceHint("开关控制显隐。点齿轮调整设置、复制或删除，拖动或点按手柄排序。")
     WorkspaceOrder(cards, scroll, padding, { it.instance }, ::label, { change(workspace.copy(cards = it)) }) { card ->
         val kind = modules.resolveCard(card.type)
@@ -160,7 +178,7 @@ internal fun WorkspaceCards(
         ) {
             if (kind != null) FeatureIcon(kind.icon)
             Text(
-                label(card) + if (!available) " · 暂不可用" else "", Modifier.weight(1f),
+                label(card) + card.width.suffix + if (!available) " · 暂不可用" else "", Modifier.weight(1f),
                 color = if (card.visible && available) colors.onSurface else colors.onSurfaceVariantSummary,
             )
             Switch(checked = card.visible, enabled = available, onCheckedChange = null)
@@ -171,7 +189,7 @@ internal fun WorkspaceCards(
         ) {
             Icon(
                 MiuixIcons.Settings, "管理${label(card)}卡片", Modifier.size(21.dp),
-                tint = if (card.preferences != null || (kind != null && card.options.customized(kind))) {
+                tint = if (card.width != CardWidth.Auto || card.preferences != null || (kind != null && card.options.customized(kind))) {
                     colors.primary
                 } else colors.onSurfaceVariantSummary,
             )

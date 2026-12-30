@@ -23,6 +23,57 @@ class WorkspaceCodecTest {
         assertThrows(IllegalArgumentException::class.java) { block() }
     }
 
+    @Test fun widthsFollowIndividualInstancesIncludingHiddenCardsAndInactivePlans() {
+        val cards = CardWidth.entries.map { width ->
+            WorkspaceCard.create(OverviewItem.Schedule, 1).copy(visible = width != CardWidth.Right, width = width)
+        }
+        val sized = plan.duplicate("下周").copy(cards = cards)
+        val personal = WorkspaceState(plan.id, listOf(plan, sized))
+        val raw = WorkspaceCodec.encode(personal)
+        assertEquals(5, JSONObject(raw).getInt("schema"))
+        assertEquals(personal, WorkspaceCodec.decode(raw))
+        assertEquals(personal, WorkspaceCodec.decodeBackup(raw))
+
+        val template = JSONObject(WorkspaceCodec.exportTemplate(sized))
+        assertEquals(2, template.getInt("schema"))
+        assertFalse(template.card().has("width"))
+        assertEquals(listOf("full", "half", "left", "right"), (1..4).map { template.card(it).getString("width") })
+        val restored = WorkspaceCodec.importTemplate(template.toString())
+        assertEquals(cards, restored.cards.mapIndexed { i, card -> card.copy(instance = cards[i].instance) })
+        WorkspaceState(restored.id, personal.workspaces + restored + sized.duplicate("副本")).validate()
+
+        val reset = sized.copy(revision = 2, cards = cards.map { it.copy(width = CardWidth.Auto) })
+        val next = personal.copy(workspaces = listOf(plan, reset))
+        assertEquals(next, personal.merge(next).merge(personal))
+        val legacy = WorkspaceCodec.encode(next)
+        assertEquals(1, JSONObject(legacy).getInt("schema"))
+        assertFalse(legacy.contains("\"width\""))
+        assertEquals(next, WorkspaceCodec.decodeBackup(legacy))
+        assertEquals(1, JSONObject(WorkspaceCodec.exportTemplate(reset)).getInt("schema"))
+    }
+
+    @Test fun invalidWidthOrMismatchedSchemaCannotChangeLayoutOnImport() {
+        val hidden = plan.cards.first().copy(visible = false, width = CardWidth.Right)
+        val sized = plan.copy(cards = listOf(hidden))
+        val saved = WorkspaceCodec.encode(WorkspaceState(sized.id, listOf(sized)))
+        val shared = WorkspaceCodec.exportTemplate(sized)
+        reject { WorkspaceCodec.decodeBackup(JSONObject(saved).put("schema", 1).toString()) }
+        reject { WorkspaceCodec.importTemplate(JSONObject(shared).put("schema", 1).toString()) }
+        for (bad in listOf(null, true, 2, JSONObject.NULL, "auto", "Right", "right ", "wide", JSONObject())) {
+            val root = JSONObject(saved)
+            root.getJSONArray("workspaces").getJSONObject(0).card().put("width", bad)
+            reject { WorkspaceCodec.decode(root.toString()) }
+            reject { WorkspaceCodec.decodeBackup(root.toString()) }
+            val template = JSONObject(shared)
+            template.card().put("width", bad)
+            reject { WorkspaceCodec.importTemplate(template.toString()) }
+        }
+        val damaged = JSONObject(saved)
+        damaged.getJSONArray("workspaces").getJSONObject(0).card().getJSONObject("config").put("options", "bad")
+        assertEquals(hidden.copy(options = OverviewOptions()), WorkspaceCodec.decode(damaged.toString()).active.cards.single())
+        reject { WorkspaceCodec.decodeBackup(damaged.toString()) }
+    }
+
     @Test fun pageActionsRoundTripWithoutContentIdentityOrGrants() {
         val id = "community.agenda/page.my-day"
         val original = WorkspaceState.migrate()

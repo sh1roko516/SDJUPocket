@@ -28,6 +28,38 @@ class WorkspacePluginSettingsTest {
         "community.week/page.this-week", SettingsOrigin("community.examples", "b".repeat(64), "catalog:" + "c".repeat(64)),
     )
 
+    @Test fun publicWidthsNeverEnablePrivatePluginSettingsOrNavigation() {
+        val slot = NavShortcut.newId()
+        val plan = state.active.copy(
+            tabs = listOf(Workspace.HOME, slot, Workspace.MORE),
+            navigation = mapOf(slot to NavShortcut("常用", listOf(NavShortcut.PAYMENT))),
+            cards = state.active.cards.map { it.copy(width = CardWidth.Half) },
+            scheduleView = week,
+        )
+        val sized = state.copy(workspaces = listOf(plan))
+        val privateText = WorkspaceCodec.encode(sized)
+        assertEquals(sized, WorkspaceCodec.decodeBackup(privateText))
+        val raw = WorkspaceCodec.exportTemplate(plan)
+        for (secret in listOf("private-", "issuer", "digest", "navigation", slot, "scheduleView", "pageSettings")) {
+            assertFalse(raw.contains(secret))
+        }
+        val copy = WorkspaceCodec.importTemplate(raw)
+        assertEquals(listOf(Workspace.HOME, Workspace.MORE), copy.tabs)
+        assertTrue(copy.cards.all { it.width == CardWidth.Half })
+        assertFalse(copy.hasPluginSettings)
+        val original = JSONObject(privateText).getJSONArray("workspaces").getJSONObject(0)
+        for (key in listOf("navigation", "pageSettings", "scheduleView")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WorkspaceCodec.importTemplate(JSONObject(raw).put(key, original.get(key)).toString())
+            }
+        }
+        val injected = JSONObject(raw)
+        injected.getJSONArray("cards").getJSONObject(0).put(
+            "config", original.getJSONArray("cards").getJSONObject(0).getJSONObject("config"),
+        )
+        assertThrows(IllegalArgumentException::class.java) { WorkspaceCodec.importTemplate(injected.toString()) }
+    }
+
     @Test fun scheduleChoiceIsPrivateToThePlanAndClearingItRestoresThePreviousFormat() {
         assertFalse(initial.active.copy(scheduleView = week).usesPlugins())
         for ((original, schema) in listOf(initial to 1, state to 2)) {

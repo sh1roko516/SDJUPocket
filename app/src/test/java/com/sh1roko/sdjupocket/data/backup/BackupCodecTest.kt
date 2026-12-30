@@ -40,6 +40,7 @@ import com.sh1roko.sdjupocket.extensions.SettingKind
 import com.sh1roko.sdjupocket.extensions.SettingValue
 import com.sh1roko.sdjupocket.extensions.SettingsOrigin
 import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.workspace.CardWidth
 import com.sh1roko.sdjupocket.workspace.NavShortcut
 import com.sh1roko.sdjupocket.workspace.PageCardKey
 import com.sh1roko.sdjupocket.workspace.PagePreference
@@ -445,6 +446,48 @@ class BackupCodecTest {
             assertEquals(data.reminders, restored.reminders)
             assertThrows(BackupFailure::class.java) {
                 BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("other.example"))
+            }
+        }
+    }
+
+    @Test fun v17PreservesCardWidthsWithOrWithoutNavigationPrivatePreferencesAndReminders() {
+        val base = WorkspaceState.migrate()
+        val slot = NavShortcut.newId()
+        val view = PagePreference("community.week/page.current", SettingsOrigin("demo", "a".repeat(64)))
+        val settings = SavedCardPreferences(view.origin, CardPreferences(1, mapOf(
+            "note" to SettingValue(SettingKind.Text, "private-layout"),
+        )))
+        val card = WorkspaceCard.create(OverviewItem.Clock).copy(width = CardWidth.Left)
+        val plan = base.active.copy(revision = 2, cards = listOf(card))
+        val combined = plan.copy(
+            tabs = listOf(Workspace.HOME, slot, Workspace.MORE),
+            navigation = mapOf(slot to NavShortcut(targets = listOf(view.page))),
+            cards = listOf(card, WorkspaceCard(
+                base.active.cards.first().instance, "community.week/week", preferences = settings, width = CardWidth.Right,
+            )),
+            scheduleView = view,
+        )
+        for (layout in listOf(plan, combined)) {
+            val state = base.copy(workspaces = listOf(layout))
+            val data = AccountBackup(
+                sample.owner, "", emptyList(), emptyList(), emptyList(), sample.courses,
+                appearance = UserSettings(), workspace = state,
+                reminders = if (layout == combined) ReminderSettings(paused = true) else null,
+            )
+            val bytes = BackupCodec.encode(data, password)
+            assertEquals(17, bytes[7].toInt())
+            assertFalse(bytes.decodeToString().contains("private-layout"))
+            val restored = BackupCodec.decode(bytes.inputStream(), password, sample.owner)
+            assertEquals(state, restored.workspace)
+            assertEquals(data.reminders, restored.reminders)
+            val incoming = requireNotNull(restored.workspaceForRestore())
+            assertEquals(state, base.merge(incoming).merge(incoming))
+            assertThrows(BackupFailure::class.java) {
+                BackupCodec.decodeForSchool(bytes.inputStream(), password, sample.owner, SchoolId("other.example"))
+            }
+            bytes[7] = 16
+            assertThrows(GeneralSecurityException::class.java) {
+                BackupCodec.decode(bytes.inputStream(), password, sample.owner)
             }
         }
     }

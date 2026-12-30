@@ -141,11 +141,13 @@ internal object BackupCodec {
     // Only v13 and v14 carry an explicit non-SDJU school. v14 adds a nonempty academic list.
     private val schoolSchedule = "SDJUPKT\u000d".toByteArray()
     private val schoolAcademic = "SDJUPKT\u000e".toByteArray()
-    // v15/v16 use the SDJU v12 layout with workspace schema 3/4 and optional reminders.
+    // v15–v17 use the SDJU v12 layout with workspace schema 3–5 and optional reminders.
     private val withScheduleView = "SDJUPKT\u000f".toByteArray()
     private val withNavigation = "SDJUPKT\u0010".toByteArray()
+    private val withCardWidths = "SDJUPKT\u0011".toByteArray()
     private fun ByteArray.hasOptionalReminders() =
-        contentEquals(withPluginSettings) || contentEquals(withScheduleView) || contentEquals(withNavigation)
+        contentEquals(withPluginSettings) || contentEquals(withScheduleView) ||
+            contentEquals(withNavigation) || contentEquals(withCardWidths)
     private fun ByteArray.hasWorkspace() =
         contentEquals(withWorkspace) || contentEquals(withReminders) || hasOptionalReminders()
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
@@ -156,6 +158,7 @@ internal object BackupCodec {
 
     // Use the earliest format that can preserve all selected settings.
     private fun WorkspaceState.version(reminders: Boolean) = when {
+        hasCardWidths -> withCardWidths
         hasNavigation -> withNavigation
         hasScheduleView -> withScheduleView
         hasPluginSettings -> withPluginSettings

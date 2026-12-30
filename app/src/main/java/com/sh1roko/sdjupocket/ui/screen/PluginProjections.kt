@@ -48,7 +48,23 @@ internal class PluginProjections(
     val assignment: AssignmentReader?,
 )
 
-/** Both surfaces key rows by their actual lazy-list keys, including duplicate overview instances. */
+// Candidate maps have already been filtered by capability and instance permissions.
+// Page surfaces still have one binding per row. The overview may have two.
+@Composable
+private fun rememberVisibleBinding(
+    scroll: LazyListState,
+    candidates: Map<String, CardBinding>,
+    viewport: OverviewViewport?,
+) = remember(scroll, candidates, viewport) {
+    derivedStateOf {
+        val layout = scroll.layoutInfo
+        layout.visibleItemsInfo.firstNotNullOfOrNull { item ->
+            if (viewport == null) candidates[item.key]
+            else viewport.reader(item.key, candidates, item.offset, layout.viewportStartOffset, layout.viewportEndOffset)
+        }
+    }
+}
+
 @Composable
 internal fun rememberPluginProjections(
     active: Boolean,
@@ -56,25 +72,24 @@ internal fun rememberPluginProjections(
     modules: ModuleSnapshot,
     scroll: LazyListState,
     builtins: List<OverviewItem> = emptyList(),
+    viewport: OverviewViewport? = null,
 ): PluginProjections {
     val surface = LocalPlugins.current
     val courses = remember(surface, rows, modules) { rows.filterValues { surface.readsCourse(it, modules) } }
     val exams = remember(surface, rows, modules) { rows.filterValues { surface.readsExams(it, modules) } }
     val weeks = remember(surface, rows, modules) { rows.filterValues { surface.reads(it, modules, PluginCapability.Week) } }
-    val course = rememberVisibleRead(active, courses, modules, scroll, PluginCapability.Course,
+    val course = rememberVisibleRead(active, courses, modules, scroll, viewport, PluginCapability.Course,
         onFailure = { "暂时无法读取离线课表" },
         nextTick = { it.truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(60) },
     ) { owner, time -> surface.courseText(owner, modules, time) }
-    val week = rememberVisibleRead(active, weeks, modules, scroll, PluginCapability.Week,
+    val week = rememberVisibleRead(active, weeks, modules, scroll, viewport, PluginCapability.Week,
         onFailure = { WeekDisplay(it.toLocalDate(), notice = "暂时无法读取本周课表，请重新打开") },
         nextTick = { it.atZone(surface.zone).toLocalDate().plusDays(1).atStartOfDay(surface.zone).toInstant() },
     ) { owner, time -> surface.weekDisplay(owner, modules, time.toLocalDate()) }
     val assignments = remember(surface, rows, modules) { rows.filterValues { surface.readsAssignments(it, modules) } }
-    val reader = rememberVisibleAssignments(active, OverviewItem.Homework !in builtins, assignments, modules, scroll)
+    val reader = rememberVisibleAssignments(active, OverviewItem.Homework !in builtins, assignments, modules, scroll, viewport)
     val column = if (exams.isEmpty()) null else viewModel<AcademicViewModel>(moduleOwner(Builtin.Academic)).exams
-    val visible by remember(scroll, surface, exams) {
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { exams[it.key] } }
-    }
+    val visible by rememberVisibleBinding(scroll, exams, viewport)
     if (OverviewItem.Exams !in builtins && column != null) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         // A changed catalog must recheck the grant without automatically retrying a failed
@@ -123,12 +138,11 @@ private fun rememberVisibleAssignments(
     candidates: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
+    viewport: OverviewViewport?,
 ): AssignmentReader? {
     if (candidates.isEmpty()) return null
     val surface = LocalPlugins.current
-    val visible by remember(scroll, candidates) {
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] } }
-    }
+    val visible by rememberVisibleBinding(scroll, candidates, viewport)
     val owner = visible ?: return null
     val study = studyModel()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -178,6 +192,7 @@ private fun <T : Any> rememberVisibleRead(
     candidates: Map<String, CardBinding>,
     modules: ModuleSnapshot,
     scroll: LazyListState,
+    viewport: OverviewViewport?,
     capability: PluginCapability,
     onFailure: (LocalDateTime) -> T,
     nextTick: (Instant) -> Instant,
@@ -185,9 +200,7 @@ private fun <T : Any> rememberVisibleRead(
 ): State<ReadSnapshot<PluginCapability, T>?>? {
     if (candidates.isEmpty()) return null
     val surface = LocalPlugins.current
-    val visible by remember(scroll, surface, candidates) {
-        derivedStateOf { scroll.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { candidates[it.key] } }
-    }
+    val visible by rememberVisibleBinding(scroll, candidates, viewport)
     val binding = visible ?: return null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     return key(surface, modules, capability) {

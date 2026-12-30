@@ -3,6 +3,8 @@ package com.sh1roko.sdjupocket.ui.screen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,6 +68,7 @@ private val time12 = DateTimeFormatter.ofPattern("h:mm", Locale.CHINA)
 private val secondFormat = DateTimeFormatter.ofPattern(":ss", Locale.CHINA)
 private val fullDateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日  EEEE", Locale.CHINA)
 private val dateFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
+private val weekdayFormat = DateTimeFormatter.ofPattern("EEEE", Locale.CHINA)
 
 private const val digits = "零一二三四五六七八九"
 
@@ -109,7 +112,7 @@ internal fun clockTime(time: LocalTime, options: OverviewOptions): String {
 
 @Composable
 internal fun ClockSummary(active: Boolean, semester: Semester?, options: OverviewOptions, zone: ZoneId) {
-    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
+    AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(if (LocalCompactOverview.current) 12.dp else 18.dp)) {
         ClockFace(active, options, semester, zone)
     }
 }
@@ -122,28 +125,65 @@ internal fun ClockFace(active: Boolean, options: OverviewOptions, semester: Seme
     // Keep the personal clock on device time. Teaching weeks follow the same date as the timetable.
     val now = instant.atZone(ZoneId.systemDefault())
     val week = semester?.let { it.weekOf(instant.atZone(zone).toLocalDate()).takeIf { n -> n in 1..it.teachingWeeks } }
+        ?.takeIf { options[OverviewOption.Week] }?.let { "第 $it 周" }
+    val reading = clockTime(now.toLocalTime(), options)
+    val motion = active && options[OverviewOption.ClockMotion]
+    val showDial = options[OverviewOption.Dial]
+    val left = options[OverviewOption.DialLeft]
+    val animateHands = active && options[OverviewOption.HandMotion]
+    if (LocalCompactOverview.current) {
+        // The animated text needs the entire cell, especially in Chinese or 12-hour seconds mode.
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ClockReading(reading, motion)
+            val date = now.toLocalDate().takeIf { options[OverviewOption.Date] }
+            if (date != null || week != null || showDial) {
+                CompactClockDetails(date, options[OverviewOption.Year], week, left) {
+                    if (showDial) ClockDial(now.toLocalTime(), seconds, animateHands, 50.dp)
+                }
+            }
+        }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val dialSize = if (maxWidth < 260.dp) 56.dp else 76.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val showDial = options[OverviewOption.Dial]
-            val left = options[OverviewOption.DialLeft]
-            val animateHands = active && options[OverviewOption.HandMotion]
             if (showDial && left) ClockDial(now.toLocalTime(), seconds, animateHands, dialSize)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                ClockReading(clockTime(now.toLocalTime(), options), active && options[OverviewOption.ClockMotion])
+                ClockReading(reading, motion)
                 val details = listOfNotNull(
                     when {
                         !options[OverviewOption.Date] -> null
                         options[OverviewOption.Year] -> fullDateFormat.format(now)
                         else -> dateFormat.format(now)
                     },
-                    if (options[OverviewOption.Week] && week != null) "第 $week 周" else null,
+                    week,
                 )
                 if (details.isNotEmpty()) OverviewDetail(details.joinToString("  ·  "))
             }
             if (showDial && !left) ClockDial(now.toLocalTime(), seconds, animateHands, dialSize)
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactClockDetails(date: LocalDate?, year: Boolean, week: String?, left: Boolean, dial: @Composable () -> Unit) {
+    // Wrap the dial as a unit if enlarged text leaves too little room for the calendar.
+    FlowRow(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (left) dial()
+        Column {
+            if (date != null) {
+                if (year) OverviewDetail("${date.year}年")
+                OverviewDetail("${date.monthValue}月${date.dayOfMonth}日")
+                OverviewDetail(weekdayFormat.format(date))
+            }
+            if (week != null) OverviewDetail(week)
+        }
+        if (!left) dial()
     }
 }
 
@@ -181,6 +221,8 @@ internal fun ExamSummary(
     zone: ZoneId = ServiceLocator.schoolCalendar.zone,
 ) {
     OverviewCard(OverviewItem.Exams.title, OverviewItem.Exams.icon, onOpen) {
+        val compact = LocalCompactOverview.current
+        val separator = if (compact) "\n" else " · "
         state.data?.let { groups ->
             val now by clock
             val pending = remember(groups, now, zone) { upcomingExams(groups, now.atZone(zone).toLocalDateTime()) }
@@ -189,19 +231,21 @@ internal fun ExamSummary(
             shown.forEachIndexed { i, exam ->
                 if (i > 0) Spacer(Modifier.height(4.dp))
                 MetricText(exam.title, style = MiuixTheme.textStyles.title3)
-                Text(exam.time.ifBlank { "时间待公布" }, color = MiuixTheme.colorScheme.primary)
+                val time = exam.time.ifBlank { "时间待公布" }
+                if (compact) Text(time, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
+                else Text(time, color = MiuixTheme.colorScheme.primary)
                 val details = buildList {
                     if (options[OverviewOption.ExamPlace]) add(exam.place.ifBlank { "地点待公布" })
                     if (options[OverviewOption.ExamSeat]) exam.fields.entries.firstOrNull {
                         it.key.trim() in setOf("座位号", "座位", "座号", "座位号码", "座次") && it.value.isNotBlank()
                     }?.let { add("座位号 ${it.value}") }
                 }
-                if (details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
+                if (details.isNotEmpty()) OverviewDetail(details.joinToString(separator))
                 val info = buildList {
                     if (options[OverviewOption.ExamType] && exam.type.isNotBlank()) add(exam.type)
                     if (i == shown.lastIndex) add("共 ${pending.size} 场待参加")
                 }
-                if (info.isNotEmpty()) OverviewDetail(info.joinToString(" · "))
+                if (info.isNotEmpty()) OverviewDetail(info.joinToString(separator))
             }
         }
         AcademicStatus(state)
@@ -221,8 +265,14 @@ internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, options: Overvi
     OverviewCard(OverviewItem.Plan.title, OverviewItem.Plan.icon, onOpen) {
         state.data?.let { plan ->
             val totals = plan.totals
-            MetricText(totals.passed.ifBlank { "—" } + " / " + totals.required.ifBlank { "—" } + " 学分",
-                style = MiuixTheme.textStyles.title2)
+            val compact = LocalCompactOverview.current
+            val separator = if (compact) "\n" else " · "
+            val passed = totals.passed.ifBlank { "—" }
+            val required = totals.required.ifBlank { "—" }
+            if (compact) {
+                MetricText("$passed 学分", style = MiuixTheme.textStyles.title3)
+                OverviewDetail("要求 $required 学分")
+            } else MetricText("$passed / $required 学分", style = MiuixTheme.textStyles.title2)
             if (options[OverviewOption.Progress]) CreditBar(totals)
             val progress = buildList {
                 if (options[OverviewOption.Percent]) totals.fraction?.takeIf { it.isFinite() }?.let {
@@ -232,13 +282,13 @@ internal fun PlanSummaryCard(state: AcademicState<TrainingPlan>, options: Overvi
                     add(if (it == "0") "总学分已达标" else "总学分还差 $it")
                 }
             }
-            if (progress.isNotEmpty()) OverviewDetail(progress.joinToString(" · "))
+            if (progress.isNotEmpty()) OverviewDetail(progress.joinToString(separator))
             if (options[OverviewOption.PlanName]) OverviewDetail(plan.title)
             val details = listOfNotNull(
                 totals.taking.takeIf { it.isNotBlank() }?.let { "在读 $it 学分" },
                 totals.failed.takeIf { it.isNotBlank() }?.let { "未完成 $it 学分" },
             )
-            if (options[OverviewOption.CreditDetails] && details.isNotEmpty()) OverviewDetail(details.joinToString(" · "))
+            if (options[OverviewOption.CreditDetails] && details.isNotEmpty()) OverviewDetail(details.joinToString(separator))
         }
         AcademicStatus(state)
     }

@@ -56,10 +56,13 @@ internal fun WorkspaceScreen(
     val editingEntry = key(owner, workspace.id, section, baseline.active.tabs, baseline.active.navigation) {
         rememberSaveable { mutableStateOf<String?>(null) }
     }
-    val selectedCard = rememberSaveable(workspace.id, section) { mutableStateOf<String?>(null) }
+    val selectedCard = key(owner, workspace.id, section) { rememberSaveable { mutableStateOf<String?>(null) } }
     // Keep incoming shortcuts pending while a card or navigation dialog holds unapplied edits.
-    val editingItem = (section == 2 && workspace.cards.any { it.instance == selectedCard.value }) ||
-        (section == 1 && editingEntry.value != null)
+    val editingItem = when (section) {
+        1 -> editingEntry.value != null
+        2 -> selectedCard.value == EDIT_GRID || workspace.cards.any { it.instance == selectedCard.value }
+        else -> false
+    }
     var removed by remember(workspace.id) { mutableStateOf<RemovedWorkspaceCard?>(null) }
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(state) {
@@ -166,10 +169,17 @@ internal fun WorkspaceScreen(
         TopBarAction(operation ?: if (conflict) "核对" else "保存", active && dirty, busy = operation != null) { save(false) }
     }) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().pageInteraction(active && operation == null)) {
-            val pin = maxHeight >= 500.dp && LocalDensity.current.fontScale < 1.5f
+            val scale = LocalDensity.current.fontScale
+            val pin = maxHeight >= 500.dp && scale < 1.5f
+            // Match the actual overview viewport, not the narrower editor or dialog.
+            val viewport = maxWidth.coerceAtMost(720.dp)
+            val installed = LocalPlugins.current.cards.keys
+            val rows = remember(workspace.cards, modules, installed, viewport, scale) {
+                overviewGrid(workspace.cards.filter { it.visible && it.available(modules, installed) }, viewport, scale)
+            }
             InkScrollPane(insets, Modifier.pageWidth(), header = {
                 Column {
-                    if (pin) WorkspacePreview(workspace, modules, section, dirty)
+                    if (pin) WorkspacePreview(workspace, modules, section, dirty, rows)
                     SegmentedTextSwitch(
                         listOf("方案", "底栏", "卡片", "动作"), section, { section = it },
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), equalWidth = true,
@@ -179,7 +189,7 @@ internal fun WorkspaceScreen(
                 key(section, workspace.id, baseline.workspaces.find { it.id == workspace.id }?.revision) {
                     val scroll = rememberScrollState()
                     Column(Modifier.verticalScroll(scroll).padding(padding).padding(bottom = 24.dp)) {
-                        if (!pin) WorkspacePreview(workspace, modules, section, dirty)
+                        if (!pin) WorkspacePreview(workspace, modules, section, dirty, rows)
                         when (section) {
                             0 -> {
                                 if (recovery) WorkspaceHint("本次启动使用默认布局。保存的方案将在下次正常启动时应用。")
@@ -189,7 +199,8 @@ internal fun WorkspaceScreen(
                             }
                             1 -> WorkspaceTabs(workspace, modules, scroll, padding, editingEntry, ::change)
                             2 -> WorkspaceCards(
-                                owner, workspace, selectedCard, modules, scroll, padding, ::change,
+                                owner, workspace, selectedCard, modules, rows, supportsOverviewGrid(viewport, scale),
+                                scroll, padding, ::change,
                             ) { card ->
                                 change(workspace.copy(cards = workspace.cards - card))
                                 removed = RemovedWorkspaceCard(card, workspace.cards.indexOf(card))

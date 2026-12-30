@@ -19,13 +19,18 @@ internal object WorkspaceCodec {
     private const val PRIVATE_SETTINGS = 2
     private const val SCHEDULE_VIEW = 3
     private const val NAVIGATION = 4
+    private const val CARD_WIDTHS = 5
+    private const val TEMPLATE_CARD_WIDTHS = 2
 
     private val WorkspaceState.schema: Int get() = when {
+        hasCardWidths -> CARD_WIDTHS
         hasNavigation -> NAVIGATION
         hasScheduleView -> SCHEDULE_VIEW
         hasPluginSettings -> PRIVATE_SETTINGS
         else -> SCHEMA
     }
+
+    private val Workspace.templateSchema: Int get() = if (hasCardWidths) TEMPLATE_CARD_WIDTHS else SCHEMA
 
     fun encode(state: WorkspaceState): String {
         state.validate()
@@ -58,7 +63,7 @@ internal object WorkspaceCodec {
         val root = parse(raw, MAX_BYTES)
         root.allowOnly("schema", "migrated", "activeId", "workspaces")
         val schema = requireNotNull(root.opt("schema") as? Int)
-        require(schema in SCHEMA..NAVIGATION && root.opt("migrated") == true)
+        require(schema in SCHEMA..CARD_WIDTHS && root.opt("migrated") == true)
         val workspaces = root.list("workspaces", WorkspaceState.MAX_WORKSPACES) {
             it.obj().workspace(template = false, repair = repair, allowSettings = schema >= PRIVATE_SETTINGS)
         }
@@ -79,13 +84,13 @@ internal object WorkspaceCodec {
         workspace.validate()
         // File-local instance IDs do not reveal a stable personal ID across exports.
         return workspace.duplicate(publicName(workspace.name)).toJson(template = true)
-            .put("schema", SCHEMA).toString().bounded(MAX_TEMPLATE_BYTES)
+            .put("schema", workspace.templateSchema).toString().bounded(MAX_TEMPLATE_BYTES)
     }
 
     fun importTemplate(raw: String): Workspace {
         val root = parse(raw, MAX_TEMPLATE_BYTES)
-        require(root.opt("schema") == SCHEMA)
         val template = root.workspace(template = true, repair = false).also { it.validate() }
+        require(root.opt("schema") == template.templateSchema)
         require(template.name == publicName(template.name))
         // Importing a layout must not open a payment credential on the next launch.
         return template.duplicate(template.name).let {
@@ -125,6 +130,7 @@ internal object WorkspaceCodec {
                 .put("instance", card.instance)
                 .put("type", card.type)
                 .put("visible", card.visible)
+                .put("width", card.width.wire) // A null wire omits the key for Auto, preserving v1.
                 .put("configVersion", card.configVersion)
                 .put("config", config)
         }))
@@ -216,11 +222,15 @@ internal object WorkspaceCodec {
     }
 
     private fun JSONObject.card(repair: Boolean, allowSettings: Boolean): WorkspaceCard {
-        allowOnly("instance", "type", "visible", "configVersion", "config")
+        allowOnly("instance", "type", "visible", "width", "configVersion", "config")
         val base = WorkspaceCard(
             instance = string("instance"),
             type = string("type"),
             visible = requireNotNull(opt("visible") as? Boolean),
+            width = if (has("width")) {
+                val wire = string("width")
+                requireNotNull(CardWidth.entries.find { it.wire == wire })
+            } else CardWidth.Auto,
         )
         base.validate()
         // Only built-ins have repairable local options. Never reinterpret a damaged

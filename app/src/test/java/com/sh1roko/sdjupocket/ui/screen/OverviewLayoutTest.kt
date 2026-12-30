@@ -116,14 +116,6 @@ class OverviewLayoutTest {
         assertEquals(true, OverviewLayout.decode("clock").options[OverviewOption.ClockMotion])
     }
 
-    @Test fun wideLayoutKeepsOrderIncludingReversedPair() {
-        val items = listOf(OverviewItem.Station, OverviewItem.Card, OverviewItem.Electricity, OverviewItem.Schedule)
-        assertEquals(items, overviewRows(items, true).flatten())
-        assertEquals(3, overviewRows(items, true).size)
-        assertEquals(4, overviewRows(items, false).size)
-        assertEquals(3, overviewRows(listOf(OverviewItem.Card, OverviewItem.Plan, OverviewItem.Electricity), true).size)
-    }
-
     @Test fun layoutValidatesIdsAndKeepsMissingItemsDisabled() {
         assertThrows(IllegalArgumentException::class.java) { OverviewLayout.decode("clock,-clock") }
         assertThrows(NoSuchElementException::class.java) { OverviewLayout.decode("bad") }
