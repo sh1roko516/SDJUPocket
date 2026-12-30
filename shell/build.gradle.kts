@@ -17,8 +17,8 @@ android {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
         testInstrumentationRunner = "com.sh1roko.sdjupocket.dev.ComputeChecks"
-        versionCode = 40
-        versionName = "1.0.0-dev.40"
+        versionCode = 41
+        versionName = "1.0.0-dev.41"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -32,7 +32,7 @@ android {
 
 // Only the two reviewed sources per example are used. No script runs at build time.
 val examples = listOf(
-    "demo.chaoxing", "demo.study-page", "demo.course-selection", "school.sdju",
+    "adapter.chaoxing", "demo.chaoxing", "demo.study-page", "demo.course-selection", "school.sdju",
     "demo.checklist", "demo.enrolments", "demo.planner", "demo.library", "demo.focus", "demo.tasks", "demo.campus", "demo.personal",
 )
 val bundles = examples.map { id ->
@@ -60,6 +60,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(project(":bridges:chaoxing"))
     implementation(project(":platform:runtime"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:network"))

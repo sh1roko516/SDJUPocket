@@ -109,7 +109,20 @@ class ComputeChecks : Instrumentation() {
                 try {
                     val pin = targetContext.assets.open("examples/school.sdju.sdplugin")
                         .use(Preview::read).entry.digest
-                    val shelf = ExtensionShelf(root, pin)
+                    val local = object : LearningConnection {
+                        var signedIn = false
+                        override fun current() = if (!signedIn) null else LearningFeed("fixture", true, 1L, true) { section, _ ->
+                            when (section) {
+                                "summary" -> """{"fetchedAt":1800000000000,"courses":{"status":"ok","count":1},"assignments":{"status":"ok","count":1},"exams":{"status":"unavailable","count":null}}"""
+                                "courses" -> """{"status":"ok","count":1,"items":[{"id":"a","name":"示例课程"}],"next":null}"""
+                                "assignments" -> """{"status":"ok","count":1,"items":[{"title":"练习","course":"示例课程","courseId":"a","deadline":1800000000000,"approximateDeadline":false}],"next":null}"""
+                                else -> error("unexpected query")
+                            }
+                        }
+                        override suspend fun prepare(submission: LearningSubmission?): () -> Unit = error("offline")
+                        override fun clear() { signedIn = false }
+                    }
+                    val shelf = ExtensionShelf(root, pin, learning = local)
                     fun install(name: String) = targetContext.assets.open("examples/$name.sdplugin")
                         .use(Preview::read).also { shelf.install(it) }.entry
                     val owner = install("demo.planner")
@@ -187,6 +200,43 @@ class ComputeChecks : Instrumentation() {
                     current = "page reset and reopen"
                     render(PageInteraction(reopened, PageEvent("reset", "")))
                     check(!render().content.accepts(PageEvent("reset", "")))
+                    checks.add(current)
+                    current = "learning guest and grant"
+                    val study = install("adapter.chaoxing")
+                    suspend fun studyFrame(event: PageInteraction? = null): ComputeResult.Page {
+                        val result = runtime.run(study, event)
+                        check(result is ComputeResult.Page) { result.toString() }
+                        return result
+                    }
+                    check("setup" in studyFrame().nodes())
+                    local.signedIn = true
+                    check(runtime.run(study) == ComputeResult.Failure.LEARNING_DENIED)
+                    shelf.allowLearning(study, true, shelf.load().revision)
+                    val summary = studyFrame()
+                    check("courses" in summary.nodes() && !summary.content.accepts(PageEvent("exams", "")))
+                    checks.add(current)
+                    current = "study preview and revoke"
+                    val list = studyFrame(PageInteraction(summary, PageEvent("assignments", "")))
+                    check(list.nodes().getValue("row_0").label == "练习")
+                    val back = studyFrame(PageInteraction(list, PageEvent("back", "")))
+                    check("synced" in back.nodes())
+                    val reader = learningReader()
+                    shelf.install(reader)
+                    val consumer = reader.entry
+                    shelf.select(consumer, STUDY_RECORDS, study)
+                    check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
+                    shelf.allowLearning(consumer, true, shelf.load().revision)
+                    val answerPage = runtime.run(consumer)
+                    check(answerPage is ComputeResult.Page && answerPage.nodes().getValue("count").label == "课程 1")
+                    shelf.allowLearning(study, false, shelf.load().revision)
+                    check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
+                    shelf.allowLearning(study, true, shelf.load().revision)
+                    shelf.select(consumer, STUDY_RECORDS, null)
+                    shelf.select(consumer, STUDY_RECORDS, study)
+                    check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
+                    shelf.signOutLearning(shelf.load().revision)
+                    check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
+                    check("setup" in studyFrame().nodes())
                     checks.add(current)
                 } finally {
                     root.deleteRecursively()

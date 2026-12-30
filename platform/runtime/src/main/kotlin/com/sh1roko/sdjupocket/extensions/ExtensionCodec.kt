@@ -49,6 +49,17 @@ object ExtensionCodec {
             deps.string(dependency).also { require(release.matches(it)) { "依赖版本号无效" } }
         }
         val permissions = manifest.items("permissions", ::validId)
+        // Both ends of this service handle personal data. It cannot be combined with
+        // persistent storage, forwarding to a third plugin, or a school network request.
+        val records = "study.records.read@1"
+        val adapter = "chaoxing.study.read"
+        val reader = "study.read"
+        if (format >= 3 && (records in provides || records in requires || reader in permissions || adapter in permissions)) {
+            require(format == 6 && dependencies.isEmpty() && (
+                permissions == listOf(adapter) && provides == listOf(records) && requires.isEmpty() ||
+                    permissions == listOf(reader) && requires == listOf(records) && provides.isEmpty()
+                )) { "学习记录仅供独立的只读适配器或学习页面使用" }
+        }
         val inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48)
         val samples = if (format == 1) emptyMap() else manifest.labels("samples", provides, "preview", 120)
         val execution = if (format >= 3) manifest.string("execution") else null
@@ -66,7 +77,8 @@ object ExtensionCodec {
         if (format >= 4) {
             val contract = if (format == 6) "page@1" else "service@1"
             require(execution == contract) { "格式 $format 仅支持 $contract" }
-            require(permissions.all { it == "local.storage" || it == "local.events" || it == "school.query" }) {
+            require(permissions.all { it == "local.storage" || it == "local.events" || it == "school.query" ||
+                it == adapter || it == reader }) {
                 "插件包含不支持的权限"
             }
             require(format != 5 || requests.isNotEmpty()) { "格式 5 必须声明学校查询" }
