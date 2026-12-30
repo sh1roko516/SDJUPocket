@@ -6,6 +6,8 @@ import com.sh1roko.sdjupocket.platform.runtime.PageNode
 
 /** Real provider package, fake authenticated gateway. No network or device account is used. */
 internal class FixtureCampus(root: java.io.File) : CampusConnection {
+    var network = 0
+    var offlineMiss = false
     override val records = com.sh1roko.sdjupocket.dev.sdju.campusConnection(root).records
     override suspend fun login(username: String, password: String): (String, String) -> Unit = { _, _ -> }
     override fun forgetLogin(session: String) = Unit
@@ -13,6 +15,10 @@ internal class FixtureCampus(root: java.io.File) : CampusConnection {
     override suspend fun week(
         profile: String, session: String, params: Map<String, String>, cacheOnly: Boolean, publish: (() -> Unit) -> Unit,
     ): String {
+        if (cacheOnly) {
+            check(params["refresh"] == "0")
+            if (offlineMiss) throw java.io.IOException("No term cache")
+        } else if (params["refresh"] == "1") network++
         val first = "2026-2027学年第1学期"
         val second = "2026-2027学年第2学期"
         val spring = params["term"] == second
@@ -32,7 +38,9 @@ internal class FixtureCampus(root: java.io.File) : CampusConnection {
     }
 }
 
-internal suspend fun verifyCampusSchedule(shelf: ExtensionShelf, runtime: ServiceRuntime, adapter: Entry) {
+internal suspend fun verifyCampusSchedule(
+    shelf: ExtensionShelf, runtime: ServiceRuntime, adapter: Entry, gateway: FixtureCampus,
+) {
     val inventory = shelf.loginCampus(shelf.load().revision, "fixture", "fixture")
     val page = inventory.byId.getValue("page.schedule")
     val service = inventory.byId.getValue("schedule.service")
@@ -63,7 +71,26 @@ internal suspend fun verifyCampusSchedule(shelf: ExtensionShelf, runtime: Servic
     check(spring.tap("rules").tap("pick").controls().values.any { it.label == "另一周的课" })
     val full = spring.tap("week", "open").tap("calendar", "2")
     check((full.controls().getValue("grid") as PageNode.Grid).cells.size == 35)
+    val subscribed = shelf.subscribe(page, true, shelf.load().revision)
+    val card = ServiceSubscription.Overview(page, subscribed.revision)
+    val monday = java.time.Instant.parse("2027-02-22T00:00:00Z").toEpochMilli()
+    suspend fun lessons(date: Long, manual: Boolean = false): OverviewCard {
+        val result = runtime.read(card, manual, date)
+        check(result is Reading.Ready) { "overview: $result" }
+        return result.value
+    }
+    gateway.network = 0
+    val firstDay = lessons(monday)
+    check(firstDay.rows.single().title == "春季实训" && firstDay.rows.single().label == "08:30")
+    check(firstDay.updatedAt == 1798673840000L && gateway.network == 0)
+    gateway.offlineMiss = true
+    check(lessons(monday).rows.single().title == "春季实训")
+    check(frame().name() == "春季实训")
+    gateway.offlineMiss = false
+    check(lessons(monday + 7 * 86_400_000L, manual = true).rows.size == 5)
+    check(gateway.network == 1)
     shelf.allowQuery(adapter, jwglRead, false, sid)
+    check(shelf.load().overview.isEmpty() && runtime.read(card) is Reading.Failed)
     check(runtime.run(page) == ComputeResult.Failure.SCHOOL_DENIED)
     shelf.useAccount(null)
 }

@@ -130,6 +130,31 @@ function utf8Size(value) {
   }
   return bytes;
 }
+var overviewCapability = "local.overview@1";
+function time(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 253402300799999;
+}
+function fields2(value, allowed) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => allowed.includes(key));
+}
+function readOverviewRequest(payload) {
+  if (typeof payload !== "string" || payload.length > 64) throw new TypeError("Invalid overview request");
+  const request4 = JSON.parse(payload);
+  if (fields2(request4, ["now", "refresh"]) && time(request4.now) && typeof request4.refresh === "boolean" && JSON.stringify(request4) === payload) {
+    return Object.freeze({ now: request4.now, refresh: request4.refresh });
+  }
+  throw new TypeError("Invalid overview request");
+}
+function encodeOverview(card) {
+  const text2 = JSON.stringify(card);
+  if (!text2 || utf8Size(text2) > 4096) throw new TypeError("Invalid overview size");
+  const value = JSON.parse(text2);
+  if (!fields2(value, ["title", "subtitle", "rows", "footer", "updatedAt"]) || !isLabel(value.title, 24) || !Array.isArray(value.rows) || value.rows.length > 5 || !value.rows.length && !("subtitle" in value) || "subtitle" in value && !isLabel(value.subtitle, 72) || "footer" in value && !isLabel(value.footer, 72) || "updatedAt" in value && !time(value.updatedAt)) throw new TypeError("Invalid overview card");
+  for (const row of value.rows) {
+    if (!fields2(row, ["label", "title", "detail"]) || !isLabel(row.label, 16) || !isLabel(row.title, 64) || "detail" in row && !isLabel(row.detail, 72)) throw new TypeError("Invalid overview row");
+  }
+  return text2;
+}
 var ServiceError = class extends Error {
   constructor(code) {
     super(code);
@@ -146,6 +171,7 @@ function isSource(value) {
 }
 function connect(settings, exchange, trial2) {
   async function send(request4) {
+    if (request4.capability === overviewCapability) throw new ServiceError("unsupported_service");
     if (trial2 && (request4.capability !== trial2.capability || request4.op !== "sources" && request4.op !== "call")) {
       throw new ServiceError("trial_denied");
     }
@@ -160,10 +186,15 @@ function connect(settings, exchange, trial2) {
     }
     throw new ServiceError("invalid_reply");
   }
-  async function call(service, request4, source) {
+  async function call(service, request4, source, options) {
+    if (options !== void 0 && (options?.cacheOnly !== true || Object.keys(options).length !== 1)) {
+      throw new ServiceError("invalid_options");
+    }
     const query = service.request(request4);
     const message = { op: "call", capability: service.capability, payload: encode(query) };
-    const text2 = await send(source === void 0 ? message : { ...message, source });
+    if (source !== void 0) message.source = source;
+    if (options !== void 0) message.cacheOnly = "1";
+    const text2 = await send(message);
     if (text2 === null) throw new ServiceError("missing_reply");
     const result = service.reply(JSON.parse(text2), query);
     if (trial2) trial2.called = true;
@@ -204,7 +235,7 @@ function connect(settings, exchange, trial2) {
         return text2 === null ? null : decodeSnapshot(query, text2);
       }
     },
-    call: (service, request4) => call(service, request4),
+    call: (service, request4, options) => call(service, request4, void 0, options),
     async activation() {
       const kind = trial2 ? "trial" : await send({ op: "activation" });
       if (kind !== "none" && kind !== "button" && kind !== "submit" && kind !== "trial") {
@@ -229,19 +260,30 @@ function connect(settings, exchange, trial2) {
       if (!Array.isArray(ids) || ids.length > 3 || trial2 && ids.length !== 1 || !ids.every(isSource) || new Set(ids).size !== ids.length) throw new ServiceError("invalid_reply");
       return Object.freeze(ids);
     },
-    async callSource(service, source, request4) {
+    async callSource(service, source, request4, options) {
       if (!isSource(source)) throw new ServiceError("invalid_source");
-      return call(service, request4, source);
+      return call(service, request4, source, options);
     }
   };
 }
 async function serve(service, request4, handler) {
-  if (service.capability !== request4.capability) throw new ServiceError("unsupported_service");
+  if (service.capability !== request4.capability || request4.capability === overviewCapability) {
+    throw new ServiceError("unsupported_service");
+  }
   const query = service.request(JSON.parse(request4.payload));
   return encode(service.reply(await handler(query), query));
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
+    if (input.kind === "subscription" || input.capability === overviewCapability) {
+      if (input.kind !== "subscription" || input.capability !== overviewCapability || !plugin.overview) {
+        throw new ServiceError("unsupported_service");
+      }
+      const request4 = readOverviewRequest(input.payload);
+      const { settings, storage, call, callSource, sources, sourceRevision } = connect(input.settings, exchange);
+      const ctx = Object.freeze({ settings, get: storage.get, call, callSource, sources, sourceRevision });
+      return encodeOverview(await plugin.overview(ctx, request4));
+    }
     if (input.kind === "backup" || input.capability === "local.backup@1") {
       if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
       const { storage } = connect({}, exchange);
@@ -276,7 +318,7 @@ var MAX_SCHEDULE_REPLY_BYTES = 12 * 1024;
 function check2(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
 }
-function fields2(value, keys) {
+function fields3(value, keys) {
   check2(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key)));
 }
 function integer2(value, max) {
@@ -294,7 +336,7 @@ function request2(value) {
     keys.push("refresh");
     check2(typeof query.refresh === "boolean");
   }
-  fields2(value, keys);
+  fields3(value, keys);
   integer2(query.week, 30);
   return query;
 }
@@ -305,7 +347,7 @@ function course2(value) {
   const keys = ["id", "name", "teacher", "room", "day", "first", "last"];
   const row = value;
   if (row?.startTime !== void 0 || row?.endTime !== void 0) keys.push("startTime", "endTime");
-  fields2(value, keys);
+  fields3(value, keys);
   const { id, name, teacher, room } = value;
   check2(isLabel(id, 48) && isLabel(name, 80) && isLabel(teacher, 48, true) && isLabel(room, 48, true));
   const first = integer2(value.first, 16);
@@ -326,7 +368,7 @@ function reply2(value, query) {
   if (metadata?.terms !== void 0) keys.push("terms");
   if (metadata?.counts !== void 0) keys.push("counts");
   if (metadata?.catalog !== void 0) keys.push("catalog");
-  fields2(value, keys);
+  fields3(value, keys);
   const { term, start } = value;
   check2(isLabel(term, 48));
   check2(typeof start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(start) && !start.startsWith("0000"));
@@ -397,8 +439,8 @@ function chronological(a, b) {
 function period(course3) {
   const { day, first, last } = course3;
   const range = first === last ? String(first) : `${first}–${last}`;
-  const time = unusualTime(course3);
-  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time ? " · " + time : "");
+  const time2 = unusualTime(course3);
+  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time2 ? " · " + time2 : "");
 }
 function conflicts(courses) {
   const ids = /* @__PURE__ */ new Set();
@@ -453,7 +495,7 @@ function check3(value) {
 function label(value, limit2, optional = false) {
   check3(typeof value === "string" && (optional || value.length > 0) && value.length <= limit2 && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
 }
-function fields3(value, names) {
+function fields4(value, names) {
   check3(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => names.includes(key)));
 }
 function integer3(value, max, min = 1) {
@@ -468,7 +510,7 @@ function checkRule(rule, stored) {
   const keys = ["kind", "weeks", "id", "target", "course"];
   if (stored) keys.push("enabled", "day", "first", "last", "targetRoom", "targetTeacher", "targetStartTime", "targetEndTime");
   else keys.push("targetName");
-  fields3(rule, keys);
+  fields4(rule, keys);
   const { kind, weeks, id, course: course3, target } = rule;
   check3(["add", "edit", "editAll", "hide", "hideAll"].includes(kind));
   const all = kind === "hideAll" || kind === "editAll";
@@ -499,7 +541,7 @@ function checkRule(rule, stored) {
   if (kind === "hide" || kind === "hideAll") check3(course3 === void 0);
   else {
     check3(course3);
-    fields3(course3, ["name", "teacher", "room", "day", "first", "last"]);
+    fields4(course3, ["name", "teacher", "room", "day", "first", "last"]);
     label(course3.name, 80);
     label(course3.teacher, 48, true);
     label(course3.room, 48, true);
@@ -525,7 +567,7 @@ function request3(value) {
     if (query.op === "save") checkRule(query.rule, false);
     else label(query.id, 32);
   } else check3(query?.op === "rules" || query?.op === "calendar");
-  fields3(query, keys);
+  fields4(query, keys);
   integer3(query.week, 30);
   return query;
 }
@@ -538,22 +580,22 @@ function reply3(value, query) {
   const data = value;
   const op = query?.op;
   if (data?.op === "error") {
-    fields3(data, ["op", "message"]);
+    fields4(data, ["op", "message"]);
     label(data.message, 100);
   } else if (data?.op === "saved") {
-    fields3(data, ["op"]);
+    fields4(data, ["op"]);
     check3(!query || op === "save" || op === "toggle" || op === "delete");
   } else {
     check3(!query || data?.op === op);
     if (data?.op === "week") {
-      fields3(data, ["op", "data", "version", "cache", "custom"]);
+      fields4(data, ["op", "data", "version", "cache", "custom"]);
       const row = scheduleService.reply(data.data, query);
       label(data.version, 64);
       check3(typeof data.cache === "boolean");
-      fields3(data.custom, row.courses.map((c) => c.id));
+      fields4(data.custom, row.courses.map((c) => c.id));
       for (const key of Object.values(data.custom)) label(key, 32);
     } else if (data?.op === "catalog") {
-      fields3(data, ["op", "version", "names", "offset", "total"]);
+      fields4(data, ["op", "version", "names", "offset", "total"]);
       label(data.version, 64);
       integer3(data.total, 300, 0);
       integer3(data.offset, data.total, 0);
@@ -562,7 +604,7 @@ function reply3(value, query) {
       check3(new Set(data.names).size === data.names.length);
       for (const name of data.names) label(name, 80);
     } else if (data?.op === "calendar") {
-      fields3(data, ["op", "term", "terms", "start", "weeks", "counts"]);
+      fields4(data, ["op", "term", "terms", "start", "weeks", "counts"]);
       const { term, start, weeks, counts } = data;
       scheduleService.reply({
         term,
@@ -581,7 +623,7 @@ function reply3(value, query) {
       }
     } else {
       check3(data?.op === "rules");
-      fields3(data, ["op", "version", "weeks", "rules"]);
+      fields4(data, ["op", "version", "weeks", "rules"]);
       integer3(data.weeks, 30, query?.week);
       label(data.version, 64);
       checkRules(data.rules);
@@ -748,8 +790,8 @@ function applyRules(raw, rules) {
   const custom = /* @__PURE__ */ Object.create(null);
   const active = rules.filter((rule) => rule.enabled && (!rule.weeks.length || rule.weeks.includes(raw.week)));
   for (const original of raw.courses) {
-    const time = unusualTime(original);
-    const matches = active.filter((r) => r.target === original.name && (r.day === void 0 || r.day === original.day && r.first === original.first && r.last === original.last && r.targetTeacher === original.teacher && r.targetRoom === original.room && (r.targetStartTime ? r.targetStartTime + "-" + r.targetEndTime : "") === time));
+    const time2 = unusualTime(original);
+    const matches = active.filter((r) => r.target === original.name && (r.day === void 0 || r.day === original.day && r.first === original.first && r.last === original.last && r.targetTeacher === original.teacher && r.targetRoom === original.room && (r.targetStartTime ? r.targetStartTime + "-" + r.targetEndTime : "") === time2));
     if (matches.some((r) => r.kind === "hide" || r.kind === "hideAll")) continue;
     const change = (matches.find((r) => r.kind === "edit") ?? matches.find((r) => r.kind === "editAll"))?.course;
     courses.push(change ? {
@@ -937,11 +979,12 @@ function combine(replies) {
     ...updatedAt && { updatedAt }
   };
 }
-async function read(ctx, query) {
-  if (ctx.settings.merge === "false") return combine([await ctx.call(scheduleSource, query)]);
+async function read(ctx, query, cacheOnly = false) {
+  const options = cacheOnly ? { cacheOnly: true } : void 0;
+  if (ctx.settings.merge === "false") return combine([await ctx.call(scheduleSource, query, options)]);
   const replies = [];
   for (const source of await ctx.sources(scheduleSource)) {
-    replies.push(await ctx.callSource(scheduleSource, source, query));
+    replies.push(await ctx.callSource(scheduleSource, source, query, options));
   }
   return combine(replies);
 }
@@ -970,15 +1013,29 @@ async function workspace(ctx, query, activation) {
   let row = switching ? void 0 : archive?.rows.find((item) => item.week === week);
   const stale = "课表或规则已变化，请重新打开后再修改。";
   if (switching && !active?.terms?.includes(query.term)) throw new ScheduleError("来源或学期已变化，请重新读取课表。");
-  const cache = !!row && !(query.op === "week" && query.refresh);
-  if (!archive || !row || !cache) {
+  let cache = !!row && !(query.op === "week" && query.refresh);
+  if (archive && row?.terms && query.op === "week" && !query.term && !query.refresh) {
+    let snapshot;
+    try {
+      snapshot = await read(ctx, { week, term: row.term }, true);
+    } catch (error) {
+      if (error instanceof ServiceError ? error.code !== "cache_miss" : !(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+    }
+    if (snapshot?.updatedAt && snapshot.updatedAt > (row.updatedAt ?? 0)) {
+      const { catalog, ...raw } = snapshot;
+      archive = await cacheWeek(ctx, source, void 0, raw, catalog);
+      row = raw;
+      cache = false;
+    }
+  } else if (!archive || !row || !cache) {
     if (mutation) throw new ScheduleError(stale);
     const term2 = query.term ?? (active?.terms ? active.term : void 0);
     const refresh = query.op === "week" && query.refresh;
     const request4 = term2 ? { week, term: term2, ...refresh && { refresh } } : { week };
     const { catalog, ...raw } = await read(ctx, request4);
     row = scheduleService.reply(raw, request4);
-    archive = await cacheWeek(ctx, source, refresh && row.terms ? void 0 : archive, row, catalog);
+    const newer = active?.term === row.term && (row.updatedAt ?? 0) > (active.updatedAt ?? 0);
+    archive = await cacheWeek(ctx, source, row.terms && (refresh || newer) ? void 0 : archive, row, catalog);
   }
   const { term, start, weeks } = row;
   const version = archive.version + "." + book.revision;

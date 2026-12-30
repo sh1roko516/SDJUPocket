@@ -137,7 +137,8 @@ class ComputeChecks : Instrumentation() {
                         override suspend fun prepare(submission: LearningSubmission?): () -> Unit = error("offline")
                         override fun clear() { signedIn = false }
                     }
-                    val shelf = ExtensionShelf(root, pin, learning = local, campus = FixtureCampus(root))
+                    val campusFixture = FixtureCampus(root)
+                    val shelf = ExtensionShelf(root, pin, learning = local, campus = campusFixture)
                     fun install(name: String) = targetContext.assets.open("examples/$name.sdplugin")
                         .use(Preview::read).also { shelf.install(it) }.entry
                     val owner = install("demo.planner")
@@ -369,8 +370,8 @@ class ComputeChecks : Instrumentation() {
                         checks.add(current)
                     }
                     verifyScheduleWorkspace()
-                    current = "campus term selection and revocation"
-                    verifyCampusSchedule(shelf, runtime, install("schedule.jwgl"))
+                    current = "campus term, overview cache and refresh, revocation"
+                    verifyCampusSchedule(shelf, runtime, install("schedule.jwgl"), campusFixture)
                     checks.add(current)
                     current = "chaoxing guest and grant"
                     val chaoxing = install("adapter.chaoxing")

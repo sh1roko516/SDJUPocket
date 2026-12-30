@@ -61,6 +61,7 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
         require(entry.isService && !config.damaged)
         val kind = when {
             trial -> "trial"
+            capability == OVERVIEW_CAPABILITY -> "subscription"
             capability.isNotEmpty() -> "call"
             entry.isPage -> "page"
             else -> "run"
@@ -124,7 +125,14 @@ internal class Inventory(
     val revision: Long = ExtensionShelf.revisions.value,
     val learning: LearningAccess = LearningAccess(),
     val trialInput: ServiceInput? = null,
+    private val overviewGrants: Map<String, String> = emptyMap(),
 ) {
+    val overview by lazy {
+        entries.filter { entry ->
+            val approved = overviewGrants[entry.digest] ?: return@filter false
+            overviewScope(entry) == approved
+        }
+    }
     val byId = entries.associateBy { it.spec.id }
     val resolution = resolve(entries)
 
@@ -162,7 +170,7 @@ internal class Inventory(
 
     /** Browsing a source never executes its code. */
     fun sample(owner: Entry, capability: String, provider: Entry): String? {
-        if (capability == BACKUP_CAPABILITY || capability !in owner.spec.inputs || !owner.enabled || config(owner).damaged) return null
+        if (capability.hostOnly() || capability !in owner.spec.inputs || !owner.enabled || config(owner).damaged) return null
         if (owner.isService && !provider.isService) return null
         val eligible = resolution.getValue(owner.spec.id).providers[capability].orEmpty()
         return provider.spec.samples[capability]?.takeIf { provider.spec.id in eligible }
@@ -189,7 +197,7 @@ internal class Inventory(
         needsRecovery: Boolean = needsStoreRecovery,
         trial: ServiceInput? = null,
     ) = Inventory(entries, damaged, configurations + (entry.digest to config), needsRecovery, school, previous,
-        learning = learning, trialInput = trial)
+        learning = learning, trialInput = trial, overviewGrants = overviewGrants)
 }
 
 /** Private files are named only by the host. Removal and activation never rewrite package contents. */
@@ -202,6 +210,7 @@ internal class ExtensionShelf(
     private val campus: CampusConnection? = null,
 ) {
     private val grants = LearningGrants(root)
+    private val cards = OverviewGrants(root)
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root, campus?.records)
     private val revisionsByInput = SourceRevision(root)
@@ -358,6 +367,17 @@ internal class ExtensionShelf(
             load()
         }
 
+    fun subscribe(entry: Entry, enable: Boolean, reviewed: Long) = synchronized(lock) {
+        val inventory = load()
+        require(reviewed == generation && inventory.byId[entry.spec.id] == entry) { "插件或来源已变化，请重新确认" }
+        if (enable) {
+            val scope = requireNotNull(inventory.overviewScope(entry)) { "请先完成插件和来源授权" }
+            cards.grant(entry, scope)
+        } else cards.forget(entry.digest)
+        invalidate()
+        load()
+    }
+
     fun snapshot(entry: Entry, trial: SourceTrial? = null) = synchronized(lock) {
         val current = load()
         require(current.byId[entry.spec.id] == entry)
@@ -416,6 +436,7 @@ internal class ExtensionShelf(
         request: SessionRequest,
         params: Map<String, String>,
         cacheOnly: Boolean = false,
+        subscription: Boolean = false,
     ): String {
         if (cacheOnly && request != jwglRead && (request != scheduleRead || transport !== DemoSchoolTransport)) {
             throw SchoolFailure(SchoolError.UNAVAILABLE)
@@ -438,7 +459,14 @@ internal class ExtensionShelf(
                 try {
                     currentCoroutineContext().ensureActive()
                     val response = if (request == jwglRead) {
-                        queryCampus(session, account, params, job, cacheOnly)
+                        // One term fetch includes every week. The second call can project the
+                        // actual week from the first snapshot. Plugins cannot choose network policy.
+                        val local = cacheOnly || subscription && session.campusRead
+                        val query = if ((subscription || local) && params["refresh"] in listOf("0", "1"))
+                            params + ("refresh" to if (local) "0" else "1") else params
+                        queryCampus(session, owner, account, query, job, local).also {
+                            if (subscription && !local) session.campusRead = true
+                        }
                     } else transport.query(account, request.operation, params)
                     currentCoroutineContext().ensureActive()
                     if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
@@ -461,6 +489,7 @@ internal class ExtensionShelf(
 
     private suspend fun queryCampus(
         session: ServiceSnapshot,
+        owner: Entry,
         profile: String,
         params: Map<String, String>,
         job: Job,
@@ -472,7 +501,10 @@ internal class ExtensionShelf(
                 synchronized(lock) {
                     job.ensureActive()
                     if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
-                    if (!cacheOnly && session.inventory.trialInput == null) persist()
+                    if (!cacheOnly && session.inventory.trialInput == null) {
+                        persist()
+                        session.published = owner
+                    }
                 }
             }
         } catch (cancel: CancellationException) {
@@ -573,6 +605,8 @@ internal class ExtensionShelf(
     // Bindings and action consent belong to a version, only validated preferences may cross over.
     fun migrateScheduleExamples(asset: (String) -> Preview) = synchronized(lock) {
         val examples = listOf(
+            "page.schedule" to "90c90d1c6f8d4937937f39da8c3f0df4eb3464b0c49c9d0a9c5938550e74ff4f",
+            "schedule.service" to "160f49d2949882c94f66d47b83f536a3369b0bff3e5038c4e98e1022c4f86ce5",
             "schedule.local" to "5935c5e44277f117194a60b44d3ad1536bde106d61490d5e5304befc29fdc788",
             "schedule.jwgl" to "05917bc54957eb9aabb04e871da5cbf51c9ece9039489d1049efe642e2c217b4",
             "schedule.service" to "fdf976b3d1904bb5337437e5c7479dcba74116da54255ce683675d913f6a1401",
@@ -701,14 +735,18 @@ internal class ExtensionShelf(
                 // Permissions are digest-bound. Retry cleanup on the next load before any reuse.
             }
         }
+        val markersByOwner = cards.read(contents)
         Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to files.read(it) },
             needsStoreRecovery = damagedStore, school = school.read(), previous = previous,
-            learning = grants.read(learning?.current(), entries, learning?.damaged() == true))
+            learning = grants.read(learning?.current(), entries, learning?.damaged() == true),
+            overviewGrants = markersByOwner,
+        ).also { if (markersByOwner.isNotEmpty()) cards.reconcile(markersByOwner, it.overview) }
     }
 
     // Clear grants in both directions. A rollback restores preferences and records, never a session
     // grant, provider binding or queued event. Retry after process death using a digest-only marker.
     private fun retire(digest: String, entries: List<Entry>, keep: Entry? = null) {
+        cards.forget(digest)
         grants.forget(digest)
         school.forget(digest, strict = true)
         files.revokeSource(digest, entries)
@@ -942,7 +980,8 @@ internal class ExtensionShelf(
                 // The binding is already committed. Retry cleanup before any later grant.
             }
         }
-        if (changed && entry.learningReader) load() else before.update(entry, updated)
+        if (changed && (entry.learningReader || before.overview.isNotEmpty())) load()
+        else before.update(entry, updated)
     }
 
     companion object {

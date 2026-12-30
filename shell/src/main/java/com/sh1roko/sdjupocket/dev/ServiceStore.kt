@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.dev
 
 import com.sh1roko.sdjupocket.dev.sdju.ProtectedRecords
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -13,6 +15,10 @@ import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.CheckedInputStream
 import java.util.zip.CheckedOutputStream
+
+// Signal a successful atomic publication without exposing any records to observers.
+private val publication = MutableStateFlow(0L)
+internal val servicePublications = publication.asStateFlow()
 
 /** A scoped key is never accepted from JS. Keep the original addresses for local-only services. */
 internal fun storageAddress(digest: String, account: String?): String {
@@ -204,6 +210,12 @@ internal class ServiceStore(private val root: File, private val records: Protect
             } || invalidate) dirty = true
         }
 
+        // Providers may stage cache writes while projecting data. Discard them on subscription reads.
+        fun finishRead() = access {
+            closed = true
+            check(read().revision == revision) { "插件数据已变化" }
+        }
+
         fun commit(active: () -> Boolean = { true }) = access {
             closed = true
             check(read().revision == revision) { "插件数据已变化，请重新运行" }
@@ -306,6 +318,7 @@ internal class ServiceStore(private val root: File, private val records: Protect
             // Flushing can take far longer than the final atomic rename.
             check(active()) { "本次插件调用已取消" }
             Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            publication.value++
         } finally {
             pending.delete()
         }

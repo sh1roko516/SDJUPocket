@@ -130,6 +130,31 @@ function utf8Size(value) {
   }
   return bytes;
 }
+var overviewCapability = "local.overview@1";
+function time(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 253402300799999;
+}
+function fields2(value, allowed) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => allowed.includes(key));
+}
+function readOverviewRequest(payload) {
+  if (typeof payload !== "string" || payload.length > 64) throw new TypeError("Invalid overview request");
+  const request4 = JSON.parse(payload);
+  if (fields2(request4, ["now", "refresh"]) && time(request4.now) && typeof request4.refresh === "boolean" && JSON.stringify(request4) === payload) {
+    return Object.freeze({ now: request4.now, refresh: request4.refresh });
+  }
+  throw new TypeError("Invalid overview request");
+}
+function encodeOverview(card2) {
+  const text2 = JSON.stringify(card2);
+  if (!text2 || utf8Size(text2) > 4096) throw new TypeError("Invalid overview size");
+  const value = JSON.parse(text2);
+  if (!fields2(value, ["title", "subtitle", "rows", "footer", "updatedAt"]) || !isLabel(value.title, 24) || !Array.isArray(value.rows) || value.rows.length > 5 || !value.rows.length && !("subtitle" in value) || "subtitle" in value && !isLabel(value.subtitle, 72) || "footer" in value && !isLabel(value.footer, 72) || "updatedAt" in value && !time(value.updatedAt)) throw new TypeError("Invalid overview card");
+  for (const row of value.rows) {
+    if (!fields2(row, ["label", "title", "detail"]) || !isLabel(row.label, 16) || !isLabel(row.title, 64) || "detail" in row && !isLabel(row.detail, 72)) throw new TypeError("Invalid overview row");
+  }
+  return text2;
+}
 var ServiceError = class extends Error {
   constructor(code) {
     super(code);
@@ -146,6 +171,7 @@ function isSource(value) {
 }
 function connect(settings, exchange, trial) {
   async function send(request4) {
+    if (request4.capability === overviewCapability) throw new ServiceError("unsupported_service");
     if (trial && (request4.capability !== trial.capability || request4.op !== "sources" && request4.op !== "call")) {
       throw new ServiceError("trial_denied");
     }
@@ -160,10 +186,15 @@ function connect(settings, exchange, trial) {
     }
     throw new ServiceError("invalid_reply");
   }
-  async function call(service, request4, source) {
+  async function call(service, request4, source, options) {
+    if (options !== void 0 && (options?.cacheOnly !== true || Object.keys(options).length !== 1)) {
+      throw new ServiceError("invalid_options");
+    }
     const query = service.request(request4);
     const message = { op: "call", capability: service.capability, payload: encode(query) };
-    const text2 = await send(source === void 0 ? message : { ...message, source });
+    if (source !== void 0) message.source = source;
+    if (options !== void 0) message.cacheOnly = "1";
+    const text2 = await send(message);
     if (text2 === null) throw new ServiceError("missing_reply");
     const result = service.reply(JSON.parse(text2), query);
     if (trial) trial.called = true;
@@ -204,7 +235,7 @@ function connect(settings, exchange, trial) {
         return text2 === null ? null : decodeSnapshot(query, text2);
       }
     },
-    call: (service, request4) => call(service, request4),
+    call: (service, request4, options) => call(service, request4, void 0, options),
     async activation() {
       const kind = trial ? "trial" : await send({ op: "activation" });
       if (kind !== "none" && kind !== "button" && kind !== "submit" && kind !== "trial") {
@@ -229,14 +260,23 @@ function connect(settings, exchange, trial) {
       if (!Array.isArray(ids) || ids.length > 3 || trial && ids.length !== 1 || !ids.every(isSource) || new Set(ids).size !== ids.length) throw new ServiceError("invalid_reply");
       return Object.freeze(ids);
     },
-    async callSource(service, source, request4) {
+    async callSource(service, source, request4, options) {
       if (!isSource(source)) throw new ServiceError("invalid_source");
-      return call(service, request4, source);
+      return call(service, request4, source, options);
     }
   };
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
+    if (input.kind === "subscription" || input.capability === overviewCapability) {
+      if (input.kind !== "subscription" || input.capability !== overviewCapability || !plugin.overview) {
+        throw new ServiceError("unsupported_service");
+      }
+      const request4 = readOverviewRequest(input.payload);
+      const { settings, storage, call, callSource, sources, sourceRevision } = connect(input.settings, exchange);
+      const ctx = Object.freeze({ settings, get: storage.get, call, callSource, sources, sourceRevision });
+      return encodeOverview(await plugin.overview(ctx, request4));
+    }
     if (input.kind === "backup" || input.capability === "local.backup@1") {
       if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
       const { storage } = connect({}, exchange);
@@ -313,8 +353,8 @@ function integer2(value, min, max) {
 }
 function checkFrame(raw, requireRender) {
   check2(raw.length <= 16384 && utf8Size(raw) <= 16384, "frame size");
-  const fields4 = ["id", "type", "label", "hint"];
-  const interactive = [...fields4, "enabled"];
+  const fields5 = ["id", "type", "label", "hint"];
+  const interactive = [...fields5, "enabled"];
   const frame2 = JSON.parse(raw);
   checkState(frame2.state);
   const ids = /* @__PURE__ */ new Set();
@@ -332,7 +372,7 @@ function checkFrame(raw, requireRender) {
     if ("enabled" in item) check2(item.enabled === 0 || item.enabled === 1, "enabled");
     switch (item.type) {
       case "pager":
-        only(item, [...fields4, "index", "count"]);
+        only(item, [...fields5, "index", "count"]);
         return check2(integer2(item.count, 1, 30) && integer2(item.index, 1, item.count), "pager");
       case "calendar": {
         only(item, ["id", "type", "label", "start", "selected", "counts"]);
@@ -387,9 +427,9 @@ function checkFrame(raw, requireRender) {
         return;
       }
       case "text":
-        return only(item, fields4);
+        return only(item, fields5);
       case "record":
-        only(item, [...fields4, "detail", "badge", "tone"]);
+        only(item, [...fields5, "detail", "badge", "tone"]);
         if ("detail" in item) label(item.detail, 256, true);
         if ("badge" in item) label(item.badge, 256, true);
         if ("tone" in item) check2(item.tone === "normal" || item.tone === "urgent", "tone");
@@ -402,7 +442,7 @@ function checkFrame(raw, requireRender) {
       case "button":
         return only(item, interactive);
       case "progress":
-        only(item, [...fields4, "value"]);
+        only(item, [...fields5, "value"]);
         return check2(Number.isInteger(item.value) && item.value >= 0 && item.value <= 100, "progress");
       case "toggle":
         only(item, [...interactive, "checked"]);
@@ -453,6 +493,7 @@ function definePage(page) {
       deactivate: page.deactivate,
       call: page.call,
       trial: page.trial,
+      overview: page.overview,
       async run(context) {
         const event = readEvent(input.payload);
         const frame3 = JSON.stringify(await page.render(context, event));
@@ -460,7 +501,9 @@ function definePage(page) {
         return frame3;
       }
     });
-    if (input.kind === "call" || input.kind === "trial") return service({ ...input, kind: input.kind }, exchange);
+    if (input.kind === "call" || input.kind === "trial" || input.kind === "subscription") {
+      return service({ ...input, kind: input.kind }, exchange);
+    }
     if (input.kind !== "page" || input.capability !== "") throw new ServiceError("unsupported_service");
     const frame2 = await service({ ...input, kind: "run" }, exchange);
     const ack = JSON.parse(exchange(frame2));
@@ -489,15 +532,15 @@ function chronological(a, b) {
 function period(course3) {
   const { day, first, last } = course3;
   const range = first === last ? String(first) : `${first}–${last}`;
-  const time = unusualTime(course3);
-  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time ? " · " + time : "");
+  const time2 = unusualTime(course3);
+  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time2 ? " · " + time2 : "");
 }
 var MAX_WEEKLY_COURSES = 35;
 var MAX_SCHEDULE_REPLY_BYTES = 12 * 1024;
 function check3(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
 }
-function fields2(value, keys) {
+function fields3(value, keys) {
   check3(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key)));
 }
 function integer3(value, max) {
@@ -515,7 +558,7 @@ function request2(value) {
     keys.push("refresh");
     check3(typeof query.refresh === "boolean");
   }
-  fields2(value, keys);
+  fields3(value, keys);
   integer3(query.week, 30);
   return query;
 }
@@ -526,7 +569,7 @@ function course2(value) {
   const keys = ["id", "name", "teacher", "room", "day", "first", "last"];
   const row = value;
   if (row?.startTime !== void 0 || row?.endTime !== void 0) keys.push("startTime", "endTime");
-  fields2(value, keys);
+  fields3(value, keys);
   const { id: id2, name, teacher, room } = value;
   check3(isLabel(id2, 48) && isLabel(name, 80) && isLabel(teacher, 48, true) && isLabel(room, 48, true));
   const first = integer3(value.first, 16);
@@ -547,7 +590,7 @@ function reply2(value, query) {
   if (metadata?.terms !== void 0) keys.push("terms");
   if (metadata?.counts !== void 0) keys.push("counts");
   if (metadata?.catalog !== void 0) keys.push("catalog");
-  fields2(value, keys);
+  fields3(value, keys);
   const { term, start } = value;
   check3(isLabel(term, 48));
   check3(typeof start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(start) && !start.startsWith("0000"));
@@ -600,7 +643,7 @@ function check4(value) {
 function label2(value, limit, optional = false) {
   check4(typeof value === "string" && (optional || value.length > 0) && value.length <= limit && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
 }
-function fields3(value, names) {
+function fields4(value, names) {
   check4(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => names.includes(key)));
 }
 function integer4(value, max, min = 1) {
@@ -615,7 +658,7 @@ function checkRule(rule, stored) {
   const keys = ["kind", "weeks", "id", "target", "course"];
   if (stored) keys.push("enabled", "day", "first", "last", "targetRoom", "targetTeacher", "targetStartTime", "targetEndTime");
   else keys.push("targetName");
-  fields3(rule, keys);
+  fields4(rule, keys);
   const { kind, weeks, id: id2, course: course3, target } = rule;
   check4(["add", "edit", "editAll", "hide", "hideAll"].includes(kind));
   const all = kind === "hideAll" || kind === "editAll";
@@ -646,7 +689,7 @@ function checkRule(rule, stored) {
   if (kind === "hide" || kind === "hideAll") check4(course3 === void 0);
   else {
     check4(course3);
-    fields3(course3, ["name", "teacher", "room", "day", "first", "last"]);
+    fields4(course3, ["name", "teacher", "room", "day", "first", "last"]);
     label2(course3.name, 80);
     label2(course3.teacher, 48, true);
     label2(course3.room, 48, true);
@@ -672,7 +715,7 @@ function request3(value) {
     if (query.op === "save") checkRule(query.rule, false);
     else label2(query.id, 32);
   } else check4(query?.op === "rules" || query?.op === "calendar");
-  fields3(query, keys);
+  fields4(query, keys);
   integer4(query.week, 30);
   return query;
 }
@@ -685,22 +728,22 @@ function reply3(value, query) {
   const data = value;
   const op = query?.op;
   if (data?.op === "error") {
-    fields3(data, ["op", "message"]);
+    fields4(data, ["op", "message"]);
     label2(data.message, 100);
   } else if (data?.op === "saved") {
-    fields3(data, ["op"]);
+    fields4(data, ["op"]);
     check4(!query || op === "save" || op === "toggle" || op === "delete");
   } else {
     check4(!query || data?.op === op);
     if (data?.op === "week") {
-      fields3(data, ["op", "data", "version", "cache", "custom"]);
+      fields4(data, ["op", "data", "version", "cache", "custom"]);
       const row = scheduleService.reply(data.data, query);
       label2(data.version, 64);
       check4(typeof data.cache === "boolean");
-      fields3(data.custom, row.courses.map((c) => c.id));
+      fields4(data.custom, row.courses.map((c) => c.id));
       for (const key of Object.values(data.custom)) label2(key, 32);
     } else if (data?.op === "catalog") {
-      fields3(data, ["op", "version", "names", "offset", "total"]);
+      fields4(data, ["op", "version", "names", "offset", "total"]);
       label2(data.version, 64);
       integer4(data.total, 300, 0);
       integer4(data.offset, data.total, 0);
@@ -709,7 +752,7 @@ function reply3(value, query) {
       check4(new Set(data.names).size === data.names.length);
       for (const name of data.names) label2(name, 80);
     } else if (data?.op === "calendar") {
-      fields3(data, ["op", "term", "terms", "start", "weeks", "counts"]);
+      fields4(data, ["op", "term", "terms", "start", "weeks", "counts"]);
       const { term, start, weeks, counts } = data;
       scheduleService.reply({
         term,
@@ -728,7 +771,7 @@ function reply3(value, query) {
       }
     } else {
       check4(data?.op === "rules");
-      fields3(data, ["op", "version", "weeks", "rules"]);
+      fields4(data, ["op", "version", "weeks", "rules"]);
       integer4(data.weeks, 30, query?.week);
       label2(data.version, 64);
       checkRules(data.rules);
@@ -752,8 +795,8 @@ function check5(ok) {
 function shorten(text2, limit = 64) {
   return text2.length <= limit ? text2 : text2.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
 }
-function section(id2, title, ...nodes) {
-  return { id: id2, title, nodes };
+function section(id2, title2, ...nodes) {
+  return { id: id2, title: title2, nodes };
 }
 function button(id2, label3, hint = "") {
   return { id: id2, type: "button", label: shorten(label3), hint: shorten(hint, 160) };
@@ -761,10 +804,10 @@ function button(id2, label3, hint = "") {
 function frame(view, ...sections) {
   const nested = view.screen !== "week" && view.screen !== "failure";
   const [first, ...others] = sections;
-  const title = nested ? first.title : "课表";
+  const title2 = nested ? first.title : "课表";
   return {
     op: "render",
-    title,
+    title: title2,
     state: JSON.stringify(view),
     sections: [{ ...first, title: "" }, ...others],
     ...nested ? { back: 1 } : {}
@@ -782,8 +825,8 @@ function semester(term) {
   const match = /^(\d{4})-(\d{4})学年第([12])学期$/.exec(term);
   if (!match) return { short: term, long: term, year: term };
   const [, first, last, n] = match;
-  const now = /* @__PURE__ */ new Date();
-  const currentYear = now.getFullYear() - (now.getMonth() < 8 ? 1 : 0);
+  const now = new Date(campusDay());
+  const currentYear = now.getUTCFullYear() - (now.getUTCMonth() < 8 ? 1 : 0);
   const short = n === "1" ? "第一学期" : "第二学期";
   const years = `${first}–${last}`;
   return { short, year: years + " 学年", long: currentYear === Number(first) ? short : years + " " + short };
@@ -795,12 +838,11 @@ function coordinates(value) {
 function weekState({ data: { week, weeks, start, term, terms }, version }) {
   return { week, weeks, version, start, ...terms && { term } };
 }
-function today() {
-  const now = /* @__PURE__ */ new Date();
-  return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+function campusDay(now = Date.now()) {
+  return Math.floor((now + 8 * 36e5) / dayMs) * dayMs;
 }
 function currentWeek(start, weeks) {
-  const week = Math.floor((today() - midnight(start)) / (7 * dayMs)) + 1;
+  const week = Math.floor((campusDay() - midnight(start)) / (7 * dayMs)) + 1;
   return week >= 1 && week <= weeks ? week : 1;
 }
 function groups(data, col) {
@@ -834,14 +876,14 @@ function freshness({ data, cache }) {
   const updated = new Date(data.updatedAt);
   const two = (n) => String(n).padStart(2, "0");
   const date2 = two(updated.getMonth() + 1) + "-" + two(updated.getDate());
-  const time = two(updated.getHours()) + ":" + two(updated.getMinutes());
-  return (cache ? "本地缓存 · " : "") + "更新于 " + date2 + " " + time;
+  const time2 = two(updated.getHours()) + ":" + two(updated.getMinutes());
+  return (cache ? "本地缓存 · " : "") + "更新于 " + date2 + " " + time2;
 }
 function weekly(reply4, notice = "") {
   const { term, start, week, weeks, courses } = reply4.data;
   const feedback = notice || freshness(reply4);
   const first = monday(start, week);
-  const currentDay = (today() - first) / dayMs;
+  const currentDay = (campusDay() - first) / dayMs;
   const rows = Array.from({ length: Math.max(times.length, ...courses.map((c) => c.last)) }, (_, i) => times[i] ?? "");
   const pager = {
     id: "week",
@@ -908,9 +950,9 @@ function occupied(reply4, row, col, selected, offset = 0) {
 function detail(view) {
   const { lesson, custom, week, start } = view;
   const { day, first, last } = lesson;
-  const dateLabel = start ? new Date(monday(start, week) + (day - 1) * dayMs).toISOString().slice(0, 10) : "";
+  const dateLabel2 = start ? new Date(monday(start, week) + (day - 1) * dayMs).toISOString().slice(0, 10) : "";
   const slot2 = first === last ? `第${first}节` : `第${first}–${last}节`;
-  const time = timeRange(lesson).replace("-", " – ");
+  const time2 = timeRange(lesson).replace("-", " – ");
   const actions = custom ? [button("manage_custom", "编辑自定义课程", "修改信息、时间或周次，或停用、删除这条规则")] : [
     button("edit", "编辑本次课程", `第${week}周 · ${days[day - 1]} · ${slot2}`),
     button("edit_all", "编辑整门课程", "本学期全部同名课程"),
@@ -922,9 +964,9 @@ function detail(view) {
       id: "lesson",
       type: "record",
       label: lesson.name,
-      hint: [dateLabel, days[day - 1], `第${week}周`].filter(Boolean).join(" · ")
+      hint: [dateLabel2, days[day - 1], `第${week}周`].filter(Boolean).join(" · ")
     },
-    { id: "time", type: "text", label: "上课时间", hint: [slot2, time].filter(Boolean).join("   ") },
+    { id: "time", type: "text", label: "上课时间", hint: [slot2, time2].filter(Boolean).join("   ") },
     { id: "room", type: "text", label: "上课地点", hint: lesson.room || "未填写" }
   ];
   if (lesson.teacher) info.push({ id: "teacher", type: "text", label: "教师", hint: lesson.teacher });
@@ -980,7 +1022,7 @@ function when(rule) {
   return `${period({ day, first, last, startTime: rule.targetStartTime, endTime: rule.targetEndTime })} · ${scope(rule)}`;
 }
 function rules(view, reply4, notice = "", choices) {
-  const title = view.term ? semester(view.term).short : "本学期";
+  const title2 = view.term ? semester(view.term).short : "本学期";
   const state = {
     ...current(view),
     weeks: reply4.weeks,
@@ -996,7 +1038,7 @@ function rules(view, reply4, notice = "", choices) {
   if (notice) create.unshift({ id: "notice", type: "text", label: shorten(notice) });
   const enabled = reply4.rules.filter((item) => item.enabled).length;
   const hint = `本学期 · 已启用 ${enabled} / ${reply4.rules.length}`;
-  const sections = [section("rules_view", shorten(title + " · 添加规则", 40), ...create)];
+  const sections = [section("rules_view", shorten(title2 + " · 添加规则", 40), ...create)];
   if (choices) {
     const { names, total, offset } = choices;
     const nodes = names.map((name, index) => button("course_" + index, name, name.length > 64 ? name : ""));
@@ -1114,27 +1156,27 @@ function change(view) {
   const { kind, id: id2, course: course3, weeks } = view.rule;
   check5(kind !== "hideAll");
   const { day, first, last } = course3 ?? view.rule;
-  const fields4 = course3 ? values(course3) : [];
-  if (kind === "add") fields4.push(String(day), String(first), String(last));
-  if (kind !== "editAll") fields4.push(weeks.join(","));
-  return editor({ ...current(view), screen: "editor", origin: view.origin, kind, id: id2, day, first, last }, fields4);
+  const fields5 = course3 ? values(course3) : [];
+  if (kind === "add") fields5.push(String(day), String(first), String(last));
+  if (kind !== "editAll") fields5.push(weeks.join(","));
+  return editor({ ...current(view), screen: "editor", origin: view.origin, kind, id: id2, day, first, last }, fields5);
 }
 function schema({ kind }) {
-  const fields4 = [];
-  if (kind !== "hide") fields4.push(["课程名称", 80], ["上课地点", 48], ["任课教师", 48]);
-  if (kind === "add") fields4.push(["星期（周一至周日填 1–7）", 1], ["开始节次", 2], ["结束节次", 2]);
-  if (kind !== "editAll") fields4.push(["教学周", 96]);
-  return fields4;
+  const fields5 = [];
+  if (kind !== "hide") fields5.push(["课程名称", 80], ["上课地点", 48], ["任课教师", 48]);
+  if (kind === "add") fields5.push(["星期（周一至周日填 1–7）", 1], ["开始节次", 2], ["结束节次", 2]);
+  if (kind !== "editAll") fields5.push(["教学周", 96]);
+  return fields5;
 }
 function editor(view, values2, error = "") {
-  const fields4 = schema(view).map(([label3, max], i) => ({ label: label3, max, value: values2[i] }));
+  const fields5 = schema(view).map(([label3, max], i) => ({ label: label3, max, value: values2[i] }));
   const note = view.kind === "editAll" ? { id: "hint", type: "text", label: "应用到全学期", hint: "本学期同名课程都会更新。时间保持不变，地点和教师留空则沿用原值。" } : {
     id: "hint",
     type: "text",
     label: `教学周可选 1–${view.weeks}`,
     hint: "可填本周、单周、双周、全学期，或输入周次，如 1,3,5-8。"
   };
-  const form = { id: "save", type: "form", label: titles[view.kind], fields: fields4, submit: "保存规则" };
+  const form = { id: "save", type: "form", label: titles[view.kind], fields: fields5, submit: "保存规则" };
   const alert = error ? [{ type: "record", id: "problem", label: error, tone: "urgent" }] : [];
   return frame(
     view,
@@ -1185,6 +1227,66 @@ function submission(view, values2) {
   }
   check5(day && first && last);
   return { id: id2, target, kind, weeks, course: { name, room, teacher, day, first, last } };
+}
+var title = "今日课程";
+function dateLabel(day) {
+  const date2 = new Date(day * dayMs);
+  return `${date2.getUTCMonth() + 1}/${date2.getUTCDate()} 周${"日一二三四五六"[date2.getUTCDay()]}`;
+}
+function card(reply4, request4, day, status) {
+  const { data: { courses, updatedAt } } = reply4;
+  const lessons = courses.filter((course3) => course3.day === day).map((course3) => {
+    const [start, end] = timeRange(course3).split("-");
+    return { course: course3, start: start || times[course3.first - 1]?.slice(0, 5), end };
+  }).sort((a, b) => {
+    if (a.start === b.start) return chronological(a.course, b.course);
+    return (a.start ?? "24:00") < (b.start ?? "24:00") ? -1 : 1;
+  });
+  const rows = lessons.slice(0, 5).map(({ course: course3, start, end }) => {
+    const label3 = start ?? `第${course3.first}节`;
+    const clash = lessons.some((other) => other.course !== course3 && (start && end && other.start && other.end ? start < other.end && other.start < end : course3.first <= other.course.last && other.course.first <= course3.last));
+    const detail2 = [course3.room, clash ? "时间冲突" : ""].filter(Boolean).join(" · ");
+    return { label: label3, title: shorten(course3.name), ...detail2 && { detail: detail2 } };
+  });
+  const more = lessons.length - rows.length;
+  const footer = [
+    more ? `另有 ${more} 次课，请打开课表查看` : "",
+    reply4.cache || !request4.refresh && updatedAt ? "本地缓存" : "",
+    updatedAt && request4.now - updatedAt >= dayMs ? "超过 24 小时未更新" : ""
+  ].filter(Boolean).join(" · ");
+  const subtitle = status + (lessons.length ? ` · 共 ${lessons.length} 门课` : day ? " · 今天没有课" : "");
+  return { title, subtitle, rows, ...footer && { footer }, ...updatedAt && { updatedAt } };
+}
+async function overview(ctx, request4) {
+  const refresh = request4.refresh ? { refresh: true } : {};
+  const first = await ctx.call(scheduleWorkspace, { op: "week", week: 1, ...refresh });
+  if (first.op === "error") return { title, subtitle: shorten(first.message, 72), rows: [] };
+  if (first.op !== "week") throw new TypeError("Missing academic term");
+  const { term, start, weeks, terms, courses } = first.data;
+  const today = campusDay(request4.now) / dayMs;
+  const monday2 = Date.parse(start + "T00:00:00Z") / dayMs;
+  const elapsed = today - monday2;
+  if (elapsed < 0) {
+    const day = [...courses].sort(chronological)[0]?.day;
+    if (day === 1) return card(first, request4, day, dateLabel(monday2) + " · 开学日预览");
+    const preview = day ? " · 预览 " + dateLabel(monday2 + day - 1) : " · 首周没有课";
+    return card(first, request4, day ?? 0, dateLabel(monday2) + " 开学" + preview);
+  }
+  if (elapsed >= weeks * 7) {
+    return card(first, request4, 0, term + "已结束" + (terms && terms.length > 1 ? "，请切换学期" : ""));
+  }
+  const week = Math.floor(elapsed / 7) + 1;
+  const reply4 = week === 1 ? first : await ctx.call(scheduleWorkspace, {
+    op: "week",
+    week,
+    ...refresh,
+    ...terms && { term }
+  });
+  if (reply4.op === "error") return { title, subtitle: shorten(reply4.message, 72), rows: [] };
+  if (reply4.op !== "week" || reply4.data.start !== start || reply4.data.term !== term || reply4.data.weeks !== weeks) {
+    throw new TypeError("Academic term changed");
+  }
+  return card(reply4, request4, elapsed % 7 + 1, `${dateLabel(today)} · 第 ${week} 周`);
 }
 var ReadError = class extends Error {
 };
@@ -1293,13 +1395,13 @@ async function render(ctx, event) {
       return occupied(reply4, row, col, selected, offset) ?? add(view, col + 1, row + 1);
     }
     if (screen === "editor" && target === "save") {
-      const fields4 = JSON.parse(value);
-      const draft = submission(view, fields4);
-      if (typeof draft === "string") return editor(view, fields4, draft);
+      const fields5 = JSON.parse(value);
+      const draft = submission(view, fields5);
+      if (typeof draft === "string") return editor(view, fields5, draft);
       try {
         await mutate({ op: "save", week, version, rule: draft });
       } catch (error) {
-        if (error instanceof ReadError) return editor(view, fields4, error.message);
+        if (error instanceof ReadError) return editor(view, fields5, error.message);
         throw error;
       }
       if (view.id || view.targetName) return rules(view, await list2(), "规则已更新");
@@ -1424,6 +1526,7 @@ async function render(ctx, event) {
   throw new TypeError("Invalid schedule navigation");
 }
 var invoke = definePage({
+  overview,
   async trial(ctx, capability) {
     if (capability !== scheduleWorkspace.capability) throw new ServiceError("unsupported_service");
     const reply4 = await ctx.call(scheduleWorkspace, { op: "week", week: 1 });
