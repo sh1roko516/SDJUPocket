@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,7 +62,7 @@ private object OpenPluginDocument : ActivityResultContracts.OpenDocument() {
         super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 }
 
-private enum class ExtensionPanel { Catalog, Versions }
+private enum class ExtensionPanel { Catalog, Versions, AddSource }
 
 @Composable
 internal fun PluginScreen(
@@ -77,6 +78,9 @@ internal fun PluginScreen(
     val scope = rememberCoroutineScope()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var section by rememberSaveable { mutableStateOf(state.initialSection()) }
+    // Pick a default only once. Removing the last install must not change the active source.
+    var communitySlot by rememberSaveable { mutableIntStateOf(state.selectedCommunity(null).slot) }
+    val community = state.selectedCommunity(communitySlot)
     var panel by rememberSaveable { mutableStateOf<ExtensionPanel?>(null) }
     var choice by remember(active, state) { mutableStateOf<PluginDocument?>(null) }
     var reading by remember(active, state) { mutableStateOf<PluginRead?>(null) }
@@ -97,7 +101,7 @@ internal fun PluginScreen(
         target is PluginPage.Preview -> target.kind
         target is PluginPage.Import -> target.kind
         selected != null -> selected.installKind
-        else -> section.kind
+        else -> section.source(community)
     }
     val snapshot = (target as? PluginPage.Import)?.snapshot ?: kind?.let { state.directory(it).catalog }
     val managing = panel == ExtensionPanel.Versions
@@ -115,7 +119,7 @@ internal fun PluginScreen(
     }
     // A renewal in another source must not close this confirmation. Offline rollbacks
     // and embedded restores remain available even when the network index expires.
-    var pending by remember(active, state, section, panel, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
+    var pending by remember(active, state, section, community, panel, overview?.state) { mutableStateOf<PluginConfirmation?>(null) }
     val expired = when (val change = (pending as? PluginPrompt)?.change) {
         is PluginChange.ImportCatalog, is PluginChange.InstallFromCatalog -> !fresh
         is PluginChange.SkipVersion -> if (managing) change.kind !in freshSources else !fresh
@@ -222,8 +226,17 @@ internal fun PluginScreen(
                 target = panel, isDetail = { it != null }, previousPage = { null }, retainBase = true,
                 active = interactive, label = "plugin catalogue", onBack = back,
             ) { view ->
-                val source = section.kind
-                if (view == ExtensionPanel.Versions) {
+                val source = section.source(community)
+                if (view == ExtensionPanel.AddSource) {
+                    SubPageScaffold("添加来源", back, Modifier.imePadding()) {
+                        state.availableSource?.let { vacant ->
+                            CatalogSummary(
+                                state, false, reading is PluginRead.Picked, interactive && view == panel,
+                                pick, {}, request, vacant, online,
+                            )
+                        }
+                    }
+                } else if (view == ExtensionPanel.Versions) {
                     val enabled = interactive && managing && pending == null
                     SubPageScaffold("版本管理", back) {
                         PluginVersions(
@@ -247,6 +260,9 @@ internal fun PluginScreen(
                         PluginList(
                             state, reading, enabled, fresh && section == tab, pick,
                             section = tab, onOnline = online,
+                            community = community,
+                            onCommunity = { if (enabled) communitySlot = it.slot },
+                            onAddSource = { if (enabled) panel = ExtensionPanel.AddSource },
                             onExample = {
                                 if (enabled && choice == null && reading == null) {
                                     reading = PluginRead.Bundled(it)
@@ -279,11 +295,12 @@ internal fun PluginScreen(
                     page.example != null -> "示例预览"
                     page.bundle != null -> "内置版预览"
                     current == null -> "安装预览"
+                    page.switchFrom(current) != null -> "切换来源预览"
                     else -> "升级预览"
                 }
                 SubPageScaffold(title, back) {
                     PluginInstallPreview(
-                        page, current, page.pkg.id in state.quarantined, fresh, interactive,
+                        page, current, state, fresh, interactive,
                         onManage = {
                             if (interactive && candidate?.page === page) {
                                 selectedId = page.pkg.id
@@ -296,7 +313,7 @@ internal fun PluginScreen(
                             val change = when {
                                 page.bundle != null -> PluginChange.InstallBundled(page.bundle, digest)
                                 page.entry != null -> PluginChange.InstallFromCatalog(
-                                    it.bytes, page.entry, digest, requireNotNull(page.kind),
+                                    it.bytes, page.entry, digest, requireNotNull(page.kind), switchFrom = page.switchFrom(current),
                                 )
                                 else -> PluginChange.Install(it.bytes, digest)
                             }
@@ -312,6 +329,7 @@ internal fun PluginScreen(
                         onBrowse = { source ->
                             if (interactive) {
                                 section = ExtensionSection.forKind(source)
+                                if (source.isCommunity) communitySlot = source.slot
                                 panel = ExtensionPanel.Catalog
                                 selectedId = null
                             }
@@ -376,11 +394,19 @@ internal fun PluginScreen(
                             candidate = null
                         }
                         is PluginChange.ImportCatalog -> {
-                            if (!managing) panel = ExtensionPanel.Catalog
+                            if (!managing) {
+                                val imported = prompt.change.kind
+                                if (imported.isCommunity) communitySlot = imported.slot
+                                panel = ExtensionPanel.Catalog
+                            }
                             candidate = null
                         }
                         is PluginChange.Remove -> selectedId = null
-                        is PluginChange.ForgetDirectory, PluginChange.ForgetCatalog -> panel = null
+                        is PluginChange.ForgetDirectory, PluginChange.ForgetCatalog -> {
+                            communitySlot = state.communitySources.firstOrNull { it != community }?.slot
+                                ?: CatalogKind.Community.slot
+                            panel = null
+                        }
                         else -> Unit
                     }
                 } catch (cancelled: CancellationException) {

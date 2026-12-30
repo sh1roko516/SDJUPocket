@@ -100,7 +100,7 @@ internal fun PluginDetails(
     val directory = kind?.let { state.directory(it) }
     val entry = directory?.catalog?.entries?.find { it.id == id && it.channel == plugin.channel }
     val missing = pkg.permissions - plugin.grants
-    SettingsSection("${kind?.title ?: "本地安装"} · 当前账号") {
+    SettingsSection("${kind?.sourceTitle ?: "本地安装"} · 当前账号") {
         val verification = if (kind != null && directory?.catalog != null) kind.verificationLabel(directory.catalog.signed) else null
         SettingsRow(pkg.name, subtitle = listOfNotNull("$id · ${pkg.version}", verification).joinToString("\n"))
         when {
@@ -199,7 +199,7 @@ internal fun PluginDetails(
 internal fun PluginInstallPreview(
     page: PluginPage.Preview,
     current: InstalledPlugin?,
-    quarantined: Boolean,
+    state: PluginState,
     fresh: Boolean,
     interactive: Boolean,
     onManage: () -> Unit,
@@ -213,11 +213,14 @@ internal fun PluginInstallPreview(
     val previous = current?.pkg
     val restoring = page.bundle != null && previous != null &&
         PluginCodec.version(previous.version) > PluginCodec.version(pkg.version)
-    val blocked = page.blockedReason(current, quarantined, fresh)
+    val blocked = page.blockedReason(current, pkg.id in state.quarantined, fresh)
+    val from = page.switchFrom(current)
+    val switching = from != null && kind != null
     val upgrade = previous != null
     val added = pkg.permissions - previous?.permissions.orEmpty()
     val removed = previous?.permissions.orEmpty() - pkg.permissions
     val action = when {
+        switching -> "切换来源"
         restoring -> "恢复内置版"
         upgrade -> "升级"
         else -> "安装"
@@ -225,12 +228,21 @@ internal fun PluginInstallPreview(
     val notice = if (upgrade) buildString {
         if (added.isNotEmpty()) append("新增权限：${added.joinToString("、", transform = ::permissionName)}。")
         if (removed.isNotEmpty()) append("移除权限：${removed.joinToString("、", transform = ::permissionName)}。")
-        append(RESET_NOTICE)
+        if (switching) append("切换后插件将停用并清除授权，不沿用原来源的设置和回滚包。原目录仍保留。")
+        else append(RESET_NOTICE)
         if (restoring) append("如需新版，请从官方目录重新安装。")
     } else if (page.bundle != null) {
         "没有官方目录时会一并保存内置目录。请在安装后单独授权并启用。"
     } else "安装后默认未启用，不会自动获得授权。"
-    if (upgrade && blocked == null) {
+    if (switching && blocked == null) {
+        SettingsSection("切换影响 · ${previous?.version} → ${pkg.version}") {
+            SettingsRow("当前 · ${state.sourceLabel(from)}", subtitle = state.sourceInfo(from))
+            SettingsRowDivider()
+            SettingsRow("改为 · ${state.sourceLabel(kind)}", subtitle = state.sourceInfo(kind))
+            SettingsRowDivider()
+            SettingsRow("请确认信任新来源", subtitle = notice)
+        }
+    } else if (upgrade && blocked == null) {
         SettingsSection(if (restoring) "恢复影响" else "升级影响") {
             val change = when {
                 added.isNotEmpty() -> "新增数据访问"
@@ -254,7 +266,7 @@ internal fun PluginInstallPreview(
         }
     } else PluginManifest(pkg, previous, installed = false, channel = entry?.channel, kind = kind, signed = page.signed)
     if (entry != null && kind != null) {
-        SettingsSection("${kind.title} · ${entry.author}") {
+        SettingsSection("${kind.sourceTitle} · ${entry.author}") {
             SettingsRow("变更说明", subtitle = entry.changes)
             SettingsRowDivider()
             SettingsRow("作者说明的数据用途", subtitle = entry.dataUse)
@@ -279,6 +291,7 @@ internal fun PluginInstallPreview(
                 SettingsRow("启用后", subtitle = usage)
             } else SettingsRow(
                 when {
+                    switching -> "替换当前账号的插件来源"
                     restoring -> "恢复当前账号的内置版"
                     upgrade -> "更新当前账号的$itemName"
                     else -> "安装到当前账号"
@@ -294,12 +307,18 @@ internal fun PluginInstallPreview(
                     val origin = when {
                         example -> "内置示例 · 随口袋电机提供"
                         page.bundle != null -> "内置版 · 已验证官方签名"
-                        entry != null && kind != null -> "${kind.title} · ${pkg.source} · ${channelName(entry.channel)}\n" +
+                        switching -> "${state.sourceLabel(from)} → ${state.sourceLabel(kind)}\n" +
+                            kind.verificationLabel(page.signed)
+                        entry != null && kind != null -> "${kind.sourceTitle} · ${pkg.source} · ${channelName(entry.channel)}\n" +
                             kind.verificationLabel(page.signed)
                         else -> "手动安装 · 声明来源 ${pkg.source}，发布者身份未经验证。"
                     }
                     confirm(
-                        if (restoring) "恢复「${pkg.name}」内置版？" else "$action$itemName？",
+                        when {
+                            switching -> "切换插件来源？"
+                            restoring -> "恢复「${pkg.name}」内置版？"
+                            else -> "$action$itemName？"
+                        },
                         "${pkg.id} · $update\n$origin\n\n$permission\n\n$notice",
                         action,
                     )
@@ -333,7 +352,7 @@ private fun PluginManifest(
             SettingsRow("本地安装 · 声明来源 ${pkg.source}", subtitle = source)
         } else {
             SettingsRow(
-                "${kind.title} · ${channelName(channel)} · ${pkg.source}",
+                "${kind.sourceTitle} · ${channelName(channel)} · ${pkg.source}",
                 subtitle = when {
                     signed == null -> "目录暂不可用，无法确认来源。"
                     !signed -> "文件摘要与未签名的目录一致，发布者身份未经验证。请自行核对安装包来源及权限。"

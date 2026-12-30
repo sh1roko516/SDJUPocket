@@ -31,14 +31,15 @@ internal fun PluginVersions(
     onSelect: (String) -> Unit,
 ) {
     val groups = remember(state, freshSources) {
-        ExtensionSection.entries.associateWith { state.versions(it.kind, it.kind in freshSources) }
-            .filter { (section, versions) ->
-                versions.isNotEmpty() || section.kind?.let { state.directory(it).run { catalogDamaged || catalog != null } } == true
+        buildList<CatalogKind?> { addAll(CatalogKind.entries); add(null) }
+            .associateWith { state.versions(it, it in freshSources) }
+            .filter { (kind, versions) ->
+                versions.isNotEmpty() || kind?.let { state.directory(it).run { catalogDamaged || catalog != null } } == true
             }
     }
     val items = groups.values.flatten()
     val needsAttention = items.count { it.attention } + state.quarantined.size
-    val hasSources = groups.keys.any { it.kind != null }
+    val hasSources = groups.keys.any { it != null }
     val document = (reading as? PluginRead.Picked)?.document
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     SettingsSection("当前账号 · 支持 API 1 至 ${PluginCodec.API}") {
@@ -55,14 +56,14 @@ internal fun PluginVersions(
             SettingsRow("无法验证 ${state.quarantined.size} 个扩展", subtitle = "请返回扩展管理查看隔离项。")
         }
     }
-    for ((section, versions) in groups) key(section) {
-        val kind = section.kind
+    for ((kind, versions) in groups) key(kind) {
         val directory = kind?.let(state::directory)
         val catalog = directory?.catalog
         val damaged = directory?.catalogDamaged == true
         val fresh = kind in freshSources
         val url = if (kind == CatalogKind.Official) CatalogRemote.OFFICIAL_INDEX else directory?.indexUrl
-        val title = if (catalog == null) section.label else "${section.label} · ${channelName(directory.channel)}"
+        val label = kind?.sourceTitle ?: ExtensionSection.Local.label
+        val title = if (catalog == null) label else "$label · ${channelName(directory.channel)}"
         SettingsSection(title) {
             when {
                 damaged -> SettingsRow("来源记录损坏", subtitle = "此目录下的扩展已隔离，无法升级或回滚。")
@@ -138,8 +139,11 @@ internal fun CatalogDiff(snapshot: CatalogSnapshot, previous: CatalogSnapshot?, 
                         append("${channelName(entry.channel)} · ${delta.changes.joinToString(" · ")}")
                         if (entry.status != "active") append("\n${entry.reason}")
                         else if (!entry.compatible) append("\n${entry.incompatibility()}")
-                        if (installed != null && installed.installKind != kind) append("\n已从${installed.originLabel}安装，无法覆盖。")
-                        else if (installed != null && entry.installable) {
+                        if (installed != null && installed.installKind != kind) {
+                            val canSwitch = entry.installable && kind.canSwitchFrom(installed.installKind)
+                            append("\n已从${installed.originLabel}安装，")
+                            append(if (canSwitch) "可在目录中单独确认换源。" else "无法覆盖。")
+                        } else if (installed != null && entry.installable) {
                             val added = entry.permissions - installed.pkg.permissions
                             if (added.isNotEmpty()) append("\n新增权限 · ${added.joinToString("、", transform = ::permissionName)}")
                         }

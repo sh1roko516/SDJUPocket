@@ -41,13 +41,14 @@ internal data class PluginState(
     val paused: Boolean = false,
     val quarantined: Set<String> = emptySet(),
     val revision: Long = 0,
-    private val community: PluginDirectory = PluginDirectory(),
-    private val official: PluginDirectory = PluginDirectory(),
+    private val directories: Map<CatalogKind, PluginDirectory> = emptyMap(),
 ) {
-    fun directory(kind: CatalogKind) = when (kind) {
-        CatalogKind.Community -> community
-        CatalogKind.Official -> official
+    private val community get() = directory(CatalogKind.Community)
+    fun directory(kind: CatalogKind) = directories[kind] ?: PluginDirectory()
+    val communitySources = CatalogKind.communities.filter { kind ->
+        directories[kind]?.run { catalog != null || catalogDamaged } == true
     }
+    val availableSource = CatalogKind.communities.firstOrNull { it !in communitySources }
 
     // The original single-catalog API always refers to the community directory.
     val catalog get() = community.catalog
@@ -79,6 +80,7 @@ internal sealed interface PluginChange {
     data class InstallFromCatalog(
         val bytes: ByteArray, val entry: CatalogEntry, val replaceDigest: String? = null,
         val kind: CatalogKind = CatalogKind.Community,
+        val switchFrom: CatalogKind? = null,
     ) : PluginChange
     data class SkipVersion(
         val entry: CatalogEntry, val skip: Boolean, val kind: CatalogKind = CatalogKind.Community,
@@ -166,8 +168,7 @@ internal class PluginStore(
             paused = paused,
             quarantined = records.filterValues { it == null }.keys,
             revision = revisions.incrementAndGet(),
-            community = directory(CatalogKind.Community),
-            official = directory(CatalogKind.Official),
+            directories = CatalogKind.entries.filter { it in damaged || catalogs[it] != null }.associateWith(::directory),
         )
 
         fun recheck() {
@@ -252,12 +253,12 @@ internal class PluginStore(
         private fun record(id: String) = requireNotNull(records[id]) { "扩展不存在或已隔离，请先移除后重新安装" }
 
         private fun forget(kind: CatalogKind, publish: PluginCommit) {
-            require(kind == CatalogKind.Community) { "官方组件目录不能解除绑定" }
+            require(kind.isCommunity) { "官方组件目录不能解除绑定" }
             require(kind in damaged || catalogs[kind] != null) { "还没有绑定社区目录" }
             require(records.values.all { it != null && it.origin?.kind != kind }) {
                 "请先移除社区目录安装和已隔离的扩展"
             }
-            files.forgetCommunityCatalog(publish)
+            files.forgetCommunityCatalog(kind, publish)
             catalogs[kind] = null
             damaged.remove(kind)
         }
@@ -279,9 +280,10 @@ internal class PluginStore(
             val bytes = change.bytes.copyOf()
             val old = catalogs[kind]
             val now = nowMillis()
-            val index = CatalogVerifier.verify(bytes, old?.index, now, allowUnsigned = kind == CatalogKind.Community)
+            val index = CatalogVerifier.verify(bytes, old?.index, now, allowUnsigned = kind.isCommunity)
             checkCatalogKind(kind, index)
             val indexUrl = flow.value.directory(kind).checkIndexUrl(kind, index, change.indexUrl)
+            flow.value.checkDirectoryBinding(kind, index, indexUrl)
             for (record in records.values.filterNotNull()) {
                 if (record.origin?.kind != kind) continue
                 for (pkg in listOfNotNull(record.pkg, record.previousPackage)) {
@@ -384,6 +386,18 @@ internal class PluginStore(
             }
             val old = if (pkg.id in records) record(pkg.id) else null
             require(old?.pkg?.sha256 == replaceDigest) { "请核对当前扩展后确认重新安装" }
+            val switchFrom = request?.switchFrom
+            if (switchFrom != null) {
+                require(request.kind.canSwitchFrom(switchFrom) && old?.origin?.kind == switchFrom) {
+                    "已安装来源变化，无法切换，请重新预览"
+                }
+                require(switchFrom !in damaged) { "原目录记录损坏，不能直接切换来源" }
+                files.checkCatalog(switchFrom, currentCatalog(switchFrom))
+                // A source switch is a fresh installation. Publish just one new pointer so a
+                // cancelled write preserves all of the original grants and recovery bytes.
+                save(PluginRecord(pkg, origin = origin), whileFresh(requireNotNull(index), publish), bytes)
+                return
+            }
             if (old == null) {
                 require(records.size < MAX_PLUGINS) { "当前账号最多安装 16 个扩展" }
             } else {

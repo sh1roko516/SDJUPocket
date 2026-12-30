@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,17 +46,20 @@ internal enum class ExtensionSection(val kind: CatalogKind?) {
 
     val label get() = kind?.title ?: "本地安装"
 
+    fun source(community: CatalogKind) = if (this == Community) community else kind
+
     companion object {
-        fun forKind(kind: CatalogKind?) = entries.first { it.kind == kind }
+        fun forKind(kind: CatalogKind?) = if (kind?.isCommunity == true) Community else entries.first { it.kind == kind }
     }
 }
 
 internal fun PluginState.initialSection(): ExtensionSection {
     // Take returning users directly to their existing installs, even after the single-directory upgrade.
-    val installed = plugins.map { it.installKind }.toSet()
-    return ExtensionSection.entries.firstOrNull { it.kind in installed }
+    val installed = plugins.map { ExtensionSection.forKind(it.installKind) }.toSet()
+    return ExtensionSection.entries.firstOrNull { it in installed }
         ?: ExtensionSection.entries.firstOrNull { tab ->
-            tab.kind?.let { directory(it).run { catalog != null || catalogDamaged } } == true
+            if (tab == ExtensionSection.Community) communitySources.isNotEmpty()
+            else tab.kind?.let { directory(it).run { catalog != null || catalogDamaged } } == true
         }
         ?: ExtensionSection.Official
 }
@@ -99,6 +103,63 @@ internal fun ExtensionScaffold(
     }
 }
 
+internal fun PluginState.selectedCommunity(slot: Int?): CatalogKind =
+    communitySources.find { it.slot == slot }
+        ?: communitySources.firstOrNull { kind -> plugins.any { it.installKind == kind } }
+        ?: communitySources.firstOrNull() ?: CatalogKind.Community
+
+internal val CatalogKind.sourceTitle get() = if (isCommunity) "社区来源 $slot" else title
+
+internal fun PluginState.sourceLabel(kind: CatalogKind): String =
+    "来源 ${kind.slot} · ${directory(kind).catalog?.source ?: "目录无法验证"}"
+
+internal fun PluginState.sourceInfo(kind: CatalogKind): String {
+    val directory = directory(kind)
+    val catalog = directory.catalog ?: return "无法核实来源，请检查关联的插件"
+    val location = directory.indexUrl ?: "本地文件"
+    return if (catalog.signed) "$location\n已验签 · ${catalog.fingerprint}" else "$location · 未签名"
+}
+
+@Composable
+private fun CommunityChooser(
+    state: PluginState,
+    selected: CatalogKind,
+    interactive: Boolean,
+    onCommunity: (CatalogKind) -> Unit,
+    onAdd: () -> Unit,
+) {
+    var expanded by rememberSaveable(selected.slot) { mutableStateOf(false) }
+    val sources = state.communitySources
+    SettingsSection("当前账号 · ${sources.size} / ${CatalogKind.communities.size} 个社区来源") {
+        if (sources.size > 1) {
+            SettingNavRow("社区来源", state.sourceLabel(selected), if (expanded) "收起" else "切换") {
+                if (interactive) expanded = !expanded
+            }
+            SettingsReveal(expanded) {
+                for (kind in sources) {
+                    SettingsRowDivider()
+                    val count = state.plugins.count { it.installKind == kind }
+                    val info = state.sourceInfo(kind)
+                    SettingNavRow(
+                        state.sourceLabel(kind), info, if (kind == selected) "已选" else "已装 $count",
+                    ) {
+                        if (interactive) {
+                            expanded = false
+                            onCommunity(kind)
+                        }
+                    }
+                }
+            }
+        } else SettingsRow("社区来源", subtitle = state.sourceLabel(selected))
+        SettingsRowDivider()
+        if (state.availableSource != null) {
+            SettingNavRow("添加来源", "并列管理多个目录，已有插件保持不变。") {
+                if (interactive) onAdd()
+            }
+        } else SettingsRow("已达来源上限", subtitle = "请先解除不再使用的社区目录绑定。")
+    }
+}
+
 @Composable
 internal fun PluginList(
     state: PluginState,
@@ -107,6 +168,9 @@ internal fun PluginList(
     fresh: Boolean,
     pick: (PluginDocument) -> Unit,
     section: ExtensionSection,
+    community: CatalogKind,
+    onCommunity: (CatalogKind) -> Unit,
+    onAddSource: () -> Unit,
     onOnline: (PluginDocument, String) -> Unit,
     onExample: (PluginExample) -> Unit,
     onBundle: () -> Unit,
@@ -115,13 +179,16 @@ internal fun PluginList(
     request: (PluginPrompt) -> Unit,
 ) {
     val document = (reading as? PluginRead.Picked)?.document
-    val kind = section.kind
+    val kind = section.source(community)
     val installed = state.plugins.filter { it.installKind == kind }
     if (state.paused || state.plugins.isNotEmpty()) {
         val running = if (state.paused) 0 else state.plugins.count { it.enabled && it.ready && !it.blocked }
         SettingsSection("当前账号 · 已启用 $running / ${state.plugins.size} 个扩展") {
             PausePlugins(state.paused, interactive, request)
         }
+    }
+    if (section == ExtensionSection.Community && state.communitySources.isNotEmpty()) {
+        CommunityChooser(state, community, interactive, onCommunity, onAddSource)
     }
     if (installed.isNotEmpty()) SettingsSection("已安装的${kind?.title ?: "本地扩展"} · ${installed.size}") {
         val directory = kind?.let(state::directory)
@@ -163,7 +230,9 @@ internal fun PluginList(
         if (kind == CatalogKind.Official) {
             BundledOffer(state, reading == PluginRead.OfficialBundle, interactive, onBundle)
         }
-        CatalogSummary(state, fresh, document is PluginDocument.Index, interactive, pick, onBrowse, request, kind, onOnline)
+        key(kind) {
+            CatalogSummary(state, fresh, document is PluginDocument.Index, interactive, pick, onBrowse, request, kind, onOnline)
+        }
     }
     if (state.quarantined.isNotEmpty()) {
         SettingsSection("当前账号 · 无法验证的扩展") {

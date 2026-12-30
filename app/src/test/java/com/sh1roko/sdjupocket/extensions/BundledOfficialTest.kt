@@ -94,7 +94,7 @@ class BundledOfficialTest {
                 old.issuedAtMillis + 1, old.expiresAtMillis, listOf(entry), old.key, emptySet(), null, "later",
             )
             assertFalse(later.isFresh(afterExpiry))
-            return bundle.restriction(PluginState(official = PluginDirectory(catalog = later))) != null
+            return bundle.restriction(PluginState(directories = mapOf(CatalogKind.Official to PluginDirectory(catalog = later)))) != null
         }
         val next = bundle.entry.copy(version = "0.1.2")
         assertFalse(blocked(next))

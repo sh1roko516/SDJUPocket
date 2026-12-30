@@ -21,6 +21,7 @@ import com.sh1roko.sdjupocket.extensions.catalog.CatalogRemote
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogSnapshot
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 import com.sh1roko.sdjupocket.extensions.checkCatalogKind
+import com.sh1roko.sdjupocket.extensions.checkDirectoryBinding
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
@@ -59,12 +60,16 @@ internal sealed interface PluginPage {
         fun matchesExample(current: InstalledPlugin?): Boolean =
             example != null && current != null && current.installKind == null && current.pkg.sha256 == pkg.sha256
 
+        fun switchFrom(current: InstalledPlugin?) =
+            current?.installKind?.takeIf { entry != null && kind?.canSwitchFrom(it) == true }
+
         fun blockedReason(current: InstalledPlugin?, quarantined: Boolean, fresh: Boolean): String? = when {
             quarantined -> "相同标识的安装记录已隔离。请先检查并移除隔离项。"
             entry != null && bundle == null && !fresh -> "目录已失效，请重新导入有效索引后再选择安装包。"
             current == null -> null
             example != null -> "已有同标识的安装记录。为保留原有授权和配置，示例不会覆盖它。"
-            current.installKind != kind -> "已通过「${current.installKind?.title ?: "本地安装"}」安装。不同来源不能互相覆盖。"
+            switchFrom(current) != null -> null
+            current.installKind != kind -> "已通过「${current.installKind?.sourceTitle ?: "本地安装"}」安装。不同来源不能互相覆盖。"
             current.pkg.source != pkg.source -> "来源与已安装版本（${current.pkg.source}）不一致，无法升级。"
             current.pkg.sha256 == pkg.sha256 -> "此版本已安装，无需重复安装。"
             bundle == null && PluginCodec.version(pkg.version) <= PluginCodec.version(current.pkg.version) ->
@@ -139,7 +144,7 @@ private suspend fun PluginRead.Online.fetch(state: PluginState): PluginCandidate
         }
         PluginDocument.Local -> error("Unexpected local file")
     }
-    return previewDocument(document, state, bytes, url.takeIf { kind == CatalogKind.Community })
+    return previewDocument(document, state, bytes, url.takeIf { kind.isCommunity })
 }
 
 private fun readPluginDocument(
@@ -175,10 +180,11 @@ internal fun previewDocument(
             require(!directory.catalogDamaged) { "保存的${document.kind.title}目录无法验证，不能重新绑定来源。" }
             val unchanged = directory.matchesIndex(bytes)
             val catalog = CatalogVerifier.verify(
-                bytes, directory.catalog.takeUnless { unchanged }, allowUnsigned = document.kind == CatalogKind.Community,
+                bytes, directory.catalog.takeUnless { unchanged }, allowUnsigned = document.kind.isCommunity,
             )
             checkCatalogKind(document.kind, catalog)
             val source = directory.checkIndexUrl(document.kind, catalog, indexUrl)
+            state.checkDirectoryBinding(document.kind, catalog, source)
             if (unchanged) return null
             PluginPage.Import(catalog, document.kind, source)
         }
@@ -200,7 +206,7 @@ internal fun catalogTime(millis: Long): String =
 
 @Composable
 internal fun CatalogIdentity(snapshot: CatalogSnapshot, kind: CatalogKind = CatalogKind.Community) {
-    SettingsRow("${kind.title} · ${snapshot.source}", subtitle = "序号 ${snapshot.sequence} · ${snapshot.entries.size} 条发布记录")
+    SettingsRow("${kind.sourceTitle} · ${snapshot.source}", subtitle = "序号 ${snapshot.sequence} · ${snapshot.entries.size} 条发布记录")
     SettingsRowDivider()
     if (snapshot.signed) {
         SelectionContainer { SettingsRow("公钥指纹 · SHA-256", subtitle = snapshot.fingerprint) }
@@ -246,16 +252,16 @@ internal fun CatalogImportPreview(
     val notice = when {
         official -> "来源与口袋电机内置的官方公钥匹配。只更新官方组件目录，安装和升级仍需逐个确认。"
         !snapshot.signed -> "目录未经签名，名称与审核说明由发布者自行填写。请核对来源，只有确认可信时才继续。"
-        previous == null -> "请通过独立可信渠道核对完整指纹。签名有效不能证明作者身份。确认后，当前账号的目录只接受该来源的签名更新。"
+        previous == null -> "请通过独立可信渠道核对完整指纹。签名有效不能证明作者身份。确认后，这个目录只接受该来源的签名更新。"
         rotating -> "原密钥已签名授权轮换。请独立核对新指纹，确认后旧密钥将失效。"
         else -> "已用当前信任的密钥验签。目录更新不会自动安装或升级插件。"
     }
     val identity = when {
-        official -> "官方组件 · 已验证官方签名"
-        snapshot.signed -> "社区插件 · 已验签，请核对来源"
-        else -> "社区插件 · 未签名"
+        official -> "已验证官方签名"
+        snapshot.signed -> "已验签，请核对来源"
+        else -> "未签名"
     }
-    SettingsSection(identity) {
+    SettingsSection("${kind.sourceTitle} · $identity") {
         SettingsRow("核对来源", subtitle = notice)
         if (indexUrl != null) {
             SettingsRowDivider()
@@ -298,7 +304,7 @@ internal fun CatalogImportPreview(
                     }
                     confirm(
                         "${action}？",
-                        "${kind.title} · ${snapshot.source} · 序号 ${snapshot.sequence}\n\n" +
+                        "${kind.sourceTitle} · ${snapshot.source} · 序号 ${snapshot.sequence}\n\n" +
                             (if (snapshot.signed) "公钥 SHA-256\n${snapshot.fingerprint}" else indexUrl ?: "本地文件") +
                             "\n\n$notice$effect",
                         action,
