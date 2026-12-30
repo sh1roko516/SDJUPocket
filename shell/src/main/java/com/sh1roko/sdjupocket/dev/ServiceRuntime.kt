@@ -3,6 +3,9 @@ package com.sh1roko.sdjupocket.dev
 import com.sh1roko.sdjupocket.extensions.PluginJson
 import com.sh1roko.sdjupocket.extensions.PluginObject
 import com.sh1roko.sdjupocket.extensions.pluginUtf8
+import com.sh1roko.sdjupocket.platform.runtime.NativePage
+import com.sh1roko.sdjupocket.platform.runtime.NativePageCodec
+import com.sh1roko.sdjupocket.platform.runtime.PageEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,21 +43,44 @@ private fun SchoolFailure.result() = when (reason) {
 
 private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
 
+/** Each event goes back to the same archive and the exact account/authorization snapshot. */
+internal class PageInteraction(val previous: ComputeResult.Page, val event: PageEvent) {
+    fun payload(): String = pageInput(previous.content.state, event.target, event.value)
+}
+
+private fun pageInput(state: String = "", target: String = "", value: String = "") =
+    """{"state":${quoteJson(state)},"target":${quoteJson(target)},"value":${quoteJson(value)}}"""
+
+private val ServiceSnapshot.schoolSession get() = inventory.school.sessionId.takeIf { account != null }
+
 /** One user action owns the transaction, the grant snapshot and all nested interpreter lifetimes. */
 internal class ServiceRuntime(private val shelf: ExtensionShelf, private val engine: ServiceInterpreter) {
-    suspend fun run(entry: Entry): ComputeResult = withContext(Dispatchers.IO) {
+    suspend fun run(entry: Entry, interaction: PageInteraction? = null): ComputeResult = withContext(Dispatchers.IO) {
         try {
             withTimeoutOrNull(10_000L) {
                 val snapshot = shelf.snapshot(entry)
-                val session = Session(snapshot)
-                val output = session.invoke(entry, listOf(entry))
+                val previous = interaction?.previous
+                if (interaction != null) {
+                    if (!entry.isPage || previous == null || previous.ownerDigest != entry.digest ||
+                        previous.generation != snapshot.generation || previous.schoolSession != snapshot.schoolSession ||
+                        !previous.content.accepts(interaction.event)
+                    ) return@withTimeoutOrNull ComputeResult.Failure.STALE
+                }
+                val session = Session(snapshot, previous?.content)
+                val payload = if (entry.isPage) interaction?.payload() ?: pageInput() else ""
+                val output = session.invoke(entry, listOf(entry), payload = payload)
                 currentCoroutineContext().ensureActive()
                 session.failure?.let { return@withTimeoutOrNull it }
-                if (output is ComputeResult.Text) {
-                    val context = currentCoroutineContext()
-                    shelf.commit(snapshot) { context.isActive }
-                }
-                output
+                if (output !is ComputeResult.Text) return@withTimeoutOrNull output
+                // No storage write or event is published for an invalid frame or a late exception.
+                val result = if (entry.isPage) {
+                    val frame = session.frame
+                    if (frame == null || output.value != "rendered") return@withTimeoutOrNull ComputeResult.Failure.PAGE
+                    ComputeResult.Page(frame, entry.digest, snapshot.generation, snapshot.schoolSession)
+                } else output
+                val context = currentCoroutineContext()
+                shelf.commit(snapshot) { context.isActive }
+                result
             } ?: ComputeResult.Failure.TIMEOUT
         } catch (cancel: CancellationException) {
             throw cancel
@@ -67,7 +93,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         }
     }
 
-    private inner class Session(private val snapshot: ServiceSnapshot) {
+    private inner class Session(private val snapshot: ServiceSnapshot, private val previous: NativePage?) {
+        var frame: NativePage? = null
+            private set
         private val inventory = snapshot.inventory
         private val tx = snapshot.tx
         private var calls = 0
@@ -142,10 +170,20 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             path: List<Entry>,
             incoming: String,
         ): String? {
+            // A frame seals the invocation. A guest cannot alter data after proposing its UI.
+            require(frame == null)
             val operation = request.string("op")
             val own = address(entry)
             val grants = entry.spec.permissions
             when (operation) {
+                "render", "patch" -> {
+                    require(entry.isPage && path.size == 1)
+                    try {
+                        frame = NativePageCodec.apply(previous, request)
+                    } catch (_: IllegalArgumentException) {
+                        failure = ComputeResult.Failure.PAGE
+                    }
+                }
                 "query" -> {
                     request.only("op", "session", "operation", "params")
                     val session = request.string("session")
@@ -185,6 +223,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     require(target !in path)
                     val response = invoke(target, path + target, name, request.value("payload"))
                     when (response) {
+                        is ComputeResult.Page -> failure = ComputeResult.Failure.PAGE
                         is ComputeResult.Text -> return response.value
                         is ComputeResult.Failure -> if (failure == null) failure = response
                     }

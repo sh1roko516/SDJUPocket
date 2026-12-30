@@ -3,6 +3,8 @@ package com.sh1roko.sdjupocket.dev
 import android.app.Activity
 import android.app.Instrumentation
 import android.os.Bundle
+import com.sh1roko.sdjupocket.platform.runtime.PageEvent
+import com.sh1roko.sdjupocket.platform.runtime.PageNode
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -157,6 +159,34 @@ class ComputeChecks : Instrumentation() {
                     check(runtime.run(query) == ComputeResult.Failure.SCHOOL_DENIED)
                     shelf.useAccount(null)
                     check(runtime.run(query) == ComputeResult.Failure.SCHOOL_EXPIRED)
+                    checks.add(current)
+                    current = "page first render"
+                    val page = install("demo.checklist")
+                    suspend fun render(interaction: PageInteraction? = null): ComputeResult.Page {
+                        val result = runtime.run(page, interaction)
+                        check(result is ComputeResult.Page) { result.toString() }
+                        return result
+                    }
+                    fun ComputeResult.Page.nodes() = content.sections.flatMap { it.nodes }.associateBy { it.id }
+                    val initial = render()
+                    check((initial.nodes().getValue("progress") as PageNode.Progress).value == 0)
+                    check(!initial.content.accepts(PageEvent("reset", "")))
+                    checks.add(current)
+                    current = "page partial update"
+                    val checked = render(PageInteraction(initial, PageEvent("preview", "1")))
+                    check((checked.nodes().getValue("progress") as PageNode.Progress).value == 33)
+                    check(checked.nodes()["review"] === initial.nodes()["review"])
+                    check(checked.content.accepts(PageEvent("reset", "")))
+                    checks.add(current)
+                    current = "page filter and persist"
+                    val filtered = render(PageInteraction(checked, PageEvent("filter", "2")))
+                    check("preview" in filtered.nodes() && "review" !in filtered.nodes())
+                    val reopened = render()
+                    check("review" in reopened.nodes() && (reopened.nodes()["preview"] as PageNode.Toggle).checked)
+                    checks.add(current)
+                    current = "page reset and reopen"
+                    render(PageInteraction(reopened, PageEvent("reset", "")))
+                    check(!render().content.accepts(PageEvent("reset", "")))
                     checks.add(current)
                 } finally {
                     root.deleteRecursively()

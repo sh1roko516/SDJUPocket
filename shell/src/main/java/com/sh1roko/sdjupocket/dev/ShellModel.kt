@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sh1roko.sdjupocket.platform.runtime.NativePage
+import com.sh1roko.sdjupocket.platform.runtime.PageEvent
 import com.sh1roko.sdjupocket.platform.runtime.SessionRequest
 import java.io.File
 import kotlinx.coroutines.delay
@@ -30,6 +32,13 @@ internal sealed class SettingsPage {
     data class Service(val owner: String, val capability: String) : SettingsPage()
 }
 
+/** Ephemeral. Page data and actions never enter the Android saved-state bundle. */
+internal class OpenPage(
+    val frame: ComputeResult.Page? = null,
+    val failedEvent: PageEvent? = null,
+    val error: String? = null,
+)
+
 internal data class ShellState(
     val inventory: Inventory? = null,
     val examples: List<Preview> = emptyList(),
@@ -40,6 +49,7 @@ internal data class ShellState(
     val damagedStore: Boolean = false,
     val running: Boolean = false,
     val outcome: ComputeResult? = null,
+    val display: OpenPage? = null,
     val error: String? = null,
 )
 
@@ -67,7 +77,32 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     private var computation: Job? = null
     private var expiry: Job? = null
 
-    init { reload() }
+    init {
+        reload()
+        // A different activity can revoke a grant, switch accounts or uninstall the current plugin.
+        viewModelScope.launch {
+            ExtensionShelf.revisions.collect { discardStalePage() }
+        }
+    }
+
+    private fun discardStalePage(): Boolean {
+        val frame = state.value.display?.frame ?: return false
+        if (frame.generation == ExtensionShelf.revisions.value) return false
+        stopComputation()
+        dismissPage(ComputeResult.Failure.STALE)
+        return true
+    }
+
+    private fun dismissPage(reason: ComputeResult.Failure) {
+        state.value = state.value.copy(display = null, outcome = null)
+        runIo { previous ->
+            val inventory = shelf.load()
+            val selected = previous.selected?.let { old ->
+                inventory.byId[old.spec.id]?.takeIf { it.digest == old.digest }
+            }
+            previous.copy(inventory = inventory, selected = selected, error = reason.hint)
+        }
+    }
 
     fun reload() = runIo { readInventory() }
 
@@ -103,14 +138,17 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkExpiry() {
+        if (discardStalePage()) return
         val current = state.value
         val inventory = current.inventory ?: return
         val school = inventory.school
         if (school.sessionId == null || school.activeAt(System.currentTimeMillis())) return
         val selected = current.selected
-        if (current.running && (selected == null || inventory.schoolParticipants(selected).isEmpty())) return
+        val scoped = selected != null && inventory.schoolParticipants(selected).isNotEmpty()
+        if (current.running && !scoped) return
         if (current.running) stopComputation()
         if (state.value.busy) return // Recheck after the pending edit.
+        if (scoped) state.value = state.value.copy(display = null, outcome = null)
         runIo { it.copy(inventory = shelf.load()) }
     }
 
@@ -131,10 +169,14 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(entry: Entry, candidate: Preview? = null) {
-        if (!state.value.busy) state.value = state.value.copy(selected = entry, preview = candidate, error = null)
+        val current = state.value
+        if (!current.busy && current.selected == null && current.pages.isEmpty()) {
+            state.value = current.copy(selected = entry, preview = candidate, error = null)
+        }
     }
 
     fun settings(page: SettingsPage) {
+        if (state.value.display != null) return
         stopComputation()
         val current = state.value
         if (current.busy || page in current.pages || current.inventory == null) return
@@ -145,23 +187,45 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         stopComputation()
         val current = state.value
         if (current.busy) return
-        state.value = if (current.pages.isEmpty()) {
-            current.copy(selected = null, preview = null, outcome = null, error = null)
-        } else {
-            current.copy(pages = current.pages.dropLast(1), error = null)
+        state.value = when {
+            current.display != null -> current.copy(display = null, error = null)
+            current.pages.isNotEmpty() -> current.copy(pages = current.pages.dropLast(1), error = null)
+            else -> current.copy(selected = null, preview = null, outcome = null, error = null)
         }
+        checkExpiry()
     }
 
     fun compute() {
+        if (state.value.display == null) execute(null)
+    }
+
+    fun sendEvent(frame: NativePage, event: PageEvent) {
+        val display = state.value.display ?: return
+        // Late callbacks from an outgoing composition must not run against another frame.
+        if (display.frame?.content !== frame || !frame.accepts(event)) return
+        execute(PageInteraction(display.frame, event))
+    }
+
+    fun retryPage(display: OpenPage) {
+        if (state.value.display !== display || display.error == null) return
+        val retry = if (display.frame != null && display.failedEvent != null)
+            PageInteraction(display.frame, display.failedEvent) else null
+        execute(retry)
+    }
+
+    private fun execute(interaction: PageInteraction?) {
         val current = state.value
         val entry = current.selected ?: return
         if (current.busy || current.preview != null || current.pages.isNotEmpty() ||
             current.inventory?.byId?.get(entry.spec.id) != entry ||
             !entry.enabled || entry.spec.execution == null) return
-        state.value = current.copy(busy = true, running = true, outcome = null, error = null)
+        // A reload after interruption requests a fresh render without replaying the gesture.
+        val lastFrame = interaction?.previous ?: current.display?.frame
+        val opening = if (entry.isPage) OpenPage(lastFrame) else null
+        state.value = current.copy(busy = true, running = true, display = opening, outcome = null, error = null)
         computation = viewModelScope.launch {
             val result = try {
-                if (entry.isService) services.run(entry) else {
+                if (entry.isService) services.run(entry, interaction) else {
                     val input = withContext(Dispatchers.IO) { shelf.prepare(entry) }
                     ComputeRunner.run(getApplication(), input)
                 }
@@ -171,21 +235,31 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 ComputeResult.Failure.UNAVAILABLE
             }
             ensureActive()
-            if (result == ComputeResult.Failure.SCHOOL_EXPIRED) {
-                state.value = current.copy(outcome = null)
-                runIo { it.copy(inventory = shelf.load(), error = ComputeResult.Failure.SCHOOL_EXPIRED.hint) }
-            } else {
-                state.value = current.copy(outcome = result, error = null,
-                    damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED)
-                checkExpiry()
+            if (result is ComputeResult.Failure && result in setOf(
+                    ComputeResult.Failure.SCHOOL_EXPIRED, ComputeResult.Failure.SCHOOL_DENIED, ComputeResult.Failure.STALE,
+                )) {
+                state.value = current
+                dismissPage(result)
+                return@launch
             }
+            state.value = when {
+                result is ComputeResult.Page -> current.copy(display = OpenPage(result), error = null)
+                entry.isPage && result is ComputeResult.Failure -> current.copy(
+                    display = OpenPage(lastFrame, interaction?.event, result.hint),
+                    damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED,
+                )
+                else -> current.copy(outcome = result, error = null,
+                    damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED)
+            }
+            checkExpiry()
         }
     }
 
     fun stopComputation() {
         if (state.value.running) {
             computation?.cancel()
-            state.value = state.value.copy(busy = false, running = false)
+            val display = state.value.display?.let { OpenPage(it.frame, error = "页面更新已中断，请重新加载") }
+            state.value = state.value.copy(busy = false, running = false, display = display)
         }
     }
 
@@ -228,7 +302,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
             } catch (_: IllegalArgumentException) {
                 // A document provider can control its own exception messages.
-                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 至 5 的 .sdplugin 文件（不超过 256 KiB）")
+                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 至 6 的 .sdplugin 文件（不超过 256 KiB）")
             }
             current.copy(selected = preview.entry, preview = preview)
         }
@@ -236,7 +310,9 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
 
     fun install() = runIo { previous ->
         val item = checkNotNull(previous.preview)
-        previous.copy(inventory = shelf.install(item), selected = null, preview = null)
+        val inventory = shelf.install(item)
+        // Keep the detail open so the first launch remains an explicit user action.
+        previous.copy(inventory = inventory, selected = item.entry.takeIf { it.isPage }, preview = null)
     }
 
     fun toggle() = runIo { previous ->

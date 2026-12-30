@@ -25,7 +25,8 @@ internal fun Entry.localAccess(): String = listOfNotNull(
 ).joinToString("、").ifEmpty { "无额外权限" }
 
 internal fun Entry.summary() = listOfNotNull(
-    "本地服务".takeIf { isService && spec.requests.isEmpty() },
+    "原生页面".takeIf { isPage },
+    "本地服务".takeIf { isService && !isPage && spec.requests.isEmpty() },
     spec.requests.size.takeIf { it > 0 }?.let { "$it 项学校权限" },
     spec.settings.size.takeIf { it > 0 }?.let { "$it 项设置" },
     spec.inputs.size.takeIf { it > 0 }?.let { "$it 项服务" },

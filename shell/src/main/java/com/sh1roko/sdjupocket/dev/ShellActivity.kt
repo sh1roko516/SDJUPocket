@@ -68,9 +68,16 @@ private fun PluginHome(model: ShellModel) {
     BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.close() }
     AnimatedContent(
         targetState = state,
-        contentKey = { it.pages.lastOrNull() ?: it.selected?.digest },
+        contentKey = { screen ->
+            when {
+                screen.display != null -> "page/${screen.selected?.digest}"
+                screen.preview != null -> "preview/${screen.selected?.digest}"
+                else -> screen.pages.lastOrNull() ?: screen.selected?.digest
+            }
+        },
         transitionSpec = {
-            val direction = if (targetState.pages.size < initialState.pages.size ||
+            val direction = if ((initialState.display != null && targetState.display == null) ||
+                targetState.pages.size < initialState.pages.size ||
                 (targetState.pages.isEmpty() && targetState.selected == null)
             ) -1 else 1
             (slideInHorizontally { direction * it / 4 } + fadeIn()) togetherWith
@@ -80,7 +87,15 @@ private fun PluginHome(model: ShellModel) {
     ) { page ->
         val entry = page.selected
         val destination = page.pages.lastOrNull()
-        if (destination != null) {
+        val display = page.display
+        if (display != null && entry != null) {
+            PluginPage(
+                entry = entry, page = display.frame?.content, busy = page.running, error = display.error,
+                onEvent = model::sendEvent, onRetry = { model.retryPage(display) },
+                onBack = { if (model.ui.value.display != null) model.close() },
+                bundled = page.examples.any { it.entry.digest == entry.digest },
+            )
+        } else if (destination != null) {
             PluginSettings(destination, page, model)
         } else if (entry != null) {
             PluginDetail(page, entry, model)
@@ -117,9 +132,33 @@ private fun PluginHome(model: ShellModel) {
                 Summary(inventory)
                 val hints = stringArrayResource(R.array.example_guide)
                     .associate { it.substringBefore('|') to it.substringAfter('|') }
-                val (schoolExamples, available) = page.examples.filterNot { it.entry.spec.id in inventory.byId }
+                val (pageExamples, others) = page.examples.filterNot { it.entry.spec.id in inventory.byId }
                     .sortedBy { hints.keys.indexOf(it.entry.spec.id) }
-                    .partition { it.entry.spec.requests.isNotEmpty() }
+                    .partition { it.entry.isPage }
+                val (schoolExamples, available) = others.partition { it.entry.spec.requests.isNotEmpty() }
+                val pages = inventory.entries.filter { it.isPage }
+                if (pages.isNotEmpty() || pageExamples.isNotEmpty()) SettingsSection("插件页面") {
+                    pages.forEachIndexed { index, item ->
+                        if (index != 0) SettingsRowDivider()
+                        val pending = inventory.pendingSchoolPlugin(item)
+                        val status = when {
+                            inventory.config(item).damaged -> "设置损坏"
+                            !item.enabled -> "已停用"
+                            pending != null -> inventory.schoolStatus(pending).label()
+                            inventory.resolution[item.spec.id]?.ready != true -> "缺少依赖"
+                            inventory.missingSource(item) != null -> "待授权"
+                            else -> "查看详情"
+                        }
+                        val bundled = page.examples.any { it.entry.digest == item.digest }
+                        val summary = if (bundled) hints[item.spec.id] else "本地插件 · ${item.spec.id}"
+                        SettingNavRow(item.spec.name, summary, status) { model.open(item) }
+                    }
+                    pageExamples.forEachIndexed { index, candidate ->
+                        if (pages.isNotEmpty() || index != 0) SettingsRowDivider()
+                        val item = candidate.entry
+                        SettingNavRow(item.spec.name, hints[item.spec.id], "安装预览") { model.open(item, candidate) }
+                    }
+                }
                 SettingsSection("学校服务") {
                     SchoolAccountLink(inventory, model)
                     for (candidate in schoolExamples) {
@@ -130,9 +169,9 @@ private fun PluginHome(model: ShellModel) {
                         }
                     }
                 }
-                if (inventory.entries.isNotEmpty()) {
+                val installed = inventory.entries.filterNot { it.isPage }.sortedByDescending { it.spec.requests.isNotEmpty() }
+                if (installed.isNotEmpty()) {
                     SettingsSection("已安装") {
-                        val installed = inventory.entries.sortedByDescending { it.spec.requests.isNotEmpty() }
                         installed.forEachIndexed { i, item ->
                             if (i > 0) SettingsRowDivider()
                             val result = inventory.resolution.getValue(item.spec.id)
@@ -204,6 +243,17 @@ private fun Summary(inventory: Inventory) {
 internal fun Hint(text: String) {
     Text(text, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp))
+}
+
+private fun Entry.pageAccess(): String {
+    val trigger = if (spec.provides.isEmpty()) "打开页面或操作控件时运行。"
+        else "打开页面、操作控件或其他插件经授权调用其服务时运行。"
+    val access = listOfNotNull(
+        localAccess().takeIf { "local.storage" in spec.permissions || "local.events" in spec.permissions },
+        "经授权的服务来源".takeIf { spec.inputs.isNotEmpty() },
+        "经授权的模拟学校查询".takeIf { spec.requests.isNotEmpty() },
+    )
+    return if (access.isEmpty()) trigger else trigger + "运行时可用 · ${access.joinToString("、")}。"
 }
 
 @Composable
@@ -316,11 +366,18 @@ private fun ComputePanel(
     val inventory = requireNotNull(state.inventory)
     val missing = if (installing) null else inventory.missingSource(entry)
     val pending = if (installing) null else inventory.pendingSchoolPlugin(entry)
-    SettingsSection(if (entry.isService) "插件服务" else "本地计算") {
+    val section = when {
+        entry.isPage -> "插件页面"
+        entry.isService -> "插件服务"
+        else -> "本地计算"
+    }
+    SettingsSection(section) {
         Column(Modifier.animateContentSize()) {
             when {
                 installing && entry.spec.requests.isNotEmpty() -> SettingsRow("安装后需授权",
                     subtitle = "选择模拟账号并单独授权查询。安装不会自动授予学校权限。")
+                installing && entry.isPage -> SettingsRow("安装后手动打开", subtitle =
+                    "页面使用应用内的原生控件。${entry.pageAccess()}")
                 installing && entry.isService -> SettingsRow("安装后可手动运行",
                     subtitle = "运行时可用 · ${entry.localAccess()}。作为来源时，其他插件只有经你授权才可调用。")
                 installing -> SettingsRow("安装后可手动运行", subtitle = "在独立进程中读取此插件的设置，返回纯文本。不能访问账号、网络和文件。")
@@ -345,6 +402,10 @@ private fun ComputePanel(
                         state.running -> SettingsRow(if (entry.isService) "正在运行…" else "正在计算…", subtitle = "离开本页将停止运行")
                         result is ComputeResult.Text -> SettingsRow("插件输出", subtitle = result.value)
                         result is ComputeResult.Failure -> SettingsRow("未完成", subtitle = result.hint)
+                        entry.isPage -> SettingsRow(
+                            if (bundled) "内置页面插件" else "本地插件 · 发布者未验证",
+                            subtitle = entry.pageAccess(),
+                        )
                         entry.spec.requests.isNotEmpty() -> SettingsRow(
                             if (bundled) "模拟教务查询" else "发布者未验证，请核对来源",
                             subtitle = "仅使用本地模拟数据，查询不会产生实际选课或退课操作。",
@@ -362,6 +423,7 @@ private fun ComputePanel(
                     }
                     SettingsRowDivider()
                     if (state.running) SettingActionRow(if (entry.isService) "停止运行" else "停止计算", model::stopComputation)
+                    else if (entry.isPage) SettingActionRow("打开页面", model::compute, trailingText = "原生界面")
                     else SettingActionRow(if (result == null) "运行一次" else "重新运行", model::compute,
                         trailingText = "QuickJS · 离线")
                 }

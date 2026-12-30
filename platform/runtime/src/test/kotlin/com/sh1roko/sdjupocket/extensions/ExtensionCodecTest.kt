@@ -74,6 +74,26 @@ class ExtensionCodecTest {
         .replace("official.study", "school.sdju")
         .replace("\"local.storage\"", "\"school.query\",\"local.storage\"")
 
+    @Test fun nativePageIsExplicitAndRetainsTheGrantRulesForServices() {
+        fun asPage(value: String) = value.replace("\"format\":5", "\"format\":6").replace("service@1", "page@1")
+        val linked = asPage(query())
+        val local = asPage(query("")).replace("\"school.query\",", "")
+        val parsed = ExtensionCodec.decode(pack(local))
+        assertEquals("page@1", parsed.execution)
+        assertTrue(parsed.requests.isEmpty())
+        assertEquals(ExtensionCodec.decode(pack(service)).inputs, parsed.inputs)
+        assertEquals(ExtensionCodec.decode(pack(query())).requests, ExtensionCodec.decode(pack(linked)).requests)
+        for (bad in listOf(
+            local.replace("page@1", "service@1"), local.replace("page@1", "page@2"),
+            local.replace("\"requests\":[],", ""), local.replace("\"requests\":[]", "\"requests\":{}"),
+            local.replace(input, ""), local.replace(sample, ""),
+            local.replace("local.events", "school.query"), linked.replace("\"school.query\",", ""),
+            linked.replace("local.storage", "network.request"), linked.replace(".read\"", ".Read\""),
+            asPage(query("$sessionRequest,$sessionRequest")),
+            query().replace("service@1", "page@1"), service.replace("service@1", "page@1"),
+        )) reject(pack(bad))
+    }
+
     @Test fun scopedRequestsMustUseTheDeclaredAdapterAndRemainSeparateFromServices() {
         assertTrue(ExtensionCodec.decode(pack(service)).requests.isEmpty())
         val request = SessionRequest("school.sdju", "sdju.jwgl.session@1", "demo.enrolments.read")

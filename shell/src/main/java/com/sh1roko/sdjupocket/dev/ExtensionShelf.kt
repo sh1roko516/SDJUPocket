@@ -13,6 +13,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -25,7 +27,8 @@ private const val MAX_ITEMS = 32
 private val stored = Regex("[0-9a-f]{64}\\.(on|off)")
 
 internal data class Entry(val spec: ExtensionSpec, val digest: String, val enabled: Boolean = true) {
-    val isService get() = spec.execution == "service@1"
+    val isPage get() = spec.execution == "page@1"
+    val isService get() = isPage || spec.execution == "service@1"
     val fileName get() = digest + if (enabled) ".on" else ".off"
 }
 
@@ -42,7 +45,11 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
 
     fun serviceInput(config: PluginConfig, capability: String, payload: String): Computation {
         require(entry.isService && !config.damaged)
-        val kind = if (capability.isEmpty()) "run" else "call"
+        val kind = when {
+            capability.isNotEmpty() -> "call"
+            entry.isPage -> "page"
+            else -> "run"
+        }
         val input = """{"settings":${settings(config)},"kind":"$kind","capability":${quoteJson(capability)},"payload":${quoteJson(payload)}}"""
         return Computation(script(), input.encodeToByteArray())
     }
@@ -56,7 +63,10 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
     }
 
     companion object {
-        fun read(input: InputStream): Preview {
+        fun read(input: InputStream): Preview = readInstalled(input, null)
+
+        // Never trust a filename or mtime. Reuse parsed metadata only for byte-identical archives.
+        fun readInstalled(input: InputStream, known: Entry?): Preview {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
@@ -66,9 +76,8 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
                 out.write(buffer, 0, n)
             }
             val bytes = out.toByteArray()
-            val spec = ExtensionCodec.decode(bytes)
-            val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
-                .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+            val spec = known?.takeIf { it.digest == hash }?.spec ?: ExtensionCodec.decode(bytes)
             return Preview(Entry(spec, hash), bytes)
         }
     }
@@ -142,10 +151,11 @@ internal class ExtensionShelf(
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root)
     private val school = SchoolSessions(root, adapterDigest, clock)
+    private var parsed = emptyMap<String, Entry>()
 
     // Snapshot and grant changes are serialized. Never keep the lock while awaiting a response.
     private fun invalidate() {
-        generation++
+        revision.value++
         queries.toList().forEach { it.cancel() }
     }
 
@@ -242,7 +252,7 @@ internal class ExtensionShelf(
         synchronized(lock) {
             check(isCurrent(session))
             require(entry.enabled && session.inventory.byId[entry.spec.id] == entry)
-            val preview = File(root, entry.fileName).inputStream().use(Preview::read)
+            val preview = File(root, entry.fileName).inputStream().use { Preview.readInstalled(it, entry) }
             require(preview.entry == entry)
             preview.serviceInput(session.inventory.config(entry), capability, payload)
         }
@@ -273,7 +283,8 @@ internal class ExtensionShelf(
         val entries = mutableListOf<Entry>()
         for (file in files) {
             val entry = try {
-                file.inputStream().use { Preview.read(it) }.entry.copy(enabled = file.extension == "on")
+                file.inputStream().use { Preview.readInstalled(it, parsed[file.name]) }
+                    .entry.copy(enabled = file.extension == "on")
             } catch (_: IllegalArgumentException) {
                 null
             } catch (_: java.io.IOException) {
@@ -285,6 +296,7 @@ internal class ExtensionShelf(
                 entries += entry
             }
         }
+        parsed = entries.associateBy { it.fileName }
         Inventory(entries.sortedBy { it.spec.id }, broken, entries.associate { it.digest to this.files.read(it) },
             school = school.read())
     }
@@ -405,9 +417,11 @@ internal class ExtensionShelf(
         after
     }
 
-    private companion object {
-        val lock = Any()
-        var generation = 0L
-        val queries = mutableSetOf<Job>()
+    companion object {
+        private val lock = Any()
+        private val revision = MutableStateFlow(0L)
+        private val generation get() = revision.value
+        private val queries = mutableSetOf<Job>()
+        val revisions = revision.asStateFlow()
     }
 }
