@@ -44,11 +44,20 @@ private fun SchoolFailure.result() = when (reason) {
     SchoolError.UNAVAILABLE -> ComputeResult.Failure.SCHOOL_UNAVAILABLE
 }
 
+private const val MAX_CALLS = 8
 private val parameterName = Regex("[a-z][a-z0-9_-]{0,31}")
 
 /** Each event goes back to the same archive and the exact account/authorization snapshot. */
 internal class PageInteraction(val previous: ComputeResult.Page, val event: PageEvent) {
     fun payload(): String = pageInput(previous.content.state, event.target, event.value)
+}
+
+/** Host-only events are separate from plugin controls. Bind even timers to the reviewed session. */
+internal class ChaoxingResume(frame: ComputeResult.Page, inventory: Inventory, refreshed: Boolean) {
+    val digest = frame.ownerDigest
+    val session = inventory.learning.session
+    val generation = inventory.revision
+    val payload = pageInput(frame.content.state, if (refreshed) "@refresh" else "@tick")
 }
 
 private fun pageInput(state: String = "", target: String = "", value: String = "") =
@@ -58,10 +67,16 @@ private val ServiceSnapshot.schoolSession get() = inventory.school.sessionId.tak
 
 /** One user action owns the transaction, the grant snapshot and all nested interpreter lifetimes. */
 internal class ServiceRuntime(private val shelf: ExtensionShelf, private val engine: ServiceInterpreter) {
-    suspend fun run(entry: Entry, interaction: PageInteraction? = null): ComputeResult = withContext(Dispatchers.IO) {
+    suspend fun run(
+        entry: Entry, interaction: PageInteraction? = null, resume: ChaoxingResume? = null,
+    ): ComputeResult = withContext(Dispatchers.IO) {
         try {
             withTimeoutOrNull(10_000L) {
                 val snapshot = shelf.snapshot(entry)
+                if (resume != null && (interaction != null || !entry.learningReader ||
+                    resume.digest != entry.digest || resume.generation != snapshot.generation ||
+                    resume.session == null || resume.session != snapshot.learning?.key)
+                ) return@withTimeoutOrNull ComputeResult.Failure.STALE
                 val previous = interaction?.previous
                 if (interaction != null) {
                     if (!entry.isPage || previous == null || previous.ownerDigest != entry.digest ||
@@ -70,7 +85,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     ) return@withTimeoutOrNull ComputeResult.Failure.STALE
                 }
                 val session = Session(snapshot, previous?.content)
-                val payload = if (entry.isPage) interaction?.payload() ?: pageInput() else ""
+                val payload = if (entry.isPage) interaction?.payload() ?: resume?.payload ?: pageInput() else ""
                 val output = session.invoke(entry, listOf(entry), payload = payload)
                 currentCoroutineContext().ensureActive()
                 session.failure?.let { return@withTimeoutOrNull it }
@@ -105,6 +120,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val tx = snapshot.tx
         private var calls = 0
         private var queries = 0
+        private val now = System.currentTimeMillis()
         private val addresses = mutableMapOf<String, String>()
         private fun address(entry: Entry) =
             addresses.getOrPut(entry.digest) { storageAddress(entry.digest, snapshot.account) }
@@ -117,7 +133,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
             capability: String = "",
             payload: String = "",
         ): ComputeResult {
-            if (++calls > 8 || path.size > 3) return ComputeResult.Failure.LIMIT
+            if (++calls > MAX_CALLS || path.size > 3) return ComputeResult.Failure.LIMIT
             if (!entry.isService || inventory.byId[entry.spec.id] != entry ||
                 inventory.resolution[entry.spec.id]?.ready != true ||
                 inventory.missingSource(entry) != null
@@ -189,16 +205,21 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         failure = ComputeResult.Failure.PAGE
                     }
                 }
-                "learning" -> {
-                    request.only("op", "section", "offset")
+                "chaoxing" -> {
+                    request.only("op", "section", "offset", "order", "filter")
                     require(entry.learningAdapter && (path.size == 1 ||
-                        path.size == 2 && path.first().learningReader && incoming == STUDY_RECORDS))
+                        path.size == 2 && path.first().learningReader && incoming == CHAOXING_RECORDS))
                     require(++queries <= 8)
                     val section = request.string("section")
                     val offset = request.string("offset")
                     require(section in setOf("summary", "courses", "assignments", "exams"))
                     require(offset.matches(Regex("0|[1-9][0-9]{0,2}|1000")) && (section != "summary" || offset == "0"))
-                    return snapshot.learning?.read?.invoke(section, offset.toInt())
+                    val order = if ("order" in request) request.string("order") else null
+                    val filter = if ("filter" in request) request.string("filter") else null
+                    require(section == "assignments" || order == null && filter == null)
+                    require(order == null || order == "course" || order == "deadline")
+                    require(filter == null || filter == "all" || filter == "urgent")
+                    return snapshot.learning?.read?.invoke(section, offset.toInt(), order, filter, now)
                 }
                 "query" -> {
                     request.only("op", "session", "operation", "params")
@@ -234,13 +255,19 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                 }
                 "call" -> {
                     request.only("op", "capability", "payload")
+                    val argument = request.value("payload")
                     val name = request.string("capability")
                     val target = requireNotNull(inventory.serviceProvider(entry, name))
                     require(target !in path)
-                    if (target.usesLearning || name == STUDY_RECORDS) {
-                        require(path.size == 1 && entry.learningReader && target.learningAdapter && name == STUDY_RECORDS)
+                    if (target.usesLearning || name == CHAOXING_RECORDS) {
+                        require(path.size == 1 && entry.learningReader && target.learningAdapter && name == CHAOXING_RECORDS)
+                        if (snapshot.learning?.fetchedAt == null) {
+                            // An empty reply still counts against the shared invocation budget.
+                            if (++calls > MAX_CALLS) failure = ComputeResult.Failure.LIMIT
+                            return null
+                        }
                     }
-                    val response = invoke(target, path + target, name, request.value("payload"))
+                    val response = invoke(target, path + target, name, argument)
                     when (response) {
                         is ComputeResult.Page -> failure = ComputeResult.Failure.PAGE
                         is ComputeResult.Text -> return response.value

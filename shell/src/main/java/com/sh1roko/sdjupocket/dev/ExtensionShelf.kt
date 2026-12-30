@@ -193,7 +193,7 @@ internal class ExtensionShelf(
         }
         if (grant) {
             require(entry.enabled && inventory.resolution[entry.spec.id]?.ready == true)
-            if (entry.learningReader) require(inventory.serviceProvider(entry, STUDY_RECORDS)?.let {
+            if (entry.learningReader) require(inventory.serviceProvider(entry, CHAOXING_RECORDS)?.let {
                 it.learningAdapter && inventory.learning.allowed(it)
             } == true) { "请先选择并授权学习通适配器" }
             grants.grant(entry.digest, requireNotNull(inventory.learning.session))
@@ -202,12 +202,21 @@ internal class ExtensionShelf(
         load()
     }
 
+    private fun retireChaoxingReminders() {
+        try {
+            ChaoxingReminderStore(root).clear()
+        } catch (_: java.io.IOException) {
+            // The old owner can no longer match. Reminder dispatch retries cleanup on refresh.
+        }
+    }
+
     fun signOutLearning(reviewed: Long) = synchronized(lock) {
         require(generation == reviewed) { "账号已变化，请重新检查" }
         invalidate()
         requireNotNull(learning).clear()
+        retireChaoxingReminders()
         // Re-login always generates a new key, even if the process dies while removing markers.
-        root.listFiles()?.filter { it.name.matches(Regex("study-[0-9a-f]{64}")) }?.forEach { it.delete() }
+        root.listFiles()?.filter { it.name.matches(Regex("chaoxing-[0-9a-f]{64}")) }?.forEach { it.delete() }
         load()
     }
 
@@ -229,6 +238,7 @@ internal class ExtensionShelf(
                 queries.remove(job)
                 publish()
                 invalidate()
+                if (submission != null) retireChaoxingReminders()
                 load()
             }
         } finally {
@@ -361,6 +371,33 @@ internal class ExtensionShelf(
         store.clearVersions(setOfNotNull(entry.digest, previous?.digest))
         invalidate()
         load()
+    }
+
+    // Dev 41 shipped one unsigned preview. Only this exact local package may be retired.
+    // Publish first so an interrupted upgrade can finish cleanup without re-enabling a disabled plugin.
+    fun migrateChaoxing(bundled: () -> Preview) = synchronized(lock) {
+        val digest = "aa0a75ce64e69f10bb0c2aa5b7a46b4d701e2db0ec9c1e96fb98b889bb27f9c1"
+        val old = listOf("off", "on").map { File(root, "$digest.$it") }.singleOrNull { it.isFile }
+            ?: return@synchronized
+        if (old.length() !in 1..1_048_576L || old.readBytes().sha256() != digest) return@synchronized
+        val replacement = bundled()
+        val next = replacement.entry.copy(enabled = old.extension == "on")
+        require(next.spec.id == "adapter.chaoxing" && next.learningAdapter && next.signer == null)
+        val existing = load().byId[next.spec.id]
+        if (existing == null) {
+            val pending = File(root, "upgrade.pending")
+            val target = File(root, next.fileName)
+            require(!target.exists())
+            try {
+                replacement.write(pending)
+                Files.move(pending.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                pending.delete()
+            }
+        } else if (existing.digest != next.digest) return@synchronized
+        Files.deleteIfExists(File(root, "study-$digest").toPath())
+        Files.deleteIfExists(old.toPath())
+        invalidate()
     }
 
     fun load(): Inventory = synchronized(lock) {
@@ -626,6 +663,7 @@ internal class ExtensionShelf(
     companion object {
         private val retirement = Regex("(?:retire|record)-[0-9a-f]{64}")
         private val lock = Any()
+        internal fun <T> withChaoxingReminderLock(block: () -> T): T = synchronized(lock, block)
         private val revision = MutableStateFlow(0L)
         private val generation get() = revision.value
         private val queries = mutableSetOf<Job>()

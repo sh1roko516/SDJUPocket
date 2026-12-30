@@ -43,6 +43,35 @@ class LearningDataTest {
         assertSame(JSONObject.NULL, unavailable.get("next"))
     }
 
+    @Test fun liveCountsFiltersAndGlobalOrderingPrecedePagination() {
+        val tasks = List(25) { i -> item.copy(title = "任务$i", course = if (i == 24) "A" else "B",
+            deadline = Instant.ofEpochMilli(fetchedAt + i * 3_600_000L)) }.reversed()
+        val snapshot = LearningData(fetchedAt, data.courses, LearningSection("ok", tasks), data.exams)
+        val first = JSONObject(snapshot.read("assignments", 0, "course"))
+        assertEquals("任务24", first.getJSONArray("items").getJSONObject(0).getString("title"))
+        assertEquals(24, first.getInt("count"))
+        val urgent = JSONObject(snapshot.read("assignments", 20, "deadline", "urgent"))
+        assertEquals(23, urgent.getInt("count"))
+        assertEquals("任务21", urgent.getJSONArray("items").getJSONObject(0).getString("title"))
+        val last = JSONObject(snapshot.read("summary", 0, now = fetchedAt + 86_400_000))
+        assertEquals(0, last.getJSONObject("assignments").getInt("count"))
+        assertThrows(IllegalArgumentException::class.java) { snapshot.read("exams", 0, "course") }
+    }
+
+    @Test fun reminderIndexIsHostOnlyAndOldSnapshotsStillLoad() {
+        assertNull(item.chaoxingDeadline())
+        val confirmed = item.copy(approximateDeadline = false)
+        val due = requireNotNull(confirmed.chaoxingDeadline())
+        val fresh = LearningData(fetchedAt, data.courses, LearningSection("ok", listOf(confirmed)), data.exams, listOf(due))
+        val cache = fresh.encode()
+        assertFalse(cache.contains("private-reminder"))
+        val restored = decodeLearning(cache)
+        assertEquals(due.key, restored.reminders.single().key)
+        assertFalse(restored.read("assignments", 0).contains(due.key))
+        val old = JSONObject(cache).put("version", 1).apply { remove("deadlines") }
+        assertTrue(decodeLearning(old.toString()).reminders.isEmpty())
+    }
+
     @Test fun pagesPreserveOrderUnderBothRowAndEncodedByteLimits() {
         val longTitle = "测".repeat(240)
         val exams = List(40) { StudyExam(longTitle + it, "课程", "\\\"".repeat(80), "待考") }

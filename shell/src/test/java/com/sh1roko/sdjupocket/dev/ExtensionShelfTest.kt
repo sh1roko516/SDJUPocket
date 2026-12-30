@@ -14,15 +14,15 @@ class ExtensionShelfTest {
         return file.inputStream().use(Preview::read).also { assertEquals(id, it.entry.spec.id) }
     }
 
-    @Test fun studyProviderCanBeDisabledAndRestoredWithoutRemovingThePage() {
+    @Test fun chaoxingProviderCanBeDisabledAndRestoredWithoutRemovingThePage() {
         val shelf = ExtensionShelf(dir.root)
-        val study = sample("demo.study-page")
-        val provider = sample("demo.chaoxing")
-        val id = study.entry.spec.id
-        assertFalse(shelf.install(study).resolution.getValue(id).ready)
+        val chaoxing = sample("demo.chaoxing-page")
+        val provider = sample("demo.chaoxing-source")
+        val id = chaoxing.entry.spec.id
+        assertFalse(shelf.install(chaoxing).resolution.getValue(id).ready)
         val installed = shelf.install(provider)
         assertTrue(installed.resolution.getValue(id).ready)
-        assertEquals(listOf(study.entry), installed.affectedBy(provider.entry))
+        assertEquals(listOf(chaoxing.entry), installed.affectedBy(provider.entry))
         shelf.toggle(provider.entry)
         val restarted = ExtensionShelf(dir.root)
         val saved = restarted.load()
@@ -46,7 +46,7 @@ class ExtensionShelfTest {
 
     @Test fun invalidInputAndInterruptedWritesDoNotDisplaceInstalledPackages() {
         val shelf = ExtensionShelf(dir.root)
-        val example = sample("demo.chaoxing")
+        val example = sample("demo.chaoxing-source")
         shelf.install(example)
         File(dir.root, "import.pending").writeText("interrupted")
         assertThrows(IllegalArgumentException::class.java) { Preview.read(ByteArray(256 * 1024 + 1).inputStream()) }
@@ -134,7 +134,7 @@ class ExtensionShelfTest {
         assertThrows(java.io.IOException::class.java) { shelf.prepare(entry) }
         shelf.install(plugin)
         val legacy = sample("demo.tasks").also { shelf.install(it) }.entry
-        val older = sample("demo.chaoxing").also { shelf.install(it) }.entry
+        val older = sample("demo.chaoxing-source").also { shelf.install(it) }.entry
         assertThrows(IllegalArgumentException::class.java) { shelf.prepare(legacy) }
         assertThrows(IllegalArgumentException::class.java) { shelf.prepare(older) }
         shelf.setValue(legacy, "heading", "private")

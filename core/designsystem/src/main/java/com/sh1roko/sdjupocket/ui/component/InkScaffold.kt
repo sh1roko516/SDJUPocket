@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.ui.component
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -39,6 +40,7 @@ fun InkScaffold(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
     water: (DrawScope.() -> Unit)? = null,
+    navigationBadge: (@Composable () -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val settings = LocalBarStyle.current
@@ -56,7 +58,13 @@ fun InkScaffold(
         SmallTopAppBar(
             title = title,
             color = Color.Transparent,
-            navigationIcon = { BackAction(onBack) },
+            navigationIcon = {
+                if (navigationBadge == null) BackAction(onBack)
+                else Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    BackAction(onBack)
+                    navigationBadge()
+                }
+            },
             actions = actions,
         )
     }

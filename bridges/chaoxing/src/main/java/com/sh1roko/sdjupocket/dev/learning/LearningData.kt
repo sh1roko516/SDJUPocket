@@ -3,7 +3,11 @@ package com.sh1roko.sdjupocket.dev.learning
 import com.sh1roko.sdjupocket.contracts.study.StudyAssignment
 import com.sh1roko.sdjupocket.contracts.study.StudyExam
 import com.sh1roko.sdjupocket.core.common.boundedJsonObject
+import com.sh1roko.sdjupocket.dev.ChaoxingDeadline
+import java.security.MessageDigest
+import java.text.Collator
 import java.time.Instant
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,6 +16,7 @@ private const val PAGE_ROWS = 20
 private const val PAGE_BYTES = 3000
 private const val CACHE_BYTES = 6 * 1024 * 1024
 private const val MAX_MILLIS = 9_007_199_254_740_991L
+private val reminderKey = Regex("[a-f0-9]{64}")
 private val forbidden = Regex("""[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]""")
 
 /** A failed read has no value. Only a verified response can report zero records. */
@@ -21,14 +26,41 @@ internal class LearningSection<T : Any>(val status: String, val value: T?) {
     }
 }
 
+internal fun StudyAssignment.chaoxingDeadline(): ChaoxingDeadline? {
+    val id = reminderId?.takeUnless { approximateDeadline || it.isBlank() } ?: return null
+    val digest = MessageDigest.getInstance("SHA-256").digest(id.encodeToByteArray())
+    val hex = digest.joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    return ChaoxingDeadline(hex, deadline.toEpochMilli())
+}
+
 internal class LearningData(
     val fetchedAt: Long,
     val courses: LearningSection<Map<String, String>>,
     val assignments: LearningSection<List<StudyAssignment>>,
     val exams: LearningSection<List<StudyExam>>,
+    val reminders: List<ChaoxingDeadline> = emptyList(),
 ) {
+    // Sort the entire snapshot once per ordering, before filtering and applying the cursor.
+    private val byDeadline by lazy {
+        assignments.value?.sortedWith(compareBy({ it.deadline }, { it.course }, { it.title }))
+    }
+    private val byCourse by lazy {
+        val collator = Collator.getInstance(Locale.CHINA)
+        byDeadline?.sortedWith { a, b -> collator.compare(a.course, b.course) }
+    }
+
+    fun pending(now: Long, order: String?, filter: String?): List<StudyAssignment>? {
+        val rows = if (order == "course") byCourse else byDeadline
+        return rows?.filter {
+            val due = it.deadline.toEpochMilli()
+            due > now && (filter != "urgent" || due - now < 86_400_000L)
+        }
+    }
+
     init {
         require(fetchedAt in 0..MAX_MILLIS)
+        require(reminders.size <= assignments.value.orEmpty().size)
+        require(reminders.all { it.key.matches(reminderKey) && it.deadline in 0..MAX_MILLIS })
         require(courses.value != null || assignments.value != null || exams.value != null)
     }
 }
@@ -97,27 +129,35 @@ private fun <T> LearningSection<*>.records(
     return summary(rows?.size).put("items", items).put("next", next ?: JSONObject.NULL)
 }
 
-internal fun LearningData.read(section: String, offset: Int): String {
+internal fun LearningData.read(
+    section: String, offset: Int, order: String? = null, filter: String? = null, now: Long = fetchedAt,
+): String {
+    require(section == "assignments" || order == null && filter == null)
+    require(order == null || order == "deadline" || order == "course")
+    require(filter == null || filter == "all" || filter == "urgent")
     require(offset in 0..MAX_ROWS)
     val result = when (section) {
         "summary" -> {
             require(offset == 0)
             JSONObject().put("fetchedAt", fetchedAt)
                 .put("courses", courses.summary(courses.value?.size))
-                .put("assignments", assignments.summary(assignments.value?.size))
+                .put("assignments", assignments.summary(pending(now, null, null)?.size))
                 .put("exams", exams.summary(exams.value?.size))
         }
         "courses" -> courses.records(courses.value?.entries, offset, ::courseJson)
-        "assignments" -> assignments.records(assignments.value, offset, ::assignmentJson)
+        "assignments" -> assignments.records(pending(now, order, filter), offset, ::assignmentJson)
         "exams" -> exams.records(exams.value, offset, ::examJson)
         else -> throw IllegalArgumentException()
     }
     return result.toString().also { require(it.encodeToByteArray().size < PAGE_BYTES) }
 }
 
-/** Serialized only into host-protected storage. Same field allowlist as a paged read. */
+/** The deadline index stays inside the encrypted host snapshot, never in a plugin reply. */
 internal fun LearningData.encode(): String = JSONObject()
-    .put("version", 1)
+    .put("version", 2)
+    .put("deadlines", JSONArray().apply {
+        for (item in reminders) put(JSONObject().put("key", item.key).put("due", item.deadline))
+    })
     .put("fetchedAt", fetchedAt)
     .put("courses", courses.records(courses.value?.entries, null, ::courseJson))
     .put("assignments", assignments.records(assignments.value, null, ::assignmentJson))
@@ -147,9 +187,23 @@ private fun <T : Any> JSONObject.section(name: String, decode: (List<JSONObject>
 internal fun decodeLearning(text: String): LearningData = try {
     require(text.length <= CACHE_BYTES && text.encodeToByteArray().size <= CACHE_BYTES)
     val root = boundedJsonObject(text, maxDepth = 4)
-    require(root.length() == 5 && root.get("version") == 1)
+    val deadlines = when (root.get("version")) {
+        1 -> emptyList<ChaoxingDeadline>().also { require(root.length() == 5) }
+        2 -> {
+            require(root.length() == 6)
+            val rows = root.getJSONArray("deadlines")
+            require(rows.length() <= MAX_ROWS)
+            List(rows.length()) { index ->
+                val item = rows.getJSONObject(index)
+                require(item.length() == 2)
+                ChaoxingDeadline(item.get("key") as String, item.millis("due"))
+            }
+        }
+        else -> throw IllegalArgumentException()
+    }
     LearningData(
         fetchedAt = root.millis("fetchedAt"),
+        reminders = deadlines,
         courses = root.section("courses") { rows ->
             rows.associate {
                 require(it.length() == 2)

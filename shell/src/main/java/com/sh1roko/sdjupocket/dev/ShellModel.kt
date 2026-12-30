@@ -1,6 +1,11 @@
 package com.sh1roko.sdjupocket.dev
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import android.net.Uri
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
@@ -82,18 +87,28 @@ internal fun ShellState.afterLearningSync(updated: Inventory?, error: String?) =
     display = if (updated != null && display != null) OpenPage() else display,
 )
 
-internal class ShellModel(app: Application) : AndroidViewModel(app) {
-    // Initialize on the IO dispatcher. A missing bundled adapter never trusts a local replacement.
-    private val shelf by lazy {
-        val digest = try {
-            app.assets.open("examples/$DEMO_ADAPTER.sdplugin").use(Preview::read).entry.digest
-        } catch (_: java.io.IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        }
-        ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"), digest, learning = learningConnection(app))
+// Both the reminder receiver and the activity initialize the same shelf on IO.
+internal fun devShelf(app: Context): ExtensionShelf {
+    val digest = try {
+        app.assets.open("examples/$DEMO_ADAPTER.sdplugin").use(Preview::read).entry.digest
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     }
+    return ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"), digest, learning = learningConnection(app)).also {
+        try {
+            it.migrateChaoxing { app.assets.open("examples/adapter.chaoxing.sdplugin").use(Preview::read) }
+        } catch (_: java.io.IOException) {
+            // The original remains available for retry on next launch.
+        } catch (_: IllegalArgumentException) {
+            // A missing or damaged bundled example must not break unrelated plugins.
+        }
+    }
+}
+
+internal class ShellModel(app: Application) : AndroidViewModel(app) {
+    val shelf by lazy { devShelf(app) }
     private val services by lazy {
         ServiceRuntime(shelf) { input, depth, exchange ->
             ComputeRunner.run(app, input, depth = depth, exchange = exchange)
@@ -109,6 +124,11 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
 
     init {
         reload()
+        viewModelScope.launch {
+            state.mapNotNull { it.inventory }.distinctUntilChanged().collect {
+                withContext(Dispatchers.IO) { ChaoxingReminders.refresh(app, shelf) }
+            }
+        }
         // A different activity can revoke a grant, switch accounts or uninstall the current plugin.
         viewModelScope.launch {
             ExtensionShelf.revisions.collect { discardStaleInventory() }
@@ -139,6 +159,34 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reload() = runIo { readInventory() }
+
+    fun refreshReminders() {
+        if (state.value.inventory != null) viewModelScope.launch(Dispatchers.IO) {
+            ChaoxingReminders.refresh(getApplication(), shelf)
+        }
+    }
+
+    fun openReminder(intent: Intent) {
+        if (intent.action != CHAOXING_REMINDER_OPEN) return
+        viewModelScope.launch {
+            val loaded = state.first { !it.busy && (it.inventory != null || it.error != null) }
+            val inventory = loaded.inventory ?: return@launch
+            val entry = withContext(Dispatchers.IO) {
+                ChaoxingReminders.consume(getApplication(), intent, shelf, inventory)
+            } ?: return@launch
+            if (loaded !== state.value || loaded.selected != null || loaded.pages.isNotEmpty()) return@launch
+            open(entry)
+            compute()
+        }
+    }
+
+    fun installChaoxingAdapter() = runIo { previous ->
+        val item = previous.examples.single { it.entry.spec.id == "adapter.chaoxing" && it.entry.learningAdapter }
+        val reader = requireNotNull(previous.selected)
+        require(reader.learningReader && previous.preview == null)
+        val updated = shelf.install(item)
+        previous.copy(inventory = updated, pages = listOf(SettingsPage.Service(reader.spec.id, CHAOXING_RECORDS)))
+    }
 
     fun installSchoolAdapter() = runIo { previous ->
         val inventory = requireNotNull(previous.inventory)
@@ -207,8 +255,11 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
             refresh = null
             if (discardStaleInventory()) return@launch
             if (page && updated != null) {
-                // New records invalidate pagination and all event tokens from the previous frame.
-                execute(null, autoRefresh = false)
+                // Only the view preferences survive a refresh. No previous event remains valid.
+                val resume = if (shown.selected.learningReader &&
+                    inventory.learning.session == updated.learning.session
+                ) shown.display.frame?.let { ChaoxingResume(it, updated, refreshed = true) } else null
+                execute(null, autoRefresh = false, resume = resume)
             } else watchExpiry()
         }
     }
@@ -313,7 +364,17 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         execute(retry)
     }
 
-    private fun execute(interaction: PageInteraction?, autoRefresh: Boolean = true) {
+    fun tick(shown: ShellState) {
+        if (state.value !== shown || shown.busy || shown.selected?.learningReader != true) return
+        val frame = shown.display?.frame ?: return
+        val inventory = shown.inventory ?: return
+        if (frame.generation != inventory.revision) return
+        execute(null, autoRefresh = false, resume = ChaoxingResume(frame, inventory, refreshed = false))
+    }
+
+    private fun execute(
+        interaction: PageInteraction?, autoRefresh: Boolean = true, resume: ChaoxingResume? = null,
+    ) {
         val current = state.value
         val entry = current.selected ?: return
         if (current.busy || current.preview != null || current.pages.isNotEmpty() ||
@@ -322,10 +383,12 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         // A reload after interruption requests a fresh render without replaying the gesture.
         val lastFrame = interaction?.previous ?: current.display?.frame
         val opening = if (entry.isPage) OpenPage(lastFrame) else null
-        state.value = current.copy(busy = true, running = true, display = opening, outcome = null, error = null)
+        // A successful local interaction does not repair a failed network sync.
+        val syncError = current.error.takeIf { entry.usesLearning && current.display != null }
+        state.value = current.copy(busy = true, running = true, display = opening, outcome = null, error = syncError)
         computation = viewModelScope.launch {
             val result = try {
-                if (entry.isService) services.run(entry, interaction) else {
+                if (entry.isService) services.run(entry, interaction, resume) else {
                     val input = withContext(Dispatchers.IO) { shelf.prepare(entry) }
                     ComputeRunner.run(getApplication(), input)
                 }
@@ -344,7 +407,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             state.value = when {
-                result is ComputeResult.Page -> current.copy(display = OpenPage(result), error = null)
+                result is ComputeResult.Page -> current.copy(display = OpenPage(result), error = syncError)
                 entry.isPage && result is ComputeResult.Failure -> current.copy(
                     display = OpenPage(lastFrame, interaction?.event, result.hint),
                     damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED,

@@ -32,13 +32,16 @@ fun LearningForm(busy: Boolean, onLogin: (LearningSubmission) -> Unit) {
         { cookies -> onLogin(LearningSubmission(browser = cookies)) })
 }
 
+class ChaoxingDeadline(val key: String, val deadline: Long)
+
 class LearningFeed(
     val key: String,
     val renewable: Boolean,
     val fetchedAt: Long?,
     val partial: Boolean,
     val paused: Boolean = false,
-    val read: (String, Int) -> String?,
+    val reminders: List<ChaoxingDeadline> = emptyList(),
+    val read: (String, Int, String?, String?, Long) -> String?,
 )
 
 /** Only the final publish is serialized with revocation. No WebView or network waits under that lock. */
@@ -112,7 +115,8 @@ private class NativeLearning(context: Context) : LearningConnection {
         key, login.hasPassword(), data?.fetchedAt,
         data != null && (data.courses.value == null || data.assignments.value == null || data.exams.value == null),
         file("$key.hold").exists(),
-    ) { section, offset -> data?.read(section, offset) }
+        data?.reminders.orEmpty(),
+    ) { section, offset, order, filter, now -> data?.read(section, offset, order, filter, now) }
 
     override suspend fun prepare(submission: LearningSubmission?): () -> Unit {
         try {
