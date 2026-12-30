@@ -258,52 +258,98 @@ class ComputeChecks : Instrumentation() {
                     check(courses().totals() == listOf("0", "0", "6"))
                     shelf.useAccount(null)
                     checks.add(current)
-                    current = "schedule trial grants"
-                    val preview = install("page.schedule")
-                    val schedule = install("schedule.service")
-                    val personal = install("schedule.local")
-                    val campus = install("schedule.sdju")
-                    val sourceKey = "schedule.source@1"
-                    val serviceKey = "schedule.service@1"
-                    suspend fun tryInput(consumer: Entry, key: String, candidate: Entry) =
-                        runtime.trial(SourceTrial(consumer, key, candidate, shelf.load().revision))
-                    suspend fun weekly(click: PageInteraction? = null): ComputeResult.Page {
-                        val result = runtime.run(preview, click)
-                        check(result is ComputeResult.Page) { result.toString() }
-                        return result
+                    suspend fun verifyScheduleWorkspace() {
+                        current = "schedule trial grants"
+                        val preview = install("page.schedule")
+                        val schedule = install("schedule.service")
+                        val personal = install("schedule.local")
+                        val campus = install("schedule.sdju")
+                        val sourceKey = "schedule.source@1"
+                        val serviceKey = "schedule.workspace@1"
+                        suspend fun tryInput(consumer: Entry, key: String, candidate: Entry) =
+                            runtime.trial(SourceTrial(consumer, key, candidate, shelf.load().revision))
+                        suspend fun weekly(click: PageInteraction? = null): ComputeResult.Page {
+                            val result = runtime.run(preview, click)
+                            check(result is ComputeResult.Page) { result.toString() }
+                            return result
+                        }
+                        val trial = tryInput(schedule, sourceKey, personal)
+                        check("程序设计" in trial.summary && shelf.load().serviceProvider(schedule, sourceKey) == null)
+                        shelf.acceptTrial(trial, false)
+                        shelf.acceptTrial(tryInput(preview, serviceKey, schedule), false, actions = true)
+                        check(weekly().totals() == listOf("第 1 周", "1", "0"))
+                        checks.add(current)
+                        current = "schedule merged weekly service"
+                        val sid = shelf.useAccount("a").school.sessionId
+                        shelf.allowQuery(campus, scheduleRead, true, sid)
+                        val extra = tryInput(schedule, sourceKey, campus)
+                        check("高等数学" in extra.summary)
+                        shelf.acceptTrial(extra, true)
+                        val week = weekly()
+                        check(week.totals() == listOf("第 1 周", "3", "0"))
+                        fun ComputeResult.Page.hasCourse(name: String) =
+                            (nodes().getValue("grid") as PageNode.Grid).cells.any { it.label == name }
+                        suspend fun ComputeResult.Page.tap(id: String, value: String = "") =
+                            weekly(PageInteraction(this, PageEvent(id, value)))
+                        check(week.hasCourse("高等数学"))
+                        val next = week.tap("week", "next")
+                        check(next.totals() == listOf("第 2 周", "2", "0"))
+                        check(next.hasCourse("大学物理"))
+                        checks.add(current)
+                        current = "calendar and nested back"
+                        val month = week.tap("week", "open")
+                        check(month.content.back)
+                        check(month.tap("month", "next").tap("calendar", "0,0").hasCourse("大学物理"))
+                        val detail = weekly().tap("grid", "0,0")
+                        check(detail.content.back && detail.nodes().getValue("lesson").label == "高等数学")
+                        check(detail.tap("@back").hasCourse("高等数学"))
+                        checks.add(current)
+                        current = "custom lessons and cache"
+                        val beforeDeny = shelf.load()
+                        shelf.allowActions(preview, serviceKey, schedule, false, beforeDeny.revision)
+                        val denied = weekly().tap("grid", "0,1")
+                            .tap("save", """["新课","A201","吴老师","2","1","2","1-3"]""")
+                        check("允许本地编辑" in denied.nodes().getValue("problem").label)
+                        check(!weekly().hasCourse("新课"))
+                        shelf.allowActions(preview, serviceKey, schedule, true, shelf.load().revision)
+                        val add = weekly().tap("grid", "0,1")
+                        check(add.nodes().getValue("save") is PageNode.Form)
+                        val saved = add.tap("save", """["新课","A201","吴老师","2","1","2","1-3"]""")
+                        check(saved.hasCourse("新课"))
+                        val cached = weekly()
+                        check(cached.hasCourse("新课") && cached.nodes().getValue("refresh").hint.contains("缓存"))
+                        check(cached.tap("week", "next").hasCourse("新课"))
+                        checks.add(current)
+                        current = "rule persistence across source changes"
+                        shelf.reviseSources(schedule, sourceKey, listOf(personal.ref()), shelf.load().revision)
+                        check(weekly().hasCourse("新课") && !weekly().hasCourse("高等数学"))
+                        shelf.acceptTrial(tryInput(schedule, sourceKey, campus), true)
+                        check(weekly().hasCourse("新课") && weekly().hasCourse("高等数学"))
+                        checks.add(current)
+                        current = "rule management"
+                        val rule = weekly().tap("rules").tap("rule_0")
+                        rule.tap("delete").tap("confirm")
+                        check(!weekly().hasCourse("新课"))
+                        val hidden = weekly().tap("grid", "0,0").tap("hide").tap("confirm")
+                        check(!hidden.hasCourse("高等数学"))
+                        hidden.tap("rules").tap("rule_0").tap("delete").tap("confirm")
+                        check(weekly().hasCourse("高等数学"))
+                        checks.add(current)
+                        current = "schedule priority and revocation"
+                        shelf.setValue(schedule, "merge", "false")
+                        check(weekly().totals()[1] == "1")
+                        val order = shelf.load()
+                        shelf.reviseSources(schedule, sourceKey, order.config(schedule).bindings.getValue(sourceKey).reversed(), order.revision)
+                        check(weekly().totals()[1] == "2")
+                        shelf.allowQuery(campus, scheduleRead, false, sid)
+                        check(runtime.run(preview) == ComputeResult.Failure.SCHOOL_DENIED)
+                        val other = shelf.useAccount("b").school.sessionId
+                        shelf.allowQuery(campus, scheduleRead, true, other)
+                        check(weekly().hasCourse("工程制图"))
+                        shelf.useAccount(null)
+                        checks.add(current)
                     }
-                    val trial = tryInput(schedule, sourceKey, personal)
-                    check("程序设计" in trial.summary && shelf.load().serviceProvider(schedule, sourceKey) == null)
-                    shelf.acceptTrial(trial, false)
-                    shelf.acceptTrial(tryInput(preview, serviceKey, schedule), false)
-                    check(weekly().totals() == listOf("第 1 周", "1", "0"))
-                    checks.add(current)
-                    current = "schedule merged weekly service"
-                    val sid = shelf.useAccount("a").school.sessionId
-                    shelf.allowQuery(campus, scheduleRead, true, sid)
-                    val extra = tryInput(schedule, sourceKey, campus)
-                    check("高等数学" in extra.summary)
-                    shelf.acceptTrial(extra, true)
-                    val week = weekly()
-                    check(week.totals() == listOf("第 1 周", "3", "0"))
-                    check(week.nodes().getValue("course_0").label == "高等数学")
-                    val next = weekly(PageInteraction(week, PageEvent("next", "")))
-                    check(next.totals() == listOf("第 2 周", "2", "0"))
-                    check(next.nodes().getValue("course_1").label == "大学物理")
-                    checks.add(current)
-                    current = "schedule priority and revocation"
-                    shelf.setValue(schedule, "merge", "false")
-                    check(weekly().totals()[1] == "1")
-                    val order = shelf.load()
-                    shelf.reviseSources(schedule, sourceKey, order.config(schedule).bindings.getValue(sourceKey).reversed(), order.revision)
-                    check(weekly().totals()[1] == "2")
-                    shelf.allowQuery(campus, scheduleRead, false, sid)
-                    check(runtime.run(preview) == ComputeResult.Failure.SCHOOL_DENIED)
-                    val other = shelf.useAccount("b").school.sessionId
-                    shelf.allowQuery(campus, scheduleRead, true, other)
-                    check(weekly().nodes().getValue("course_0").label == "工程制图")
-                    shelf.useAccount(null)
-                    checks.add(current)
+                    verifyScheduleWorkspace()
                     current = "chaoxing guest and grant"
                     val chaoxing = install("adapter.chaoxing")
                     suspend fun chaoxingFrame(event: PageInteraction? = null): ComputeResult.Page {

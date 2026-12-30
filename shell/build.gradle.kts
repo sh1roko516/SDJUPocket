@@ -17,8 +17,8 @@ android {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
         testInstrumentationRunner = "com.sh1roko.sdjupocket.dev.ComputeChecks"
-        versionCode = 44
-        versionName = "1.0.0-dev.44"
+        versionCode = 45
+        versionName = "1.0.0-dev.45"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }

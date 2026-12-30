@@ -11,7 +11,7 @@ import java.nio.file.StandardCopyOption
 internal const val SOURCE_LIMIT = 3
 
 /** Neither a display name nor a locally declared id authenticates a replacement. */
-internal data class SourceRef(val id: String, val digest: String) {
+internal data class SourceRef(val id: String, val digest: String, val actions: Boolean = false) {
     fun matches(entry: Entry?) = entry?.spec?.id == id && entry.digest == digest
 }
 
@@ -51,7 +51,8 @@ internal class ConfigFiles(private val root: File) {
             entry.spec.settings.any { it.key == key && it.accepts(value) }
         } && config.bindings.all { (capability, group) ->
             capability in entry.spec.inputs &&
-                (version == 2 || capability !in entry.spec.sourceModes) &&
+                (version >= 2 || capability !in entry.spec.sourceModes) &&
+                (group.none { it.actions } || entry.isPage && capability in entry.spec.sourceModes) &&
                 (group.size == 1 || entry.spec.sourceModes[capability] == "multiple")
         }
         return if (valid) config else PluginConfig(damaged = true)
@@ -84,7 +85,7 @@ internal class ConfigFiles(private val root: File) {
         return try {
             require(Files.size(file.toPath()) in 1L..16384L)
             DataInputStream(file.inputStream().buffered()).use { stream ->
-                val version = stream.readInt().also { require(it == 1 || it == 2) }
+                val version = stream.readInt().also { require(it in 1..3) }
                 val values = mutableMapOf<String, String>()
                 repeat(stream.readUnsignedByte()) {
                     val key = stream.readUTF()
@@ -97,7 +98,8 @@ internal class ConfigFiles(private val root: File) {
                     val count = if (version == 1) 1 else stream.readUnsignedByte()
                     require(count in 1..SOURCE_LIMIT)
                     val group = List(count) {
-                        val source = SourceRef(stream.readUTF(), stream.readUTF())
+                        val source = SourceRef(stream.readUTF(), stream.readUTF(),
+                            version >= 3 && stream.readUnsignedByte().also { require(it <= 1) } == 1)
                         require(source.id.matches(ID) && source.id.length <= 80 && source.digest.matches(HASH))
                         source
                     }
@@ -115,7 +117,7 @@ internal class ConfigFiles(private val root: File) {
         }
     }
 
-    fun write(entry: Entry, config: PluginConfig) = write(file(entry.digest), config, 2)
+    fun write(entry: Entry, config: PluginConfig) = write(file(entry.digest), config, 3)
 
     private fun write(destination: File, config: PluginConfig, version: Int) {
         val pending = File(root, "config.pending")
@@ -131,10 +133,11 @@ internal class ConfigFiles(private val root: File) {
                 data.writeByte(config.bindings.size)
                 config.bindings.forEach { (capability, group) ->
                     data.writeUTF(capability)
-                    if (version == 2) data.writeByte(group.size) else require(group.size == 1)
+                    if (version >= 2) data.writeByte(group.size) else require(group.size == 1)
                     group.forEach { source ->
                         data.writeUTF(source.id)
                         data.writeUTF(source.digest)
+                        if (version >= 3) data.writeBoolean(source.actions)
                     }
                 }
                 data.flush()

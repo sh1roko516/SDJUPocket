@@ -180,6 +180,14 @@ private fun PluginBody(
     syncError: String?,
 ) {
     val list: @Composable (List<PageSection>, LazyListState, Boolean) -> Unit = { sections, scroll, active ->
+        val controls = rememberPluginControls(sections)
+        val firstSection = sections.firstOrNull()?.id
+        var anchor by remember { mutableStateOf(firstSection) }
+        LaunchedEffect(firstSection) {
+            // Navigation can replace all content, with no records to trigger pagination.
+            if (active && anchor != null && firstSection != anchor) scroll.scrollToItem(0)
+            anchor = firstSection
+        }
         // Pagination can keep the same buttons at the bottom. Do not anchor a new batch to them.
         val records = remember(sections) {
             buildSet {
@@ -192,6 +200,12 @@ private fun PluginBody(
             previous = records
             if (active && reset) scroll.scrollToItem(0)
         }
+        // A returned validation error may be above the form, even on a second identical submit.
+        LaunchedEffect(busy, sections) {
+            if (active && !busy && controls.drafts.isNotEmpty() && sections.any { section ->
+                    section.nodes.any { it is PageNode.Record && it.tone == "urgent" }
+                }) scroll.scrollToItem(0)
+        }
         // Let even a long error scroll away on short screens. Make a new failure visible immediately.
         LaunchedEffect(error, syncError) {
             if (active && (error != null || syncError != null)) scroll.scrollToItem(0)
@@ -199,6 +213,7 @@ private fun PluginBody(
         LazyColumn(
             // A first-load failure has no frame. Keep its native retry button tappable.
             modifier = Modifier.fillMaxSize().pageInteraction(active)
+                .then(if (controls.drafts.isNotEmpty()) Modifier.imePadding() else Modifier)
                 .then(if (page != null) Modifier.guardPagePresses(actions) else Modifier),
             state = scroll,
             contentPadding = padding,
@@ -213,14 +228,16 @@ private fun PluginBody(
                         title = if (page == null) "插件页面未能打开" else "更新未完成",
                         subtitle = error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        trailing = { TopBarAction("重试", enabled = !busy, onClick = onRetry) },
+                        trailing = if (controls.drafts.isEmpty()) {
+                            { TopBarAction("重试", enabled = !busy, onClick = onRetry) }
+                        } else null,
                     )
                 }
             }
             if (page == null && busy) item { LoadingHint("正在打开插件…", Modifier.padding(24.dp)) }
             if (tabs != null && tabs.hint.isNotEmpty()) item { Hint(tabs.hint) }
             items(sections, key = { it.id }) { section ->
-                PluginSection(section, actions, Modifier.animateItem(fadeOutSpec = null))
+                PluginSection(section, actions, controls, Modifier.animateItem(fadeOutSpec = null))
             }
         }
     }
@@ -300,7 +317,7 @@ private fun PluginOrigin(bundled: Boolean, busy: Boolean) {
 }
 
 @Composable
-private fun PluginSection(section: PageSection, actions: PageActions, modifier: Modifier) {
+private fun PluginSection(section: PageSection, actions: PageActions, controls: PluginControls, modifier: Modifier) {
     val switch = section.nodes.singleOrNull() as? PageNode.Tabs
     if (switch != null && section.title.isEmpty()) {
         Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)) {
@@ -322,7 +339,7 @@ private fun PluginSection(section: PageSection, actions: PageActions, modifier: 
                             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp))
                     } else {
                         if (index != 0) SettingsRowDivider()
-                        PluginRow(node, actions)
+                        PluginRow(node, actions, controls)
                     }
                 }
             }
@@ -340,8 +357,11 @@ private fun PluginSection(section: PageSection, actions: PageActions, modifier: 
 }
 
 @Composable
-private fun PluginRow(node: PageNode, actions: PageActions) {
+private fun PluginRow(node: PageNode, actions: PageActions, controls: PluginControls) {
     when (node) {
+        is PageNode.Pager -> PluginPager(node, actions.bind(node))
+        is PageNode.Grid -> PluginGrid(node, actions.bind(node), controls.pager, controls.pager?.let(actions::bind))
+        is PageNode.Form -> PluginForm(node, controls.drafts.getValue(node), actions.bind(node))
         is PageNode.Text -> SettingsRow(node.label, subtitle = node.hint)
         is PageNode.Record -> PluginRecord(node)
         is PageNode.Metrics -> PluginMetrics(node)

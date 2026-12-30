@@ -87,7 +87,7 @@ private fun PluginHome(model: ShellModel) {
         if (uri != null) model.importFile(uri)
     }
     val listScroll = rememberScrollState()
-    BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.close() }
+    BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.navigateBack() }
     state.trial?.let { SourceTrialDialog(it, state, model) }
     state.display?.proposal?.let { proposal ->
         SchoolActionDialog(proposal, state, model)

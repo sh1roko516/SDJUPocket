@@ -74,7 +74,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
     suspend fun trial(request: SourceTrial): TrialReceipt = withContext(Dispatchers.IO) {
         withTimeoutOrNull(10_000L) {
             val snapshot = shelf.snapshot(request.owner, request)
-            val session = Session(snapshot, null, false, request)
+            val session = Session(snapshot, null, null, request)
             val reply = session.invoke(request.owner, listOf(request.owner), request.capability)
             currentCoroutineContext().ensureActive()
             require(session.failure == null && session.called && reply is ComputeResult.Text &&
@@ -103,10 +103,11 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         previous.proposal != null || !previous.content.accepts(interaction.event)
                     ) return@withTimeoutOrNull ComputeResult.Failure.STALE
                 }
-                val button = interaction != null && interaction.previous.content.sections.any { section ->
-                    section.nodes.any { it is PageNode.Button && it.id == interaction.event.target }
+                val control = interaction?.let { gesture ->
+                    gesture.previous.content.sections.asSequence().flatMap { it.nodes.asSequence() }
+                        .firstOrNull { it.id == gesture.event.target }
                 }
-                val session = Session(snapshot, previous?.content, button)
+                val session = Session(snapshot, previous?.content, control, backEvent = interaction?.event?.target == "@back")
                 val payload = if (entry.isPage) interaction?.payload() ?: resume?.payload ?: pageInput() else ""
                 val output = session.invoke(entry, listOf(entry), payload = payload)
                 currentCoroutineContext().ensureActive()
@@ -138,8 +139,9 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
     private inner class Session(
         private val snapshot: ServiceSnapshot,
         private val previous: NativePage?,
-        private val button: Boolean,
+        private val control: PageNode?,
         private val trial: SourceTrial? = null,
+        private val backEvent: Boolean = false,
     ) {
         var called = false
             private set
@@ -151,6 +153,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         private val tx = snapshot.tx
         private var calls = 0
         private var queries = 0
+        private var activationSent = false
         private val now = System.currentTimeMillis()
         private val addresses = mutableMapOf<String, String>()
         private fun address(entry: Entry) =
@@ -232,7 +235,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         request.string("capability") == trial.capability)
                 } else {
                     // Providers may resolve their own authorized inputs and read simulation fixtures.
-                    require(operation == "call" || operation == "sources" || operation == "query")
+                    require(operation == "call" || operation == "sources" || operation == "query" || operation == "activation")
                 }
             }
             val own = address(entry)
@@ -241,6 +244,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                 "render", "patch" -> {
                     require(entry.isPage && path.size == 1)
                     try {
+                        if (backEvent) require(operation == "render")
                         frame = NativePageCodec.apply(previous, request)
                     } catch (_: IllegalArgumentException) {
                         failure = ComputeResult.Failure.PAGE
@@ -272,7 +276,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     }
                     val mode = if (writing) "action" else "query"
                     if ("school.$mode" !in grants || declaration?.mode != mode ||
-                        writing && (!entry.isPage || path.size != 1 || !button || proposal != null)
+                        writing && (!entry.isPage || path.size != 1 || control !is PageNode.Button || proposal != null)
                     ) throw SchoolFailure(SchoolError.DENIED)
                     if (++queries > 4) {
                         failure = ComputeResult.Failure.LIMIT
@@ -301,6 +305,27 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                         if (operation == "get") return tx.get(own, key)
                         tx.remove(own, key)
                     }
+                }
+                "activation" -> {
+                    request.only("op")
+                    // Never pass a gesture through a second service or treat background work as a tap.
+                    if (trial != null) return "trial"
+                    val caller = path.first()
+                    if (activationSent || path.size != 2 || !caller.canSendActionsTo(entry) ||
+                        inventory.config(caller).bindings[incoming].orEmpty().none { it.actions && it.matches(entry) }
+                    ) return "none"
+                    activationSent = true
+                    return when (control) {
+                        is PageNode.Form -> "submit"
+                        is PageNode.Button, is PageNode.Toggle -> "button"
+                        else -> "none"
+                    }
+                }
+                "sourceRevision" -> {
+                    request.only("op", "capability")
+                    val name = request.string("capability")
+                    require(name in entry.spec.sourceModes)
+                    return shelf.sourceRevision(snapshot, entry, name)
                 }
                 "sources" -> {
                     request.only("op", "capability")

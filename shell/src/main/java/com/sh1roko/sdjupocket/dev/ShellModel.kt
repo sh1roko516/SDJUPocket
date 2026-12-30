@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sh1roko.sdjupocket.platform.runtime.NativePage
 import com.sh1roko.sdjupocket.platform.runtime.PageEvent
+import com.sh1roko.sdjupocket.platform.runtime.PageNode
 import com.sh1roko.sdjupocket.platform.runtime.SessionRequest
 import java.io.File
 import kotlinx.coroutines.delay
@@ -349,7 +350,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         val school = inventory.school
         if (school.sessionId == null || school.activeAt(System.currentTimeMillis())) return
         val selected = current.selected
-        val scoped = current.trial != null || (selected != null && inventory.schoolParticipants(selected).isNotEmpty())
+        val scoped = current.trial != null || (selected != null && inventory.usesProfile(selected))
         if (current.running && !scoped) return
         if (current.running) stopComputation()
         if (state.value.busy) return // Recheck after the pending edit.
@@ -358,8 +359,21 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun readInventory(): ShellState {
-        val inventory = shelf.load()
         val assets = getApplication<Application>().assets
+        // A failed migration must still expose plugin management and explicit store recovery.
+        var damaged = false
+        val warning = try {
+            shelf.migrateScheduleExamples { id -> assets.open("examples/$id.sdplugin").use(Preview::read) }
+            null
+        } catch (_: ServiceStore.Damaged) {
+            damaged = true
+            ComputeResult.Failure.DAMAGED.hint
+        } catch (_: java.io.IOException) {
+            "课表示例升级未完成，请检查存储空间后重试"
+        } catch (_: IllegalArgumentException) {
+            "课表示例未能升级，请检查插件文件"
+        }
+        val inventory = shelf.load()
         val paths = assets.list("examples").orEmpty()
         val examples = paths.sorted().mapNotNull { path ->
             try {
@@ -370,7 +384,8 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 null
             }
         }
-        return ShellState(inventory, examples, error = if (examples.size != paths.size) "部分内置示例无法读取" else null)
+        return ShellState(inventory, examples, damagedStore = damaged,
+            error = warning ?: if (examples.size != paths.size) "部分内置示例无法读取" else null)
     }
 
     fun open(entry: Entry, candidate: Preview? = null) {
@@ -386,6 +401,16 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         val current = state.value
         if (current.busy || page in current.pages || current.inventory == null) return
         state.value = current.copy(pages = current.pages + page, error = null)
+    }
+
+    // Only system back is offered to a nested plugin view. The toolbar always provides an exit.
+    fun navigateBack() {
+        val shown = state.value
+        val page = shown.display
+        val frame = page?.frame?.content
+        if (!shown.busy && page?.error == null && page?.proposal == null && frame?.back == true) {
+            sendEvent(frame, PageEvent("@back", ""))
+        } else close()
     }
 
     fun close() {
@@ -439,6 +464,9 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         // A reload after interruption requests a fresh render without replaying the gesture.
         val lastFrame = interaction?.previous ?: current.display?.frame
         val opening = if (entry.isPage) OpenPage(lastFrame) else null
+        val submission = interaction != null && interaction.previous.content.sections.any { section ->
+            section.nodes.any { it is PageNode.Form && it.id == interaction.event.target }
+        }
         // A successful local interaction does not repair a failed network sync.
         val syncError = current.error.takeIf { entry.usesLearning && current.display != null }
         state.value = current.copy(busy = true, running = true, display = opening, outcome = null, error = syncError)
@@ -468,8 +496,9 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                     current.copy(display = OpenPage(lastFrame, proposal = result.proposal))
                 result is ComputeResult.Page -> current.copy(display = OpenPage(result), error = syncError)
                 entry.isPage && result is ComputeResult.Failure -> current.copy(
-                    display = OpenPage(lastFrame, failedEvent = interaction?.event, error =
-                        if (entry.spec.sourceModes.isNotEmpty() && result in setOf(
+                    display = OpenPage(lastFrame, failedEvent = interaction?.event?.takeUnless { submission }, error =
+                        if (submission) "未能完成操作，请核对表单后重新提交。"
+                        else if (entry.spec.sourceModes.isNotEmpty() && result in setOf(
                                 ComputeResult.Failure.SCRIPT, ComputeResult.Failure.SERVICE, ComputeResult.Failure.SOURCE,
                             )) {
                             val retained = if (lastFrame == null) "" else "仍显示上次结果。"
@@ -503,8 +532,9 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         previous.copy(inventory = shelf.setValue(entry, key, value))
     }
 
-    fun resetDamagedData() = runIo { previous ->
-        previous.copy(inventory = shelf.resetDamagedData(), damagedStore = false)
+    fun resetDamagedData() = runIo {
+        shelf.resetDamagedData()
+        readInventory()
     }
 
     fun clearData(entry: Entry) = runIo { previous ->
@@ -548,9 +578,14 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun acceptTrial(shown: ShellState, receipt: TrialReceipt, append: Boolean) {
+    fun acceptTrial(shown: ShellState, receipt: TrialReceipt, append: Boolean, actions: Boolean) {
         if (state.value !== shown || shown.receipt !== receipt) return
-        runIo { it.copy(inventory = shelf.acceptTrial(receipt, append)) }
+        runIo { it.copy(inventory = shelf.acceptTrial(receipt, append, actions)) }
+    }
+
+    fun allowActions(shown: ShellState, owner: Entry, key: String, provider: Entry, grant: Boolean) {
+        if (state.value !== shown || shown.pages.lastOrNull() != SettingsPage.Service(owner.spec.id, key)) return
+        runIo { it.copy(inventory = shelf.allowActions(owner, key, provider, grant, requireNotNull(shown.inventory).revision)) }
     }
 
     fun reviseSources(shown: ShellState, owner: Entry, key: String, refs: List<SourceRef>) {

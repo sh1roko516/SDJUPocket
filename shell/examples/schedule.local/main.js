@@ -205,6 +205,18 @@ function connect(settings, exchange, trial) {
       }
     },
     call: (service, request3) => call(service, request3),
+    async activation() {
+      const kind = trial ? "trial" : await send({ op: "activation" });
+      if (kind !== "none" && kind !== "button" && kind !== "submit" && kind !== "trial") {
+        throw new ServiceError("invalid_reply");
+      }
+      return kind;
+    },
+    async sourceRevision(service) {
+      const token = await send({ op: "sourceRevision", capability: service.capability });
+      if (!isSource(token)) throw new ServiceError("invalid_reply");
+      return token;
+    },
     async sources(service) {
       const text2 = await send({ op: "sources", capability: service.capability });
       if (text2 === null) throw new ServiceError("missing_reply");
