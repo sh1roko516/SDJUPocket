@@ -19,14 +19,14 @@ object ExtensionCodec {
         }
         val manifest = PluginJson(files.getValue("manifest.json")).parse()
         val format = manifest.int("format")
-        require(format in 1..3 && manifest.string("kind") == "extension" &&
+        require(format in 1..4 && manifest.string("kind") == "extension" &&
             manifest.string("entry") == "main.js") { "不支持此扩展格式或入口" }
         val common = arrayOf("format", "kind", "id", "name", "version", "provides", "requires",
             "dependencies", "permissions", "entry")
         when (format) {
             1 -> manifest.only(*common)
             2 -> manifest.only(*common, "settings", "inputs", "samples")
-            3 -> manifest.only(*common, "settings", "inputs", "samples", "execution")
+            3, 4 -> manifest.only(*common, "settings", "inputs", "samples", "execution")
         }
 
         val id = manifest.string("id")
@@ -49,13 +49,25 @@ object ExtensionCodec {
         val permissions = manifest.items("permissions", ::validId)
         val inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48)
         val samples = if (format == 1) emptyMap() else manifest.labels("samples", provides, "preview", 120)
-        val execution = if (format == 3) manifest.string("execution") else null
+        val execution = if (format >= 3) manifest.string("execution") else null
+        if (format >= 3) {
+            require('\u0000' !in script) { "可执行插件的 main.js 不能包含原始 U+0000 字符" }
+        }
         if (format == 3) {
-            require('\u0000' !in script) { "格式 3 的 main.js 不能包含原始 U+0000 字符" }
             require(execution == "compute@1") { "格式 3 仅支持 compute@1" }
             require(permissions.isEmpty() && dependencies.isEmpty() && provides.isEmpty() &&
                 requires.isEmpty() && inputs.isEmpty() && samples.isEmpty()) {
                 "纯计算插件不能声明权限、依赖、服务或来源"
+            }
+        }
+        if (format == 4) {
+            require(execution == "service@1") { "格式 4 仅支持 service@1" }
+            require(permissions.all { it == "local.storage" || it == "local.events" }) {
+                "格式 4 只支持 local.storage 和 local.events"
+            }
+            // labels() already rejects duplicate and undeclared capabilities.
+            require(inputs.size == requires.size && samples.size == provides.size) {
+                "格式 4 必须为每项所需能力注册输入，并为每项提供能力注册试读"
             }
         }
         return ExtensionSpec(

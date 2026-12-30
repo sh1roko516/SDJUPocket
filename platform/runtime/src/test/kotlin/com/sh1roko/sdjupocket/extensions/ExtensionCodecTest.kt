@@ -62,6 +62,33 @@ class ExtensionCodecTest {
         "dependencies":{},"inputs":[],"samples":[],"settings":[$range]}
     """.trimIndent()
 
+    private val service = format2(toggle, input, sample)
+        .replace("\"format\":2", "\"format\":4,\"execution\":\"service@1\"")
+        .replace("\"study.read\"", "\"local.storage\",\"local.events\"")
+
+    @Test fun asyncServiceDeclaresBothSidesButCannotUseOtherPermissions() {
+        val spec = ExtensionCodec.decode(pack(service))
+        assertEquals("service@1", spec.execution)
+        assertEquals(listOf("local.storage", "local.events"), spec.permissions)
+        assertEquals(spec.provides.toSet(), spec.samples.keys)
+        assertEquals(spec.requires.toSet(), spec.inputs.keys)
+        assertEquals(mapOf("official.study" to "0.2.1"), spec.dependencies)
+        for (permissions in listOf("", "\"local.storage\"", "\"local.events\"")) {
+            ExtensionCodec.decode(pack(service.replace("\"local.storage\",\"local.events\"", permissions)))
+        }
+        for (invalid in listOf(
+            service.replace("service@1", "compute@1"), service.replace("service@1", "service@2"),
+            service.replace("\"execution\":\"service@1\",", ""),
+            service.replace("\"format\":4", "\"format\":3"),
+            service.replace("local.storage", "network.fetch"),
+            service.replace("local.events", "local.storage"),
+            service.replace(input, ""), service.replace(sample, ""),
+            service.replace(input, "$input,$input"), service.replace(sample, "$sample,$sample"),
+            service.replace("\"format\":4", "\"format\":5"),
+        )) reject(pack(invalid))
+        reject(pack(service, script = "x\u0000y".toByteArray()))
+    }
+
     @Test fun onlyExplicitFormatThreeDeclaresComputationWithoutEvaluatingSource() {
         // pack() deliberately supplies a script that throws if executed.
         val spec = ExtensionCodec.decode(pack(compute))

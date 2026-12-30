@@ -28,7 +28,7 @@ class PluginObject(private val fields: Map<String, Any>) {
  * API 1 uses only objects, arrays, strings and unsigned integers. Bound recursion before
  * constructing values and compare decoded keys, including names spelled with escapes.
  */
-class PluginJson(private val raw: String) {
+class PluginJson(private val raw: String, private val maxStringLength: Int = 512) {
     private var cursor = 0
     private var values = 0
 
@@ -90,7 +90,7 @@ class PluginJson(private val raw: String) {
                 in '\u0000'..'\u001f' -> invalid()
                 else -> result.append(char)
             }
-            if (result.length > 512) invalid()
+            if (result.length > maxStringLength) invalid()
         }
         invalid()
     }
