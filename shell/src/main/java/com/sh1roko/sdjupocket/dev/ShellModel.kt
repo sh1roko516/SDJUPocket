@@ -65,6 +65,7 @@ internal data class ShellState(
     val display: OpenPage? = null,
     val trial: SourceTrial? = null,
     val receipt: TrialReceipt? = null,
+    val academicUpdate: Long? = null,
     val error: String? = null,
     val managing: Boolean = false,
     val direct: Boolean = false,
@@ -294,16 +295,18 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         previous.copy(inventory = shelf.useAccount(account))
     }
 
-    fun loginCampus(shown: ShellState, username: String, password: String) {
+    fun loginCampus(shown: ShellState, username: String, password: String, academic: Boolean = false) {
         if (shown !== state.value || shown.busy || shown.pages.lastOrNull() !is SettingsPage.Account) return
         val current = shown.inventory ?: return
         state.value = shown.copy(busy = true, syncing = true, error = null)
         refresh = viewModelScope.launch {
             val next = try {
                 val updated = withContext(Dispatchers.IO) {
-                    shelf.loginCampus(current.revision, username, password)
+                    if (academic) shelf.connectAcademic(current.revision, username, password)
+                    else shelf.loginCampus(current.revision, username, password)
                 }
-                shown.copy(inventory = updated, display = null, trial = null, receipt = null, outcome = null, error = null)
+                shown.copy(inventory = updated, display = null, trial = null, receipt = null, outcome = null,
+                    error = null, academicUpdate = updated.revision.takeIf { academic })
             } catch (_: CancellationException) {
                 ensureActive()
                 shown.copy(error = "账号已变化，请重新检查")

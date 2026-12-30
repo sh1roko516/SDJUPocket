@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.dev
 
 import com.sh1roko.sdjupocket.dev.sdju.CampusConnection
 import com.sh1roko.sdjupocket.dev.sdju.LoginRequired
+import com.sh1roko.sdjupocket.dev.sdju.demoAcademicRecords
 import com.sh1roko.sdjupocket.dev.sdju.SemesterUnavailable
 import com.sh1roko.sdjupocket.extensions.ExtensionCodec
 import com.sh1roko.sdjupocket.extensions.PluginArchive
@@ -336,6 +337,35 @@ internal class ExtensionShelf(
         }
     }
 
+    // Link a web session only to the active campus identity. Never replace schedule grants.
+    suspend fun connectAcademic(reviewed: Long, username: String, password: String): Inventory = coroutineScope {
+        val connection = requireNotNull(campus)
+        val job = currentCoroutineContext().job
+        val profile = revisionsByInput.campusProfile(username)
+        val session = synchronized(lock) {
+            check(reviewed == generation)
+            val current = school.read(strict = true)
+            if (!current.campus || current.account != profile) {
+                throw com.sh1roko.sdjupocket.dev.sdju.LoginProblem("请使用当前校园账号的学号")
+            }
+            requireNotNull(current.sessionId).also { queries.add(job) }
+        }
+        try {
+            val publish = connection.connectAcademic(username, password)
+            synchronized(lock) {
+                job.ensureActive()
+                val current = school.read(strict = true)
+                check(reviewed == generation && current.account == profile && current.sessionId == session)
+                publish(profile, session)
+                queries.remove(job)
+                invalidate()
+                load()
+            }
+        } finally {
+            synchronized(lock) { queries.remove(job) }
+        }
+    }
+
     fun resetSelection(reviewed: Inventory) = synchronized(lock) {
         val current = load().school
         require(reviewed.revision == generation && current.sessionId == reviewed.school.sessionId &&
@@ -449,7 +479,8 @@ internal class ExtensionShelf(
         cacheOnly: Boolean = false,
         subscription: Boolean = false,
     ): String {
-        if (cacheOnly && request != jwglRead && (request != scheduleRead || transport !== DemoSchoolTransport)) {
+        val demo = request == scheduleRead || request == demoAcademicRead
+        if (cacheOnly && !request.campusOnly && (!demo || transport !== DemoSchoolTransport)) {
             throw SchoolFailure(SchoolError.UNAVAILABLE)
         }
         val account = session.account ?: throw SchoolFailure(SchoolError.DENIED)
@@ -459,7 +490,7 @@ internal class ExtensionShelf(
             if (!isCurrent(session) || params.isNotEmpty()) throw SchoolFailure(SchoolError.DENIED)
             selection.read(account)
         }
-        if (request != enrolments && request != scheduleRead && request != jwglRead) throw SchoolFailure(SchoolError.DENIED)
+        if (request != enrolments && !demo && !request.campusOnly) throw SchoolFailure(SchoolError.DENIED)
         return try {
             coroutineScope {
                 val job = currentCoroutineContext().job
@@ -469,13 +500,21 @@ internal class ExtensionShelf(
                 }
                 try {
                     currentCoroutineContext().ensureActive()
-                    val response = if (request == jwglRead) {
+                    val response = if (request == academicRead) {
+                        queryCampus(session, owner, request, account, params, job, cacheOnly)
+                    } else if (request == demoAcademicRead && transport === DemoSchoolTransport) {
+                        try {
+                            demoAcademicRecords(account, params, state.issuedAt)
+                        } catch (_: IllegalArgumentException) {
+                            throw SchoolFailure(SchoolError.DENIED)
+                        }
+                    } else if (request == jwglRead) {
                         // One term fetch includes every week. The second call can project the
                         // actual week from the first snapshot. Plugins cannot choose network policy.
                         val local = cacheOnly || subscription && session.campusRead
                         val query = if ((subscription || local) && params["refresh"] in listOf("0", "1"))
                             params + ("refresh" to if (local) "0" else "1") else params
-                        queryCampus(session, owner, account, query, job, local).also {
+                        queryCampus(session, owner, request, account, query, job, local).also {
                             if (subscription && !local) session.campusRead = true
                         }
                     } else transport.query(account, request.operation, params)
@@ -501,6 +540,7 @@ internal class ExtensionShelf(
     private suspend fun queryCampus(
         session: ServiceSnapshot,
         owner: Entry,
+        request: SessionRequest,
         profile: String,
         params: Map<String, String>,
         job: Job,
@@ -508,7 +548,8 @@ internal class ExtensionShelf(
     ): String {
         val connection = campus ?: throw SchoolFailure(SchoolError.UNAVAILABLE)
         try {
-            return connection.week(profile, requireNotNull(session.inventory.school.sessionId), params, cacheOnly) { persist ->
+            val id = requireNotNull(session.inventory.school.sessionId)
+            val publish: (() -> Unit) -> Unit = { persist ->
                 synchronized(lock) {
                     job.ensureActive()
                     if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
@@ -518,6 +559,11 @@ internal class ExtensionShelf(
                         campusPublications.value++
                     }
                 }
+            }
+            return when (request) {
+                academicRead -> connection.academic(profile, id, params, cacheOnly, publish)
+                jwglRead -> connection.week(profile, id, params, cacheOnly, publish)
+                else -> throw SchoolFailure(SchoolError.DENIED)
             }
         } catch (cancel: CancellationException) {
             throw cancel
