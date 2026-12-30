@@ -148,10 +148,12 @@ internal object BackupCodec {
     private val withCardWidths = "SDJUPKT\u0011".toByteArray()
     // v18 accepts any supported workspace and requires reminder schema 2 (at least one routine).
     private val withRoutines = "SDJUPKT\u0012".toByteArray()
+    // v19 carries workspace schema 6 with optional reminders, including routines.
+    private val withPresentations = "SDJUPKT\u0013".toByteArray()
     private fun ByteArray.requiresReminders() = contentEquals(withReminders) || contentEquals(withRoutines)
     private fun ByteArray.hasOptionalReminders() =
         contentEquals(withPluginSettings) || contentEquals(withScheduleView) ||
-            contentEquals(withNavigation) || contentEquals(withCardWidths)
+            contentEquals(withNavigation) || contentEquals(withCardWidths) || contentEquals(withPresentations)
     private fun ByteArray.hasWorkspace() =
         contentEquals(withWorkspace) || requiresReminders() || hasOptionalReminders()
     private fun ByteArray.hasWidgetContent() = contentEquals(withWidgetContent) || hasWorkspace()
@@ -172,6 +174,7 @@ internal object BackupCodec {
 
     private fun AccountBackup.version(images: Boolean) = when {
         school != SchoolId.Sdju -> if (academic.isEmpty()) schoolSchedule else schoolAcademic
+        workspace?.hasPresentations == true -> withPresentations
         !reminders?.routines.isNullOrEmpty() -> withRoutines
         workspace != null -> workspace.version(reminders != null)
         appearance != null && appearance.widgets.changes.isNotEmpty() -> withWidgetContent
@@ -493,7 +496,7 @@ internal object BackupCodec {
                         else -> null
                     },
                 )
-                // Check both inner formats together. A legacy envelope cannot carry routines.
+                // Check both inner formats together to prevent an older envelope from claiming new features.
                 if (version.hasWorkspace()) require(version.contentEquals(data.version(images = false)))
                 validate(data)
                 val attachment = if (hasImages || (hasRules && readBoolean())) WallpaperAttachment.parse(this) else null

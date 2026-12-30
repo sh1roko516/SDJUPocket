@@ -20,9 +20,11 @@ internal object WorkspaceCodec {
     private const val SCHEDULE_VIEW = 3
     private const val NAVIGATION = 4
     private const val CARD_WIDTHS = 5
+    private const val PRESENTATIONS = 6
     private const val TEMPLATE_CARD_WIDTHS = 2
 
     private val WorkspaceState.schema: Int get() = when {
+        hasPresentations -> PRESENTATIONS
         hasCardWidths -> CARD_WIDTHS
         hasNavigation -> NAVIGATION
         hasScheduleView -> SCHEDULE_VIEW
@@ -63,7 +65,7 @@ internal object WorkspaceCodec {
         val root = parse(raw, MAX_BYTES)
         root.allowOnly("schema", "migrated", "activeId", "workspaces")
         val schema = requireNotNull(root.opt("schema") as? Int)
-        require(schema in SCHEMA..CARD_WIDTHS && root.opt("migrated") == true)
+        require(schema in SCHEMA..PRESENTATIONS && root.opt("migrated") == true)
         val workspaces = root.list("workspaces", WorkspaceState.MAX_WORKSPACES) {
             it.obj().workspace(template = false, repair = repair, allowSettings = schema >= PRIVATE_SETTINGS)
         }
@@ -131,6 +133,7 @@ internal object WorkspaceCodec {
                 .put("type", card.type)
                 .put("visible", card.visible)
                 .put("width", card.width.wire) // A null wire omits the key for Auto, preserving v1.
+                .put("presentation", if (template) null else card.presentation?.let { it.origin.toJson().put("card", it.card) })
                 .put("configVersion", card.configVersion)
                 .put("config", config)
         }))
@@ -222,9 +225,15 @@ internal object WorkspaceCodec {
     }
 
     private fun JSONObject.card(repair: Boolean, allowSettings: Boolean): WorkspaceCard {
-        allowOnly("instance", "type", "visible", "width", "configVersion", "config")
+        allowOnly("instance", "type", "visible", "width", "configVersion", "config", "presentation")
         val base = WorkspaceCard(
             instance = string("instance"),
+            presentation = if (has("presentation")) {
+                require(allowSettings)
+                val view = opt("presentation").obj()
+                view.allowOnly("card", "source", "digest", "issuer")
+                CardPresentation(view.string("card"), view.origin())
+            } else null,
             type = string("type"),
             visible = requireNotNull(opt("visible") as? Boolean),
             width = if (has("width")) {
