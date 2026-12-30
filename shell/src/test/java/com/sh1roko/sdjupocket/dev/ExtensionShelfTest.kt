@@ -58,4 +58,72 @@ class ExtensionShelfTest {
         assertEquals(example.entry.fileName, actual.damaged.single())
         assertTrue(shelf.remove(actual.damaged.single()).damaged.isEmpty())
     }
+
+    private val service = "demo.tasks.read@1"
+
+    @Test fun changesSurviveReloadAndResetDoesNotLoseServiceChoice() {
+        val shelf = ExtensionShelf(dir.root)
+        val owner = sample("demo.tasks").also { shelf.install(it) }.entry
+        val campus = sample("demo.campus").also { shelf.install(it) }.entry
+        val personal = sample("demo.personal").also { shelf.install(it) }.entry
+        val values = mapOf("show_done" to "true", "heading" to "待办", "limit" to "25", "sort" to "课程名称")
+        for ((key, value) in values) shelf.setValue(owner, key, value)
+        shelf.select(owner, service, campus)
+        val result = ExtensionShelf(dir.root).load()
+        assertEquals(values, result.config(owner).overrides)
+        assertTrue(result.config(owner).sources.getValue(service).matches(campus))
+        assertNotEquals(result.sample(owner, service, campus), result.sample(owner, service, personal))
+        assertNull(result.sample(owner, "other", campus))
+        shelf.select(owner, service, personal)
+        val reset = shelf.reset(owner)
+        assertTrue(reset.config(owner).overrides.isEmpty())
+        assertTrue(reset.config(owner).sources.getValue(service).matches(personal))
+        assertTrue(shelf.select(owner, service, null).config(owner).sources.isEmpty())
+        assertTrue(shelf.load().config(owner).sources.isEmpty())
+    }
+
+    @Test fun unavailableOrReplacedProviderCannotSilentlyReadFromAnotherSource() {
+        val shelf = ExtensionShelf(dir.root)
+        val owner = sample("demo.tasks").also { shelf.install(it) }.entry
+        val campus = sample("demo.campus").also { shelf.install(it) }.entry
+        val personal = sample("demo.personal").also { shelf.install(it) }.entry
+        shelf.select(owner, service, campus)
+        val off = shelf.toggle(campus)
+        assertFalse(off.resolution.getValue(owner.spec.id).ready)
+        assertNull(off.sample(owner, service, campus))
+        assertThrows(IllegalArgumentException::class.java) { shelf.select(owner, service, campus) }
+        assertTrue(shelf.load().config(owner).sources.getValue(service).matches(campus))
+        assertTrue(shelf.toggle(campus.copy(enabled = false)).resolution.getValue(owner.spec.id).ready)
+        val gone = shelf.remove(campus.fileName)
+        assertFalse(gone.resolution.getValue(owner.spec.id).ready)
+        val replaced = Inventory(gone.entries + campus.copy(digest = "0".repeat(64)), emptyList(),
+            mapOf(owner.digest to gone.config(owner)))
+        assertFalse(replaced.resolution.getValue(owner.spec.id).ready)
+        assertTrue(shelf.select(owner, service, personal).resolution.getValue(owner.spec.id).ready)
+        shelf.remove(owner.fileName)
+        assertTrue(shelf.install(sample("demo.tasks")).config(owner).sources.isEmpty())
+    }
+
+    @Test fun malformedOrInterruptedChangesCannotOverwriteValidStateOrLeakAcrossPackages() {
+        val shelf = ExtensionShelf(dir.root)
+        val owner = sample("demo.tasks").also { shelf.install(it) }.entry
+        val campus = sample("demo.campus").also { shelf.install(it) }.entry
+        shelf.setValue(owner, "limit", "20")
+        assertThrows(IllegalArgumentException::class.java) { shelf.setValue(owner, "limit", "21") }
+        val duplicate = owner.copy(enabled = false)
+        File(dir.root, owner.fileName).copyTo(File(dir.root, duplicate.fileName))
+        val damaged = shelf.load().damaged.single()
+        val after = shelf.remove(damaged)
+        assertEquals("20", after.config(owner).overrides["limit"])
+        assertTrue(after.config(campus).overrides.isEmpty())
+        val surviving = after.byId.getValue(owner.spec.id)
+        if (!surviving.enabled) shelf.toggle(surviving)
+        File(dir.root, "${owner.digest}.config").writeBytes(byteArrayOf(1, 0))
+        val broken = shelf.load()
+        assertTrue(broken.config(owner).damaged)
+        assertFalse(broken.resolution.getValue(owner.spec.id).ready)
+        assertThrows(IllegalArgumentException::class.java) { shelf.setValue(owner, "limit", "15") }
+        assertTrue(shelf.reset(owner).resolution.getValue(owner.spec.id).ready)
+        assertFalse(shelf.load().config(owner).damaged)
+    }
 }

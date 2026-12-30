@@ -15,6 +15,8 @@ class ExtensionGraphTest {
     private val page = adapter.copy(
         id = "demo.view", provides = emptyList(), requires = listOf(read), permissions = emptyList(),
     )
+    private val selectable = service.copy(inputs = mapOf(source to "学习数据"))
+    private val input = ServiceInput(service.id, source)
 
     @Test fun reverseInstallOrderPropagatesEnableAndDisableWithoutRetainingState() {
         val installed = listOf(page, service, adapter)
@@ -73,5 +75,69 @@ class ExtensionGraphTest {
         assertThrows(IllegalArgumentException::class.java) {
             ExtensionGraph.resolve(listOf(adapter, adapter.copy(version = "2.0.0")), setOf(adapter.id))
         }
+    }
+
+    @Test fun disabledBindingBlocksOnlyItsConsumerAndDownstreamUntilReselectedOrCleared() {
+        val alternative = adapter.copy(id = "demo.alternative")
+        val other = selectable.copy(id = "demo.other", provides = emptyList())
+        val installed = listOf(adapter, alternative, selectable, page, other)
+        val selected = mapOf(input to adapter.id)
+        val all = ExtensionGraph.resolve(installed, selections = selected)
+        assertEquals(listOf(adapter.id, alternative.id), all.getValue(service.id).providers[source])
+        val off = setOf(adapter.id)
+        val result = ExtensionGraph.resolve(installed, off, selected)
+        val blocked = result.getValue(service.id)
+        assertFalse(blocked.ready)
+        assertTrue(blocked.issues.single().contains("已停用"))
+        assertFalse(result.getValue(page.id).ready)
+        assertTrue(result.getValue(other.id).ready)
+        assertEquals(listOf(alternative.id), blocked.providers[source])
+        assertTrue(ExtensionGraph.resolve(installed, off, mapOf(input to alternative.id)).getValue(page.id).ready)
+        assertTrue(ExtensionGraph.resolve(installed, off).getValue(page.id).ready)
+    }
+
+    @Test fun staleOrIncompatibleBindingsDoNotSilentlyFallback() {
+        val newer = adapter.copy(id = "demo.newer", provides = listOf("campus.study.source@2"))
+        val blocked = adapter.copy(id = "demo.broken", dependencies = mapOf("demo.missing" to "1.0.0"))
+        for (id in listOf("", "demo.removed", newer.id, blocked.id)) {
+            val result = ExtensionGraph.resolve(
+                listOf(selectable, adapter, newer, blocked), selections = mapOf(input to id),
+            ).getValue(service.id)
+            assertFalse(result.ready)
+            assertTrue(result.issues.single().contains("学习数据"))
+            assertEquals(listOf(adapter.id), result.providers[source])
+        }
+    }
+
+    @Test fun bindingIntoLoopRejectsCyclicOfferButKeepsRootedReplacement() {
+        val cyclic = adapter.copy(id = "demo.cyclic", requires = listOf(read))
+        val installed = listOf(cyclic, selectable, adapter)
+        val result = ExtensionGraph.resolve(installed, selections = mapOf(input to cyclic.id))
+        assertFalse(result.getValue(cyclic.id).ready)
+        val blocked = result.getValue(service.id)
+        assertFalse(blocked.ready)
+        assertTrue(blocked.issues.single().contains("循环"))
+        assertEquals(listOf(adapter.id), blocked.providers[source])
+        val repaired = ExtensionGraph.resolve(installed, selections = mapOf(input to adapter.id))
+        assertTrue(repaired.values.all { it.ready })
+        assertEquals(listOf(adapter.id), repaired.getValue(service.id).providers[source])
+    }
+
+    @Test fun providerCanFulfilSeveralBoundInputsAndAnExplicitDependencyAtOnce() {
+        val second = "campus.study.notes@1"
+        val provider = adapter.copy(provides = listOf(source, second))
+        val consumer = selectable.copy(
+            inputs = mapOf(source to "学习数据", second to "笔记"),
+            requires = listOf(source, second),
+            dependencies = mapOf(adapter.id to "1.0.0"),
+        )
+        val choices = mapOf(input to adapter.id, ServiceInput(consumer.id, second) to adapter.id)
+        assertTrue(ExtensionGraph.resolve(listOf(provider, consumer), selections = choices).values.all { it.ready })
+    }
+
+    @Test fun undeclaredSelectionsCannotConstrainLegacyRequirementsOrPackageDependencies() {
+        val consumer = service.copy(dependencies = mapOf(adapter.id to "1.0.0"))
+        val stale = mapOf(input to "", ServiceInput(service.id, adapter.id) to "")
+        assertTrue(ExtensionGraph.resolve(listOf(consumer, adapter), selections = stale).values.all { it.ready })
     }
 }

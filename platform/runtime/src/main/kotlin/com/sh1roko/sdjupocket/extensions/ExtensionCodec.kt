@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.extensions
 
+import com.sh1roko.sdjupocket.platform.runtime.ExtensionSetting
 import com.sh1roko.sdjupocket.platform.runtime.ExtensionSpec
+import com.sh1roko.sdjupocket.platform.runtime.validExtensionLabel
 
 /** Reads untrusted declarations. No JavaScript is evaluated and no capability is granted. */
 object ExtensionCodec {
@@ -16,17 +18,20 @@ object ExtensionCodec {
             "main.js 须为非空的 UTF-8 源码，不能带 BOM"
         }
         val manifest = PluginJson(files.getValue("manifest.json")).parse()
-        manifest.only("format", "kind", "id", "name", "version", "provides", "requires",
-            "dependencies", "permissions", "entry")
-        require(manifest.int("format") == 1 && manifest.string("kind") == "extension" &&
+        val format = manifest.int("format")
+        require(format in 1..2 && manifest.string("kind") == "extension" &&
             manifest.string("entry") == "main.js") { "不支持此扩展格式或入口" }
+        val common = arrayOf("format", "kind", "id", "name", "version", "provides", "requires",
+            "dependencies", "permissions", "entry")
+        if (format == 1) manifest.only(*common)
+        else manifest.only(*common, "settings", "inputs", "samples")
 
         val id = manifest.string("id")
         require(validId(id) && !id.startsWith("host.") && !id.startsWith("official.")) {
             "插件标识无效或使用了保留名称"
         }
         val name = manifest.string("name")
-        require(validName(name)) { "插件名称无效，请检查长度、首尾空白和不可见字符" }
+        require(validExtensionLabel(name)) { "插件名称无效，请检查长度、首尾空白和不可见字符" }
         val version = manifest.string("version")
         require(release.matches(version)) { "插件版本号无效" }
         val provides = manifest.items("provides", ::validCapability)
@@ -41,6 +46,9 @@ object ExtensionCodec {
         return ExtensionSpec(
             id = id, name = name, version = version, provides = provides, requires = requires,
             dependencies = dependencies, permissions = manifest.items("permissions", ::validId),
+            settings = if (format == 1) emptyList() else manifest.settings(),
+            inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48),
+            samples = if (format == 1) emptyMap() else manifest.labels("samples", provides, "preview", 120),
         )
     }
 
@@ -49,18 +57,59 @@ object ExtensionCodec {
     private fun validCapability(value: String) =
         validId(value.substringBefore('@')) && major.matches(value.substringAfter('@', ""))
 
-    private fun validName(value: String): Boolean {
-        if (value.length !in 1..48 || value.trim() != value) return false
-        var index = 0
-        while (index < value.length) {
-            val point = value.codePointAt(index)
-            when (Character.getType(point)) {
-                Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt(),
-                Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt() -> return false
+    private fun PluginObject.settings(): List<ExtensionSetting> {
+        val declarations = list("settings")
+        require(declarations.size <= 16) { "插件设置数量超出上限" }
+        val keys = mutableSetOf<String>()
+        return declarations.map { item ->
+            require(item is PluginObject) { "插件设置必须是对象" }
+            val key = item.string("key")
+            require(keys.add(key)) { "插件设置标识重复" }
+            val title = item.string("title")
+            val type = item.string("type")
+            val default = item.string("default")
+            when (type) {
+                "choice" -> {
+                    item.only("key", "title", "type", "default", "options")
+                    val options = item.list("options").map {
+                        require(it is String) { "设置选项必须是字符串" }
+                        it
+                    }
+                    ExtensionSetting(key, title, type, default, options = options)
+                }
+                "range" -> {
+                    item.only("key", "title", "type", "default", "min", "max", "step")
+                    ExtensionSetting(key, title, type, default,
+                        min = item.int("min"), max = item.int("max"), step = item.int("step"))
+                }
+                else -> {
+                    item.only("key", "title", "type", "default")
+                    ExtensionSetting(key, title, type, default)
+                }
             }
-            index += Character.charCount(point)
         }
-        return true
+    }
+
+    private fun PluginObject.labels(
+        field: String,
+        capabilities: List<String>,
+        label: String,
+        limit: Int,
+    ): Map<String, String> {
+        val declarations = list(field)
+        require(declarations.size <= 8) { "插件声明数量超出上限（$field）" }
+        val result = linkedMapOf<String, String>()
+        for (item in declarations) {
+            require(item is PluginObject) { "插件声明必须是对象（$field）" }
+            item.only("capability", label)
+            val capability = item.string("capability")
+            val text = item.string(label)
+            require(capability in capabilities && capability !in result && validExtensionLabel(text, limit)) {
+                "插件声明无效、重复或引用了未声明的能力（$field）"
+            }
+            result[capability] = text
+        }
+        return result
     }
 
     private fun PluginObject.items(key: String, valid: (String) -> Boolean): List<String> {
