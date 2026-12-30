@@ -53,19 +53,24 @@ private fun PluginHome(model: ShellModel = viewModel()) {
         if (uri != null) model.importFile(uri)
     }
     val listScroll = rememberScrollState()
-    BackHandler(state.selected != null) { model.close() }
+    BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.close() }
     AnimatedContent(
         targetState = state,
-        contentKey = { it.selected?.digest },
+        contentKey = { it.pages.lastOrNull() ?: it.selected?.digest },
         transitionSpec = {
-            val direction = if (targetState.selected == null) -1 else 1
+            val direction = if (targetState.pages.size < initialState.pages.size ||
+                (targetState.pages.isEmpty() && targetState.selected == null)
+            ) -1 else 1
             (slideInHorizontally { direction * it / 4 } + fadeIn()) togetherWith
                 (slideOutHorizontally { -direction * it / 4 } + fadeOut())
         },
         label = "plugin-navigation",
     ) { page ->
         val entry = page.selected
-        if (entry != null) {
+        val destination = page.pages.lastOrNull()
+        if (destination != null) {
+            PluginSettings(destination, page, model)
+        } else if (entry != null) {
             PluginDetail(page, entry, model)
         } else {
             PageContent(
@@ -77,6 +82,9 @@ private fun PluginHome(model: ShellModel = viewModel()) {
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("插件管理", color = MiuixTheme.colorScheme.onBackground, fontSize = 29.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f))
+                    TopBarAction("设置", enabled = page.inventory != null && !page.busy) {
+                        model.settings(SettingsPage.Index())
+                    }
                     TopBarAction("导入", enabled = page.inventory != null && !page.busy, busy = page.busy) {
                         picker.launch(arrayOf("*/*"))
                     }
@@ -93,6 +101,7 @@ private fun PluginHome(model: ShellModel = viewModel()) {
                             if (i > 0) SettingsRowDivider()
                             val result = inventory.resolution.getValue(item.spec.id)
                             val status = when {
+                                inventory.config(item).damaged -> "设置损坏"
                                 !item.enabled -> "已停用"
                                 result.ready -> "依赖就绪"
                                 else -> "缺少依赖"
@@ -120,7 +129,7 @@ private fun PluginHome(model: ShellModel = viewModel()) {
                         }
                     }
                 }
-                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n仅登记插件和检查依赖，不执行脚本或授予权限。")
+                Hint("开发预览 · ${BuildConfig.VERSION_NAME}\n仅使用离线示例，不执行脚本或授予权限。")
             }
         }
     }
@@ -131,23 +140,25 @@ private fun Summary(inventory: Inventory) {
     val colors = MiuixTheme.colorScheme
     val total = inventory.entries.size
     val ready = inventory.resolution.values.count { it.ready }
+    val damaged = inventory.entries.count { inventory.config(it).damaged }
     val blocked = inventory.entries.count { it.enabled } - ready
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         .background(Brush.linearGradient(listOf(colors.primary.copy(alpha = .16f),
             colors.primary.copy(alpha = .05f))), RoundedCornerShape(24.dp))
         .animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (total == 0) "从一对插件开始" else "$ready 个插件依赖就绪",
+        Text(if (total == 0) "体验服务选源" else "$ready 个插件依赖就绪",
             color = colors.primary, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
         Text(when {
             total == 0 -> stringResource(R.string.start_tip)
-            blocked > 0 -> "$blocked 个插件还缺少依赖，点开详情查看需要的提供者。"
+            damaged > 0 -> "$damaged 个插件的设置已损坏，请到插件设置中重置。"
+            blocked > 0 -> "$blocked 个插件需要补齐依赖或重新选择来源，点开详情查看。"
             else -> "已安装 $total 个，已停用 ${total - ready} 个。"
         }, style = MiuixTheme.textStyles.body2, color = colors.onSurface)
     }
 }
 
 @Composable
-private fun Hint(text: String) {
+internal fun Hint(text: String) {
     Text(text, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp))
 }
@@ -183,15 +194,25 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                 }
             }
             if (state.error != null) Hint(state.error)
+            if (!installing && inventory.configurable(entry)) {
+                SettingsSection("个性化") {
+                    SettingNavRow("插件设置", subtitle = entry.summary()) {
+                        model.settings(SettingsPage.Plugin(spec.id))
+                    }
+                }
+            } else if (installing && (spec.settings.isNotEmpty() || spec.inputs.isNotEmpty())) {
+                SettingsSection("安装后可配置") { SettingsRow(entry.summary()) }
+            }
             if (collision) {
                 Hint("已安装相同标识的插件。为避免替换其他来源的内容，请先移除原插件。")
             } else {
                 SettingsSection("依赖状态") {
                     SettingsRow(when {
+                        inventory.config(entry).damaged -> "设置损坏，请在插件设置中恢复默认"
                         !entry.enabled -> "已停用"
                         resolution.ready -> "依赖已满足"
                         else -> "等待补齐依赖"
-                    }, subtitle = resolution.issues.takeIf { entry.enabled && it.isNotEmpty() }?.joinToString("\n"))
+                    }, subtitle = resolution.issues.takeIf { entry.enabled && !inventory.config(entry).damaged && it.isNotEmpty() }?.joinToString("\n"))
                     if (affected.isNotEmpty()) {
                         SettingsRowDivider()
                         SettingsRow("停用或卸载后受影响", subtitle = affected.joinToString("、") { it.spec.name })
@@ -213,13 +234,13 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
             if (spec.permissions.isNotEmpty()) SettingsSection("声明的权限 · 未授予") {
                 spec.permissions.forEach { SettingsRow(it) }
             }
-            Hint("预览版仅登记清单，不运行代码。\nSHA-256  ${entry.digest}")
+            Hint("预览版不运行插件代码。\nSHA-256  ${entry.digest}")
             if (!installing) SettingsSection("管理") {
                 SettingsReveal(!removing) {
                     SettingActionRow("卸载插件", { removing = true })
                 }
                 SettingsReveal(removing) {
-                    SettingsRow("确认卸载？", subtitle = "将从开发版移除此插件包，其他插件仍会保留。")
+                    SettingsRow("确认卸载？", subtitle = "将移除此插件及其设置。其他插件保留，引用此来源的服务不会自动换源。")
                     SettingActionRow("确认卸载", { model.remove(entry.fileName) }, danger = true, trailingText = "移除")
                     SettingActionRow("取消", { removing = false })
                 }

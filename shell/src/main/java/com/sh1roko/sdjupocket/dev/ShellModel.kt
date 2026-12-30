@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.dev
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -12,11 +13,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal sealed class SettingsPage {
+    // Retain only while this screen is on the back stack, outside the Android saved-state bundle.
+    var scrollOffset = 0
+
+    class Index : SettingsPage()
+    data class Plugin(val id: String) : SettingsPage() {
+        val drafts = mutableStateMapOf<String, String>()
+    }
+    data class Service(val owner: String, val capability: String) : SettingsPage()
+}
+
 internal data class ShellState(
     val inventory: Inventory? = null,
     val examples: List<Preview> = emptyList(),
     val selected: Entry? = null,
     val preview: Preview? = null,
+    val pages: List<SettingsPage> = emptyList(),
     val busy: Boolean = false,
     val error: String? = null,
 )
@@ -52,8 +65,37 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         if (!state.value.busy) state.value = state.value.copy(selected = entry, preview = candidate, error = null)
     }
 
+    fun settings(page: SettingsPage) {
+        val current = state.value
+        if (current.busy || page in current.pages || current.inventory == null) return
+        state.value = current.copy(pages = current.pages + page, error = null)
+    }
+
     fun close() {
-        if (!state.value.busy) state.value = state.value.copy(selected = null, preview = null, error = null)
+        val current = state.value
+        if (current.busy) return
+        state.value = if (current.pages.isEmpty()) {
+            current.copy(selected = null, preview = null, error = null)
+        } else {
+            current.copy(pages = current.pages.dropLast(1), error = null)
+        }
+    }
+
+    fun configure(entry: Entry, key: String, value: String) = runIo { previous ->
+        previous.copy(inventory = shelf.setValue(entry, key, value))
+    }
+
+    fun reset(entry: Entry) = runIo { previous ->
+        previous.copy(inventory = shelf.reset(entry))
+    }
+
+    fun select(owner: Entry, capability: String, provider: Entry?) = runIo { previous ->
+        previous.copy(inventory = shelf.select(owner, capability, provider))
+    }
+
+    fun toggleSource(provider: Entry) = runIo { previous ->
+        val inventory = shelf.toggle(provider)
+        previous.copy(inventory = inventory, selected = previous.selected?.let { inventory.byId[it.spec.id] })
     }
 
     // After process recreation the document result can arrive before the inventory.
@@ -70,7 +112,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                 checkNotNull(resolver.openInputStream(uri)).use(Preview::read)
             } catch (_: IllegalArgumentException) {
                 // A document provider can control its own exception messages.
-                throw IllegalArgumentException("无法识别此插件，请选择 SDK 格式 1 的 .sdplugin 文件（不超过 256 KiB）")
+                throw IllegalArgumentException("无法识别此插件，请选择 SDK 预览格式 1 或 2 的 .sdplugin 文件（不超过 256 KiB）")
             }
             current.copy(selected = preview.entry, preview = preview)
         }

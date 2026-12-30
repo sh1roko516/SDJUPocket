@@ -9,8 +9,8 @@ android {
     defaultConfig {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
-        versionCode = 34
-        versionName = "1.0.0-dev.34"
+        versionCode = 35
+        versionName = "1.0.0-dev.35"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -23,7 +23,10 @@ android {
 }
 
 // Only the two reviewed sources per example are used. No script runs at build time.
-val examples = listOf("demo.chaoxing", "demo.study-page", "demo.course-selection", "school.sdju")
+val examples = listOf(
+    "demo.chaoxing", "demo.study-page", "demo.course-selection", "school.sdju",
+    "demo.tasks", "demo.campus", "demo.personal",
+)
 val bundles = examples.map { id ->
     tasks.register<Zip>("bundleExample_" + id.replace('.', '_')) {
         from("examples/$id") { include("manifest.json", "main.js") }
