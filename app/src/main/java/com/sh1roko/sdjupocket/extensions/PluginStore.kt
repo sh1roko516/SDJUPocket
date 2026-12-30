@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal typealias PluginCommit = (() -> Unit) -> Unit
 
+internal enum class RollbackIssue { ArchiveUnavailable, Withdrawn, Unverified }
+
 internal data class InstalledPlugin(
     val pkg: PluginPackage,
     val enabled: Boolean,
@@ -25,7 +27,11 @@ internal data class InstalledPlugin(
     val settingsIssuer: String? = null,
     val catalogKind: CatalogKind? = null,
     val rollbackVersion: String? = null,
+    val rollbackChannel: String? = null,
+    val rollbackIssue: RollbackIssue? = null,
 ) {
+    // Older directory installs only recorded a channel. A package label never establishes official status.
+    val installKind get() = catalogKind ?: channel?.let { CatalogKind.Community }
     val settingsOrigin = SettingsOrigin(pkg.source, pkg.sha256, settingsIssuer ?: "file:${pkg.sha256}")
     val ready get() = grants == pkg.permissions
 }
@@ -68,6 +74,7 @@ internal sealed interface PluginChange {
         val bytes: ByteArray, val fingerprint: String, val sequence: Int,
         val kind: CatalogKind = CatalogKind.Community,
         val indexUrl: String? = null,
+        val reviewedHash: String = CatalogVerifier.digest(bytes),
     ) : PluginChange
     data class InstallFromCatalog(
         val bytes: ByteArray, val entry: CatalogEntry, val replaceDigest: String? = null,
@@ -201,9 +208,10 @@ internal class PluginStore(
                         entry.installable && PluginCodec.version(entry.version) > PluginCodec.version(old.pkg.version)) {
                         "仅可跳过当前渠道的可用更新"
                     }
+                    require(!change.skip || !old.origin.blocks(current, old.pkg)) { "当前版本已隔离，不能隐藏恢复更新" }
                     if ((entry.skipKey in current.skipped) == change.skip) return
                     val skipped = if (change.skip) current.skipped + entry.skipKey else current.skipped - entry.skipKey
-                    saveCatalog(change.kind, current.copy(skipped = skipped), publish)
+                    saveCatalog(change.kind, current.copy(skipped = skipped), whileFresh(current.index, publish))
                 }
                 is PluginChange.Pause -> {
                     if (flow.value.paused == change.paused) return
@@ -280,10 +288,16 @@ internal class PluginStore(
                     index.requireSameRelease(pkg.id, pkg.version, pkg.sha256)
                 }
             }
-            require(change.fingerprint == index.fingerprint && change.sequence == index.sequence) {
+            require(change.fingerprint == index.fingerprint && change.sequence == index.sequence &&
+                change.reviewedHash == index.contentHash) {
                 "目录身份、内容或序号已变化，请重新确认"
             }
-            val skipped = old?.skipped.orEmpty().intersect(index.entries.map { it.skipKey }.toSet())
+            // A skipped update can become the only recovery after a withdrawal in either channel.
+            val skipped = index.entries.filter { entry ->
+                val record = records[entry.id]
+                entry.installable && record?.origin?.kind == kind && !index.blocks(entry.id, record.pkg.version) &&
+                    entry.skipKey in old?.skipped.orEmpty()
+            }.mapTo(mutableSetOf()) { it.skipKey }
             val publisher = when {
                 index.signed -> index.fingerprint
                 old != null -> old.publisher

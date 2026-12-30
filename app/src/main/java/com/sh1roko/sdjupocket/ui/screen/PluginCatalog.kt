@@ -56,8 +56,6 @@ internal fun CatalogKind.verificationLabel(signed: Boolean) = when {
     else -> "已验证社区签名"
 }
 
-// Older signed installs had a channel but no explicit directory. Never infer official status from package labels.
-internal val InstalledPlugin.installKind get() = catalogKind ?: channel?.let { CatalogKind.Community }
 internal val InstalledPlugin.originLabel get() = installKind?.title ?: "本地安装"
 
 private const val STALE = "仅供查看。请检查设备时间或更新索引。既有安全撤回仍生效。"
@@ -81,7 +79,7 @@ private class Listing(val entry: CatalogEntry, val kind: CatalogKind, state: Plu
         else -> null
     }
     val upgrade = installed != null && restriction == null
-    val skipped = upgrade && state.directory(kind).isSkipped(entry)
+    val skipped = upgrade && installed?.blocked != true && state.directory(kind).isSkipped(entry)
     val label = when {
         restriction != null -> restriction.first
         skipped -> "已跳过"
@@ -134,7 +132,7 @@ internal fun InstalledCatalogRelease(
     } else {
         SettingNavRow(title, status, "目录") { if (interactive) onBrowse(kind) }
     }
-    if (fresh && listing?.upgrade == true) {
+    if (fresh && listing?.upgrade == true && !plugin.blocked) {
         SettingsRowDivider()
         UpdateReminder(listing, interactive, request)
     }
@@ -457,7 +455,7 @@ private fun CatalogRelease(
     SelectionContainer {
         SettingsRow("${entry.file} · ${entry.size} 字节", subtitle = "SHA-256\n${entry.sha256}")
     }
-    if (item.upgrade && fresh) {
+    if (item.upgrade && fresh && item.installed?.blocked != true) {
         UpdateReminder(item, interactive, request)
     }
     if (status != null) return

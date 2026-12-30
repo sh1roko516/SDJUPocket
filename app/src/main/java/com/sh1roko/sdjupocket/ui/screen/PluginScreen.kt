@@ -237,6 +237,7 @@ internal fun PluginScreen(
                     candidate?.takeIf { it.page === page }?.let {
                         val change = PluginChange.ImportCatalog(
                             it.bytes, page.snapshot.fingerprint, page.snapshot.sequence, page.kind, page.indexUrl,
+                            reviewedHash = page.snapshot.contentHash,
                         )
                         request(PluginPrompt(title, message, action, change))
                     }
