@@ -7,6 +7,9 @@ import com.sh1roko.sdjupocket.di.ServiceLocator
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -47,14 +50,13 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
     // emit several invalidations while the old rules still exist on disk.
     suspend fun <T> duringRestore(merge: suspend ((ReminderSettings) -> Unit) -> T) = serialized {
         merge { settings ->
-            val rules = settings.rules.mapValues { it.value.copy(enabled = false) }
-            store.saveSettings(owner, settings.copy(rules = rules))
+            store.saveSettings(owner, settings.disabled())
             CampusDataChanges.notifyChanged()
         }
     }
 
     suspend fun save(expected: ReminderSettings, settings: ReminderSettings): ReminderState = serialized {
-        require(settings.rules.values.all { it.valid }) { "请检查提醒规则" }
+        require(settings.valid) { "请检查提醒规则" }
         require(store.read(owner).settings == expected) { "设置已更改，请重新打开本地提醒" }
         val saved = store.saveSettings(owner, settings).forSchool(school.source.id)
         // A committed edit survives the editor and the account can change while sources are read.
@@ -67,9 +69,25 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
         runCheck(projection().copy(settings = settings), true)
     }
 
+    /** Explicit trial reads this draft's local inputs only. No settings, alarms or receipts are touched. */
+    suspend fun previewRoutine(rule: Routine): RoutineTrial = serialized {
+        require(rule.valid) { "请检查自动化规则" }
+        val modules = ServiceLocator.modules.current
+        require(modules.services.school == school.source.id) { "学校已变更，请重新打开提醒设置" }
+        val revision = CampusDataChanges.revision
+        val clock = RoutineClock(System.currentTimeMillis(), zone)
+        val sources = rule.conditions.mapTo(mutableSetOf()) { it.kind }
+        val inputs = reminderInputs(owner, generation, school, modules, clock.now, sources, zone)
+        val result = RoutineEngine.trial(rule, inputs, clock)
+        require(modules === ServiceLocator.modules.current && revision == CampusDataChanges.revision) {
+            "数据已变更，请重新试算"
+        }
+        result
+    }
+
     suspend fun refresh(): ReminderState = serialized {
         val result = runCheck(store.read(owner), false)
-        result.state.copy(last = result.records)
+        result.state.copy(last = result.records, routineRecords = result.routineRecords)
     }
 
     private suspend fun runCheck(previous: ReminderState, preview: Boolean): ReminderResult {
@@ -85,7 +103,9 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
                 school.commit(block)
             }
         }
-        if (!preview && active.isEmpty()) {
+        val blocked = settings.routines.filterNot { it.available(modules) }.mapTo(mutableSetOf()) { it.id }
+        val hasTimers = !settings.paused && settings.routines.any { it.enabled && it.valid && it.id !in blocked }
+        if (!preview && active.isEmpty() && !hasTimers) {
             // A school without these services must not advance the account's execution cursors.
             val obsolete = notifications.inbox()
             guarded {
@@ -94,12 +114,21 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
             }
             return ReminderResult(state, state.last.mapValues { it.value.copy(nextAt = null) })
         }
-        val input = reminderInputs(owner, generation, school, modules, System.currentTimeMillis(), settings, zone)
+        val before = RoutineClock(System.currentTimeMillis(), zone)
+        val needed = active + settings.dueSources(before, modules)
+        var input = reminderInputs(owner, generation, school, modules, before.now, needed, zone)
         val now = System.currentTimeMillis()
+        val clock = RoutineClock(now, zone)
+        // A read begun before a timer or campus midnight may lack an entire source or date.
+        val due = settings.dueSources(clock, modules)
+        if (before.today != clock.today || !needed.containsAll(due)) {
+            input = reminderInputs(owner, generation, school, modules, now, active + due, zone)
+        }
+        if (blocked.isNotEmpty()) input = input.copy(blockedRoutines = blocked)
         val allowed = notificationsAllowed(app)
         val inbox = if (preview) null else notifications.inbox()
         if (!preview && !inbox.isNullOrEmpty()) {
-            val obsolete = notifications.obsolete(inbox, reminderDigest(owner), active, input, settings, now)
+            val obsolete = notifications.obsolete(inbox, reminderDigest(owner), active, input, settings, clock)
             if (obsolete.isNotEmpty()) guarded { notifications.cancel(obsolete) }
         }
         // The normal write checks the whole input snapshot at atomic rename. Already
@@ -111,28 +140,37 @@ internal class ReminderCoordinator(context: Context, private val owner: String, 
                 owner, state, input, now, zone = zone,
                 notificationsAllowed = allowed, preview = preview, receipts = receipts,
             ) { action ->
-                guarded { action.kind in active && notifications.send(action, now, input, zone) }
+                guarded {
+                    val enabled = if (action.condition == null) action.kind in active else action.kind in due
+                    enabled && notifications.send(action, now, input, zone)
+                }
             }
             val checked = if (allowed) evaluation else {
                 val records = evaluation.records.mapValues { (_, record) ->
                     if (record.nextAt == null) record else record.copy(reason = ReminderReason.PERMISSION, nextAt = null)
                 }
-                ReminderResult(evaluation.state.copy(last = records), records)
+                evaluation.copy(state = evaluation.state.copy(last = records), records = records)
             }
             if (!preview && settings.active && checked.state != state) {
                 ReminderStore.create(app) { publish -> guarded(publish) }.save(owner, checked.state)
+                persisted.tryEmit(Unit)
             }
             checked
         }
         if (preview) return guarded { result }
-        val at = reminderWakeAt(result.nextAt, ReminderKind.COURSE in active, now, zone)
-        guarded { notifications.schedule(if (allowed) at else null) }
+        // Record-only rules keep their next alarm even with notification permission revoked.
+        val at = reminderWakeAt(result.nextAt, allowed && ReminderKind.COURSE in active, now, zone)
+        guarded { notifications.schedule(at) }
         return result
     }
 
     companion object {
         const val CHANNEL = "reminders-v1"
         private val lock = Mutex()
+
+        // No identity or result leaves the account lock. The foreground screen re-reads its own state.
+        private val persisted = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val evaluations = persisted.asSharedFlow()
 
         fun notificationsAllowed(context: Context): Boolean {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return false
