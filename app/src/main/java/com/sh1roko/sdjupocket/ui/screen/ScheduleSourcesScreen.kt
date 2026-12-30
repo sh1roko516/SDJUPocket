@@ -5,10 +5,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +28,8 @@ import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import com.sh1roko.sdjupocket.ui.component.*
+import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleMergePreview
+import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleSources
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleViewModel
 import kotlinx.coroutines.CancellationException
@@ -47,6 +52,12 @@ private fun Exception.sourceMessage(fallback: String): String {
     return (this as? IllegalArgumentException)?.message?.takeIf { it.isNotBlank() } ?: fallback
 }
 
+// Each visit owns a fresh draft, even when the previous visit is still animating out.
+private sealed interface SourceEditor {
+    class Prepare(val origin: ScheduleOrigin) : SourceEditor
+    class Merge : SourceEditor
+}
+
 @Composable
 private fun TermSources(
     model: ScheduleViewModel, term: AcademicTerm, active: Boolean, onBack: () -> Unit, onSaving: (Boolean) -> Unit,
@@ -61,7 +72,7 @@ private fun TermSources(
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
-    var editor by remember { mutableStateOf<ScheduleOrigin?>(null) }
+    var editor by remember { mutableStateOf<SourceEditor?>(null) }
     var reload by remember { mutableIntStateOf(0) }
 
     // The parent owns horizontal back from the source list, including while an origin is switching.
@@ -154,20 +165,29 @@ private fun TermSources(
         retainBase = true, active = active && !saving, onBack = back,
     ) { page ->
         val interactive = active && page == editor && !saving && !committed && !stale
-        if (page == null) {
+        if (page is SourceEditor.Merge) {
+            ScheduleMergeEditor(
+                before, interactive, saving, back,
+                model.schoolWrites.collectAsState().value[term], model.ruleChanges.collectAsState().value,
+                notice = { SourceChangedNotice(stale, editing = true, reload = ::refresh) },
+                read = { model.previewSources(before, it) },
+                submit = { order, preview -> if (editor === page) save { model.setSources(before, order, preview) } },
+            )
+        } else if (page == null) {
             SubPageScaffold("课表来源", back) {
                 if (saving) QueryPlaceholder("正在保存课表来源…", Modifier.padding(16.dp))
                 SourceChangedNotice(stale, editing = false, reload = ::refresh)
                 SourceChoices(
                     before, interactive, stale,
                     select = { save { model.selectSource(before, it) } },
-                    edit = { if (canChange()) editor = it },
+                    merge = { if (canChange()) editor = SourceEditor.Merge() },
+                    edit = { if (canChange()) editor = SourceEditor.Prepare(it) },
                     remove = { save(removing = true) { model.removeSource(before, it) } },
                 )
             }
-        } else {
-            val manual = page == ScheduleOrigin.MANUAL
-            val initial = before.choices.firstOrNull { it.origin == page }?.semester ?: before.suggested
+        } else if (page is SourceEditor.Prepare) {
+            val manual = page.origin == ScheduleOrigin.MANUAL
+            val initial = before.choices.firstOrNull { it.origin == page.origin }?.semester ?: before.suggested
             var draft by remember { mutableStateOf(initial) }
             val semester = draft
             val settings: @Composable () -> Unit = {
@@ -179,7 +199,11 @@ private fun TermSources(
                     settings()
                     SettingsSection("手动课表") {
                         SettingsRow(
-                            if (saving) "正在创建…" else "创建并使用空课表",
+                            when {
+                                saving -> "正在创建…"
+                                before.order.size > 1 -> "创建空课表并加入合并"
+                                else -> "创建并使用空课表"
+                            },
                             subtitle = "创建后点课表空格，或在「规则」中添加自定义课程。",
                             onClick = if (interactive) ({ save { model.createManual(before, semester) } }) else null,
                         )
@@ -230,18 +254,32 @@ private fun Semester.rangeLabel(): String {
 @Composable
 private fun SourceChoices(
     sources: ScheduleSources, enabled: Boolean, stale: Boolean,
-    select: (ScheduleOrigin) -> Unit, edit: (ScheduleOrigin) -> Unit, remove: (ScheduleOrigin) -> Unit,
+    select: (ScheduleOrigin) -> Unit, merge: () -> Unit, edit: (ScheduleOrigin) -> Unit, remove: (ScheduleOrigin) -> Unit,
 ) {
+    val merged = sources.order.size > 1
+    val canCombine = merged || sources.choices.count { it.setup == null && it.unavailable == null } > 1
     // A stale snapshot stays readable and scrollable until the user reloads it.
     SettingsSection("${sources.schoolName} · ${sources.term.fullLabel}", Modifier.pageInteraction(enabled || stale)) {
-        Column(Modifier.selectableGroup()) {
+        val summary = when {
+            merged -> sources.order.joinToString(" → ") { it.title }
+            canCombine -> "一起显示多个来源的课程，调整优先级并预览"
+            else -> "准备好至少两个来源后，即可合并显示课程"
+        }
+        if (canCombine && !stale) {
+            SettingNavRow("合并来源", summary, if (merged) "管理" else null) { if (enabled) merge() }
+        } else SettingsRow("合并来源", Modifier.semantics { disabled() }, subtitle = summary)
+        SettingsRowDivider()
+        Column(if (merged) Modifier else Modifier.selectableGroup()) {
             sources.choices.forEachIndexed { index, choice ->
                 if (index > 0) SettingsRowDivider()
                 val origin = choice.origin
-                val selected = sources.active == origin
+                val selected = origin in sources.order
                 val reason = choice.unavailable
                 val subtitle = buildString {
-                    if (selected) append(if (reason == null) "当前使用 · " else "已选择 · ")
+                    when {
+                        selected && merged -> append("优先级 ${sources.order.indexOf(origin) + 1} · ")
+                        selected -> append(if (reason == null) "当前使用 · " else "已选择 · ")
+                    }
                     append(if (reason == null) choice.summary else "暂不可用，$reason")
                     choice.semester?.let { append("\n").append(it.rangeLabel()) }
                 }
@@ -250,6 +288,16 @@ private fun SourceChoices(
                         SettingsRow(choice.title, Modifier.semantics { disabled() }, subtitle = subtitle)
                     choice.setup != null ->
                         SettingNavRow(choice.title, subtitle, choice.setup) { if (enabled) edit(origin) }
+                    merged -> {
+                        val useOnly = if (enabled) confirmAction(
+                            "仅使用${choice.title}？",
+                            "将结束本学期的课表合并。其他来源的课程和规则会保留。",
+                            "仅使用",
+                        ) { select(origin) } else ({})
+                        SettingsRow(choice.title, subtitle = subtitle, trailing = {
+                            TopBarAction("仅使用", enabled, onClick = useOnly)
+                        })
+                    }
                     else -> SettingChoiceRow(choice.title, selected, { if (enabled && !selected) select(origin) }, subtitle)
                 }
             }
@@ -257,14 +305,16 @@ private fun SourceChoices(
     }
     if (stale) return
     RuleHint("选择仅对当前账号、学校和学期生效。切换会保留原有课程和规则，读取失败时不会自动换源。")
-    val selected = sources.choices.firstOrNull { it.origin == sources.active }
-    if (selected?.unavailable != null) {
-        RuleHint("已保留你的选择。可切换到其他可用来源，或等待原来源恢复。")
-    } else if (sources.active == ScheduleOrigin.MANUAL) {
+    if (sources.choices.any { it.origin in sources.order && it.unavailable != null }) {
+        RuleHint(
+            if (merged) "已保留合并顺序。可在「合并来源」中移除不可用项，或等待恢复。"
+            else "已保留你的选择。可切换到其他可用来源，或等待原来源恢复。",
+        )
+    } else if (sources.active == ScheduleOrigin.MANUAL && !merged) {
         RuleHint("点课表空格或进入「规则」即可添加自定义课程。")
     }
     val replaceable = sources.choices.filter { it.canReplace && it.unavailable == null }
-    val removable = sources.choices.filter { it.canRemove && it.origin != sources.active }
+    val removable = sources.choices.filter { it.canRemove && it.origin !in sources.order }
     if (replaceable.isNotEmpty() || removable.isNotEmpty()) {
         SettingsSection("管理本地课表", Modifier.pageInteraction(enabled)) {
             replaceable.forEachIndexed { index, choice ->
@@ -284,7 +334,86 @@ private fun SourceChoices(
             }
         }
     }
-    if (sources.active != ScheduleOrigin.SCHOOL) RuleHint("要删除正在使用的本地课表，请先切换到其他来源。")
+    if (merged) RuleHint("要删除参与合并的本地课表，请先从合并中移除并保存。")
+    else if (sources.active != ScheduleOrigin.SCHOOL) RuleHint("要删除正在使用的本地课表，请先切换到其他来源。")
+}
+
+@Composable
+private fun ScheduleMergeEditor(
+    sources: ScheduleSources, enabled: Boolean, saving: Boolean, back: () -> Unit,
+    publication: ScheduleRevisions.Change?, rulesVersion: Long,
+    notice: @Composable () -> Unit, read: suspend (List<ScheduleOrigin>) -> ScheduleMergePreview,
+    submit: (List<ScheduleOrigin>, ScheduleMergePreview) -> Unit,
+) {
+    val options = remember(sources) {
+        sources.choices.associate {
+            it.origin to SourceOption(
+                it.title, if (it.origin == ScheduleOrigin.SCHOOL) "预览使用本机缓存的教务课表" else it.summary,
+                it.unavailable ?: it.setup?.let { action -> "请先返回「课表来源」$action" },
+            )
+        }
+    }
+    var draft by remember(sources) { mutableStateOf(sources.order) }
+    val order = draft
+    val valid = order.isNotEmpty() && order.all { it in options && options[it]?.unavailable == null }
+    var retry by remember(order) { mutableIntStateOf(0) }
+    // Changing order immediately invalidates both the visible totals and permission to save.
+    val school = if (ScheduleOrigin.SCHOOL in order) publication to rulesVersion else null
+    var preview by remember(order, retry, school) { mutableStateOf<ScheduleMergePreview?>(null) }
+    var error by remember(order, retry, school) { mutableStateOf<String?>(null) }
+    LaunchedEffect(order, retry, enabled, school) {
+        if (!enabled || !valid || preview != null || error != null) return@LaunchedEffect
+        delay(120)
+        try {
+            preview = read(order)
+        } catch (e: Exception) {
+            error = e.sourceMessage("无法预览本学期的课程，请重试。")
+        }
+    }
+    val result = preview
+    val ready = enabled && valid && result != null && order != sources.order
+    val apply: () -> Unit = { if (ready && order == draft && result != null) submit(order, result) }
+    val save = if (ready && order.size == 1 && sources.order.size > 1) {
+        confirmAction("仅使用${order.single().title}？", "这将结束合并，其他来源的课程和规则会保留。", "仅使用", apply)
+    } else apply
+    InkScaffold("合并来源", back, actions = {
+        TopBarAction(if (saving) "保存中" else "保存", enabled = ready, busy = saving, onClick = save)
+    }) { insets ->
+        InkScrollPane(insets, Modifier.pageWidth(), header = notice) { padding ->
+            val scroll = rememberScrollState()
+            Column(Modifier.verticalScroll(scroll).padding(padding).padding(bottom = 24.dp)) {
+                RuleHint("拖动或点按右侧手柄排序，排在前面的来源优先。至少保留一项，移除不会删除课程。点「保存」后生效。")
+                SourceOrderPicker(order, options, { it.name }, scroll, padding, enabled) { next ->
+                    if (enabled && draft == order && next.isNotEmpty()) draft = next
+                }
+                SettingsSection(
+                    "${sources.term.fullLabel} · 预览",
+                    Modifier.animateContentSize().semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    when {
+                        !valid -> SettingsRow("有来源暂不可用", subtitle = "请先移除不可用项，或等待恢复后重新读取。")
+                        result != null -> ScheduleMergeSummary(result)
+                        error != null && enabled -> SettingNavRow("重新预览", subtitle = error) { retry++ }
+                        enabled -> SettingsRow("正在预览…")
+                        else -> SettingsRow("暂无预览")
+                    }
+                }
+                RuleHint("按实际日期对齐课程。不同来源在同一天的课程名称、时间和地点均相同时只显示一次，时间冲突的不同课程会同时保留。")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleMergeSummary(result: ScheduleMergePreview) {
+    val missing = result.missing.joinToString("、") { it.title }
+    SettingsRow(
+        if (missing.isEmpty()) "共 ${result.total} 次课" else "本地可预览 ${result.total} 次课",
+        subtitle = buildString {
+            append("已合并 ${result.duplicates} 次重复课程，${result.conflicts} 次课存在时间冲突。")
+            if (missing.isNotEmpty()) append("\n${missing}暂无缓存，联网刷新后再计入。")
+        },
+    )
 }
 
 @Composable
@@ -416,6 +545,7 @@ private fun IcsImport(
             if (replace) "替换并使用 ICS 课表？" else "导入并使用 ICS 课表？",
             "${sources.term.fullLabel}，从 ${semester.firstMonday} 起共 ${semester.teachingWeeks} 周，导入 ${result.lessons.size} 次课。\n" +
                 (if (replace) "原 ICS 课表的 ${sources.icsCount} 次课和全部规则将被清除，无法撤销。" else "") +
+                (if (sources.order.size > 1) "导入后将参与合并，原有来源顺序不变。" else "") +
                 "手动课表和教务缓存不受影响。",
             if (replace) "替换" else "导入",
             onDismiss = { confirming = false },

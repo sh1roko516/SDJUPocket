@@ -5,6 +5,8 @@ import com.sh1roko.sdjupocket.di.ScheduleHost
 import com.sh1roko.sdjupocket.data.repository.ScheduleSourceProblem
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.repository.SourceEdit
+import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
+import com.sh1roko.sdjupocket.platform.api.overlapFlags
 import com.sh1roko.sdjupocket.features.schedule.IcsImport
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import androidx.compose.runtime.getValue
@@ -58,7 +60,22 @@ data class ScheduleUiState(
     val updatedAt: Long = 0L,
     /** 是否展示的是本地缓存（离线数据） */
     val fromCache: Boolean = false,
+    val combined: ScheduleLoadResult? = null,
 ) {
+    val origins get() = combined?.origins ?: listOf(origin)
+    val includesSchool get() = combined?.includesSchool ?: (origin == ScheduleOrigin.SCHOOL)
+    val hasSchoolData get() = combined?.hasSchoolData ?: (origin == ScheduleOrigin.SCHOOL)
+    val layers get() = rules.merged?.layers.orEmpty()
+    fun mergedOn(date: LocalDate) = rules.merged?.mergedOn(date).orEmpty()
+
+    /** Rule editors work in the selected layer's own calendar, retaining the shared revision guard. */
+    fun forSource(origin: ScheduleOrigin): ScheduleUiState? {
+        if (combined == null) return takeIf { it.origin == origin }
+        val layer = layers.firstOrNull { it.origin == origin } ?: return null
+        return copy(origin = origin, schedule = layer.schedule, rules = layer.rules, combined = null,
+            updatedAt = layer.updatedAt, weekRequest = null)
+    }
+
     val calendar get() = schedule.calendar
     val requestedWeek: Int? get() = weekRequest?.week
     val semester: Semester get() = schedule.semester
@@ -76,7 +93,7 @@ data class ScheduleUiState(
     }
 
     internal fun retainedWeek(previous: ScheduleUiState, visibleWeek: Int): Int? {
-        if (!previous.loaded || !previous.rulesReady || previous.term != term || previous.origin != origin ||
+        if (!previous.loaded || !previous.rulesReady || previous.term != term || previous.origins != origins ||
             previous.semester.firstMonday != semester.firstMonday) return null
         return (previous.requestedWeek ?: visibleWeek).coerceIn(1, totalWeeks)
     }
@@ -99,6 +116,8 @@ class ScheduleViewModel internal constructor(
 
     internal val calendar = schedule.calendar
     internal val sourceChanges get() = schedule.sourceChanges
+    internal val schoolWrites get() = schedule.schoolWrites
+    internal val ruleChanges get() = schedule.ruleChanges
     private fun emptyIndex(term: AcademicTerm) = ScheduleIndex.Builder(calendar.suggested(term), calendar).build()
     private val editor = schedule.Editor()
     private val restoredTerms = ScheduleRevisions.RestoredTerms()
@@ -175,6 +194,65 @@ class ScheduleViewModel internal constructor(
     internal suspend fun selectSource(before: ScheduleSources, origin: ScheduleOrigin) =
         updateSources(before, SourceEdit.Select(origin))
 
+    internal suspend fun setSources(before: ScheduleSources, order: List<ScheduleOrigin>, preview: ScheduleMergePreview) {
+        checkTerm(before.term)
+        val edit = SourceEdit.Arrange(order.toList())
+        editor.changeSources(before.term, before.revision, edit) {
+            require(sourceChanges.value[before.term] === before.change &&
+                (ScheduleOrigin.SCHOOL !in edit.order || schoolWrites.value[before.term] === preview.publication) &&
+                (preview.rulesVersion == null || preview.rulesVersion == ruleChanges.value)) {
+                "课程已更新，请重新预览"
+            }
+        }
+    }
+
+    internal suspend fun previewSources(before: ScheduleSources, order: List<ScheduleOrigin>): ScheduleMergePreview {
+        val term = before.term
+        checkTerm(term)
+        val selection = order.toList()
+        val publication = schedule.schoolWrites.value[term]
+        val inventory = editor.inventory(term)
+        require(inventory.change === before.change && inventory.revision == before.revision) {
+            "本学期的来源已变更，请重新读取"
+        }
+        val needsRules = ScheduleOrigin.SCHOOL in selection && inventory.school != null
+        val read = if (needsRules) currentRules?.takeIf { it.rows != null } ?: schedule.rules.first() else null
+        if (needsRules && read?.rows == null) throw IllegalArgumentException("未能读取课程规则，请重试")
+        val preview = withContext(Dispatchers.Default) {
+            val data = inventory.providers.apply(inventory.data, SourceEdit.Arrange(selection))
+            val snapshot = LocalSnapshot(before.revision, data, calendar, inventory.providers)
+            val missing = if (snapshot.includesSchool && inventory.school == null) listOf(ScheduleOrigin.SCHOOL)
+                else emptyList()
+            val loaded = snapshot.compose(inventory.school?.let { ScheduleLoadResult(it, 0L, true) })
+                ?: return@withContext ScheduleMergePreview(0, 0, 0, missing, publication, read?.version)
+            val view = ScheduleProjection(loaded, read?.rows.orEmpty())
+            var total = 0
+            var duplicates = 0
+            var conflicts = 0
+            for (week in 1..view.calendar.teachingWeeks) {
+                ensureActive()
+                for (date in view.calendar.datesOf(week)) {
+                    val lessons = view.rules.merged?.mergedOn(date)
+                    if (lessons == null) {
+                        val entries = view.entriesOn(date)
+                        total += entries.size
+                        conflicts += entries.overlapFlags({ it.startTime }, { it.endTime }).count { it }
+                    } else for (lesson in lessons) {
+                        total++
+                        duplicates += lesson.originals.size - 1
+                        if (lesson.conflict) conflicts++
+                    }
+                }
+            }
+            ScheduleMergePreview(total, duplicates, conflicts, missing, publication, read?.version)
+        }
+        checkTerm(term)
+        require(sourceChanges.value[term] === before.change &&
+            (ScheduleOrigin.SCHOOL !in selection || schedule.schoolWrites.value[term] === publication) &&
+            (read == null || read.version == schedule.ruleChanges.value)) { "课程已更新，请重新预览" }
+        return preview
+    }
+
     internal suspend fun createManual(before: ScheduleSources, semester: Semester) =
         updateSources(before, SourceEdit.CreateManual(semester))
 
@@ -191,14 +269,20 @@ class ScheduleViewModel internal constructor(
                 ruleRead = read
                 val rows = read.rows
                 val state = _uiState.value
-                if (state.needsSource || state.origin != ScheduleOrigin.SCHOOL) return@collect
-                if (rows == null) {
+                if (state.needsSource || !state.hasSchoolData) return@collect
+                if (rows == null && state.combined == null) {
                     _uiState.value = state.copy(
                         rulesReady = false, rules = ScheduleRules.Empty, rulesError = schoolRuleError,
                     )
                     return@collect
                 }
-                val next = state.copy(rules = ScheduleRules(rows, state.semester, calendar), rulesReady = true, rulesError = null)
+                val rules = try {
+                    state.combined?.let { ScheduleProjection(it, rows).rules } ?: ScheduleRules(checkNotNull(rows), state.semester, calendar)
+                } catch (problem: ScheduleSourceProblem) {
+                    _uiState.value = state.copy(loaded = false, rulesReady = false, needsSource = true, error = problem.message)
+                    return@collect
+                }
+                val next = state.copy(rules = rules, rulesReady = true, rulesError = schoolRuleError)
                 _uiState.value = if (state.rulesReady && pendingDate == null) next else resolveWeek(next)
                 confirmRestore()
             }
@@ -246,7 +330,7 @@ class ScheduleViewModel internal constructor(
     private suspend fun syncPublication(term: AcademicTerm, published: ScheduleRevisions) {
         val source = schedule.sourceChanges.value
         val state = uiState.first { it.term != term || !it.refreshing }
-        if (state.term != term || state.origin != ScheduleOrigin.SCHOOL || !schedule.current()) return
+        if (state.term != term || !state.includesSchool || !schedule.current()) return
         val latest = try {
             schedule.loadCached(term)
         } catch (cancelled: CancellationException) {
@@ -255,13 +339,13 @@ class ScheduleViewModel internal constructor(
             null
         } ?: return
         val current = _uiState.value
-        if (current.term != term || current.refreshing || current.origin != ScheduleOrigin.SCHOOL ||
-            latest.origin != current.origin || schedule.sourceChanges.value.changedSince(source, term) ||
+        if (current.term != term || current.refreshing || !current.includesSchool ||
+            (current.loaded && latest.origins != current.origins) || schedule.sourceChanges.value.changedSince(source, term) ||
             schedule.schoolWrites.value.changedSince(published, term) ||
             (current.loaded && current.sourceRevision != latest.sourceRevision)
         ) return
         // Ignore the echo of this page's own refresh. Keep its week, selection and online status.
-        if (!current.loaded || latest.updatedAt != current.updatedAt || latest.schedule !== current.schedule) {
+        if (!current.loaded || latest.updatedAt != current.updatedAt || (current.combined == null && latest.schedule !== current.schedule)) {
             apply(term, latest.copy(fromCache = false), refreshing = false)
         }
     }
@@ -388,7 +472,7 @@ class ScheduleViewModel internal constructor(
         val issued = pendingRestore ?: return
         val state = _uiState.value
         if (!state.loaded || !state.rulesReady) return
-        if (state.origin == ScheduleOrigin.SCHOOL && currentRules?.rows == null) return
+        if (state.hasSchoolData && currentRules?.rows == null) return
         pendingRestore = null
         if (!schedule.sourceChanges.value.changedSince(issued, state.term)) {
             restoredTerms.markShown(issued, state.term)
@@ -438,7 +522,9 @@ class ScheduleViewModel internal constructor(
                 ensureActive()
                 if (_uiState.value.term != term || schedule.sourceChanges.value.changedSince(issued, term)) return@launch
                 if (cached != null) {
-                    val refresh = cached.origin == ScheduleOrigin.SCHOOL && !restored
+                    // Updating local rules, reordering or removing a layer must not issue another school request.
+                    val refresh = cached.includesSchool && !restored &&
+                        (mode != Load.Switch || !start.loaded || !start.includesSchool)
                     pendingRestore = issued.takeIf { restored }
                     apply(term, cached, refreshing = refresh)
                     confirmRestore()
@@ -481,20 +567,28 @@ class ScheduleViewModel internal constructor(
         val state = _uiState.value
         if (state.term != term) return
         val semester = result.schedule.semester
-        val school = result.origin == ScheduleOrigin.SCHOOL
+        val school = result.hasSchoolData
         val rows = currentRules?.rows
         val rules = when {
-            school && rows == null -> ScheduleRules.Empty
-            school && state.origin == result.origin && state.loaded && state.rulesReady && semester == state.semester -> state.rules
-            else -> ScheduleProjection(result, rows.orEmpty()).rules
+            school && rows == null && (result.composition == null || schoolRuleError == null) -> ScheduleRules.Empty
+            school && result.composition == null && state.combined == null && state.origin == result.origin &&
+                state.loaded && state.rulesReady && semester == state.semester -> state.rules
+            else -> try {
+                ScheduleProjection(result, rows).rules
+            } catch (problem: ScheduleSourceProblem) {
+                _uiState.value = state.copy(loading = false, refreshing = false, loaded = false, rulesReady = false,
+                    needsSource = true, error = problem.message)
+                return
+            }
         }
-        val reset = !state.loaded || state.origin != result.origin || state.semester != semester
+        val reset = !state.loaded || state.origins != result.origins || state.semester != semester
         rememberChoice(term)
         val next = state.copy(
-            loading = false, refreshing = refreshing, loaded = true, error = null, needsSource = false,
+            loading = false, refreshing = refreshing, loaded = true, error = result.error, needsSource = false,
+            combined = result.takeIf { it.composition != null },
             schedule = result.schedule, updatedAt = result.updatedAt, fromCache = result.fromCache,
             rules = rules, origin = result.origin, sourceRevision = result.sourceRevision,
-            rulesReady = !school || rows != null, rulesError = if (school) schoolRuleError else null,
+            rulesReady = !school || rows != null || rules.merged != null, rulesError = if (school) schoolRuleError else null,
         )
         // A background update can extend or shorten the same term after a calendar selection.
         val retained = if (reset && pendingDate == null) next.retainedWeek(state, visibleWeek) else null

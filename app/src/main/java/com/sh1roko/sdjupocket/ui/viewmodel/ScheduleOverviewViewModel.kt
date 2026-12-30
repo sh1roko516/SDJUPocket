@@ -25,8 +25,9 @@ import kotlinx.coroutines.launch
 
 internal data class CourseDay(
     val entries: List<ScheduleEntry> = emptyList(),
-    val origin: ScheduleOrigin? = null,
+    val origins: List<ScheduleOrigin> = emptyList(),
     val cachedAt: Long? = null,
+    val missingSchool: String? = null,
     val error: String? = null,
 )
 
@@ -110,7 +111,9 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 val result = host.refresh(term, issued, automatic)
                 ensureActive()
                 if (host.current() && !host.sourceChanges.value.changedSince(issued, term)) {
-                    attempts[term] = Attempt(issued[term], host.schoolWrites.value[term], !result.fromCache)
+                    attempts[term] = Attempt(
+                        issued[term], host.schoolWrites.value[term], online = result.hasSchoolData && !result.fromCache,
+                    )
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -167,10 +170,14 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             }
             sources = selection
             written = documents
+            var sourceError: String? = null
             val window = try {
                 host.localWindow(dates.first, dates.includeTomorrow)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (problem: ScheduleSourceProblem) {
+                sourceError = problem.message
+                null
             } catch (_: Exception) {
                 null
             }
@@ -183,11 +190,12 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             manual = null
             if (window == null) {
                 loading.value = false
+                val failure = sourceError?.let { CourseDay(error = it) } ?: rulesError()
                 content.value = CourseDays(
-                    dates.cards.associateWith { rulesError() }, dates = dates, sources = selection,
+                    dates.cards.associateWith { failure }, dates = dates, sources = selection,
                     rules = rules, documents = documents,
                 )
-                if (explicit != null) host.retryRules()
+                if (explicit != null && sourceError == null) host.retryRules()
                 first = false
                 return
             }
@@ -213,7 +221,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             }
             val schoolRules = rules.takeIf {
                 (dates.cards + dates.first).any { date ->
-                    window.rulesUnavailable(date) || window[date]?.origin == ScheduleOrigin.SCHOOL
+                    window.rulesUnavailable(date) || window[date]?.includesSchool == true
                 }
             }
             content.value = CourseDays(
@@ -221,7 +229,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 dates, selection, schoolRules, documents, watched = dates.relevantTerms(window),
             )
             for (date in dates.cards) {
-                if (window[date] != null && !window.rulesUnavailable(date)) {
+                if (window[date]?.schoolRulesMissing == false && !window.rulesUnavailable(date)) {
                     restoredTerms.markShown(selection, window.termFor(date))
                 }
             }
@@ -229,7 +237,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
 
         private fun rulesError() = CourseDay(error = "课程规则读取失败，请刷新重试")
 
-        /** Null means loading. An empty list with a known origin is a real day without classes. */
+        /** A local projection can be usable while its selected school layer has no cache yet. */
         private fun day(window: ScheduleWindow, date: LocalDate): CourseDay? {
             if (window.rulesUnavailable(date)) return rulesError()
             val term = window.termFor(date)
@@ -243,8 +251,14 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
             }
             return CourseDay(
                 entries = projected.entriesOn(date),
-                origin = projected.origin,
-                cachedAt = projected.updatedAt.takeIf { projected.origin == ScheduleOrigin.SCHOOL && result?.online != true },
+                origins = projected.origins,
+                cachedAt = projected.updatedAt.takeIf { projected.hasSchoolData && result?.online != true },
+                missingSchool = when {
+                    projected.schoolRulesMissing -> "教务规则读取失败，仅显示本地课程"
+                    !projected.includesSchool || projected.hasSchoolData -> null
+                    awaiting(term) -> "教务课表更新中"
+                    else -> "暂无教务缓存，请刷新重试"
+                },
             )
         }
     }

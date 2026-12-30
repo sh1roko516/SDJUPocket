@@ -12,6 +12,15 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 
+internal data class ScheduleMergePreview(
+    val total: Int,
+    val duplicates: Int,
+    val conflicts: Int,
+    val missing: List<ScheduleOrigin>,
+    val publication: ScheduleRevisions.Change?,
+    val rulesVersion: Long?,
+)
+
 internal data class ScheduleChoice(
     val origin: ScheduleOrigin,
     val summary: String,
@@ -33,6 +42,7 @@ internal data class ScheduleSources(
     val schoolName: String,
     val choices: List<ScheduleChoice>,
     val change: ScheduleRevisions.Change?,
+    val order: List<ScheduleOrigin> = listOf(active),
 ) {
     private fun choice(origin: ScheduleOrigin) = choices.firstOrNull { it.origin == origin }
     val ics get() = choice(ScheduleOrigin.ICS)?.semester
@@ -67,13 +77,13 @@ internal fun ScheduleInventory.describe(
         }
         prepared.copy(
             unavailable = entry.unavailable,
-            canRemove = local != null && data.active != origin,
+            canRemove = local != null && origin !in data.order,
             canReplace = entry.unavailable == null && local != null && origin == ScheduleOrigin.ICS,
         )
     }.toMutableList()
     // A restored choice can outlive its registration. Keep it visible until explicitly replaced.
-    if (choices.none { it.origin == data.active }) {
-        choices += ScheduleChoice(data.active, "", unavailable = "当前学校未提供此来源")
+    for (selected in data.order) if (choices.none { it.origin == selected }) {
+        choices += ScheduleChoice(selected, "", unavailable = "当前学校未提供此来源")
     }
     val available = choices.filter { it.unavailable == null }
     val suggestion = available.firstOrNull { it.origin == data.active }?.semester
@@ -82,7 +92,7 @@ internal fun ScheduleInventory.describe(
         term, revision, data.active,
         suggestion?.takeIf { calendar.containsStart(term, it.firstMonday) && it.teachingWeeks <= 30 }
             ?: calendar.suggested(term).let { it.copy(teachingWeeks = minOf(it.teachingWeeks, 30)) },
-        calendar.schoolName, choices, change,
+        calendar.schoolName, choices, change, data.order,
     )
 }
 

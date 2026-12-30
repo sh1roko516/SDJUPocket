@@ -23,6 +23,23 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/** Return weeks in the edited calendar, even if the other source started on a different Monday. */
+internal fun ScheduleUiState.occupiedWeeks(
+    layers: List<ScheduleProjection>, customId: String, weeks: Set<Int>, day: Int, start: Int, end: Int,
+): Set<Int> {
+    val from = calendar.slots.getOrNull(start - 1)?.first ?: return emptySet()
+    val until = calendar.slots.getOrNull(end - 1)?.second ?: return emptySet()
+    fun overlaps(entry: ScheduleEntry) = entry.startTime < until && entry.endTime > from
+    return weeks.filterTo(sortedSetOf()) { week ->
+        val date = semester.mondayOf(week).plusDays(day - 1L)
+        rules.entriesOn(schedule, date).any {
+            it.weekIndex == week && it.customId != customId && overlaps(it)
+        } || layers.any { layer ->
+            layer.origin != origin && layer.covers(date) && layer.entriesOn(date).any(::overlaps)
+        }
+    }
+}
+
 @Composable
 internal fun ScheduleRuleEditor(
     rule: ScheduleRule,
@@ -33,6 +50,7 @@ internal fun ScheduleRuleEditor(
     onBack: () -> Unit,
     onSave: (ScheduleRule) -> Unit,
     onRemove: () -> Unit,
+    layers: List<ScheduleProjection> = emptyList(),
 ) {
     val custom = rule.kind == RuleKind.Add
     val existing = original != null
@@ -60,13 +78,9 @@ internal fun ScheduleRuleEditor(
     val slots = state.calendar.slots
     val slotLabels = remember(slots) { (1..slots.size).map(Int::toString) }
     val columns = minOf(slots.size, 6)
-    val conflicts = remember(state.schedule, state.rules, day, weeks, start, end, enabled) {
-        if (!custom || !enabled) emptySet() else weeks.filterTo(sortedSetOf()) { w ->
-            val date = state.semester.mondayOf(w).plusDays(day - 1L)
-            state.rules.entriesOn(state.schedule, date).any {
-                it.weekIndex == w && it.customId != rule.customId && it.slot <= end && it.slot + it.span > start
-            }
-        }
+    val conflicts = remember(state.schedule, state.rules, state.origin, layers, day, weeks, start, end, enabled) {
+        if (!custom || !enabled) emptySet()
+        else state.occupiedWeeks(layers, rule.customId, weeks, day, start, end)
     }
     val problem = when {
         stale -> "这条规则已变更，请返回后重新打开"
@@ -90,6 +104,7 @@ internal fun ScheduleRuleEditor(
         },
     ) { insets ->
         PageContent(insets = insets, contentPadding = PaddingValues(bottom = 32.dp)) {
+            RuleHint("${state.origin.title} · ${state.term.fullLabel} · ${state.semester.firstMonday} 起")
             if (stale) RuleHint("这条规则已变更。草稿仍可查看，请返回后重新打开。")
             if (!custom) {
                 SettingsSection("应用范围") {

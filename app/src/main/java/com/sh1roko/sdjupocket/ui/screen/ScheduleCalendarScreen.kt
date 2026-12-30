@@ -56,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.ui.component.AppCard
 import com.sh1roko.sdjupocket.ui.component.InkScaffold
@@ -114,7 +113,9 @@ internal fun ScheduleCalendarScreen(
                 val status = when {
                     !state.loaded -> ""
                     state.refreshing -> " · 更新中"
-                    state.fromCache && state.origin == ScheduleOrigin.SCHOOL -> " · 离线"
+                    state.rulesError != null && state.combined != null -> " · 教务规则不可用"
+                    state.includesSchool && !state.hasSchoolData -> " · 教务暂无缓存"
+                    state.fromCache && state.hasSchoolData -> " · 教务缓存"
                     else -> ""
                 }
                 Row(
@@ -129,7 +130,7 @@ internal fun ScheduleCalendarScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = if (state.loaded) "课表来源 · ${state.origin.title}" else "课表来源",
+                                text = if (state.loaded) "课表来源 · ${state.origins.sourceLabel()}" else "课表来源",
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -152,12 +153,12 @@ internal fun ScheduleCalendarScreen(
         ) { padding ->
             AnimatedContent(
                 targetState = state,
-                contentKey = { Triple(it.term, it.origin to it.sourceRevision, it.loaded && it.rulesReady) },
+                contentKey = { Triple(it.term, it.origins to it.sourceRevision, it.loaded && it.rulesReady) },
                 transitionSpec = { fadeIn(tween(180, 55)) togetherWith fadeOut(tween(115)) },
                 label = "calendar term",
             ) { shown ->
                 val current = active && shown.term == state.term && shown.loaded == state.loaded &&
-                    shown.rulesReady == state.rulesReady && shown.origin == state.origin && shown.sourceRevision == state.sourceRevision
+                    shown.rulesReady == state.rulesReady && shown.origins == state.origins && shown.sourceRevision == state.sourceRevision
                 Box(Modifier.fillMaxSize().pageInteraction(current)) {
                     if (shown.loaded && shown.rulesReady) {
                         CalendarMonths(shown, selectedWeek, today, padding, onSelectWeek)
@@ -166,7 +167,8 @@ internal fun ScheduleCalendarScreen(
                     } else {
                         AppCard(Modifier.fillMaxWidth().padding(padding), insideMargin = PaddingValues(16.dp)) {
                             Text(shown.rulesError ?: shown.error.orEmpty())
-                            TopBarAction("重试", onClick = retry)
+                            if (shown.needsSource) TopBarAction("选择来源", onClick = onOpenSources)
+                            else TopBarAction("重试", onClick = retry)
                         }
                     }
                 }
@@ -242,6 +244,7 @@ private fun CalendarMonths(
 ) {
     val semester = state.semester
     val totalWeeks = state.totalWeeks
+    val partial = state.includesSchool && (!state.hasSchoolData || state.rulesError != null)
     val months = remember(semester, totalWeeks) { teachingMonths(totalWeeks, semester) }
     val weekToShow = selectedWeek.coerceIn(1, totalWeeks)
     val initialMonth = YearMonth.from(semester.mondayOf(weekToShow))
@@ -266,9 +269,9 @@ private fun CalendarMonths(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
             ) {
-                MonthHeader(calendar, state.calendar)
+                MonthHeader(calendar, state.calendar, partial)
                 for (week in calendar.weeks) {
-                    CalendarWeekRow(month, week, weekToShow == week.number, today) { onSelectWeek(week.number) }
+                    CalendarWeekRow(month, week, weekToShow == week.number, today, partial) { onSelectWeek(week.number) }
                 }
             }
         }
@@ -276,7 +279,7 @@ private fun CalendarMonths(
 }
 
 @Composable
-private fun MonthHeader(calendar: TeachingMonth, school: SchoolCalendar) {
+private fun MonthHeader(calendar: TeachingMonth, school: SchoolCalendar, partial: Boolean) {
     val colors = MiuixTheme.colorScheme
     val month = calendar.month
     Row(
@@ -290,8 +293,11 @@ private fun MonthHeader(calendar: TeachingMonth, school: SchoolCalendar) {
             color = colors.onSurface,
         )
         Text(
-            text = if (calendar.teachingDays == 0) "本月无课" else
-                "${calendar.teachingDays} 天有课 · ${calendar.lessonCount} 次课",
+            text = when {
+                partial -> "本地共 ${calendar.lessonCount} 次课"
+                calendar.teachingDays == 0 -> "本月无课"
+                else -> "${calendar.teachingDays} 天有课 · ${calendar.lessonCount} 次课"
+            },
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.End,
             style = MiuixTheme.textStyles.footnote2,
@@ -313,6 +319,7 @@ private fun CalendarWeekRow(
     week: CalendarWeek,
     isSelected: Boolean,
     today: LocalDate,
+    partial: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -328,7 +335,8 @@ private fun CalendarWeekRow(
                     append("第 ${week.number} 周，")
                     append(days.first().date.format(spokenDate)).append("至").append(days.last().date.format(spokenDate))
                     if (days.any { it.date == today }) append("，本周")
-                    if (days.none { it.lessons > 0 }) append("，无课")
+                    if (days.none { it.lessons > 0 }) append(if (partial) "，本地暂无课程" else "，无课")
+                    else if (partial) append("，仅含本地课程")
                     days.forEachIndexed { index, day ->
                         if (day.lessons > 0) append("，周${columnLabels[index + 1]} ${day.lessons} 次课")
                     }

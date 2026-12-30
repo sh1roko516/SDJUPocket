@@ -69,26 +69,17 @@ internal fun ScheduleRulesScreen(
     model: ScheduleViewModel = viewModel(),
 ) {
     LaunchedEffect(model, active) { if (active) model.openSelected() }
-    // Capture a specific schedule for the editor and its asynchronous save, even after a refresh.
     val state = model.uiState.collectAsState().value
     val slots = state.calendar.slots
-    // MainScreen scopes this page by school. A calendar update can also change the slots
-    // of a restored editor within that same school, even with the same term and revision.
-    val binding = "$slots/${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"
-    var editingScope by rememberSaveable(cellKey) { mutableStateOf<String?>(null) }
-    var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var editingExisting by rememberSaveable { mutableStateOf(false) }
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val stillActive by rememberUpdatedState(active)
-    if (active && cellKey != null && state.loaded && editingScope == null) SideEffect { editingScope = binding }
+    var selected by rememberSaveable(cellKey) { mutableStateOf<ScheduleOrigin?>(null) }
     // A restore can publish the timetable before its rules. Keep the loaded subtree's
     // saveable state across that gap, including a retry, but never render stale actions.
     val readyState = rememberSaveableStateHolder()
     if (!state.loaded || !state.rulesReady) {
         SubPageScaffold("课表规则", onBack) {
-            if (state.rulesError != null) {
+            if (state.needsSource) {
+                RuleHint(state.error ?: "请在教学日历中重新选择课表来源")
+            } else if (state.rulesError != null) {
                 Text(state.rulesError.orEmpty())
                 TopBarAction("重试") { model.load() }
             } else if (state.refreshing || !state.rulesReady) QueryPlaceholder("正在读取课表…", Modifier.padding(16.dp))
@@ -96,27 +87,80 @@ internal fun ScheduleRulesScreen(
         }
         return
     }
-    if (active && !busy && editingScope != null && editingScope != binding) {
-        SubPageScaffold("课表规则", onBack) { RuleHint("学期或课表已变更，请返回课表重新打开。") }
-        return
-    }
-    val context = LocalContext.current
     val date = remember(cellKey) {
         cellKey?.let { runCatching { LocalDate.parse(it.substringBefore('/')) }.getOrNull() }
     }
     val slot = if (cellKey == null) 1 else cellKey.substringAfter('/').substringBefore('/').toIntOrNull() ?: 0
     val quickAdd = cellKey?.endsWith("/add") == true
-    val week = date?.let(state.semester::weekOf) ?: model.visibleWeek.coerceIn(1, state.totalWeeks)
-    if ((cellKey != null && date == null) || week !in 1..state.totalWeeks || slot !in 1..slots.size) {
+    if ((cellKey != null && date == null) || slot !in 1..slots.size) {
         SubPageScaffold("课表规则", onBack) { RuleHint("所选日期或节次已不在本学期课表中") }
         return
     }
+    val visibleMonday = state.semester.mondayOf(model.visibleWeek)
+    readyState.SaveableStateProvider("rules") {
+        if (state.layers.isEmpty() && selected == null) {
+            SourceRules(state, model, date, slot, quickAdd, visibleMonday, null, active, onBack, onBack)
+            return@SaveableStateProvider
+        }
+        val cell = remember(state.layers, state.schedule, state.rules, date, slot, quickAdd) {
+            if (date == null || quickAdd) emptyList() else state.mergedCell(date, slot)
+        }
+        AnimatedDetailPage<ScheduleOrigin?>(
+            target = selected, isDetail = { it != null }, label = "schedule rule source",
+            previousPage = { null }, active = active, onBack = { selected = null },
+        ) { origin ->
+            if (origin == null) {
+                RuleSources(state, date, slot, quickAdd, cell, onBack) {
+                    if (active && selected == null) selected = it
+                }
+                return@AnimatedDetailPage
+            }
+            val source = state.forSource(origin)
+            val back = { if (selected == origin) selected = null }
+            if (source == null || state.layers.isEmpty()) {
+                SubPageScaffold("课表规则", back) { RuleHint("课表来源已变更，请返回重新选择。") }
+            } else {
+                SourceRules(source, model, date, slot, quickAdd, visibleMonday, cell,
+                    active && selected == origin, back, onBack, state.layers)
+            }
+        }
+    }
+}
+
+/** Only an individual source owns rules. The aggregate week is never a write coordinate. */
+@Composable
+private fun SourceRules(
+    state: ScheduleUiState, model: ScheduleViewModel, date: LocalDate?, slot: Int,
+    quickAdd: Boolean, visibleMonday: LocalDate, merged: List<MergedLesson>?,
+    active: Boolean, onBack: () -> Unit, onSaved: () -> Unit,
+    layers: List<ScheduleProjection> = emptyList(),
+) {
+    val slots = state.calendar.slots
+    val week = date?.let(state.semester::weekOf)
+        ?: state.semester.weekOf(visibleMonday).coerceIn(1, state.totalWeeks)
+    if (week !in 1..state.totalWeeks || slot !in 1..slots.size) {
+        SubPageScaffold("课表规则", onBack) { RuleHint("所选日期或节次已不在此来源的课表中") }
+        return
+    }
+    val binding = "$slots/${state.term.key}/${state.origin.name}/${state.semester.firstMonday}/${state.sourceRevision}"
+    var editingScope by rememberSaveable { mutableStateOf(binding.takeIf { date != null }) }
+    var editorTarget by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var editingExisting by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val stillActive by rememberUpdatedState(active)
+    if (active && !busy && editingScope != null && editingScope != binding) {
+        SubPageScaffold("课表规则", onBack) { RuleHint("学期或课表已变更，请返回课表重新打开。") }
+        return
+    }
+    val context = LocalContext.current
     var confirm by remember(binding, active) { mutableStateOf<Confirmation?>(null) }
 
     fun original(rule: ScheduleRule) = state.rules.items.find { it.id == rule.id }
 
     fun open(rule: ScheduleRule) {
-        if (busy || !active) return
+        if (busy || !stillActive || editing) return
         if (rule.target.length > 512) {
             Toast.makeText(context, "课程名过长，无法设置规则", Toast.LENGTH_SHORT).show()
             return
@@ -130,17 +174,18 @@ internal fun ScheduleRulesScreen(
 
     fun closeEditor() {
         editing = false
-        if (cellKey == null) editingScope = null
+        if (date == null) editingScope = null
     }
 
     fun commit(rule: ScheduleRule, expected: ScheduleRule?, remove: Boolean = false, close: Boolean = true) {
-        if (busy || !active) return
+        if (busy || !stillActive) return
+        val startedInEditor = editing
         busy = true
         scope.launch {
             try {
                 model.saveRule(rule, expected, remove, state)
-                if (close && stillActive) {
-                    if (date != null) onBack() else closeEditor()
+                if (close && stillActive && editing == startedInEditor) {
+                    if (date != null) onSaved() else closeEditor()
                 }
                 val message = when {
                     remove -> "规则已删除"
@@ -162,7 +207,7 @@ internal fun ScheduleRulesScreen(
 
     fun hide(rule: ScheduleRule) {
         val expected = original(rule)
-        confirm = Confirmation("隐藏课程？", "《${rule.target}》\n${rule.rangeText()}\n可在课表右上角「规则」中恢复。") {
+        confirm = Confirmation("隐藏课程？", "《${rule.target}》\n${state.origin.title} · ${rule.rangeText()}\n可在课表右上角「规则」中恢复。") {
             commit(rule, expected)
         }
     }
@@ -173,7 +218,7 @@ internal fun ScheduleRulesScreen(
         }
     }
 
-    readyState.SaveableStateProvider("rules") {
+    key(state.origin) {
         val initial = rememberSaveable {
             ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), weekday = date?.dayOfWeek?.value ?: 1, slot = slot,
                 weeks = setOf(week), name = "新课程").let { ScheduleRuleCodec.encode(it, slots.size) }
@@ -196,9 +241,10 @@ internal fun ScheduleRulesScreen(
                 key(rule.id) {
                     ScheduleRuleEditor(
                         rule, state, week, busy, expected,
+                        layers = layers,
                         onBack = { if (quickAdd) onBack() else closeEditor() },
-                        onSave = { commit(it, expected) },
-                        onRemove = { remove(rule) },
+                        onSave = { if (editing || quickAdd) commit(it, expected) },
+                        onRemove = { if (editing) remove(rule) },
                     )
                 }
             } else if (date == null) {
@@ -206,7 +252,7 @@ internal fun ScheduleRulesScreen(
                     open(ScheduleRule(kind = RuleKind.Add, term = state.semester.firstMonday.toString(), name = "新课程", weekday = 1, slot = 1, weeks = setOf(week)))
                 }, onEdit = ::open, onToggle = { commit(it, original(it), close = false) })
             } else {
-                CourseDetails(state, date, slot, onBack, ::open, ::hide) { rule ->
+                CourseDetails(state, date, slot, merged, onBack, ::open, ::hide) { rule ->
                     val single = rule.weeks.size == 1
                     confirm = Confirmation(
                         if (single) "停用这门课？" else "取消本周课程？",
@@ -223,6 +269,68 @@ internal fun ScheduleRulesScreen(
             confirm = null
             action.accept()
         }
+    }
+}
+
+// A merged cell can span several disjoint classes in one source, joined by a long
+// class from another. Resolve the full cell first, then select original occurrences.
+internal fun ScheduleUiState.mergedCell(date: LocalDate, slot: Int): List<MergedLesson> {
+    val week = semester.weekOf(date)
+    if (week !in 1..totalWeeks) return emptyList()
+    val cell = schedule.weekDays(week, rules)[date.dayOfWeek.value - 1].cells
+        .firstOrNull { slot in it.slot until it.slot + it.span } ?: return emptyList()
+    if (cell.entries.isEmpty()) return emptyList()
+    return mergedOn(date).filter { it.entry.slot in cell.slot until cell.slot + cell.span }
+}
+
+@Composable
+private fun RuleSources(
+    state: ScheduleUiState, date: LocalDate?, slot: Int, quickAdd: Boolean, cell: List<MergedLesson>,
+    onBack: () -> Unit, onSelect: (ScheduleOrigin) -> Unit,
+) {
+    val title = when {
+        date == null -> "课表规则"
+        quickAdd -> "添加自定义课程"
+        else -> "课程详情"
+    }
+    val detail = date != null && !quickAdd
+    val sources = state.layers.filter { layer -> !detail || cell.any { layer.origin in it.originals } }
+    SubPageScaffold(title, onBack) {
+        if (state.includesSchool && state.layers.none { it.origin == ScheduleOrigin.SCHOOL }) {
+            RuleHint("教务课表暂不可用，只能编辑本地来源。")
+        }
+        if (sources.isEmpty()) {
+            RuleHint("当前没有可用课程，请返回课表重新选择。")
+            return@SubPageScaffold
+        }
+        SettingsSection(if (date == null) state.term.fullLabel else "$date · ${ruleDays[date.dayOfWeek.value - 1]} · 第${slot}节") {
+            sources.forEachIndexed { index, layer ->
+                if (index > 0) SettingsRowDivider()
+                val origin = layer.origin
+                if (date != null && !layer.covers(date)) {
+                    SettingsRow(origin.title, subtitle = "此日期不在该来源的教学周内")
+                } else {
+                    val info = when {
+                        date == null -> "共 ${layer.calendar.teachingWeeks} 周 · 已启用 ${layer.rules.items.count { it.enabled }} 条规则"
+                        quickAdd -> "第${layer.calendar.weekOf(date)}周 · ${layer.calendar.firstMonday} 开学"
+                        else -> {
+                            val lessons = cell.filter { origin in it.originals }
+                            val first = lessons.first().originals.getValue(origin)
+                            buildString {
+                                append("第${first.weekIndex}周 · ${first.startTime}–${first.endTime}")
+                                if (lessons.any { it.conflict }) append(" · 时间冲突")
+                                if (lessons.any { it.originals.size > 1 }) append(" · 重复已合并")
+                                append("\n${first.name}")
+                                if (lessons.size > 1) append(" 等 ${lessons.size} 次课")
+                            }
+                        }
+                    }
+                    SettingNavRow(origin.title, info) { onSelect(origin) }
+                }
+            }
+        }
+        RuleHint(if (detail) "选择来源查看课程详情。隐藏或修改只影响所选来源，其他来源的重复课程仍会显示。"
+            else "选择要写入的课表来源。各来源的教学周和规则独立计算。")
     }
 }
 
@@ -329,12 +437,15 @@ internal fun RuleHint(text: String) {
 
 @Composable
 private fun CourseDetails(
-    state: ScheduleUiState, date: LocalDate, slot: Int, onBack: () -> Unit,
+    state: ScheduleUiState, date: LocalDate, slot: Int, merged: List<MergedLesson>?, onBack: () -> Unit,
     onEdit: (ScheduleRule) -> Unit, onHide: (ScheduleRule) -> Unit, onSkip: (ScheduleRule) -> Unit,
 ) {
     val week = state.semester.weekOf(date)
-    val entries = remember(state.schedule, state.rules, date, slot) {
-        state.schedule.weekDays(week, state.rules)[date.dayOfWeek.value - 1].cells
+    val originals = remember(merged, state.origin) {
+        merged?.filter { state.origin in it.originals }
+    }
+    val entries = remember(state.schedule, state.rules, date, slot, originals) {
+        originals?.map { it.originals.getValue(state.origin) } ?: state.schedule.weekDays(week, state.rules)[date.dayOfWeek.value - 1].cells
             .firstOrNull { slot in it.slot until it.slot + it.span }?.entries.orEmpty()
     }
     // The cell already fixes the week and weekday. Single-occurrence rules use the original
@@ -363,10 +474,15 @@ private fun CourseDetails(
                 imported -> "ICS 课程"
                 else -> "教务课程"
             }
-            SettingsSection(source) {
+            val lesson = originals?.firstOrNull { it.originals[state.origin] == entry }
+            SettingsSection(if (lesson == null || custom == null) source else "${state.origin.title} · $source") {
                 SettingsRow(entry.name, subtitle = "$date  ${ruleDays[date.dayOfWeek.value - 1]} · 第${week}周")
+                if (lesson != null && lesson.originals.size > 1) {
+                    SettingsRow("重复课程已合并", subtitle = lesson.originals.keys.joinToString("、") { it.title })
+                }
                 SettingsRowDivider()
-                SettingsRow("上课时间", subtitle = "${entry.startTime} – ${entry.endTime} · ${slotText(entry.slot, entry.span)}")
+                SettingsRow(if (lesson?.conflict == true) "上课时间 · 时间冲突" else "上课时间",
+                    subtitle = "${entry.startTime} – ${entry.endTime} · ${slotText(entry.slot, entry.span)}")
                 SettingsRow("上课地点", subtitle = entry.place.ifBlank { "未填写" })
                 val arrangement = when {
                     custom != null -> "上课周次"
