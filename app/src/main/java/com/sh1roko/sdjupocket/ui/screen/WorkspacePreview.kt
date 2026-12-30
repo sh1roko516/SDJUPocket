@@ -106,6 +106,10 @@ internal fun WorkspacePreview(workspace: Workspace, modules: ModuleSnapshot, sec
             }
         }
         SettingsRow("底栏 · 从${workspaceLabel(start)}进入", subtitle = tabs.joinToString(" · ", transform = ::workspaceLabel))
+        if (workspace.scheduleView != null) {
+            val week = plugins.selectedWeek(workspace, modules)
+            SettingsRow("课表默认视图", subtitle = week?.let { plugins.pageLabel(it.binding) } ?: "扩展暂不可用，使用内置周课表")
+        }
         val missing = workspace.missing(modules, external.keys, plugins.pages.keys)
         if (missing.isNotEmpty()) SettingsRow("暂不可用", subtitle = missing.joinToString("、", transform = ::workspaceLabel))
     }

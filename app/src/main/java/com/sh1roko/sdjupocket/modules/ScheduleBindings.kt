@@ -26,6 +26,8 @@ import com.sh1roko.sdjupocket.ui.component.RefreshAction
 import com.sh1roko.sdjupocket.ui.component.TopBarAction
 import com.sh1roko.sdjupocket.ui.screen.ClockSummary
 import com.sh1roko.sdjupocket.ui.screen.Destination
+import com.sh1roko.sdjupocket.ui.screen.LocalSchedulePresentation
+import com.sh1roko.sdjupocket.ui.screen.ScheduleExtension
 import com.sh1roko.sdjupocket.ui.screen.ScheduleScreen
 import com.sh1roko.sdjupocket.ui.screen.TodayScheduleCard
 import com.sh1roko.sdjupocket.ui.screen.moduleOwner
@@ -167,7 +169,12 @@ internal fun clockSummary() = SummaryContent(
 }
 
 internal fun scheduleTab() = TabContent(
-    actions = { open ->
+    actions = actions@{ open ->
+        val display = LocalSchedulePresentation.current
+        if (display != null && (display.visible != null || display.waiting)) {
+            TopBarAction("周课表") { display.switch(true) }
+            return@actions
+        }
         val schedule: ScheduleViewModel = viewModel(moduleOwner(Builtin.ScheduleView))
         val state by schedule.uiState.collectAsState()
         // A blocked source already offers a recovery action beside its explanation.
@@ -181,7 +188,10 @@ internal fun scheduleTab() = TabContent(
         }
     },
     body = { input ->
-        ScheduleScreen(
+        val display = LocalSchedulePresentation.current
+        if (display != null && (display.visible != null || display.waiting)) {
+            ScheduleExtension(display, input.padding, input.active)
+        } else ScheduleScreen(
             { input.open(Destination.ScheduleCalendar) }, input.openCell,
             onOpenSources = { input.open(Destination.ScheduleSources) },
             contentPadding = input.padding, active = input.active,

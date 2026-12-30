@@ -78,6 +78,7 @@ internal fun WorkspaceLinks(
         )
         if (id != Workspace.HOME && id != Workspace.MORE) TopBarAction("移除") { update(ids - id) }
     }
+    if (tabs) WeekViewChoice(workspace, modules, change)
     if (ids.size == limit) WorkspaceHint("已达 $limit 项上限，移除后可以继续添加。")
     else if (choices.isNotEmpty()) SettingsSection(if (tabs) "添加页面" else "添加快捷动作") {
         choices.forEach { option ->

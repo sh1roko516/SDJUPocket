@@ -262,7 +262,8 @@ private fun SignedInScreen(
         MainTab.valueOf(checkNotNull(modules.resolveTab(workspace.safeStart(modules))))
     }
     // A permitted shortcut can open a tab the user removed without permanently restoring it.
-    var transientTab by rememberSaveable(workspace.id, workspace.revision) { mutableStateOf<MainTab?>(null) }
+    // Saving a page's own display settings must not close a temporarily opened tab.
+    var transientTab by rememberSaveable(workspace.id, workspace.tabs, workspace.start) { mutableStateOf<MainTab?>(null) }
     val tabs = remember(configured, transientTab, modules) {
         val extra = transientTab
         if (extra == null || extra in configured || !modules.allowsTab(extra.name)) configured
@@ -319,9 +320,14 @@ private fun SignedInScreen(
         Toast.makeText(context, "对应组件已停用，可在内置组件中启用", Toast.LENGTH_SHORT).show()
         destination = Destination.Modules
     }
-    fun selectTab(tab: MainTab) {
+    // A dated shortcut must land on its actual week, even with a current-week-only extension.
+    var forceGrid by key(schoolKey, workspace.id, workspace.scheduleView) {
+        rememberSaveable { mutableStateOf(false) }
+    }
+    fun selectTab(tab: MainTab, dated: Boolean = false) {
         if (moduleStore.current !== modules) return
         if (!modules.allowsTab(tab.name)) return explainDisabled(modules.tabOwner(tab.name))
+        if (tab == MainTab.Schedule) forceGrid = dated
         transientTab = tab.takeUnless { it in configured }
         selectedTab = tab
     }
@@ -350,6 +356,7 @@ private fun SignedInScreen(
     val managePlugins = route == Destination.Plugins
     val needsPlugins = managePlugins || (!recovery &&
         (route == Destination.OverviewSettings || route == Destination.PluginPage || effectiveTab == MainTab.More ||
+            (effectiveTab == MainTab.Schedule && workspace.scheduleView != null) ||
             remember(workspace) { workspace.usesPlugins() }))
     var readFailure by remember { mutableStateOf(false) }
     // Keep the first observed flow in this signed-in window. Dropping it mid-transition
@@ -422,11 +429,24 @@ private fun SignedInScreen(
                 back()
             }
         }
+    val loadingPlugins = needsPlugins && !recovery && catalog == null && !readFailure
+    val scheduleDisplay = if (workspace.scheduleView == null || recovery) null else {
+        val candidate = remember(extensions, modules, workspace) { extensions.selectedWeek(workspace, modules) }
+        remember(candidate, modules, currentWorkspace, loadingPlugins, forceGrid, effectiveTab, route) {
+            SchedulePresentation(candidate, modules, loadingPlugins, forceGrid) { builtIn ->
+                if (currentWorkspace() && effectiveTab == MainTab.Schedule && route == null) forceGrid = builtIn
+            }
+        }
+    }
     val controls = rememberPluginCardControls(
         window.restorationKey, workspaceState, extensions,
-        loading = needsPlugins && !recovery && catalog == null && !readFailure,
+        loading = loadingPlugins,
         overview = !recovery && route == null && effectiveTab == MainTab.Overview,
-        page = if (route == Destination.PluginPage) extensions.resolvePage(pageId, pageDigest) else null,
+        page = when {
+            route == Destination.PluginPage -> extensions.resolvePage(pageId, pageDigest)
+            route == null && effectiveTab == MainTab.Schedule -> scheduleDisplay?.visible?.binding
+            else -> null
+        },
         save = { saveWorkspace(it, fromPlugin = true) },
     )
     val editing = route == Destination.OverviewSettings || route == Destination.Reminders ||
@@ -444,7 +464,7 @@ private fun SignedInScreen(
             back()
             val date = scheduleEntryDate(request, entryDate)
             ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
-            selectTab(MainTab.Schedule)
+            selectTab(MainTab.Schedule, dated = true)
         } else {
             explainDisabled(Builtin.ScheduleView)
         }
@@ -455,6 +475,7 @@ private fun SignedInScreen(
         LocalModuleStores provides stores,
         LocalNoticeBinding provides noticeBinding,
         LocalPlugins provides extensions,
+        LocalSchedulePresentation provides scheduleDisplay,
         LocalPluginControls provides controls,
     ) {
         AnimatedDetailPage(
@@ -487,6 +508,12 @@ private fun SignedInScreen(
                             // Local function references compare equal across different captured
                             // snapshots. Rebind these handlers when the catalog or workspace changes.
                             onSelect = { selectTab(it) },
+                            onScheduleDate = { date ->
+                                if (modules.allowsTab(MainTab.Schedule.name)) {
+                                    ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
+                                }
+                                selectTab(MainTab.Schedule, dated = true)
+                            },
                             onOpen = { if (currentWorkspace()) open(it) },
                             onOpenPlugin = { openPluginPage(it) },
                             onManagePlugin = { binding, instance -> managePlugin(binding, instance) },
@@ -537,7 +564,7 @@ private fun SignedInScreen(
                                         ) {
                                             schedule.requestWeek(week)
                                             back()
-                                            selectTab(MainTab.Schedule)
+                                            selectTab(MainTab.Schedule, dated = true)
                                         }
                                     },
                                 )
@@ -674,6 +701,7 @@ private fun HomeScreen(
     tabs: List<MainTab>,
     modules: ModuleSnapshot,
     onSelect: (MainTab) -> Unit,
+    onScheduleDate: (LocalDate) -> Unit,
     onOpen: (Destination) -> Unit,
     onOpenPlugin: (PluginPageBinding) -> Unit,
     onManagePlugin: (CardBinding, String) -> Unit,
@@ -682,7 +710,6 @@ private fun HomeScreen(
     sections: Map<MainTab, MutableState<String?>>,
 ) {
     val tabStates = rememberSaveableStateHolder()
-    val scheduleOwner = moduleOwner(Builtin.ScheduleView)
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settings.collectAsState()
     val selectedIndex = tabs.indexOf(selectedTab)
@@ -830,11 +857,7 @@ private fun HomeScreen(
                                                 onManagePlugin = onManagePlugin,
                                                 onOpenSchedule = open@{ date ->
                                                     if (!pageActive || !currentWorkspace()) return@open
-                                                    // Only create the schedule VM when the shortcut is actually tapped.
-                                                    if (modules.allowsTab(MainTab.Schedule.name) && ServiceLocator.modules.current === modules) {
-                                                        ViewModelProvider(scheduleOwner)[ScheduleViewModel::class.java].showDate(date)
-                                                    }
-                                                    onSelect(MainTab.Schedule)
+                                                    onScheduleDate(date)
                                                 },
                                                 onOpenTab = open@{ name ->
                                                     if (!pageActive || !currentWorkspace()) return@open

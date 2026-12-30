@@ -145,6 +145,9 @@ internal class PluginSurface(
             binding.display.root?.anyNode { it is PluginNode.OpenPage && it.page === page } == true && canOpen(it)
     }
 
+    fun active(owner: Builtin, modules: ModuleSnapshot): Boolean =
+        modules.enabled(owner) && current() && currentModules()?.activation(owner) === modules.activation(owner)
+
     private fun permits(binding: CardBinding, modules: ModuleSnapshot, capability: PluginCapability): Boolean {
         val owner = when (capability) {
             PluginCapability.Week, PluginCapability.Course -> Builtin.ScheduleData
@@ -152,7 +155,7 @@ internal class PluginSurface(
             PluginCapability.Assignments -> Builtin.Study
         }
         return binding.install.pkg.apiMin >= capability.minApi && cards[binding.card.id] === binding.origin &&
-            modules.enabled(owner) && current() && currentModules()?.activation(owner) === modules.activation(owner) &&
+            active(owner, modules) &&
             state?.allows(binding.install.pkg, capability.permission) == true
     }
 
