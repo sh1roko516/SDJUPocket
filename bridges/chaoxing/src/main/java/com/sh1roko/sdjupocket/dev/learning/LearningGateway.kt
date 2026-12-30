@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.dev.learning
 
+import com.sh1roko.sdjupocket.dev.ChaoxingDeadline
 import com.sh1roko.sdjupocket.adapters.chaoxing.ChaoxingStudyRequests
 import com.sh1roko.sdjupocket.adapters.chaoxing.StudyEndpoint
 import com.sh1roko.sdjupocket.adapters.chaoxing.StudyPage
@@ -56,6 +57,7 @@ internal class LearningGateway(offline: Interceptor? = null) {
                 }
             }
         }
+        val reminders = mutableListOf<ChaoxingDeadline>()
         val assignments = async {
             section {
                 val rows = requests.assignments()
@@ -64,6 +66,7 @@ internal class LearningGateway(offline: Interceptor? = null) {
                     val id = row.courseId?.trim()?.takeIf(String::isNotEmpty)
                     val course = names[id] ?: row.course.trim()
                     session.checkFields(row.title, course, id.orEmpty())
+                    row.chaoxingDeadline()?.let(reminders::add)
                     row.copy(title = row.title.trim(), course = course, courseId = id, reminderId = null)
                 }.checkedAssignments()
             }
@@ -84,7 +87,8 @@ internal class LearningGateway(offline: Interceptor? = null) {
             if ("changed" in listOf(names.status, homework.status, exams.status)) throw StudyPageChangedException()
             throw IOException()
         }
-        LearningData(System.currentTimeMillis(), names, homework, exams)
+        LearningData(System.currentTimeMillis(), names, homework, exams,
+            if (homework.value != null) reminders else emptyList())
     }
 
     private suspend fun <T : Any> section(load: suspend () -> T): LearningSection<T> = try {

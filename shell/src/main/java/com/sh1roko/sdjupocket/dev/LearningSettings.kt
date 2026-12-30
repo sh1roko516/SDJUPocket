@@ -75,7 +75,7 @@ internal fun LearningSettings(state: ShellState, model: ShellModel) {
         plugins.forEachIndexed { index, entry ->
             if (index != 0) SettingsRowDivider()
             val approved = access.allowed(entry)
-            val source = if (entry.learningReader) inventory.serviceProvider(entry, STUDY_RECORDS) else null
+            val source = if (entry.learningReader) inventory.serviceProvider(entry, CHAOXING_RECORDS) else null
             val issue = when {
                 !entry.enabled -> "已停用"
                 inventory.config(entry).damaged -> "请先重置已损坏的插件设置"

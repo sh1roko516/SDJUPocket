@@ -14,7 +14,7 @@ class LearningAccessTest {
     private var writes = 0
     private var key: String? = "first"
     private val connection = object : LearningConnection {
-        override fun current() = key?.let { LearningFeed(it, true, 1L, false) { _, _ -> "[]" } }
+        override fun current() = key?.let { LearningFeed(it, true, 1L, false) { _, _, _, _, _ -> "[]" } }
         override fun clear() { key = null }
         override suspend fun prepare(submission: LearningSubmission?): () -> Unit {
             entered.complete(Unit)

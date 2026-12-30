@@ -111,11 +111,26 @@ class ComputeChecks : Instrumentation() {
                         .use(Preview::read).entry.digest
                     val local = object : LearningConnection {
                         var signedIn = false
-                        override fun current() = if (!signedIn) null else LearningFeed("fixture", true, 1L, true) { section, _ ->
+                        var hasExams = false
+                        var noCache = false
+                        val now = System.currentTimeMillis()
+                        var lastOrder: String? = null
+                        var lastFilter: String? = null
+                        override fun current() = if (!signedIn) null else LearningFeed(
+                            "fixture", true, now.takeUnless { noCache }, true,
+                            reminders = listOf(ChaoxingDeadline("a".repeat(64), now + 3_600_000L)),
+                        ) { section, _, order, filter, now ->
+                            if (section == "assignments") {
+                                lastOrder = order
+                                lastFilter = filter
+                            }
                             when (section) {
-                                "summary" -> """{"fetchedAt":1800000000000,"courses":{"status":"ok","count":1},"assignments":{"status":"ok","count":1},"exams":{"status":"unavailable","count":null}}"""
+                                "exams" -> """{"status":"ok","count":1,"items":[{"title":"期末","course":"示例课程","time":"明天","status":"待考"}],"next":null}"""
+                                "summary" -> if (hasExams) {
+                                    """{"fetchedAt":$now,"courses":{"status":"ok","count":1},"assignments":{"status":"ok","count":1},"exams":{"status":"ok","count":1}}"""
+                                } else """{"fetchedAt":1800000000000,"courses":{"status":"ok","count":1},"assignments":{"status":"ok","count":1},"exams":{"status":"unavailable","count":null}}"""
                                 "courses" -> """{"status":"ok","count":1,"items":[{"id":"a","name":"示例课程"}],"next":null}"""
-                                "assignments" -> """{"status":"ok","count":1,"items":[{"title":"练习","course":"示例课程","courseId":"a","deadline":1800000000000,"approximateDeadline":false}],"next":null}"""
+                                "assignments" -> """{"status":"ok","count":1,"items":[{"title":"练习","course":"示例课程","courseId":"a","deadline":${now + 3_600_000L},"approximateDeadline":false}],"next":null}"""
                                 else -> error("unexpected query")
                             }
                         }
@@ -201,42 +216,100 @@ class ComputeChecks : Instrumentation() {
                     render(PageInteraction(reopened, PageEvent("reset", "")))
                     check(!render().content.accepts(PageEvent("reset", "")))
                     checks.add(current)
-                    current = "learning guest and grant"
-                    val study = install("adapter.chaoxing")
-                    suspend fun studyFrame(event: PageInteraction? = null): ComputeResult.Page {
-                        val result = runtime.run(study, event)
+                    current = "chaoxing guest and grant"
+                    val chaoxing = install("adapter.chaoxing")
+                    suspend fun chaoxingFrame(event: PageInteraction? = null): ComputeResult.Page {
+                        val result = runtime.run(chaoxing, event)
                         check(result is ComputeResult.Page) { result.toString() }
                         return result
                     }
-                    check("setup" in studyFrame().nodes())
+                    check("setup" in chaoxingFrame().nodes())
                     local.signedIn = true
-                    check(runtime.run(study) == ComputeResult.Failure.LEARNING_DENIED)
-                    shelf.allowLearning(study, true, shelf.load().revision)
-                    val summary = studyFrame()
+                    check(runtime.run(chaoxing) == ComputeResult.Failure.LEARNING_DENIED)
+                    shelf.allowLearning(chaoxing, true, shelf.load().revision)
+                    val summary = chaoxingFrame()
                     check("courses" in summary.nodes() && !summary.content.accepts(PageEvent("exams", "")))
                     checks.add(current)
-                    current = "study preview and revoke"
-                    val list = studyFrame(PageInteraction(summary, PageEvent("assignments", "")))
+                    current = "chaoxing preview and revoke"
+                    val list = chaoxingFrame(PageInteraction(summary, PageEvent("assignments", "")))
                     check(list.nodes().getValue("row_0").label == "练习")
-                    val back = studyFrame(PageInteraction(list, PageEvent("back", "")))
+                    val back = chaoxingFrame(PageInteraction(list, PageEvent("back", "")))
                     check("synced" in back.nodes())
                     val reader = learningReader()
                     shelf.install(reader)
                     val consumer = reader.entry
-                    shelf.select(consumer, STUDY_RECORDS, study)
+                    shelf.select(consumer, CHAOXING_RECORDS, chaoxing)
                     check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
                     shelf.allowLearning(consumer, true, shelf.load().revision)
                     val answerPage = runtime.run(consumer)
                     check(answerPage is ComputeResult.Page && answerPage.nodes().getValue("count").label == "课程 1")
-                    shelf.allowLearning(study, false, shelf.load().revision)
+                    shelf.allowLearning(chaoxing, false, shelf.load().revision)
                     check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
-                    shelf.allowLearning(study, true, shelf.load().revision)
-                    shelf.select(consumer, STUDY_RECORDS, null)
-                    shelf.select(consumer, STUDY_RECORDS, study)
+                    shelf.allowLearning(chaoxing, true, shelf.load().revision)
+                    shelf.select(consumer, CHAOXING_RECORDS, null)
+                    shelf.select(consumer, CHAOXING_RECORDS, chaoxing)
                     check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
+                    checks.add(current)
+                    current = "chaoxing page, service and controls"
+                    val readerPage = install("page.chaoxing")
+                    shelf.select(readerPage, CHAOXING_RECORDS, chaoxing)
+                    check(runtime.run(readerPage) == ComputeResult.Failure.LEARNING_DENIED)
+                    val authorized = shelf.allowLearning(readerPage, true, shelf.load().revision)
+                    suspend fun renderReader(previous: ComputeResult.Page? = null, id: String = "", choice: String = ""): ComputeResult.Page {
+                        val result = runtime.run(readerPage, previous?.let { PageInteraction(it, PageEvent(id, choice)) })
+                        check(result is ComputeResult.Page) { result.toString() }
+                        return result
+                    }
+                    local.noCache = true
+                    check("setup" in renderReader().nodes())
+                    local.noCache = false
+                    val firstRead = renderReader()
+                    check((firstRead.nodes()["totals"] as PageNode.Metrics).values == listOf("1", "1"))
+                    val row = firstRead.nodes()["row_0"] as PageNode.Record
+                    check(row.label == "练习" && row.tone == "urgent" && row.badge.isNotBlank())
+                    val sorted = renderReader(firstRead, "order", "1")
+                    val urgent = renderReader(sorted, "urgent", "1")
+                    check(local.lastOrder == "course" && local.lastFilter == "urgent")
+                    checks.add(current)
+                    current = "chaoxing page, refresh, tick and stale timers"
+                    val tick = ChaoxingResume(urgent, authorized, refreshed = false)
+                    val timed = runtime.run(readerPage, resume = tick) as ComputeResult.Page
+                    check((timed.nodes()["urgent"] as PageNode.Toggle).checked)
+                    val unavailable = renderReader(timed, "tab", "1")
+                    check("message" in unavailable.nodes() && "row_0" !in unavailable.nodes())
+                    local.hasExams = true
+                    val exams = runtime.run(readerPage, resume = ChaoxingResume(unavailable, authorized, refreshed = true))
+                    check(exams is ComputeResult.Page && (exams.nodes()["row_0"] as PageNode.Record).badge == "待考")
+                    if (ChaoxingReminders.allowed(targetContext)) {
+                        checks.add(current)
+                        current = "chaoxing notification and one-time tap"
+                        val sandbox = object : android.content.ContextWrapper(targetContext) {
+                            override fun getNoBackupFilesDir() = root
+                        }
+                        val files = ChaoxingReminderStore(java.io.File(root, "extensions-v1").apply { mkdirs() })
+                        try {
+                            check(ChaoxingReminders.change(sandbox, shelf, authorized, readerPage, null, true))
+                            val token = requireNotNull(files.read()).tap
+                            check(token.isNotEmpty())
+                            ChaoxingReminders.refresh(sandbox, shelf)
+                            check(files.read()?.tap == token)
+                            fun tap(value: String) = ChaoxingReminders.consume(
+                                sandbox, android.content.Intent(CHAOXING_REMINDER_OPEN).putExtra("chaoxingTap", value),
+                                shelf, authorized,
+                            )
+                            check(tap("forged") == null && tap(token) == readerPage && tap(token) == null)
+                        } finally {
+                            files.clear()
+                            ChaoxingReminders.refresh(sandbox, shelf)
+                        }
+                    }
+                    shelf.allowLearning(readerPage, false, shelf.load().revision)
+                    check(runtime.run(readerPage, resume = tick) == ComputeResult.Failure.LEARNING_DENIED)
+                    shelf.allowLearning(readerPage, true, shelf.load().revision)
+                    check(runtime.run(readerPage, resume = tick) == ComputeResult.Failure.STALE)
                     shelf.signOutLearning(shelf.load().revision)
                     check(runtime.run(consumer) == ComputeResult.Failure.LEARNING_DENIED)
-                    check("setup" in studyFrame().nodes())
+                    check("setup" in chaoxingFrame().nodes())
                     checks.add(current)
                 } finally {
                     root.deleteRecursively()

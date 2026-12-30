@@ -77,8 +77,8 @@ private fun VersionChanges(inventory: Inventory, current: Entry, target: Entry) 
 private fun permissionName(key: String) = when (key) {
     "local.storage" -> "私有存储 · $key"
     "local.events" -> "服务事件 · $key"
-    "chaoxing.study.read" -> "学习通适配器 · 读取课程、作业与考试"
-    "study.read" -> "学习页面 · 读取学习记录"
+    "chaoxing.account.read" -> "学习通适配器 · 读取课程、作业与考试"
+    "chaoxing.records.read" -> "学习页面 · 读取学习记录"
     "school.query" -> "学校查询 · $key"
     else -> key
 }

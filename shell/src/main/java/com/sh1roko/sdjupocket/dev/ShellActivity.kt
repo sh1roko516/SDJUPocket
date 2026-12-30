@@ -1,6 +1,11 @@
 package com.sh1roko.sdjupocket.dev
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +45,7 @@ class ShellActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.checkExpiry()
+        model.refreshReminders()
     }
 
     override fun onStop() {
@@ -53,12 +59,25 @@ class ShellActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) model.openReminder(intent)
         setContent {
             PocketTheme(isDark = isSystemInDarkTheme(), seed = 0xFF137C83.toInt()) {
                 PluginHome(model)
             }
         }
     }
+}
+
+// Plugin code can neither choose a destination nor pass data to the external app.
+private fun openChaoxing(context: Context) {
+    val opened = runCatching {
+        val app = context.packageManager.getLaunchIntentForPackage("com.chaoxing.mobile")
+        if (app != null) context.startActivity(app)
+        app != null
+    }.getOrDefault(false)
+    if (!opened) runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, "https://i.mooc.chaoxing.com/space/index".toUri()))
+    }.onFailure { Toast.makeText(context, "未找到学习通或可用浏览器", Toast.LENGTH_SHORT).show() }
 }
 
 @Composable
@@ -92,6 +111,7 @@ private fun PluginHome(model: ShellModel) {
         val destination = page.pages.lastOrNull()
         val display = page.display
         if (display != null && entry != null) {
+            val context = LocalContext.current
             PluginPage(
                 entry = entry, page = display.frame?.content, busy = page.running, error = display.error,
                 onEvent = model::sendEvent, onRetry = { model.retryPage(display) },
@@ -100,9 +120,10 @@ private fun PluginHome(model: ShellModel) {
                 onRefresh = if (page.inventory?.canReadLearning(entry) == true) {
                     { model.syncLearning(page) }
                 } else null,
-                onAccount = if (entry.usesLearning && (page.inventory?.learning?.session == null ||
-                        page.inventory.learning.paused)
-                ) { { model.learningFromPage(page) } } else null,
+                onAccount = if (entry.usesLearning) { { model.learningFromPage(page) } } else null,
+                onExternal = if (entry.learningReader) { { openChaoxing(context) } } else null,
+                externalLabel = "打开学习通",
+                onTick = if (entry.learningReader) { { model.tick(page) } } else null,
                 syncing = page.syncing,
                 syncError = page.error ?: if (entry.usesLearning && page.inventory?.learning?.paused == true)
                     "登录已过期，当前显示本地记录。请前往账号页重新验证。" else null,
@@ -359,6 +380,7 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
             }
             if (entry.usesLearning && !installing) {
                 SettingsSection("账号与授权") { LearningLink(inventory, model, entry) }
+                if (entry.learningReader) ChaoxingReminderSettings(state, model, entry)
             }
             if (spec.execution != null && installed == null) {
                 ComputePanel(state, model, entry, installing, entry.enabled && !inventory.config(entry).damaged, bundled)
@@ -466,6 +488,14 @@ private fun ComputePanel(
                 installing -> SettingsRow("安装后可手动运行", subtitle = "在独立进程中读取此插件的设置，返回纯文本。不能访问账号、网络和文件。")
                 !enabled -> SettingsRow("暂不可运行", subtitle = "请先启用插件并确认设置正常。")
                 pending != null -> SchoolSetupRow(pending, state, model, inventory.schoolStatus(pending))
+                entry.learningReader && inventory.entries.none { it.learningAdapter } &&
+                    "adapter.chaoxing" !in inventory.byId && state.examples.any { it.entry.learningAdapter } ->
+                    SettingNavRow("安装学习通适配器", subtitle = "安装内置来源，再选择是否允许读取学习记录") {
+                        model.installChaoxingAdapter()
+                    }
+                entry.learningReader && inventory.entries.none { it.learningAdapter && it.enabled } &&
+                    inventory.byId["adapter.chaoxing"]?.learningAdapter == true ->
+                    SettingActionRow("启用学习通适配器", { model.toggleSource(inventory.byId.getValue("adapter.chaoxing")) })
                 entry.isService && inventory.resolution[entry.spec.id]?.ready != true && missing == null ->
                     SettingsRow("暂不可运行", subtitle = "请先补齐下方列出的依赖。")
                 missing != null -> {

@@ -46,19 +46,19 @@ class ExtensionCodecTest {
 
     @Test fun learningPagesAreSeparateReadOnlyRoles() {
         val adapter = """{"format":6,"kind":"extension","id":"example.adapter","name":"学习","version":"1.0.0",
-            "provides":["study.records.read@1"],"requires":[],"inputs":[],"dependencies":{},
-            "samples":[{"capability":"study.records.read@1","preview":"预览"}],"settings":[],
-            "permissions":["chaoxing.study.read"],"entry":"main.js","execution":"page@1","requests":[]}"""
-        val reader = adapter.replace("chaoxing.study.read", "study.read")
+            "provides":["chaoxing.records.read@1"],"requires":[],"inputs":[],"dependencies":{},
+            "samples":[{"capability":"chaoxing.records.read@1","preview":"预览"}],"settings":[],
+            "permissions":["chaoxing.account.read"],"entry":"main.js","execution":"page@1","requests":[]}"""
+        val reader = adapter.replace("chaoxing.account.read", "chaoxing.records.read")
             .replace("provides", "tmp").replace("requires", "provides").replace("tmp", "requires")
             .replace("inputs", "tmp").replace("samples", "inputs").replace("tmp", "samples")
             .replace("preview", "title")
-        for ((json, permission) in listOf(adapter to "chaoxing.study.read", reader to "study.read")) {
+        for ((json, permission) in listOf(adapter to "chaoxing.account.read", reader to "chaoxing.records.read")) {
             assertEquals(listOf(permission), ExtensionCodec.decode(pack(json)).permissions)
-            reject(pack(json.replace(permission, "local.storage")))
-            reject(pack(json.replace(permission, """$permission","local.events""")))
-            reject(pack(json.replace("study.records.read@1", "other.records.read@1")))
-            reject(pack(json.replace("\"dependencies\":{}", """"dependencies":{"demo.study":"1.0.0"}""")))
+            reject(pack(json.replace("\"$permission\"", "\"local.storage\"")))
+            reject(pack(json.replace("\"$permission\"", "\"$permission\",\"local.events\"")))
+            reject(pack(json.replace("chaoxing.records.read@1", "other.records.read@1")))
+            reject(pack(json.replace("\"dependencies\":{}", """"dependencies":{"demo.chaoxing":"1.0.0"}""")))
         }
     }
 

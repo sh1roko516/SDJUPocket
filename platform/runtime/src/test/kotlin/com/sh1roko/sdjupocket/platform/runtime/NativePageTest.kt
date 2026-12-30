@@ -10,6 +10,9 @@ class NativePageTest {
     private val toggle = """{"id":"read","type":"toggle","label":"阅读","checked":0}"""
     private val button = """{"id":"reset","type":"button","label":"重置","hint":"重新开始"}"""
     private val choice = """{"id":"filter","type":"choice","label":"筛选","options":["全部","未完成"],"selected":0}"""
+    private val tabs = choice.replace("choice", "tabs")
+    private val record = """{"id":"item","type":"record","label":"事项"}"""
+    private val metrics = """{"id":"stats","type":"metrics","label":"概况","labels":["已读","总数"],"values":["2","12"]}"""
     private val header = section("header", "概况", "$text,$progress")
     private val tasks = section("tasks", "", "$toggle,$button,$choice")
     private val full = render("$header,$tasks")
@@ -48,6 +51,64 @@ class NativePageTest {
         assertFalse(disabled.accepts(PageEvent("reset", "")))
         assertFalse(disabled.accepts(PageEvent("read", "1")))
         assertFalse(disabled.accepts(PageEvent("filter", "1")))
+    }
+
+    @Test fun tabsShareSelectionRulesButCannotReplaceChoiceInAPatch() {
+        val frame = page(render(section("tools", "", tabs)))
+        val selected = page(patch(tabs.replace(":0", ":1")), frame)
+        assertEquals(1, (selected.sections.single().nodes.single() as PageNode.Tabs).selected)
+        assertTrue(frame.accepts(PageEvent("filter", "1")))
+        assertTrue(selected.accepts(PageEvent("filter", "0")))
+        for (value in listOf("", "0", "01", "2", "未完成")) {
+            assertFalse(frame.accepts(PageEvent("filter", value)))
+        }
+        val disabled = page(patch(tabs.dropLast(1) + ""","enabled":0}"""), frame)
+        assertFalse(disabled.accepts(PageEvent("filter", "1")))
+        reject(patch(tabs), page(full))
+        for (invalid in listOf(
+            choice, tabs.replace(":0", ":2"), tabs.replace("未完成", "全部"),
+            tabs.replace("全部", "项".repeat(17)), tabs.replace("筛选", "题".repeat(65)),
+            tabs.dropLast(1) + ""","hint":"${"题".repeat(161)}"}""",
+        )) reject(patch(invalid), frame)
+    }
+
+    @Test fun recordsAreReadOnlyAndOnlyTheirDisplayFieldsHaveTheLongerLimit() {
+        val frame = page(render(section("list", "", record)))
+        assertEquals(PageNode.Record("item", "事项"), frame.sections.single().nodes.single())
+        assertFalse(frame.accepts(PageEvent("item", "")))
+        val long = "🎓".repeat(128)
+        val expanded = record.replace("事项", long).dropLast(1) +
+            ""","hint":"$long","detail":"$long","badge":"$long","tone":"urgent"}"""
+        val changed = page(patch(expanded), frame)
+        assertEquals(PageNode.Record("item", long, long, long, long, "urgent"), changed.sections.single().nodes.single())
+        assertSame(frame, page(patch(record.dropLast(1) + ""","hint":"","detail":"","badge":"","tone":"normal"}"""), frame))
+        reject(patch(expanded.replace("urgent", "danger")), frame)
+        reject(patch(record.dropLast(1) + ""","enabled":1}"""), frame)
+        for (field in listOf("label", "hint", "detail", "badge")) {
+            for (bad in listOf(long + "x", "a\\u202eb", " 中文")) {
+                reject(patch(expanded.replace(""""$field":"$long"""", """"$field":"$bad"""")), frame)
+            }
+        }
+    }
+
+    @Test fun metricsRequirePairedLabelsAndValuesAndRejectEvents() {
+        val frame = page(render(section("summary", "", metrics)))
+        assertFalse(frame.accepts(PageEvent("stats", "")))
+        val name = "项".repeat(16)
+        val reading = "0".repeat(24)
+        val three = metrics.replace(""""总数"""", """"$name","$name"""").replace(""""12"""", """"$reading","0"""")
+        val changed = page(patch(three), frame).sections.single().nodes.single() as PageNode.Metrics
+        assertEquals(listOf("已读", name, name), changed.labels)
+        assertEquals(listOf("2", reading, "0"), changed.values)
+        for (invalid in listOf(
+            metrics.replace(""","总数"""", "").replace(""","12"""", ""),
+            metrics.replace(""","12"""", ""), metrics.replace("12", "12\",\"13"),
+            three.replace("已读", "已读\",\"已写").replace("2", "2\",\"3"),
+            three.replace(name, name + "项"), three.replace(reading, reading + "0"),
+            metrics.replace("总数", ""), metrics.replace("12", ""), metrics.replace(""""2"""", "2"),
+            metrics.replace("总数", "a\\nb"), metrics.replace("12", "1\\u00002"),
+            metrics.dropLast(1) + ""","hint":""}""", metrics.replace("概况", "项".repeat(65)),
+        )) reject(patch(invalid), frame)
     }
 
     @Test fun patchReusesUnchangedSectionsAndSiblingsAndPreservesOriginalState() {

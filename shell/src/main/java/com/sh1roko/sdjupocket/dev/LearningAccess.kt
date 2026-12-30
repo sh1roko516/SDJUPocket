@@ -4,9 +4,9 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-internal const val STUDY_RECORDS = "study.records.read@1"
-internal val Entry.learningAdapter get() = isPage && "chaoxing.study.read" in spec.permissions
-internal val Entry.learningReader get() = isPage && "study.read" in spec.permissions
+internal const val CHAOXING_RECORDS = "chaoxing.records.read@1"
+internal val Entry.learningAdapter get() = isPage && "chaoxing.account.read" in spec.permissions
+internal val Entry.learningReader get() = isPage && "chaoxing.records.read" in spec.permissions
 internal val Entry.usesLearning get() = learningAdapter || learningReader
 
 internal class LearningAccess(
@@ -24,7 +24,7 @@ internal class LearningAccess(
 internal fun Inventory.canReadLearning(entry: Entry): Boolean {
     if (!entry.usesLearning || !learning.allowed(entry)) return false
     if (entry.learningAdapter) return true
-    val source = serviceProvider(entry, STUDY_RECORDS) ?: return false
+    val source = serviceProvider(entry, CHAOXING_RECORDS) ?: return false
     return source.learningAdapter && learning.allowed(source)
 }
 
@@ -32,7 +32,7 @@ internal fun Inventory.canReadLearning(entry: Entry): Boolean {
 internal class LearningGrants(private val root: File) {
     private fun file(digest: String): File {
         require(digest.matches(Regex("[0-9a-f]{64}")))
-        return File(root, "study-$digest")
+        return File(root, "chaoxing-$digest")
     }
 
     fun read(feed: LearningFeed?, items: List<Entry>, damaged: Boolean): LearningAccess {
@@ -46,7 +46,7 @@ internal class LearningGrants(private val root: File) {
     }
 
     fun grant(digest: String, session: String) {
-        val pending = File(root, "study.pending")
+        val pending = File(root, "chaoxing.pending")
         try {
             pending.outputStream().use {
                 it.write(session.encodeToByteArray())
@@ -60,6 +60,7 @@ internal class LearningGrants(private val root: File) {
     }
 
     fun forget(digest: String) {
+        ChaoxingReminderStore(root).forget(digest)
         Files.deleteIfExists(file(digest).toPath())
     }
 }

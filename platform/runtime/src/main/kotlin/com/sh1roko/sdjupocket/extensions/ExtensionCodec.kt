@@ -51,9 +51,9 @@ object ExtensionCodec {
         val permissions = manifest.items("permissions", ::validId)
         // Both ends of this service handle personal data. It cannot be combined with
         // persistent storage, forwarding to a third plugin, or a school network request.
-        val records = "study.records.read@1"
-        val adapter = "chaoxing.study.read"
-        val reader = "study.read"
+        val records = "chaoxing.records.read@1"
+        val adapter = "chaoxing.account.read"
+        val reader = "chaoxing.records.read"
         if (format >= 3 && (records in provides || records in requires || reader in permissions || adapter in permissions)) {
             require(format == 6 && dependencies.isEmpty() && (
                 permissions == listOf(adapter) && provides == listOf(records) && requires.isEmpty() ||

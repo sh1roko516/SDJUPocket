@@ -1,5 +1,5 @@
 function check(ok) {
-  if (!ok) throw new TypeError("Invalid study record");
+  if (!ok) throw new TypeError("Invalid chaoxing record");
 }
 function record(value) {
   check(value !== null && typeof value === "object" && !Array.isArray(value));
@@ -48,13 +48,30 @@ function exam(value) {
   };
 }
 function request(value) {
-  fields(value, ["section", "offset"]);
+  record(value);
   const { section, offset } = value;
+  if (section === "assignments") {
+    const keys = ["section", "offset"];
+    const options = {};
+    if ("order" in value) {
+      check(value.order === "deadline" || value.order === "course");
+      options.order = value.order;
+      keys.push("order");
+    }
+    if ("filter" in value) {
+      check(value.filter === "all" || value.filter === "urgent");
+      options.filter = value.filter;
+      keys.push("filter");
+    }
+    fields(value, keys);
+    return { section, offset: integer(offset), ...options };
+  }
+  fields(value, ["section", "offset"]);
   if (section === "summary") {
     check(offset === 0);
     return { section, offset };
   }
-  check(section === "courses" || section === "assignments" || section === "exams");
+  check(section === "courses" || section === "exams");
   return { section, offset: integer(offset) };
 }
 function reply(value, query) {
@@ -94,10 +111,10 @@ function decodeSnapshot(query, raw) {
   const value = JSON.parse(raw);
   record(value);
   check(!("section" in value || "offset" in value));
-  return reply({ ...query, ...value }, query);
+  return reply({ section: query.section, offset: query.offset, ...value }, query);
 }
-var studyRecords = {
-  capability: "study.records.read@1",
+var chaoxingRecords = {
+  capability: "chaoxing.records.read@1",
   request,
   reply
 };
@@ -149,10 +166,10 @@ function connect(settings, exchange) {
         return text2;
       }
     },
-    learning: {
+    chaoxing: {
       async read(request2) {
-        const query = studyRecords.request(request2);
-        const text2 = await send({ op: "learning", section: query.section, offset: String(query.offset) });
+        const query = chaoxingRecords.request(request2);
+        const text2 = await send({ op: "chaoxing", ...query, offset: String(query.offset) });
         return text2 === null ? null : decodeSnapshot(query, text2);
       }
     },
@@ -202,12 +219,16 @@ function checkState(state) {
 function only(value, keys) {
   check2(Object.keys(value).every((key) => keys.includes(key)), "fields");
 }
+function hostUpdate(target) {
+  return target === "@tick" || target === "@refresh";
+}
 function readEvent(payload) {
   const event = JSON.parse(payload);
   only(event, ["state", "target", "value"]);
   checkState(event.state);
   check2(typeof event.target === "string" && typeof event.value === "string", "event");
   if (event.target === "") check2(event.state === "" && event.value === "", "initial event");
+  else if (hostUpdate(event.target)) check2(event.value === "", "host event");
   else check2(id.test(event.target) && /^(?:[0-3])?$/.test(event.value), "event");
   return Object.freeze(event);
 }
@@ -218,7 +239,7 @@ function list(items, max) {
   check2(Array.isArray(items) && items.length >= 1 && items.length <= max, "list size");
   return items;
 }
-function checkFrame(raw, initial) {
+function checkFrame(raw, requireRender) {
   check2(raw.length <= 16384 && utf8Size(raw) <= 16384, "frame size");
   const fields2 = ["id", "type", "label", "hint"];
   const interactive = [...fields2, "enabled"];
@@ -233,12 +254,23 @@ function checkFrame(raw, initial) {
   function node(item) {
     check2(++count2 <= 96, "node count");
     unique(item.id);
-    label(item.label, 64);
-    if ("hint" in item) label(item.hint, 160, true);
+    label(item.label, item.type === "record" ? 256 : 64);
+    if ("hint" in item) label(item.hint, item.type === "record" ? 256 : 160, true);
     if ("enabled" in item) check2(item.enabled === 0 || item.enabled === 1, "enabled");
     switch (item.type) {
       case "text":
         return only(item, fields2);
+      case "record":
+        only(item, [...fields2, "detail", "badge", "tone"]);
+        if ("detail" in item) label(item.detail, 256, true);
+        if ("badge" in item) label(item.badge, 256, true);
+        if ("tone" in item) check2(item.tone === "normal" || item.tone === "urgent", "tone");
+        return;
+      case "metrics":
+        only(item, ["id", "type", "label", "labels", "values"]);
+        for (const name of list(item.labels, 3)) label(name, 16);
+        for (const value of list(item.values, 3)) label(value, 24);
+        return check2(item.labels.length >= 2 && item.labels.length === item.values.length, "metrics");
       case "button":
         return only(item, interactive);
       case "progress":
@@ -248,6 +280,7 @@ function checkFrame(raw, initial) {
         only(item, [...interactive, "checked"]);
         return check2(item.checked === 0 || item.checked === 1, "checked");
       case "choice":
+      case "tabs":
         only(item, [...interactive, "options", "selected"]);
         for (const option of list(item.options, 4)) label(option, 16);
         check2(item.options.length >= 2 && new Set(item.options).size === item.options.length, "options");
@@ -268,7 +301,7 @@ function checkFrame(raw, initial) {
       list(section.nodes, 16).forEach(node);
     }
   } else {
-    check2(frame.op === "patch" && !initial, "patch");
+    check2(frame.op === "patch" && !requireRender, "patch");
     only(frame, ["op", "changes", "state"]);
     list(frame.changes, 96).forEach(node);
   }
@@ -282,7 +315,7 @@ function definePage(page) {
       async run(context) {
         const event = readEvent(input.payload);
         const frame2 = JSON.stringify(await page.render(context, event));
-        checkFrame(frame2, event.target === "");
+        checkFrame(frame2, event.target === "" || hostUpdate(event.target));
         return frame2;
       }
     });
@@ -296,8 +329,6 @@ function definePage(page) {
     return "rendered";
   };
 }
-var names = { courses: "课程", assignments: "待交作业", exams: "考试" };
-var sections = ["courses", "assignments", "exams"];
 function status(item) {
   if (item.status === "ok") return `共 ${item.count} 条`;
   return item.status === "changed" ? "来源格式已变化" : "暂时无法读取";
@@ -308,6 +339,27 @@ function clock(ms) {
   const pair = (value) => String(value).padStart(2, "0");
   return `${date.getUTCFullYear()}-${pair(date.getUTCMonth() + 1)}-${pair(date.getUTCDate())} ${pair(date.getUTCHours())}:${pair(date.getUTCMinutes())}`;
 }
+function offsetOf(trail) {
+  if (typeof trail !== "string" || !/^[1-9a-k]{0,999}$/.test(trail)) throw new TypeError("Invalid page trail");
+  const offset = Array.from(trail).reduce((sum, digit) => sum + parseInt(digit, 36), 0);
+  if (offset >= 1e3) throw new TypeError("Invalid page offset");
+  return offset;
+}
+function turnPage(target, trail, step) {
+  if (target === "previous" && trail) return trail.slice(0, -1);
+  if (target === "next" && step !== null && Number.isInteger(step) && step >= 1 && step <= 20) {
+    return trail + step.toString(36);
+  }
+  throw new TypeError("Invalid page action");
+}
+function paging(trail, next) {
+  const actions = [];
+  if (trail) actions.push({ id: "previous", type: "button", label: "上一页" });
+  if (next !== null) actions.push({ id: "next", type: "button", label: "下一页" });
+  return actions;
+}
+var names = { courses: "课程", assignments: "待交作业", exams: "考试" };
+var sections = ["courses", "assignments", "exams"];
 function clip(text2, max) {
   if (text2.length <= max) return text2;
   return text2.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
@@ -321,7 +373,7 @@ function summary(snapshot) {
         id: "synced",
         type: "text",
         label: `同步于 ${clock(snapshot.fetchedAt)}`,
-        hint: "待交作业以同步时为准。时间均为北京时间，可在顶栏或账号页刷新。"
+        hint: "待交作业已排除到期项。时间均为北京时间，可在顶栏或账号页同步。"
       }] },
       { id: "preview", title: "记录预览", nodes: sections.map((section) => ({
         id: section,
@@ -334,21 +386,16 @@ function summary(snapshot) {
   };
 }
 function navigate({ target, state }) {
-  if (!target || target === "back") return { query: { section: "summary", offset: 0 }, trail: "" };
+  if (!target || target === "back" || target === "@refresh" || target === "@tick" && !state) {
+    return { query: { section: "summary", offset: 0 }, trail: "" };
+  }
   if (target === "courses" || target === "assignments" || target === "exams") {
     return { query: { section: target, offset: 0 }, trail: "" };
   }
   const cursor = JSON.parse(state);
-  if (!sections.includes(cursor.section) || typeof cursor.trail !== "string" || !/^[1-9a-k]{0,999}$/.test(cursor.trail)) {
-    throw new TypeError("Invalid study cursor");
-  }
-  let trail = cursor.trail;
-  if (target === "previous" && trail) trail = trail.slice(0, -1);
-  else if (target === "next" && Number.isInteger(cursor.step) && cursor.step >= 1 && cursor.step <= 20) {
-    trail += cursor.step.toString(36);
-  } else throw new TypeError("Invalid study action");
-  const offset = Array.from(trail).reduce((sum, digit) => sum + parseInt(digit, 36), 0);
-  return { query: { section: cursor.section, offset }, trail };
+  if (!sections.includes(cursor.section)) throw new TypeError("Invalid chaoxing section");
+  const trail = target === "@tick" ? cursor.trail : turnPage(target, cursor.trail, cursor.step);
+  return { query: { section: cursor.section, offset: offsetOf(trail) }, trail, count: cursor.count };
 }
 function records(page) {
   const row = (index, title, hint) => ({
@@ -385,18 +432,19 @@ function preview(page, trail) {
     const title = `${header} · ${page.offset + 1}–${page.offset + rows.length} / ${page.count}`;
     groups.push({ id: "group_" + i, title: i === 0 ? title : "", nodes: rows.slice(i, i + 16) });
   }
-  const actions = [];
-  if (trail) actions.push({ id: "previous", type: "button", label: "上一页" });
-  if (page.next !== null) actions.push({ id: "next", type: "button", label: "下一页" });
+  const actions = paging(trail, page.next);
   actions.push({ id: "back", type: "button", label: "返回概览" });
   const step = page.next === null ? null : page.next - page.offset;
-  const state = JSON.stringify({ section: page.section, trail, step });
+  const state = JSON.stringify({ section: page.section, trail, step, count: page.count });
   return { op: "render", state, sections: [...groups, { id: "actions", title: "", nodes: actions }] };
 }
 var invoke = definePage({
   async render(ctx, event) {
-    const { query, trail } = navigate(event);
-    const snapshot = await ctx.learning.read(query);
+    const { query, trail, count: count2 } = navigate(event);
+    let snapshot = await ctx.chaoxing.read(query);
+    if (snapshot?.section === "assignments" && trail && snapshot.count !== count2) {
+      snapshot = await ctx.chaoxing.read({ section: "assignments", offset: 0 });
+    }
     if (snapshot === null) return {
       op: "render",
       state: "",
@@ -404,14 +452,14 @@ var invoke = definePage({
         type: "text",
         id: "setup",
         label: "尚无可用的学习记录",
-        hint: "请在插件详情确认学习通已登录并授权。可在顶栏或账号页刷新记录。"
+        hint: "请在插件详情确认学习通已登录并授权。可在顶栏或账号页同步记录。"
       }] }]
     };
-    return snapshot.section === "summary" ? summary(snapshot) : preview(snapshot, trail);
+    return snapshot.section === "summary" ? summary(snapshot) : preview(snapshot, snapshot.offset ? trail : "");
   },
   call(ctx, input) {
-    return serve(studyRecords, input, async (query) => {
-      const snapshot = await ctx.learning.read(query);
+    return serve(chaoxingRecords, input, async (query) => {
+      const snapshot = await ctx.chaoxing.read(query);
       if (snapshot === null) throw new ServiceError("missing_reply");
       return snapshot;
     });

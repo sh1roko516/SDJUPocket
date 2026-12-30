@@ -12,10 +12,10 @@ data class NativePage(val state: String, val sections: List<PageSection>) {
             return when (node) {
                 is PageNode.Button -> node.enabled && event.value.isEmpty()
                 is PageNode.Toggle -> node.enabled && event.value == (if (node.checked) "0" else "1")
-                is PageNode.Choice -> node.enabled && node.options.indices.any {
+                is PageNode.Selection -> node.enabled && node.options.indices.any {
                     it != node.selected && event.value == it.toString()
                 }
-                is PageNode.Text, is PageNode.Progress -> false
+                is PageNode.Text, is PageNode.Progress, is PageNode.Record, is PageNode.Metrics -> false
             }
         }
         return false
@@ -48,10 +48,33 @@ sealed interface PageNode {
         val value: Int,
     ) : PageNode
 
+    data class Record(
+        override val id: String, override val label: String, override val hint: String = "",
+        val detail: String = "", val badge: String = "", val tone: String = "normal",
+    ) : PageNode
+
+    data class Metrics(
+        override val id: String, override val label: String,
+        val labels: List<String>, val values: List<String>,
+    ) : PageNode {
+        override val hint get() = ""
+    }
+
+    sealed interface Selection : PageNode {
+        val options: List<String>
+        val selected: Int
+        val enabled: Boolean
+    }
+
     data class Choice(
         override val id: String, override val label: String, override val hint: String = "",
-        val options: List<String>, val selected: Int, val enabled: Boolean = true,
-    ) : PageNode
+        override val options: List<String>, override val selected: Int, override val enabled: Boolean = true,
+    ) : Selection
+
+    data class Tabs(
+        override val id: String, override val label: String, override val hint: String = "",
+        override val options: List<String>, override val selected: Int, override val enabled: Boolean = true,
+    ) : Selection
 }
 
 /** The bridge bounds the wire size before parsing. No partial mutation is visible on rejection. */
@@ -137,15 +160,29 @@ object NativePageCodec {
 
     private fun PluginObject.flag(key: String) = int(key).also { require(it in 0..1) } == 1
 
+    private fun PluginObject.optionalLabel(key: String, limit: Int): String {
+        if (key !in this) return ""
+        return string(key).also { require(it.isEmpty() || validExtensionLabel(it, limit)) }
+    }
+
+    private fun PluginObject.labels(key: String, count: IntRange, limit: Int): List<String> {
+        val values = list(key)
+        require(values.size in count)
+        return values.map {
+            require(it is String && validExtensionLabel(it, limit))
+            it
+        }
+    }
+
     private fun parseNode(item: Any?): PageNode {
         require(item is PluginObject)
         val id = item.id()
+        val type = item.string("type")
         val label = item.string("label")
-        require(validExtensionLabel(label, 64))
-        val hint = if ("hint" in item) item.string("hint") else ""
-        require(hint.isEmpty() || validExtensionLabel(hint, 160))
+        require(validExtensionLabel(label, if (type == "record") 256 else 64))
+        val hint = item.optionalLabel("hint", if (type == "record") 256 else 160)
         val enabled = "enabled" !in item || item.flag("enabled")
-        return when (item.string("type")) {
+        return when (type) {
             "text" -> {
                 item.only("id", "type", "label", "hint")
                 PageNode.Text(id, label, hint)
@@ -164,17 +201,25 @@ object NativePageCodec {
                 require(value in 0..100)
                 PageNode.Progress(id, label, hint, value)
             }
-            "choice" -> {
+            "record" -> {
+                item.only("id", "type", "label", "hint", "detail", "badge", "tone")
+                val tone = if ("tone" in item) item.string("tone") else "normal"
+                require(tone == "normal" || tone == "urgent")
+                PageNode.Record(id, label, hint, item.optionalLabel("detail", 256), item.optionalLabel("badge", 256), tone)
+            }
+            "metrics" -> {
+                item.only("id", "type", "label", "labels", "values")
+                val labels = item.labels("labels", 2..3, 16)
+                val values = item.labels("values", labels.size..labels.size, 24)
+                PageNode.Metrics(id, label, labels, values)
+            }
+            "choice", "tabs" -> {
                 item.only("id", "type", "label", "hint", "options", "selected", "enabled")
-                val values = item.list("options")
-                require(values.size in 2..4)
-                val options = values.map {
-                    require(it is String && validExtensionLabel(it, 16))
-                    it
-                }
+                val options = item.labels("options", 2..4, 16)
                 val selected = item.int("selected")
                 require(options.distinct().size == options.size && selected in options.indices)
-                PageNode.Choice(id, label, hint, options, selected, enabled)
+                if (type == "tabs") PageNode.Tabs(id, label, hint, options, selected, enabled)
+                else PageNode.Choice(id, label, hint, options, selected, enabled)
             }
             else -> throw IllegalArgumentException("不支持的页面控件")
         }
