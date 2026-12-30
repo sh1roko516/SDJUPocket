@@ -26,7 +26,7 @@ fun AccountInfoScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
     onStudy: () -> Unit,
-    onWeChat: () -> Unit,
+    onWeChat: (() -> Unit)?,
     onTaobao: () -> Unit,
     onLogout: () -> Unit = {},
 ) {
@@ -55,8 +55,10 @@ fun AccountInfoScreen(
 
         SettingsSection(title = "关联账号") {
             SettingNavRow("学习通账号", subtitle = "作业与考试", onClick = onStudy)
-            SettingsRowDivider()
-            SettingNavRow("微信小程序账号", subtitle = "宿舍用电与达达码", onClick = onWeChat)
+            if (onWeChat != null) {
+                SettingsRowDivider()
+                SettingNavRow("微信小程序账号", subtitle = "宿舍用电与达达码", onClick = onWeChat)
+            }
             SettingsRowDivider()
             SettingNavRow("淘宝账号", subtitle = "菜鸟驿站", onClick = onTaobao)
         }
@@ -81,7 +83,7 @@ fun AccountInfoScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "只想更换学习通、微信或淘宝账号时，请在上方对应的账号页操作。",
+            text = "更换关联账号时，请在上方对应的账号页操作。",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.remote.atrust
 
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.remote.SchoolCookieScope
 import kotlinx.coroutines.asContextElement
 
 /**
@@ -75,8 +76,11 @@ class ManualCookieStore(
         }
     }
 
+    fun save(requestHost: String, setCookieHeaders: List<String>, requestGeneration: Long) =
+        SchoolCookieScope.save { saveCurrent(requestHost, setCookieHeaders, requestGeneration) }
+
     @Synchronized
-    fun save(requestHost: String, setCookieHeaders: List<String>, requestGeneration: Long) {
+    private fun saveCurrent(requestHost: String, setCookieHeaders: List<String>, requestGeneration: Long) {
         if (generation != requestGeneration) return
         if (setCookieHeaders.isEmpty()) return
         setCookieHeaders.forEach { raw ->
@@ -104,7 +108,7 @@ class ManualCookieStore(
 
     @Synchronized
     fun cookieHeader(host: String, expected: Long = generation): String? {
-        if (expected != generation) throw java.io.IOException("会话已失效")
+        if (expected != generation || !SchoolCookieScope.current()) throw java.io.IOException("会话已失效")
         val bucket = hostCookies[host] ?: return null
         if (bucket.isEmpty()) return null
         return bucket.entries.joinToString("; ") { it.key + "=" + it.value }

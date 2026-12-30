@@ -16,10 +16,12 @@ import com.sh1roko.sdjupocket.data.runtime.ElectricityRenewalScheduler
 import com.sh1roko.sdjupocket.data.runtime.ImportedElectricityRuntime
 import com.sh1roko.sdjupocket.data.session.JwglSession
 import com.sh1roko.sdjupocket.data.session.SessionManager
+import com.sh1roko.sdjupocket.data.session.checkSdjuSession
 import com.sh1roko.sdjupocket.data.session.cleanAccount
 import com.sh1roko.sdjupocket.modules.Builtin
 import com.sh1roko.sdjupocket.modules.ModuleSnapshot
 import com.sh1roko.sdjupocket.modules.ModuleStore
+import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -58,35 +60,53 @@ class AuthRepository internal constructor(
     val loginName: String get() = sessionStore.loginName
     fun isLoggedIn(): Boolean = sessionStore.isLoggedIn
 
+    private fun checkPortal(visit: SchoolSources.Visit<*>) {
+        visit.checkSdjuSession()
+        check(moduleStore().current.services.portal) { "当前学校暂不支持校园账号登录" }
+    }
+
     /** Return this attempt's generation. Another window could sign out before UI delivery. */
-    suspend fun login(username: String, password: String, expected: Long): Long = withContext(Dispatchers.IO) {
+    internal suspend fun login(
+        username: String,
+        password: String,
+        expected: Long,
+        visit: SchoolSources.Visit<*>,
+    ): Long = withContext(Dispatchers.IO) {
+        checkPortal(visit)
         sessionStore.accounts.check(expected)
         check(!isLoggedIn()) { "已有校园账号登录" }
-        val (user, temporary) = sessionManager.authenticate(username, password)
+        val (user, temporary) = sessionManager.authenticate(username, password, visit)
         val generation = transitions.withLock {
+            checkPortal(visit)
             sessionStore.accounts.check(expected)
             check(!isLoggedIn()) { "已有校园账号登录" }
             // A stale portal cookie can leave an old identity on the login screen.
             if (loginName.isNotEmpty()) clearAccount()
             currentCoroutineContext().ensureActive()
+            visit.check()
             sessionStore.accounts.rotate(sessionStore.generation) {
-                credentialStore.clear()
-                credentialStore.save(username, password)
-                cookieJar.replaceFrom(temporary)
-                sessionStore.saveSession(username, user.loginName.ifBlank { username }, user.userName)
+                visit.commit {
+                    credentialStore.clear()
+                    credentialStore.save(username, password)
+                    cookieJar.replaceFrom(temporary)
+                    sessionStore.saveSession(username, user.loginName.ifBlank { username }, user.userName)
+                }
             }
         }
         val modules = moduleStore()
         val atLogin = modules.current
-        sessionManager.warmUp(generation) { scope -> atLogin.needsWarmUp(scope, modules.current) }
+        sessionManager.warmUp(generation, visit) { scope -> atLogin.needsWarmUp(scope, modules.current) }
         generation
     }
 
-    suspend fun refreshUser(generation: Long = sessionStore.generation): MportalUser = withContext(Dispatchers.IO) {
+    internal suspend fun refreshUser(generation: Long, visit: SchoolSources.Visit<*>): MportalUser = withContext(Dispatchers.IO) {
+        checkPortal(visit)
         sessionStore.accounts.check(generation)
         val owner = loginName
         sessionManager.run(SessionManager.Scope.MPORTAL, generation) {
+            visit.check()
             val user = mportalClient.getUser()
+            visit.check()
             if (user.loginName.isNotBlank() && user.loginName != owner) throw AuthExpiredException("需要重新登录")
             user
         }

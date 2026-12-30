@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import com.sh1roko.sdjupocket.di.NoticeBinding
-import com.sh1roko.sdjupocket.di.NoticeBindings
 import com.sh1roko.sdjupocket.di.NoticeHost
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.notice.NoticeRegistration
@@ -26,16 +25,15 @@ internal fun noticeSubtitle(): String {
     val sections = LocalNoticeBinding.current?.sections
         ?: ServiceLocator.notices.schools.let { schools ->
             val visit = schools.state.collectAsState().value
-            remember(schools, visit) { schools.capture().adapter.sections }
+            remember(schools, visit) {
+                try {
+                    schools.capture().adapter.sections
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    null
+                }
+            } ?: return "校园资讯与通知"
         }
     return remember(sections) { NoticeRegistration.subtitle(sections) }
-}
-
-/** The same object keys the model store and supplies the directory for all of its routes. */
-@Composable
-internal fun rememberNoticeBinding(notices: NoticeBindings, activation: Any): NoticeBinding {
-    val visit = notices.schools.state.collectAsState().value
-    return remember(notices, activation, visit) { notices.current() }
 }
 
 @Composable

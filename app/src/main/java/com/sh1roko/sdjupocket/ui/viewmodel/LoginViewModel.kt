@@ -51,18 +51,23 @@ class LoginViewModel : ViewModel() {
     fun login(generation: Long) {
         val state = _uiState.value
         if (state.loading || inputsChangedOwner(generation) || generation != generations.value) return
+        val visit = ServiceLocator.schoolChanges.value
+        if (!visit.current() || !ServiceLocator.modules.current.services.portal) {
+            _uiState.update { it.copy(error = "当前学校暂不支持校园账号登录") }
+            return
+        }
         if (state.username.isBlank() || state.password.isBlank()) {
             _uiState.update { it.copy(error = "请输入学号和密码") }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
-            runCatching { authRepository.login(state.username.trim(), state.password, generation) }
+            runCatching { authRepository.login(state.username.trim(), state.password, generation, visit) }
                 .onSuccess { completed ->
                     _uiState.value = LoginUiState(completedGeneration = completed)
                 }
                 .onFailure { e ->
-                    if (generations.value != generation || e is CancellationException) {
+                    if (!visit.current() || generations.value != generation || e is CancellationException) {
                         _uiState.value = LoginUiState()
                         return@onFailure
                     }

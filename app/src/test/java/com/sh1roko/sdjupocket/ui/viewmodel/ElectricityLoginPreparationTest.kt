@@ -6,11 +6,16 @@ import com.sh1roko.sdjupocket.data.runtime.RuntimeApkImporter.Result
 import com.sh1roko.sdjupocket.data.runtime.RuntimeFailure
 import com.sh1roko.sdjupocket.data.runtime.RuntimeResult
 import com.sh1roko.sdjupocket.data.runtime.UnavailableElectricityRuntime
+import com.sh1roko.sdjupocket.school.SchoolId
+import com.sh1roko.sdjupocket.school.SchoolServices
+import com.sh1roko.sdjupocket.school.SchoolSource
+import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,6 +66,27 @@ class ElectricityLoginPreparationTest {
         var current = true
         val result = prepareElectricityLogin(runtime, { current = false; Result.READY }, { current }) {}
         assertTrue(result is LoginPreparation.Failed)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun changingSchoolDuringInitializationRetiresLoginEvenAfterSwitchingBack() = runBlocking {
+        val other = SchoolSource(SchoolId("harbor"), Unit)
+        val schools = SchoolSources(SchoolSource(SchoolId.Sdju, Unit), other)
+        val visit = schools.state.value
+        val switching = object : ElectricityRuntime by runtime {
+            override suspend fun initialize(): RuntimeResult<Unit> {
+                assertTrue(schools.select(visit, other.id))
+                assertFalse(schools.state.value.allowsWeChat(SchoolServices.Sdju))
+                assertTrue(schools.select(schools.state.value, SchoolId.Sdju))
+                return RuntimeResult.Success(Unit)
+            }
+        }
+        assertFalse(visit.allowsWeChat(SchoolServices(SchoolId.Sdju, emptySet())))
+        val result = prepareElectricityLogin(switching, null, { visit.allowsWeChat(SchoolServices.Sdju) }) {
+            error("stale visit must not create a challenge")
+        }
+        assertTrue(result is LoginPreparation.Failed)
+        assertTrue(schools.state.value.allowsWeChat(SchoolServices.Sdju))
         assertTrue(events.isEmpty())
     }
 

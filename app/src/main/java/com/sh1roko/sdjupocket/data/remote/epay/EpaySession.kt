@@ -3,6 +3,7 @@ package com.sh1roko.sdjupocket.data.remote.epay
 import com.sh1roko.sdjupocket.data.local.EpaySessionStore
 import com.sh1roko.sdjupocket.data.remote.atrust.ATrustClient
 import com.sh1roko.sdjupocket.data.remote.atrust.ManualCookieStore
+import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -44,21 +45,27 @@ class EpaySession(
     internal fun requestContext() = cookieStore.requestContext(cookieStore.currentGeneration())
 
     /** 登录时预热（best-effort，失败不阻塞登录） */
-    suspend fun warmUp(username: String, password: String): Result<Unit> {
+    internal suspend fun warmUp(username: String, password: String, visit: SchoolSources.Visit<*>): Result<Unit> {
         val generation = cookieStore.requestGeneration()
         val owner = activeOwner()
         if (owner.isBlank()) throw CancellationException("校园账号已切换")
         return withContext(Dispatchers.IO + cookieStore.requestContext(generation)) {
             runCatching {
-                if (!cookieStore.prepare(generation, owner)) throw CancellationException("会话已失效")
+                visit.check()
+                visit.commit {
+                    if (!cookieStore.prepare(generation, owner)) throw CancellationException("会话已失效")
+                }
                 android.util.Log.i(TAG, "warmUp: start")
                 atrustClient.login(username, password)
                 android.util.Log.i(TAG, "warmUp: aTrust ok")
+                visit.check()
                 epayClient.login(username, password)
                 android.util.Log.i(TAG, "warmUp: epay ok")
-                val saved = cookieStore.commit(generation) {
-                    if (owner != activeOwner()) throw CancellationException("校园账号已切换")
-                    store.markLoggedIn(owner)
+                val saved = visit.commit {
+                    cookieStore.commit(generation) {
+                        if (owner != activeOwner()) throw CancellationException("校园账号已切换")
+                        store.markLoggedIn(owner)
+                    }
                 }
                 if (!saved) throw CancellationException("会话已失效")
             }.onFailure { error ->

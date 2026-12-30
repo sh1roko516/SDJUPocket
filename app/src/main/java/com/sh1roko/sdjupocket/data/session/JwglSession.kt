@@ -4,14 +4,15 @@ import com.sh1roko.sdjupocket.data.local.JwglCacheStore
 import com.sh1roko.sdjupocket.data.local.SessionStore
 import com.sh1roko.sdjupocket.data.model.ScheduleAuthExpiredException
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
+import com.sh1roko.sdjupocket.school.SchoolSources
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** Token ownership lives below both the session manager and the schedule repository. */
-interface JwglSession {
+internal interface JwglSession {
     fun valid(): Boolean
     fun token(generation: Long): String
-    suspend fun refresh(username: String, password: String, generation: Long)
+    suspend fun refresh(username: String, password: String, generation: Long, visit: SchoolSources.Visit<*>)
     fun clear()
 }
 
@@ -28,12 +29,15 @@ internal class CachedJwglSession(
         cache.idToken
     }
 
-    override suspend fun refresh(username: String, password: String, generation: Long) {
+    override suspend fun refresh(username: String, password: String, generation: Long, visit: SchoolSources.Visit<*>) {
+        visit.checkSdjuSession()
         val token = client.fetchIdToken(username, password)
         currentCoroutineContext().ensureActive()
         session.accounts.commit(generation) {
-            check(username == session.username && session.loginName.isNotBlank())
-            cache.saveToken(token, client.expiresAtMillis(token), session.loginName)
+            visit.commit {
+                check(username == session.username && session.loginName.isNotBlank())
+                cache.saveToken(token, client.expiresAtMillis(token), session.loginName)
+            }
         }
     }
 

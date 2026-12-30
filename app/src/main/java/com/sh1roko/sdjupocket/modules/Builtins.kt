@@ -1,6 +1,8 @@
 package com.sh1roko.sdjupocket.modules
 
 import androidx.compose.runtime.Composable
+import com.sh1roko.sdjupocket.school.SchoolService
+import com.sh1roko.sdjupocket.school.SchoolServices
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sh1roko.sdjupocket.data.local.OverviewItem
 import com.sh1roko.sdjupocket.features.academic.AcademicRegistration
@@ -367,19 +369,44 @@ private val cardsById = contributionIndex(catalog.cards)
 private val pagesById = contributionIndex(catalog.destinations.values.toList())
 private val actionsById = contributionIndex(catalog.actions)
 
-/** Disabled IDs express user choices, not transitive effects. Each instance is one activation generation. */
-internal class ModuleSnapshot(disabled: Set<String> = emptySet(), previous: ModuleSnapshot? = null) {
-    val disabled = disabled.toSet() - Builtin.Host.id
-    private val active = Builtin.entries.filterTo(mutableSetOf()) { it.id !in this.disabled }.apply {
-        // Remove blocked consumers to a fixed point. This keeps explicitly disabled children disabled on restore.
-        do {
-            val changed = removeAll { module -> module.requires.any { it !in this } }
-        } while (changed)
-    }
+/** School-neutral services stay usable under their own account and permission checks. */
+private val Builtin.serviceRequirement: SchoolService? get() = when (this) {
+    Builtin.Host, Builtin.Clock, Builtin.Study, Builtin.StudyView, Builtin.Station, Builtin.StationView -> null
+    Builtin.ScheduleData, Builtin.ScheduleView -> SchoolService.Schedule
+    Builtin.Notice -> SchoolService.Notices
+    Builtin.Academic -> SchoolService.Academic
+    Builtin.Electricity, Builtin.ElectricityView -> SchoolService.Electricity
+    Builtin.Card, Builtin.CardView -> SchoolService.CampusCard
+    Builtin.Payment -> SchoolService.Payment
+    Builtin.Seats, Builtin.SeatsView -> SchoolService.Seats
+    Builtin.SeatBooking -> SchoolService.SeatBooking
+    Builtin.Map, Builtin.MapView -> SchoolService.Map
+    Builtin.MapLocation -> SchoolService.MapLocation
+}
 
-    // Keep only opaque tokens. Holding the previous snapshot here would retain every past configuration.
+/** Persist only explicit user choices. School availability and dependent effects are projections. */
+internal class ModuleSnapshot(
+    disabled: Set<String> = emptySet(),
+    previous: ModuleSnapshot? = null,
+    val services: SchoolServices = previous?.services ?: SchoolServices.Sdju,
+) {
+    val disabled = disabled.toSet() - Builtin.Host.id
+
+    private fun eligible(candidates: Collection<Builtin>, allow: (Builtin) -> Boolean) =
+        candidates.filterTo(mutableSetOf(), allow).apply {
+            do {
+                val changed = removeAll { module -> module.requires.any { it !in this } }
+            } while (changed)
+        }
+
+    private val available = eligible(Builtin.entries) { it.serviceRequirement?.let(services::contains) != false }
+    private val active = eligible(available) { it.id !in this.disabled }
+    fun supported(module: Builtin) = module in available
+
+    // Switching even between two schools with the same features retires the former readers.
     private val activations: Map<Builtin, Any> = Builtin.entries.associateWith { owner ->
-        if (previous != null && previous.enabled(owner) == enabled(owner)) previous.activation(owner) else Any()
+        val rebound = previous?.services !== services && owner.serviceRequirement != null
+        if (previous != null && !rebound && previous.enabled(owner) == enabled(owner)) previous.activation(owner) else Any()
     }
     fun activation(module: Builtin): Any = activations.getValue(module)
     fun owner(page: Destination) = catalog.destinations.getValue(page).owner
@@ -388,6 +415,7 @@ internal class ModuleSnapshot(disabled: Set<String> = emptySet(), previous: Modu
     fun blockers(module: Builtin): List<Builtin> = module.requires.filterNot(::enabled)
 
     fun changed(module: Builtin, enabled: Boolean): ModuleSnapshot {
+        if (!supported(module)) return this
         val next = disabled.toMutableSet()
         if (enabled) {
             val visited = mutableSetOf<Builtin>()

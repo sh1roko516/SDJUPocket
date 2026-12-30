@@ -1,6 +1,7 @@
 package com.sh1roko.sdjupocket.data.remote.mportal
 
 import com.sh1roko.sdjupocket.data.local.SessionStore
+import com.sh1roko.sdjupocket.data.remote.SchoolCookieScope
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -44,7 +45,7 @@ class PersistentCookieJar(private val store: SessionStore? = null) : CookieJar {
     fun intercept(chain: Interceptor.Chain): Response {
         val previous = requestGeneration.get()
         val value = previous ?: currentGeneration()
-        if (value != currentGeneration()) throw java.io.IOException("会话已失效")
+        if (value != currentGeneration() || !SchoolCookieScope.current()) throw java.io.IOException("会话已失效")
         requestGeneration.set(value)
         try {
             return chain.proceed(chain.request())
@@ -57,8 +58,11 @@ class PersistentCookieJar(private val store: SessionStore? = null) : CookieJar {
         load()
     }
 
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) =
+        SchoolCookieScope.save { saveCurrent(url, cookies) }
+
     @Synchronized
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+    private fun saveCurrent(url: HttpUrl, cookies: List<Cookie>) {
         if (requestGeneration.get()?.let { it != generation } == true) return
         cookies.forEach { newCookie ->
             val key = newCookie.domain.ifEmpty { url.host }
@@ -71,6 +75,7 @@ class PersistentCookieJar(private val store: SessionStore? = null) : CookieJar {
 
     @Synchronized
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        if (!SchoolCookieScope.current()) return emptyList()
         if (requestGeneration.get()?.let { it != generation } == true) return emptyList()
         val now = System.currentTimeMillis()
         val result = ArrayList<Cookie>()
