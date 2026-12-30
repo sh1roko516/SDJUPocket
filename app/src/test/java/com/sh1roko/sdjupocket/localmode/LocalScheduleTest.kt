@@ -64,6 +64,25 @@ class LocalScheduleTest {
         assertThrows(IllegalArgumentException::class.java) { data.moveTo(term.copy(teachingWeeks = 3)) }
     }
 
+    @Test fun disabledTableSurvivesCalendarAndManualChangesAndRestoresWithoutDuplicates() {
+        val table = listOf(calendar, calendar.copy(name = "表格课程", date = term.mondayOf(8)))
+        val imported = data.importTable(table)
+        val shown = LocalSchedule.decode(imported.encode())
+        assertEquals("ICS、表格", shown.fileSource(shown.entries(calendar.date).first()))
+        assertEquals(2, shown.entries(calendar.date).size)
+        assertEquals("表格", shown.fileSource(shown.entries(term.mondayOf(8)).single()))
+        val hidden = shown.showTable(false).remove(seminar.customId).withCalendar(emptyList())
+        val loaded = LocalSchedule.decode(hidden.encode())
+        assertFalse(loaded.tableEnabled)
+        assertEquals(table, loaded.table)
+        assertTrue(loaded.entries(calendar.date).isEmpty())
+        assertFalse(loaded.canUse(term.copy(teachingWeeks = 7)))
+        assertThrows(IllegalArgumentException::class.java) { loaded.importTable(table) }
+        val visible = loaded.moveTo(term.copy(teachingWeeks = 8)).showTable(true)
+        assertEquals("表格", visible.fileSource(visible.entries(calendar.date).single()))
+        assertTrue(visible.removeTable().entries(calendar.date).isEmpty())
+    }
+
     @Test fun noSchoolLayerOrUnusedRuleTypesCanBeSmuggledThroughTheSharedCodec() {
         val raw = data.encode()
         for (changed in listOf(

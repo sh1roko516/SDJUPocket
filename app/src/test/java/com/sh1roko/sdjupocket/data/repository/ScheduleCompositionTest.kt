@@ -1,5 +1,6 @@
 package com.sh1roko.sdjupocket.data.repository
 
+import com.sh1roko.sdjupocket.data.local.ScheduleRuleEdit
 import com.sh1roko.sdjupocket.data.model.*
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin.*
 import com.sh1roko.sdjupocket.extensions.displayWeek
@@ -103,6 +104,24 @@ class ScheduleCompositionTest {
         val replaced = providers.apply(data, SourceEdit.Import(semester, listOf(imported.copy(name = "选修"))))
         assertEquals(data.order, replaced.order)
         assertEquals(listOf(MANUAL), limited.apply(data, SourceEdit.Select(MANUAL)).order)
+    }
+
+    @Test fun tableJoinsWithoutReorderingAndKeepsRulesSeparateFromIcs() = runBlocking {
+        val joined = providers.apply(data, SourceEdit.ImportTable(semester, listOf(imported)))
+        assertEquals(data.order + TABLE, joined.order)
+        val preview = ScheduleInventory(100, joined, school.schedule)
+            .preview(joined.order, SchoolCalendar.Legacy, emptyList(), null, 3)
+        assertEquals(3, preview.total)
+        assertEquals(2, preview.duplicates)
+        val hide = ScheduleRule(RuleKind.Hide, target = imported.name, term = monday.toString())
+        val changed = joined.withRule(TABLE, ScheduleRuleEdit(null, hide))
+        val result = LocalSnapshot(100, changed).compose(school)!!
+        val lessons = ScheduleProjection(result, emptyList()).rules.merged!!.mergedOn(monday)
+        assertEquals(setOf(ICS), lessons.single { it.entry.name == imported.name }.originals.keys)
+        assertEquals(data.ics, changed.ics)
+        assertEquals(data.manual, changed.manual)
+        val restored = providers.apply(changed, SourceEdit.Arrange(data.order))
+        assertEquals(data, providers.apply(restored, SourceEdit.Remove(TABLE)))
     }
 
     @Test fun gapBetweenLayersStillAdmitsTheAdjacentCalendar() = runBlocking {

@@ -36,13 +36,22 @@ class LocalSchedulesTest {
         assertNull(AcademicTerm.parseKey(codec.key(term)))
         val rename = ScheduleRule(RuleKind.Edit, target = lesson.name, name = "实验", term = addition.term)
         for (origin in ScheduleOrigin.entries) {
-            val data = LocalSchedules(origin, manual, ics.copy(rules = listOf(rename)))
+            val data = LocalSchedules(origin, manual, ics.copy(rules = listOf(rename)), table = ics)
             val raw = codec.encode(term, data)
             val root = JSONObject(raw)
             assertFalse(root.keys().asSequence().any { root.get(it) is JSONArray })
             assertEquals(data, codec.decode(term, raw))
         }
         assertEquals(LocalSchedules(), codec.decode(term, codec.encode(term, LocalSchedules())))
+    }
+
+    @Test fun rejectsControlAndPaddedTableCellsOnRestoreWithoutRewritingLegacyCalendars() {
+        val source = LocalSchedules(ScheduleOrigin.TABLE, table = ics)
+        for (bad in listOf(" 实验", "实验\u202E", "实验\n结束", "实验\u0000")) {
+            val raw = JSONObject(codec.encode(term, source))
+            raw.getJSONObject("table").getJSONArray("lessons").getJSONArray(0).put(1, bad)
+            assertThrows(IllegalArgumentException::class.java) { codec.decode(term, raw.toString()) }
+        }
     }
 
     @Test fun indexesKeepActualTimesAndEmptyWeeksAndLeaveRulesForProjection() {
@@ -65,6 +74,10 @@ class LocalSchedulesTest {
             LocalSchedules(ScheduleOrigin.MANUAL, ics = ics),
             LocalSchedules(manual = ics),
             LocalSchedules(ics = manual),
+            LocalSchedules(ScheduleOrigin.TABLE, ics = ics),
+            LocalSchedules(table = manual),
+            LocalSchedules(table = ics.copy(lessons = listOf(lesson, lesson))),
+            LocalSchedules(table = ics.copy(lessons = listOf(lesson.copy(place = "A".repeat(161))))),
         )) invalid { codec.encode(term, data) }
         val raw = codec.encode(term, LocalSchedules(ScheduleOrigin.ICS, ics = ics))
         invalid { codec.decode(term, JSONObject(raw).apply { remove("ics") }.toString()) }

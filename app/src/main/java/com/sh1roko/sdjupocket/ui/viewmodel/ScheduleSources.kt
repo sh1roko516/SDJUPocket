@@ -113,6 +113,11 @@ internal fun ScheduleInventory.describe(
                 val count = local.rules.count { it.enabled && it.kind == RuleKind.Add }
                 ScheduleChoice(origin, "已启用 $count 条加课规则", local.semester, count)
             }
+            ScheduleProvider.Table -> if (local == null) {
+                ScheduleChoice(origin, "从 CSV 表格导入课程，按列匹配内容", setup = "导入")
+            } else {
+                ScheduleChoice(origin, "已导入 ${local.lessons.size} 次课，换表前请先移除此来源", local.semester, local.lessons.size)
+            }
             ScheduleProvider.Ics -> if (local == null) {
                 ScheduleChoice(origin, "从 .ics 日历文件导入课程", setup = "导入")
             } else {

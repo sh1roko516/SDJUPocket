@@ -50,7 +50,7 @@ internal fun LocalScheduleCard(onOpen: () -> Unit) {
     if (data?.semester == null) {
         OverviewCard("本地课表", TabScheduleIcon, onOpen) {
             if (data == null) LoadingHint("正在读取课表")
-            else OverviewDetail(data.error ?: "设置开学日期，手动添加课程或导入 ICS 日历")
+            else OverviewDetail(data.error ?: "设置开学日期，手动添加课程或导入 ICS 日历、CSV 表格")
         }
         return
     }
@@ -128,6 +128,7 @@ internal fun LocalScheduleScreen(back: () -> Unit) {
 
         var settings by rememberSaveable { mutableStateOf(term == null) }
         var all by rememberSaveable { mutableStateOf(false) }
+        var importingTable by remember { mutableStateOf(false) }
         val drafts = viewModel<LocalScheduleDraft>()
         val draft = remember(schedule, drafts) { drafts.bind(schedule) }
         var editor by draft.editor
@@ -163,6 +164,16 @@ internal fun LocalScheduleScreen(back: () -> Unit) {
                 val close = { if (term == null) exit() else if (!busy) settings = false }
                 BackHandler(onBack = close)
                 TermSettings(schedule, today, busy, close) { next -> save { schedule.moveTo(next) } }
+            }
+            importingTable -> {
+                val close = { if (!busy) importingTable = false }
+                BackHandler(onBack = close)
+                SubPageScaffold("导入表格课表", close) {
+                    RuleHint("${term.firstMonday} 起 · 共 ${term.teachingWeeks} 周。表格与现有课程一起显示，和 ICS 完全相同的课次只显示一次。")
+                    ScheduleTableImport(term, !busy, "导入并显示", localMode = true) { rows ->
+                        save { schedule.importTable(rows) }
+                    }
+                }
             }
             pending != null -> {
                 val close = { if (!busy) preview = null }
@@ -214,6 +225,9 @@ internal fun LocalScheduleScreen(back: () -> Unit) {
                     }
                 },
                 clear = { save { schedule.withCalendar(emptyList()) } },
+                importTable = { importingTable = true },
+                showTable = { enabled -> save { schedule.showTable(enabled) } },
+                removeTable = { save { schedule.removeTable() } },
                 edit = { editor = it },
             )
         }
@@ -259,7 +273,7 @@ private fun TermSettings(
             }
             if (!fits) RuleHint("请保留全部课程所在的教学周和日历日期，或先移除超出范围的课程。")
             RuleHint(if (current == null) "本地课表仅保存在本设备，使用设备时区。登录后不会同步到校园账号。"
-                else "手动课程随教学周移动，导入的日历课程保留原日期。")
+                else "手动课程随教学周移动，导入的日历和表格课程保留原日期。")
         }
     }
 }

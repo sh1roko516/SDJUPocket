@@ -22,6 +22,7 @@ internal fun LocalScheduleAgenda(
     schedule: LocalSchedule, term: Semester, week: Int, today: LocalDate, busy: Boolean, back: () -> Unit,
     select: (Int) -> Unit, settings: () -> Unit, showAll: () -> Unit, importCalendar: () -> Unit,
     clear: () -> Unit, edit: (ScheduleRule) -> Unit,
+    importTable: () -> Unit, showTable: (Boolean) -> Unit, removeTable: () -> Unit,
 ) {
     val monday = term.mondayOf(week)
     var pickingWeek by remember { mutableStateOf(false) }
@@ -56,7 +57,7 @@ internal fun LocalScheduleAgenda(
                     RuleHint("$monday 至 ${monday.plusDays(6)}" + if (term.weekOf(today) == week) " · 本周" else "")
                     if (busy) LoadingHint("正在处理课表", Modifier.padding(horizontal = 16.dp))
                     if (entries.values.all { it.isEmpty() }) {
-                        RuleHint("本周还没有课程。点右上角「添加」安排课程，也可以导入日历。")
+                        RuleHint("本周还没有课程。点右上角「添加」安排课程，也可以导入日历或表格。")
                     }
                 }
                 for ((date, lessons) in entries) if (lessons.isNotEmpty()) {
@@ -72,9 +73,10 @@ internal fun LocalScheduleAgenda(
                     items(lessons) { entry ->
                         val detail = listOf(entry.place, entry.teacher, entry.note).filter { it.isNotBlank() }
                         val rule = entry.customId?.let(manual::get)
+                        val source = remember(schedule, entry) { schedule.fileSource(entry) }
                         LocalLessonRow(
                             entry.name,
-                            (listOf("${entry.startTime} – ${entry.endTime}" + if (rule == null) " · ICS" else "") + detail)
+                            (listOfNotNull("${entry.startTime} – ${entry.endTime}", source) + detail)
                                 .joinToString(" · "),
                             if (rule == null || busy) null else ({ edit(rule) }),
                         )
@@ -99,9 +101,28 @@ internal fun LocalScheduleAgenda(
                             SettingsRowDivider()
                             SettingActionRow(
                                 "移除 ICS 日历",
-                                confirmAction("移除日历课程？", "将移除导入的 ${schedule.imported.size} 次课，保留手动课程。", "移除", clear),
+                                confirmAction("移除日历课程？", "将移除日历的 ${schedule.imported.size} 次课，其他来源不受影响。", "移除", clear),
                                 danger = true,
                             )
+                        }
+                        SettingsRowDivider()
+                        if (schedule.table.isEmpty()) {
+                            SettingNavRow("导入 CSV 表格", "按日期导入本学期课程，可单独隐藏或移除") {
+                                if (!busy) importTable()
+                            }
+                        } else {
+                            SettingSwitchRow(
+                                "显示表格课表", schedule.tableEnabled, showTable,
+                                subtitle = "共 ${schedule.table.size} 次课，关闭后仍保留记录", enabled = !busy,
+                            )
+                            if (!busy) {
+                                SettingsRowDivider()
+                                SettingActionRow(
+                                    "移除表格课表",
+                                    confirmAction("移除表格课表？", "将删除导入的 ${schedule.table.size} 次课，其他来源不受影响。", "移除", removeTable),
+                                    danger = true,
+                                )
+                            }
                         }
                     }
                 }
@@ -135,7 +156,7 @@ internal fun LocalCalendarPreview(preview: IcsPreview, existing: Int, busy: Bool
         }
     }
     if (confirming) ActionDialog(
-        "替换日历课程？", "将替换原有的 $existing 次日历课程，保留手动课程。", "替换",
+        "替换日历课程？", "将替换原有的 $existing 次日历课程，其他来源不受影响。", "替换",
         onDismiss = { confirming = false }, enabled = !busy,
     ) { confirming = false; apply() }
 }

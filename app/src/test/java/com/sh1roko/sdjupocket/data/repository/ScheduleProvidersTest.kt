@@ -21,7 +21,8 @@ class ScheduleProvidersTest {
 
     @Test fun existingChoiceAndDocumentsSurviveReorderingOpeningAndDeletingAnInactiveSource() {
         val reversed = ScheduleProviders(
-            ScheduleProvider.Ics.registration(), ScheduleProvider.Manual.registration(), ScheduleProvider.School.registration(),
+            ScheduleProvider.Table.registration(), ScheduleProvider.Ics.registration(),
+            ScheduleProvider.Manual.registration(), ScheduleProvider.School.registration(),
         )
         val codec = LocalSchedulesCodec
         val saved = codec.decode(term, codec.encode(term, imported))
@@ -31,7 +32,7 @@ class ScheduleProvidersTest {
         assertEquals(ScheduleOrigin.entries.reversed(), view.choices.map { it.origin })
         assertEquals(listOf(ScheduleOrigin.MANUAL), view.choices.filter { it.canRemove }.map { it.origin })
         assertEquals(ScheduleOrigin.ICS, view.active)
-        assertTrue(view.choices.first().canReplace)
+        assertTrue(view.choices.single { it.origin == ScheduleOrigin.ICS }.canReplace)
         assertEquals(1, LocalSnapshot(3, saved, providers = reversed).result!!.schedule.size)
         val switched = reversed.apply(saved, SourceEdit.Select(ScheduleOrigin.MANUAL))
         assertEquals(0, LocalSnapshot(4, switched, providers = reversed).result!!.schedule.size)
@@ -43,9 +44,9 @@ class ScheduleProvidersTest {
 
     @Test fun setupAndRemovalAreEnforcedOutsideThePicker() {
         val choices = ScheduleInventory(0, LocalSchedules(), null).describe(term).choices
-        assertEquals(listOf(null, "新建", "导入"), choices.map { it.setup })
+        assertEquals(listOf(null, "新建", "导入", "导入"), choices.map { it.setup })
         assertTrue(choices.none { it.canRemove || it.canReplace || it.unavailable != null })
-        for (origin in listOf(ScheduleOrigin.MANUAL, ScheduleOrigin.ICS)) {
+        for (origin in listOf(ScheduleOrigin.MANUAL, ScheduleOrigin.ICS, ScheduleOrigin.TABLE)) {
             assertThrows(IllegalArgumentException::class.java) {
                 providers.apply(LocalSchedules(), SourceEdit.Select(origin))
             }
@@ -56,6 +57,25 @@ class ScheduleProvidersTest {
         )) {
             assertThrows(IllegalArgumentException::class.java) { providers.apply(imported, edit) }
         }
+    }
+
+    @Test fun tableRequiresExplicitRemovalAndNeverOverwritesIcsOrManual() {
+        val edit = SourceEdit.ImportTable(semester, listOf(lesson.copy(name = "CSV")))
+        val selected = providers.apply(imported, edit)
+        assertEquals(listOf(ScheduleOrigin.TABLE), selected.order)
+        assertEquals("CSV", LocalSnapshot(9, selected).result!!.schedule.courseNames().single())
+        assertThrows(IllegalArgumentException::class.java) {
+            providers.apply(selected, SourceEdit.Remove(ScheduleOrigin.TABLE))
+        }
+        val inactive = providers.apply(selected, SourceEdit.Select(ScheduleOrigin.ICS))
+        val view = ScheduleInventory(9, inactive, null).describe(term)
+        val choice = view.choices.single { it.origin == ScheduleOrigin.TABLE }
+        assertTrue(choice.canRemove)
+        assertFalse(choice.canReplace)
+        assertThrows(IllegalArgumentException::class.java) { providers.apply(inactive, edit) }
+        assertEquals(imported, providers.apply(inactive, SourceEdit.Remove(ScheduleOrigin.TABLE)))
+        val limited = ScheduleProviders(ScheduleProvider.Ics.registration(), ScheduleProvider.School.registration())
+        assertThrows(UnavailableScheduleProvider::class.java) { limited.apply(imported, edit) }
     }
 
     @Test fun blockedOrMissingStoredSourceNeverFallsBackToSchoolOrClearsTheOldData() {

@@ -119,7 +119,10 @@ class ScheduleArchiveTest {
         val original = LocalSchedulesCodec.decode(fall, old.payload)
         // Previously stored, inactive local tables must not silently become overlays on upgrade.
         assertEquals(listOf(ScheduleOrigin.ICS), original.order)
-        val selection = original.copy(overlays = listOf(ScheduleOrigin.MANUAL, ScheduleOrigin.SCHOOL))
+        val selection = original.copy(
+            overlays = listOf(ScheduleOrigin.MANUAL, ScheduleOrigin.TABLE, ScheduleOrigin.SCHOOL),
+            table = original.ics!!.copy(rules = original.manual!!.rules),
+        )
         val row = old.copy(payload = LocalSchedulesCodec.encode(fall, selection))
         assertEquals(selection, LocalSchedulesCodec.decode(fall, row.payload))
 
@@ -132,6 +135,16 @@ class ScheduleArchiveTest {
         val course = BackupMerge(backup.owner, restored, archive).courses.single()
         assertEquals(row.term, course.term)
         assertEquals(selection, LocalSchedulesCodec.decode(fall, course.payload))
+    }
+
+    @Test fun futureTableRulesInvalidateTheTermEvenWhenTheTableIsHidden() {
+        val fall = AcademicTerm(2026, 1)
+        val old = localCourse()
+        val base = LocalSchedulesCodec.decode(fall, old.payload)
+        val future = base.manual!!.rules.single().copy(updatedAt = Long.MAX_VALUE)
+        val bad = base.copy(table = base.ics!!.copy(rules = listOf(future)))
+        val newer = old.copy(fetchedAt = old.fetchedAt + 1, payload = LocalSchedulesCodec.encode(fall, bad))
+        assertEquals(listOf(old.fetchedAt), archive.preflight(listOf(old, newer)).map { it.fetchedAt })
     }
 
     @Test fun duplicateAndMissingLocalSourcesCannotReplaceAnOlderValidSelection() {

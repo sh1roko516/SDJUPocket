@@ -2,6 +2,7 @@ package com.sh1roko.sdjupocket.data.repository
 
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.core.common.boundedJsonObject
+import com.sh1roko.sdjupocket.platform.runtime.validTableField
 import com.sh1roko.sdjupocket.data.model.SchedulePayload
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleIndex
@@ -21,8 +22,10 @@ internal data class LocalSchedules(
     val manual: LocalTimetable? = null,
     val ics: LocalTimetable? = null,
     val overlays: List<ScheduleOrigin> = emptyList(),
+    val table: LocalTimetable? = null,
 ) {
     val order get() = listOf(active) + overlays
+    val tables get() = listOfNotNull(manual, ics, table)
 }
 
 internal data class LocalTimetable(
@@ -55,6 +58,7 @@ internal object LocalSchedulesCodec {
             if (data.overlays.isNotEmpty()) put("overlays", data.overlays.joinToString(",") { it.name })
             data.manual?.let { put("manual", it.json(calendar)) }
             data.ics?.let { put("ics", it.json(calendar)) }
+            data.table?.let { put("table", it.json(calendar)) }
         }.toString().also(SchedulePayload::checkSize)
     }
 
@@ -62,7 +66,8 @@ internal object LocalSchedulesCodec {
         SchedulePayload.checkSize(raw)
         val root = boundedJsonObject(raw, maxDepth = 4)
         require(root.get("term") == term.key)
-        require(root.keys().asSequence().all { it == "term" || it == "active" || it == "manual" || it == "ics" || it == "overlays" })
+        val fields = setOf("term", "active", "manual", "ics", "overlays", "table")
+        require(root.keys().asSequence().all { it in fields })
         LocalSchedules(
             active = ScheduleOrigin.valueOf(root.get("active") as String),
             overlays = if (root.has("overlays")) {
@@ -72,6 +77,7 @@ internal object LocalSchedulesCodec {
             } else emptyList(),
             manual = if (root.has("manual")) root.getJSONObject("manual").timetable(calendar) else null,
             ics = if (root.has("ics")) root.getJSONObject("ics").timetable(calendar) else null,
+            table = if (root.has("table")) root.getJSONObject("table").timetable(calendar) else null,
         ).also { it.validate(term, calendar) }
     }
 
@@ -80,9 +86,14 @@ internal object LocalSchedulesCodec {
         require(order.distinct().size == order.size)
         require(ScheduleOrigin.MANUAL !in order || manual != null)
         require(ScheduleOrigin.ICS !in order || ics != null)
+        require(ScheduleOrigin.TABLE !in order || table != null)
         manual?.let { require(it.lessons.isEmpty()) }
         ics?.let { require(it.lessons.isNotEmpty()) }
-        for ((semester, lessons, rules) in listOfNotNull(manual, ics)) {
+        table?.let {
+            require(it.lessons.size in 1..1024 && it.lessons.toSet().size == it.lessons.size)
+            require(it.lessons.all { row -> row.name.validTableField() && row.place.validTableField() })
+        }
+        for ((semester, lessons, rules) in tables) {
             require(calendar.containsStart(term, semester.firstMonday) && semester.teachingWeeks in 1..30)
             require(lessons.size <= MAX_ITEMS && rules.size <= MAX_ITEMS)
             val endExclusive = semester.firstMonday.plusWeeks(semester.teachingWeeks.toLong())

@@ -5,7 +5,11 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeParseException
 
-enum class ScheduleOrigin(val title: String) { SCHOOL("教务系统"), MANUAL("手动课表"), ICS("ICS 课表") }
+enum class ScheduleOrigin(val title: String) {
+    SCHOOL("教务系统"), MANUAL("手动课表"), ICS("ICS 课表"), TABLE("表格课表");
+
+    val imported get() = this == ICS || this == TABLE
+}
 
 /** Original records retain their own week numbers, identifiers and rule ownership. */
 data class MergedLesson(
@@ -32,7 +36,7 @@ interface MergedSchedule {
  *
  * @param updatedAt 数据写入本地缓存的时间（毫秒）；[fromCache] 为 true 表示本次展示的是缓存
  * @param error 后台刷新失败时的原因（有缓存时只作为小字提示，不阻断展示）
- * @param localRules 手动或 ICS 课表的规则快照。修改规则时创建新的读取结果，不能原地修改列表或周次集合。
+ * @param localRules 本地来源的规则快照。修改规则时创建新的读取结果，不能原地修改列表或周次集合。
  */
 data class ScheduleLoadResult(
     val schedule: ScheduleIndex,

@@ -112,7 +112,7 @@ private fun TermSources(
         val damage = broken
         if (confirmReset && damage != null && active) ActionDialog(
             "重置本学期的本地课表？",
-            "这会清除本学期的手动课表、ICS 课表及其规则。教务课表不受影响。如有可用的新备份，建议先尝试恢复。",
+            "这会清除本学期的手动课表、ICS 课表、表格课表及其规则。教务课表不受影响。如有可用的新备份，建议先尝试恢复。",
             "重置", onDismiss = { confirmReset = false },
         ) {
             confirmReset = false
@@ -207,6 +207,22 @@ private fun TermSources(
                             subtitle = "创建后点课表空格，或在「规则」中添加自定义课程。",
                             onClick = if (interactive) ({ save { model.createManual(before, semester) } }) else null,
                         )
+                    }
+                }
+            } else if (page.origin == ScheduleOrigin.TABLE) {
+                SubPageScaffold("导入表格课表", back) {
+                    SourceChangedNotice(stale, editing = true, reload = ::refresh)
+                    settings()
+                    val merge = before.order.size > 1
+                    RuleHint(
+                        if (merge) "将表格加入已有来源的末尾，保留原有排序。可在「合并来源」中调整或移除。"
+                        else "导入后使用这份课表，保留原有来源和规则。可在「课表来源」中切换回去或合并显示。"
+                    )
+                    ScheduleTableImport(
+                        semester, interactive,
+                        submitLabel = if (merge) "导入并加入合并" else "导入并使用表格课表",
+                    ) { rows ->
+                        if (editor === page) save { model.importTable(before, semester, rows) }
                     }
                 }
             } else {

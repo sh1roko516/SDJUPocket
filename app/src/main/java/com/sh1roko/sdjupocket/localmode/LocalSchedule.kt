@@ -19,6 +19,7 @@ import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
 import java.io.File
 import java.io.FileNotFoundException
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,10 +36,21 @@ internal class LocalSchedule(
     val courses: List<ScheduleRule> = emptyList(),
     val imported: List<ImportedLesson> = emptyList(),
     val error: String? = null,
+    val table: List<ImportedLesson> = emptyList(),
+    val tableEnabled: Boolean = table.isNotEmpty(),
 ) {
     private val calendar = localCalendar()
-    val index = LocalTimetable(semester ?: Semester.Legacy, imported).index(calendar)
+    // Merge only exact file duplicates. Hand-entered rules keep their own edit identity.
+    private val sourceLabels = buildMap<ImportedLesson, String> {
+        imported.forEach { put(it, "ICS") }
+        if (tableEnabled) table.forEach { put(it, if (it in this) "ICS、表格" else "表格") }
+    }
+    val index = LocalTimetable(semester ?: Semester.Legacy, sourceLabels.keys.toList()).index(calendar)
     val rules = ScheduleRules(courses, index.semester, calendar)
+
+    fun fileSource(entry: ScheduleEntry): String? = if (entry.customId != null) null else sourceLabels[ImportedLesson(
+        LocalDate.parse(entry.date), entry.name, entry.place, LocalTime.parse(entry.startTime), LocalTime.parse(entry.endTime),
+    )]
 
     fun entries(date: LocalDate): List<ScheduleEntry> =
         if (semester == null || semester.weekOf(date) !in 1..semester.teachingWeeks) emptyList()
@@ -47,21 +59,42 @@ internal class LocalSchedule(
     fun canUse(term: Semester) =
         term.teachingWeeks in 1..30 && term.firstMonday.year in 1900..2200 &&
             courses.all { rule -> rule.weeks.all { it in 1..term.teachingWeeks } } &&
-            imported.all { term.weekOf(it.date) in 1..term.teachingWeeks }
+            imported.all { term.weekOf(it.date) in 1..term.teachingWeeks } &&
+            table.all { term.weekOf(it.date) in 1..term.teachingWeeks }
+
+    private fun changed(
+        term: Semester? = semester,
+        next: List<ScheduleRule> = courses,
+        ics: List<ImportedLesson> = imported,
+        rows: List<ImportedLesson> = table,
+        enabled: Boolean = tableEnabled,
+    ) = LocalSchedule(term, next, ics, table = rows, tableEnabled = enabled)
 
     fun moveTo(term: Semester): LocalSchedule {
         require(canUse(term))
-        return LocalSchedule(term, courses.map { it.copy(term = term.firstMonday.toString()) }, imported)
+        return changed(term, courses.map { it.copy(term = term.firstMonday.toString()) })
     }
 
     fun replace(course: ScheduleRule): LocalSchedule {
         val next = courses.filterNot { it.customId == course.customId } + course
-        return LocalSchedule(semester, next, imported)
+        return changed(next = next)
     }
 
-    fun remove(id: String) = LocalSchedule(semester, courses.filterNot { it.customId == id }, imported)
+    fun remove(id: String) = changed(next = courses.filterNot { it.customId == id })
 
-    fun withCalendar(lessons: List<ImportedLesson>) = LocalSchedule(semester, courses, lessons)
+    fun withCalendar(lessons: List<ImportedLesson>) = changed(ics = lessons)
+
+    fun importTable(lessons: List<ImportedLesson>): LocalSchedule {
+        require(table.isEmpty() && lessons.isNotEmpty())
+        return changed(rows = lessons, enabled = true)
+    }
+
+    fun showTable(enabled: Boolean): LocalSchedule {
+        require(table.isNotEmpty())
+        return changed(enabled = enabled)
+    }
+
+    fun removeTable() = changed(rows = emptyList(), enabled = false)
 
     fun encode(): String {
         val term = requireNotNull(semester)
@@ -72,7 +105,11 @@ internal class LocalSchedule(
                 active = ScheduleOrigin.MANUAL,
                 manual = LocalTimetable(term, rules = courses),
                 ics = imported.takeIf { it.isNotEmpty() }?.let { LocalTimetable(term, lessons = it) },
-                overlays = if (imported.isEmpty()) emptyList() else listOf(ScheduleOrigin.ICS),
+                table = table.takeIf { it.isNotEmpty() }?.let { LocalTimetable(term, lessons = it) },
+                overlays = buildList {
+                    if (imported.isNotEmpty()) add(ScheduleOrigin.ICS)
+                    if (tableEnabled) add(ScheduleOrigin.TABLE)
+                },
             ),
             calendar,
         )
@@ -88,11 +125,18 @@ internal class LocalSchedule(
             val manual = requireNotNull(data.manual)
             val ics = data.ics
             require(data.active == ScheduleOrigin.MANUAL)
-            require(data.overlays == if (ics == null) emptyList() else listOf(ScheduleOrigin.ICS))
-            require(ics == null || (ics.semester == manual.semester && ics.rules.isEmpty()))
+            val tableEnabled = ScheduleOrigin.TABLE in data.overlays
+            require(data.overlays == buildList {
+                if (ics != null) add(ScheduleOrigin.ICS)
+                if (tableEnabled) add(ScheduleOrigin.TABLE)
+            })
+            require(listOfNotNull(ics, data.table).all { it.semester == manual.semester && it.rules.isEmpty() })
             require(calendar.current(manual.semester.firstMonday) == term && term.startYear in 1899..2200)
             require(manual.semester.firstMonday.year in 1900..2200 && manual.rules.all { it.kind == RuleKind.Add })
-            return LocalSchedule(manual.semester, manual.rules, ics?.lessons.orEmpty())
+            return LocalSchedule(
+                manual.semester, manual.rules, ics?.lessons.orEmpty(),
+                table = data.table?.lessons.orEmpty(), tableEnabled = tableEnabled,
+            )
         }
     }
 }

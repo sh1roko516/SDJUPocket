@@ -334,6 +334,8 @@ private fun RuleSources(
     }
 }
 
+private val ScheduleOrigin.importLabel get() = if (this == ScheduleOrigin.TABLE) "表格" else "ICS "
+
 @Composable
 private fun RuleList(
     state: ScheduleUiState, busy: Boolean, onBack: () -> Unit,
@@ -341,7 +343,7 @@ private fun RuleList(
 ) {
     var picking by rememberSaveable(state.origin, state.term) { mutableStateOf(false) }
     val manual = state.origin == ScheduleOrigin.MANUAL
-    val imported = state.origin == ScheduleOrigin.ICS
+    val imported = state.origin.imported
     val rules = state.rules.items
     SubPageScaffold("课表规则", onBack) {
         SettingsSection("${state.term.label} · ${state.origin.title}") {
@@ -353,10 +355,14 @@ private fun RuleList(
         }
         SettingsReveal(picking && !manual) {
             val names = remember(state.schedule) { state.schedule.courseNames() }
-            SettingsSection(if (imported) "选择 ICS 课程" else "选择教务课程") {
+            val label = when (state.origin) {
+                ScheduleOrigin.TABLE -> "表格课程"
+                ScheduleOrigin.ICS -> " ICS 课程"
+                else -> "教务课程"
+            }
+            SettingsSection("选择$label") {
                 if (names.isEmpty()) {
-                    if (imported) SettingsRow("暂无 ICS 课程", subtitle = "请在教学日历中检查课表来源")
-                    else SettingsRow("暂无教务课程", subtitle = "请先刷新课表")
+                    SettingsRow("暂无$label", subtitle = if (imported) "请在教学日历中检查课表来源" else "请先刷新课表")
                 }
                 PagedRuleRows(names) { i, name ->
                     if (i != 0) SettingsRowDivider()
@@ -378,6 +384,7 @@ private fun RuleList(
                 ScheduleOrigin.SCHOOL -> "规则只影响本机课表，刷新教务数据后仍然有效。"
                 ScheduleOrigin.MANUAL -> "添加自定义课程后，可在这里修改时间、调整周次或停用课程。"
                 ScheduleOrigin.ICS -> "规则只作用于本学期的 ICS 课表。重新导入会清空这些规则。"
+                ScheduleOrigin.TABLE -> "规则只作用于本学期的表格课表。切换来源时保留，删除表格课表时一起清除。"
             })
             PagedRuleRows(rules) { i, rule ->
                 key(rule.id) {
@@ -451,7 +458,7 @@ private fun CourseDetails(
     // The cell already fixes the week and weekday. Single-occurrence rules use the original
     // title and starting slot, ignoring actual times, place and span. Additions have their own ID.
     val ambiguous = remember(state.origin, entries) {
-        if (state.origin != ScheduleOrigin.ICS) emptySet() else entries.asSequence()
+        if (!state.origin.imported) emptySet() else entries.asSequence()
             .filter { it.customId == null }
             .groupingBy { it.originalName to it.slot }
             .eachCount().filterValues { it > 1 }.keys
@@ -464,14 +471,14 @@ private fun CourseDetails(
         if (entries.size > 1) RuleHint("这一格有 ${entries.size} 次课，实际时间见下方。")
         PagedRuleRows(entries, pageSize = 4) { _, entry ->
             val custom = entry.customId?.let { id -> state.rules.items.find { it.customId == id } }
-            val imported = custom == null && state.origin == ScheduleOrigin.ICS
+            val imported = custom == null && state.origin.imported
             val singleAllowed = !imported || (entry.originalName to entry.slot) !in ambiguous
             val weeks = remember(state.schedule, entry, custom) {
                 custom?.weeks ?: state.schedule.weeksOf(entry.originalName, date.dayOfWeek.value, entry.slot)
             }
             val source = when {
                 custom != null -> "自定义课程"
-                imported -> "ICS 课程"
+                imported -> "${state.origin.importLabel}课程"
                 else -> "教务课程"
             }
             val lesson = originals?.firstOrNull { it.originals[state.origin] == entry }
@@ -486,12 +493,12 @@ private fun CourseDetails(
                 SettingsRow("上课地点", subtitle = entry.place.ifBlank { "未填写" })
                 val arrangement = when {
                     custom != null -> "上课周次"
-                    imported -> "ICS 周次 · 同名、同星期和起始节次"
+                    imported -> "${state.origin.importLabel}周次 · 同名、同星期和起始节次"
                     else -> "教务安排 · 同一时段"
                 }
                 SettingsRow(arrangement, subtitle = weekText(weeks))
                 if (entry.originalName != entry.name) {
-                    SettingsRow(if (imported) "ICS 原名" else "教务名称", subtitle = entry.originalName)
+                    SettingsRow(if (imported) "${state.origin.importLabel}原名" else "教务名称", subtitle = entry.originalName)
                 }
                 if (entry.teacher.isNotBlank()) SettingsRow("教师", subtitle = entry.teacher)
                 if (entry.note.isNotBlank()) SettingsRow("备注", subtitle = entry.note)

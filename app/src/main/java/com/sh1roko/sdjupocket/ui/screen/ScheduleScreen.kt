@@ -239,7 +239,7 @@ fun ScheduleScreen(
                 }
                 state.refreshing -> "正在刷新…"
                 state.origin == ScheduleOrigin.MANUAL -> "手动课表 · 点击空白格添加课程"
-                state.origin == ScheduleOrigin.ICS -> "ICS 课表 · 课程详情中可查看实际时间"
+                state.origin.imported -> "${state.origin.title} · 课程详情中可查看实际时间"
                 schoolCache -> "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt, school.zone)
                 else -> null
             }

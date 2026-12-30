@@ -7,6 +7,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.repository.SourceEdit
 import com.sh1roko.sdjupocket.features.schedule.IcsImport
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
+import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -231,6 +232,9 @@ class ScheduleViewModel internal constructor(
 
     internal suspend fun importIcs(before: ScheduleSources, semester: Semester, preview: IcsPreview) =
         updateSources(before, SourceEdit.Import(semester, preview.lessons))
+
+    internal suspend fun importTable(before: ScheduleSources, semester: Semester, lessons: List<ImportedLesson>) =
+        updateSources(before, SourceEdit.ImportTable(semester, lessons))
 
     internal suspend fun removeSource(before: ScheduleSources, origin: ScheduleOrigin) =
         updateSources(before, SourceEdit.Remove(origin))

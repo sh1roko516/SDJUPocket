@@ -82,7 +82,7 @@ internal class LocalScheduleArchive(
         val term = calendar.parseKey(course.term.removePrefix(LocalSchedulesCodec.PREFIX)) ?: return null
         return try {
             val data = LocalSchedulesCodec.decode(term, course.payload, calendar)
-            if (listOfNotNull(data.manual, data.ics).any { table -> table.rules.any { it.updatedAt > latest } }) {
+            if (data.tables.any { table -> table.rules.any { it.updatedAt > latest } }) {
                 return null
             }
             // Restore only the normalized fields understood by this version.

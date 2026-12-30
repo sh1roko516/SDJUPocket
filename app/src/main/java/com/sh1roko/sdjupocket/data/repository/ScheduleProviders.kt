@@ -25,6 +25,11 @@ internal sealed class ScheduleProvider(val origin: ScheduleOrigin) {
         override fun write(data: LocalSchedules, table: LocalTimetable?) = data.copy(ics = table)
     }
 
+    object Table : Local(ScheduleOrigin.TABLE) {
+        override fun read(data: LocalSchedules) = data.table
+        override fun write(data: LocalSchedules, table: LocalTimetable?) = data.copy(table = table)
+    }
+
     fun registration(unavailable: String? = null) = ProviderCatalog.Entry(origin, this, unavailable)
 }
 
@@ -33,6 +38,7 @@ internal sealed interface SourceEdit {
     data class Select(val origin: ScheduleOrigin) : SourceEdit
     data class CreateManual(val semester: Semester) : SourceEdit
     data class Import(val semester: Semester, val lessons: List<ImportedLesson>) : SourceEdit
+    data class ImportTable(val semester: Semester, val lessons: List<ImportedLesson>) : SourceEdit
     data class Remove(val origin: ScheduleOrigin) : SourceEdit
 }
 
@@ -93,6 +99,13 @@ internal class ScheduleProviders(vararg entries: ProviderCatalog.Entry<ScheduleO
             require(edit.lessons.isNotEmpty()) { "请先导入有效的课程" }
             provider.write(data, LocalTimetable(edit.semester, edit.lessons)).include(provider.origin)
         }
+        is SourceEdit.ImportTable -> {
+            val provider = ScheduleProvider.Table
+            requireProvider(provider.origin)
+            require(provider.read(data) == null) { "请先移除旧表格课表，再导入新表格" }
+            require(edit.lessons.isNotEmpty()) { "请先导入有效的课程" }
+            provider.write(data, LocalTimetable(edit.semester, edit.lessons)).include(provider.origin)
+        }
         is SourceEdit.Remove -> {
             require(edit.origin !in data.order) { "请先切换到其他课表" }
             val provider = catalog[edit.origin]?.provider as? ScheduleProvider.Local
@@ -107,6 +120,7 @@ internal class ScheduleProviders(vararg entries: ProviderCatalog.Entry<ScheduleO
             ScheduleProvider.School.registration(),
             ScheduleProvider.Manual.registration(),
             ScheduleProvider.Ics.registration(),
+            ScheduleProvider.Table.registration(),
         )
     }
 }
