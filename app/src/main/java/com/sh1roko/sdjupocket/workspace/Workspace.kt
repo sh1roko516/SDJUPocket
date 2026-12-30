@@ -51,6 +51,11 @@ internal data class PagePreference(val page: String, val origin: SettingsOrigin)
     }
 }
 
+/** Layout belongs to the host and the individual instance, independent of its provider's config. */
+internal enum class CardWidth(val wire: String?) {
+    Auto(null), Full("full"), Half("half"), Left("left"), Right("right"),
+}
+
 internal data class WorkspaceCard(
     val instance: String,
     val type: String,
@@ -59,6 +64,7 @@ internal data class WorkspaceCard(
     val offset: Int = 0,
     val configVersion: Int = VERSION,
     val preferences: SavedCardPreferences? = null,
+    val width: CardWidth = CardWidth.Auto,
 ) {
     val supported: Boolean get() = configVersion == VERSION
     val item: OverviewItem? get() = cardTypes[type]
@@ -136,6 +142,7 @@ internal data class Workspace(
 ) {
     val hasPluginSettings: Boolean get() =
         scheduleView != null || pageSettings.isNotEmpty() || cards.any { it.preferences != null }
+    val hasCardWidths: Boolean get() = cards.any { it.width != CardWidth.Auto }
 
     fun usesPlugins(): Boolean = cards.any { it.visible && it.supported && it.item == null } ||
         actions.any(::validPluginPage) || navigation.values.any { it.targets.any(::validPluginPage) }
@@ -236,6 +243,7 @@ internal data class WorkspaceState(
     val hasPluginSettings: Boolean get() = workspaces.any { it.hasPluginSettings }
     val hasNavigation: Boolean get() = workspaces.any { it.navigation.isNotEmpty() }
     val hasScheduleView: Boolean get() = workspaces.any { it.scheduleView != null }
+    val hasCardWidths: Boolean get() = workspaces.any { it.hasCardWidths }
 
     /** Page edits bypass the workspace draft, so they also advance its revision for restore/merge. */
     fun configurePage(slot: PageCardKey, preferences: SavedCardPreferences?): WorkspaceState {
