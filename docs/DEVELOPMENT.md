@@ -738,6 +738,12 @@ git diff
 
 ## 扩展目录与更新
 
+「扩展管理 → 版本管理」按本机记录汇总各来源。[版本判断](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginReleasePlan.kt)复用目录的安装限制。当前安装是否被隔离、所选渠道能否升级、上个包能否回滚分别判断。目录展示的安全下限与撤回版本跨渠道合并，升级候选仍只取所选渠道。索引变更比较按 ID 与渠道配对，忽略逐包签名和更新时间的变化。重新签发目录仍要核对来源、序号、有效期与历史安全记录。
+
+发布者可在[独立 SDK](https://github.com/sh1roko516/SDJUPocket-SDK) 0.8.0 或更新版本中运行 `python sdk/sdplugin preflight dist/index.json --host-api 6 --previous history/index.json --json`。首次发布省略 `--previous`。签名目录可加 `--fingerprint` 和通过独立渠道核对的当前发布者公钥指纹。检查 `compatible`、`policyChanged` 与 `previousBlocked`，同时复核授权变化。签名只验证所用公钥对应的发布者，未指定指纹时还需独立确认来源。
+
+[官方组件仓库](https://github.com/sh1roko516/SDJUPocket-Components)还提供 `python -B tools/release.py plan --json`，供签名前比较渠道、已有版本和随应用提供的恢复包。首次发行后，指定 `--previous` 并传入上次发布的签名索引。预演、签后预检和手机导入是三个独立检查点。离线工具无法确认用户手机上是否还保有可回滚的文件。应用构建继续使用锁定的 SDK 输入，不依赖同级工作分支。
+
 官方组件和社区插件使用相同的 SDK、API、清单、包格式、权限、存储与渲染流程。签名只用于确认来源，不能增加插件的能力。社区发布者可以用[同一份工具](https://github.com/sh1roko516/SDJUPocket-SDK/blob/5b75fce4e081846caa5dc312786acba32611e62f/sdk/catalog/README.md)生成免签 JSON，也可用自己的密钥签名。目录身份、应用正式签名和 CI 签名分别管理。扩展包仅允许现有声明式协议，不能加载 JVM、原生库或脚本。
 
 | 入口 | 确认来源的方法 | 升级与恢复 |
