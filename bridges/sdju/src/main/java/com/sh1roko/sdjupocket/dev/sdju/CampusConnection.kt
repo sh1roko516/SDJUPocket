@@ -13,6 +13,7 @@ import com.sh1roko.sdjupocket.data.model.campusTimeZone
 import com.sh1roko.sdjupocket.data.remote.cas.CasClient
 import com.sh1roko.sdjupocket.data.remote.jwgl.JwglClient
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.LocalDate
@@ -42,6 +43,7 @@ interface CampusConnection {
         profile: String,
         session: String,
         params: Map<String, String>,
+        cacheOnly: Boolean = false,
         publish: (() -> Unit) -> Unit,
     ): String
 }
@@ -78,6 +80,7 @@ internal class SdjuConnection(
     private val fetch: suspend (String, YearMonth) -> String,
     private val seal: (String, String) -> String,
     private val open: (String, String) -> String,
+    private val now: () -> Long = System::currentTimeMillis,
     private val today: () -> LocalDate = { LocalDate.now(campusTimeZone) },
 ) : CampusConnection {
     override val records = object : ProtectedRecords {
@@ -115,7 +118,8 @@ internal class SdjuConnection(
     }
 
     override suspend fun week(
-        profile: String, session: String, params: Map<String, String>, publish: (() -> Unit) -> Unit,
+        profile: String, session: String, params: Map<String, String>,
+        cacheOnly: Boolean, publish: (() -> Unit) -> Unit,
     ): String {
         require(params.keys == setOf("week", "term", "refresh"))
         val week = params.getValue("week").toInt()
@@ -138,12 +142,19 @@ internal class SdjuConnection(
         if (!refresh && file.isFile) {
             val cached = try {
                 require(file.length() in 1L..2_000_000L)
-                SdjuScheduleFormat.decode(term, open(file.readText(), owner))
+                val payload = open(file.readText(), owner)
+                // Dev 46 stored just the timetable JSON. Do not infer a fetch time from
+                // reading or moving that file. New snapshots authenticate both fields.
+                val stamp = payload.substringBefore('\n', "").toLongOrNull()
+                val data = if (stamp == null) payload else payload.substringAfter('\n')
+                SdjuScheduleFormat.decode(term, data) to stamp
             } catch (_: Exception) {
                 null
             }
-            if (cached != null) return cached.project(term, week, choices)
+            if (cached != null) return cached.first.project(term, week, choices, cached.second)
         }
+        // Prefetch is read-only even if a provider explicitly asks for a refresh.
+        if (cacheOnly) throw IOException("No local timetable")
         val token = try {
             val login = credential(session)
             require(login.length() in 1L..65_536L)
@@ -159,10 +170,11 @@ internal class SdjuConnection(
         } catch (_: SchoolScheduleError) {
             throw SemesterUnavailable()
         }
-        val result = doc.index.project(term, week, choices)
+        val updatedAt = now()
+        val result = doc.index.project(term, week, choices, updatedAt)
         val compact = SdjuScheduleFormat.compactLegacy(term, doc.payload)
         if (compact != null) {
-            val encrypted = seal(compact, owner)
+            val encrypted = seal("$updatedAt\n$compact", owner)
             currentCoroutineContext().ensureActive()
             publish { file.replace(encrypted) }
         }
@@ -174,7 +186,9 @@ internal class SdjuConnection(
 private val spacing = Regex("""[\s\p{Z}]+""")
 private fun String.displayLabel() = replace(spacing, " ").trim()
 
-private fun ScheduleIndex.project(term: AcademicTerm, week: Int, choices: List<AcademicTerm>): String {
+private fun ScheduleIndex.project(
+    term: AcademicTerm, week: Int, choices: List<AcademicTerm>, updatedAt: Long?,
+): String {
     if (week !in 1..totalWeeks || totalWeeks > 30) throw SemesterUnavailable()
     val lessons = JSONArray()
     val counts = JSONArray()
@@ -201,10 +215,14 @@ private fun ScheduleIndex.project(term: AcademicTerm, week: Int, choices: List<A
         .put("week", week).put("weeks", totalWeeks)
         .put("start", semester.firstMonday.toString())
         .put("counts", counts).put("lessons", lessons)
+    if (updatedAt != null) reply.put("updatedAt", updatedAt)
     val catalog = courseNames().map { it.displayLabel() }.distinct()
     if (catalog.size <= 100 && catalog.all { it.length in 1..80 }) {
         val names = JSONArray(catalog)
-        if (names.toString().encodeToByteArray().size <= 4096) reply.put("catalog", names)
+        // The school projection is quoted once by the service bridge. Keep the optional
+        // list within the envelope even for labels containing escaped punctuation.
+        reply.put("catalog", names)
+        if (JSONObject.quote(reply.toString()).encodeToByteArray().size > 32 * 1024 - 128) reply.remove("catalog")
     }
     return reply.toString()
 }

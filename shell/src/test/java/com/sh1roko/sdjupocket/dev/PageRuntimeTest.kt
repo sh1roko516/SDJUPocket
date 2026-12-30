@@ -7,7 +7,11 @@ import com.sh1roko.sdjupocket.extensions.PluginJson
 import com.sh1roko.sdjupocket.platform.runtime.PageEvent
 import com.sh1roko.sdjupocket.platform.runtime.PageNode
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +35,98 @@ class PageRuntimeTest {
     }
 
     private fun count() = ServiceStore(dir.root).begin().get(owner.digest, "count")
+
+    private fun timetable(week: Int) = """{"op":"render","title":"课表","state":"$week","sections":[
+        {"id":"main","title":"","nodes":[
+        {"id":"week","type":"pager","label":"第$week 周","index":$week,"count":3},
+        {"id":"grid","type":"grid","presentation":"timetable","label":"课表",
+         "columns":["周一"],"rows":["1"],"cells":[]}]}]}""".encodeToByteArray()
+
+    @Test fun preparingANeighbourDoesNotPublishWritesOrReplayTheTurn() = runBlocking {
+        var calls = 0
+        val runtime = ServiceRuntime(shelf) { _, _, exchange ->
+            if (++calls == 1) exchange(timetable(1)) else {
+                exchange(write)
+                exchange(timetable(2))
+            }
+            ack
+        }
+        val first = runtime.run(owner) as Page
+        assertNull(runtime.prepareTurn(owner, PageInteraction(first, PageEvent("week", "previous"))))
+        assertNull(runtime.prepareTurn(owner, PageInteraction(first, PageEvent("week", "open"))))
+        val event = PageEvent("week", "next")
+        val staged = requireNotNull(runtime.prepareTurn(owner, PageInteraction(first, event)))
+        assertEquals(2, staged.target.pager.index)
+        assertNull(count())
+        assertFalse(staged.matches(owner, PageInteraction(first, PageEvent("week", "open"))))
+        assertSame(staged.page, runtime.run(owner, PageInteraction(first, event), prepared = staged))
+        assertEquals(2, calls)
+        assertEquals("1", count())
+    }
+
+    @Test fun obsoleteNeighboursCannotOverwriteNewerServiceDataOrSurviveRevocation() = runBlocking {
+        var calls = 0
+        val runtime = ServiceRuntime(shelf) { _, _, exchange ->
+            if (++calls == 2) exchange(write)
+            exchange(timetable(if (calls == 1) 1 else 2))
+            ack
+        }
+        val turn = PageInteraction(runtime.run(owner) as Page, PageEvent("week", "next"))
+        val prepared = requireNotNull(runtime.prepareTurn(owner, turn))
+        ServiceStore(dir.root).begin().apply { set(owner.digest, "count", "2") }.commit()
+        assertNotSame(prepared.page, runtime.run(owner, turn, prepared = prepared))
+        assertEquals(3, calls)
+        assertEquals("2", count())
+        val pending = requireNotNull(runtime.prepareTurn(owner, turn))
+        shelf.clearData(owner)
+        assertFalse(pending.current())
+        assertEquals(Failure.STALE, runtime.run(owner, turn, prepared = pending))
+        assertNull(count())
+    }
+
+    @Test fun speculativeWorkRequiresTheExactNeighbourAndDisallowsEvents() = runBlocking {
+        val first = ServiceRuntime(shelf) { _, _, exchange ->
+            exchange(timetable(1))
+            ack
+        }.run(owner) as Page
+        val turn = PageInteraction(first, PageEvent("week", "next"))
+        for (invalid in listOf(false, true)) {
+            val runtime = ServiceRuntime(shelf) { _, _, exchange ->
+                exchange(write)
+                if (invalid) exchange("""{"op":"poll","capability":"demo.books.read@1","topic":"read"}""".encodeToByteArray())
+                exchange(timetable(if (invalid) 2 else 3))
+                ack
+            }
+            assertNull(runtime.prepareTurn(owner, turn))
+            assertNull(count())
+        }
+    }
+
+    @Test fun foregroundTurnCancelsOtherWorkerAndReleasesBothPreviews() = runBlocking {
+        var calls = 0
+        val slow = CompletableDeferred<Unit>()
+        val runtime = ServiceRuntime(shelf) { _, _, exchange ->
+            when (++calls) {
+                1 -> exchange(timetable(2))
+                2 -> { exchange(write); exchange(timetable(3)) }
+                else -> { slow.complete(Unit); awaitCancellation() }
+            }
+            ack
+        }
+        val current = runtime.run(owner) as Page
+        val window = PagerWindow()
+        val read = launch { window.populate(runtime, owner, current) }
+        withTimeout(5_000L) { slow.await() }
+        assertEquals(3, window[3]?.pager?.index)
+        val turn = PageInteraction(current, PageEvent("week", "next"))
+        val pending = requireNotNull(window.take(owner, turn))
+        withTimeout(2_000L) { read.join() }
+        assertNull(window[1])
+        assertNull(window[3])
+        assertNull(count())
+        assertSame(pending.page, runtime.run(owner, turn, prepared = pending))
+        assertEquals("1", count())
+    }
 
     @Test fun pageHasPrivateStateAndPatchesOnlyTheTarget() = runBlocking {
         var calls = 0

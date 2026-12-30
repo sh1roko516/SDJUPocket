@@ -10,8 +10,8 @@
 
 enum { OK = 0, SCRIPT_ERROR = 1, TIMEOUT = 2, RESOURCE_LIMIT = 3, BAD_RESULT = 4 };
 enum {
-    MAX_SCRIPT = 128 * 1024, MAX_SETTINGS = 16 * 1024, MAX_RESULT = 4096,
-    MAX_SERVICE_INPUT = 32 * 1024, MAX_MESSAGE = 16 * 1024, MAX_CALLS = 32, MAX_JOBS = 1024,
+    MAX_SCRIPT = 128 * 1024, MAX_SETTINGS = 16 * 1024, MAX_RESULT = 4096, MAX_SERVICE_REPLY = 12 * 1024,
+    MAX_SERVICE_INPUT = 32 * 1024, MAX_MESSAGE = 16 * 1024, MAX_RESPONSE = 32 * 1024, MAX_CALLS = 32, MAX_JOBS = 1024,
     HEAP_LIMIT = 8 * 1024 * 1024, STACK_LIMIT = 384 * 1024,
     TIME_LIMIT_NS = 400 * 1000 * 1000
 };
@@ -127,7 +127,7 @@ static JSValue exchange(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     const Bridge *bridge = budget->bridge;
     JNIEnv *env = bridge->env;
     jbyteArray request = NULL, response = NULL;
-    jbyte buffer[MAX_MESSAGE];
+    jbyte buffer[MAX_RESPONSE];
     size_t size;
     JSValue value = JS_UNDEFINED;
     int status = SCRIPT_ERROR;
@@ -160,7 +160,7 @@ static JSValue exchange(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     budget->deadline += end - start;
     if ((*env)->ExceptionCheck(env) || !response) goto finish;
     jsize length = (*env)->GetArrayLength(env, response);
-    if (length <= 0 || length > MAX_MESSAGE) {
+    if (length <= 0 || length > MAX_RESPONSE) {
         status = BAD_RESULT;
         goto finish;
     }
@@ -243,7 +243,7 @@ static int evaluate(JSContext *ctx, const char *source, size_t script_size,
         JS_FreeValue(ctx, result);
         result = resolved;
     }
-    status = copy_text(ctx, result, out, size, MAX_RESULT);
+    status = copy_text(ctx, result, out, size, budget->bridge ? MAX_SERVICE_REPLY : MAX_RESULT);
 
 finish:
     JS_FreeValue(ctx, result);
@@ -283,7 +283,7 @@ static int run_once(const char *source, size_t script_size, const char *json,
 }
 
 static jbyteArray execute(JNIEnv *env, jbyteArray script, jbyteArray input, const Bridge *bridge) {
-    jbyte output[1 + MAX_RESULT] = { SCRIPT_ERROR };
+    jbyte output[1 + MAX_SERVICE_REPLY] = { SCRIPT_ERROR };
     size_t length = 0;
     jsize a = script ? (*env)->GetArrayLength(env, script) : 0;
     jsize b = input ? (*env)->GetArrayLength(env, input) : 0;

@@ -30,6 +30,8 @@ internal const val INVOKE = EXECUTE + 2
 internal const val REQUEST = EXECUTE + 3
 internal const val RESPONSE = EXECUTE + 4
 internal const val MESSAGE_LIMIT = 16 * 1024
+// A 12 KiB service reply may need quoting when carried in a bridge response.
+internal const val RESPONSE_LIMIT = 32 * 1024
 // The outer limit includes waiting for a nested, authenticated school request and process startup.
 // The native JS execution budget is unchanged. Keep its wall deadline inside the worker watchdog.
 internal const val SERVICE_TIMEOUT_MS = 27_000L
@@ -81,7 +83,7 @@ open class ComputeService : Service() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             if (code == RESPONSE) {
                 data.enforceInterface(PROTOCOL)
-                if (data.dataAvail() !in 5..MESSAGE_LIMIT + 4) return false
+                if (data.dataAvail() !in 5..RESPONSE_LIMIT + 4) return false
                 val bytes = data.createByteArray() ?: return false
                 return data.dataAvail() == 0 && bridge?.accept(bytes) == true
             }
@@ -110,7 +112,8 @@ open class ComputeService : Service() {
                 val message = Parcel.obtain()
                 try {
                     message.writeInterfaceToken(PROTOCOL)
-                    message.writeByteArray(if (result.size in 1..ComputeResult.MAX_REPLY) result else byteArrayOf(4))
+                    val cap = if (code == INVOKE) ComputeResult.SERVICE_REPLY else ComputeResult.MAX_REPLY
+                    message.writeByteArray(if (result.size in 1..cap) result else byteArrayOf(4))
                     callback.transact(COMPLETE, message, null, IBinder.FLAG_ONEWAY)
                 } catch (_: RemoteException) {
                     // The caller left the page.

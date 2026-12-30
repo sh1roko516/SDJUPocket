@@ -16,6 +16,7 @@ class SdjuConnectionTest {
     @get:Rule val dir = TemporaryFolder()
     private val months = mutableListOf<YearMonth>()
     private val query = mapOf("week" to "1", "term" to "", "refresh" to "0")
+    private var clock = 1_812_345_678_900L
     private var offGrid = false
     private var expired = false
     private var unavailable = false
@@ -42,6 +43,7 @@ class SdjuConnectionTest {
             // Stub the device cipher so tests can verify account / session binding on the JVM.
             seal = { value, owner -> "$owner:" + value.reversed() },
             open = { blob, owner -> require(blob.startsWith("$owner:")); blob.removePrefix("$owner:").reversed() },
+            now = { clock },
             today = { LocalDate.of(2026, 10, 10) },
         )
     }
@@ -74,6 +76,30 @@ class SdjuConnectionTest {
             runBlocking { read(query + ("refresh" to "1")) }
         }
         assertEquals("2026-09-14", read().getString("start"))
+    }
+
+    @Test fun prefetchNeverFetchesOrPublishesAndCacheRetainsTheOriginalFetchTime() = runBlocking {
+        suspend fun peek(params: Map<String, String> = query) = JSONObject(
+            campus.week("profile-A", "one", params, cacheOnly = true) { error("Prefetch wrote a term") },
+        )
+        campus.login("A", "test")("profile-A", "one")
+        assertThrows(java.io.IOException::class.java) { runBlocking { peek() } }
+        assertTrue(months.isEmpty())
+        val first = read().getLong("updatedAt")
+        assertEquals(clock, first)
+        clock += 120_000
+        assertEquals(first, peek(query + ("week" to "2")).getLong("updatedAt"))
+        assertThrows(java.io.IOException::class.java) { runBlocking { peek(query + ("refresh" to "1")) } }
+        assertEquals(1, months.size)
+        assertEquals(clock, read(query + ("refresh" to "1")).getLong("updatedAt"))
+        assertEquals(clock, peek().getLong("updatedAt"))
+        val archive = File(dir.root, "profile-A/2026-2027-1.term")
+        val envelope = archive.readText()
+        archive.writeText(envelope.removeSuffix("$clock\n".reversed()))
+        assertFalse(peek().has("updatedAt"))
+        archive.writeText("damaged")
+        assertThrows(java.io.IOException::class.java) { runBlocking { peek() } }
+        assertEquals(2, months.size)
     }
 
     @Test fun nonstandardStartAndDisplayLabelsSurviveAnOfflineRoundTrip() = runBlocking {

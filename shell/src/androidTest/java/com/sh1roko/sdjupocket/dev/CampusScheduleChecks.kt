@@ -11,7 +11,7 @@ internal class FixtureCampus(root: java.io.File) : CampusConnection {
     override fun forgetLogin(session: String) = Unit
 
     override suspend fun week(
-        profile: String, session: String, params: Map<String, String>, publish: (() -> Unit) -> Unit,
+        profile: String, session: String, params: Map<String, String>, cacheOnly: Boolean, publish: (() -> Unit) -> Unit,
     ): String {
         val first = "2026-2027学年第1学期"
         val second = "2026-2027学年第2学期"
@@ -20,10 +20,15 @@ internal class FixtureCampus(root: java.io.File) : CampusConnection {
         val start = if (spring) "2027-02-22" else "2026-09-07"
         val name = if (spring) "春季实训" else "秋季实训"
         val week = params.getValue("week").toInt()
-        val counts = List(18) { "[1,0,0,0,0,0,0]" }.joinToString(",")
+        val counts = List(18) { if (spring && it == 1) "[5,5,5,5,5,5,5]" else "[1,0,0,0,0,0,0]" }.joinToString(",")
+        val lessons = if (spring && week == 2) {
+            (0 until 35).joinToString(",") {
+                """{"day":${it / 5 + 1},"context":"${"课程".repeat(12)}$it","slot":${it % 5 + 1},"span":1,"place":"教学楼 A101"}"""
+            }.also { check(it.encodeToByteArray().size > 4096) }
+        } else """{"day":1,"context":"$name","slot":1,"span":1,"startTime":"08:30","endTime":"09:15","place":"A101"}"""
         return """{"term":"$term","terms":["$first","$second"],"week":$week,"weeks":18,"start":"$start",
             "counts":[$counts],"catalog":["$name","另一周的课"],
-            "lessons":[{"day":1,"context":"$name","slot":1,"span":1,"startTime":"08:30","endTime":"09:15","place":"A101"}]}"""
+            "updatedAt":1798673840000,"lessons":[$lessons]}"""
     }
 }
 
@@ -51,8 +56,13 @@ internal suspend fun verifyCampusSchedule(shelf: ExtensionShelf, runtime: Servic
     val switched = calendar.tap("term", "1")
     check((switched.controls().getValue("calendar") as PageNode.Calendar).start == "2027-02-22")
     val spring = switched.tap("calendar", "4")
-    check(spring.name() == "春季实训" && frame().name() == "春季实训")
+    check(spring.name() == "春季实训")
+    val reopened = frame()
+    check((reopened.controls().getValue("week") as PageNode.Pager).hint.contains("第二学期"))
+    check(spring.controls().getValue("notice").label.contains("更新于"))
     check(spring.tap("rules").tap("pick").controls().values.any { it.label == "另一周的课" })
+    val full = spring.tap("week", "open").tap("calendar", "2")
+    check((full.controls().getValue("grid") as PageNode.Grid).cells.size == 35)
     shelf.allowQuery(adapter, jwglRead, false, sid)
     check(runtime.run(page) == ComputeResult.Failure.SCHOOL_DENIED)
     shelf.useAccount(null)

@@ -237,6 +237,14 @@ function connect(settings, exchange, trial) {
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
+    if (input.kind === "backup" || input.capability === "local.backup@1") {
+      if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
+      const { storage } = connect({}, exchange);
+      const deny = async () => {
+        throw new ServiceError("read_only");
+      };
+      return plugin.backup({ storage: input.payload ? storage : { get: storage.get, set: deny, remove: deny } }, input.payload);
+    }
     const trial = input.kind === "trial" ? { capability: input.capability, called: false } : void 0;
     if (trial && (input.payload !== "" || typeof trial.capability !== "string" || trial.capability.indexOf("@") > 80 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+@[1-9][0-9]{0,3}$/.test(trial.capability))) {
       throw new ServiceError("invalid_trial");
@@ -484,6 +492,8 @@ function period(course3) {
   const time = unusualTime(course3);
   return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time ? " · " + time : "");
 }
+var MAX_WEEKLY_COURSES = 35;
+var MAX_SCHEDULE_REPLY_BYTES = 12 * 1024;
 function check3(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
 }
@@ -533,6 +543,7 @@ function course2(value) {
 function reply2(value, query) {
   const metadata = value;
   const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.updatedAt !== void 0) keys.push("updatedAt");
   if (metadata?.terms !== void 0) keys.push("terms");
   if (metadata?.counts !== void 0) keys.push("counts");
   if (metadata?.catalog !== void 0) keys.push("catalog");
@@ -545,11 +556,12 @@ function reply2(value, query) {
   const weeks = integer3(value.weeks, 30);
   const week = integer3(value.week, weeks);
   if (query) check3(week === query.week);
-  check3(Array.isArray(value.courses) && value.courses.length <= 20);
+  check3(Array.isArray(value.courses) && value.courses.length <= MAX_WEEKLY_COURSES);
   const courses = Array.from(value.courses, course2);
   check3(new Set(courses.map((item) => item.id)).size === courses.length);
   if (query?.term !== void 0) check3(query.term === term);
-  const { terms, counts, catalog } = metadata;
+  const { terms, counts, catalog, updatedAt } = metadata;
+  if (updatedAt !== void 0) integer3(updatedAt, 253402300799999);
   if (catalog !== void 0) {
     check3(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
   }
@@ -569,11 +581,12 @@ function reply2(value, query) {
     weeks,
     week,
     courses,
+    ...updatedAt === void 0 ? {} : { updatedAt },
     ...catalog === void 0 ? {} : { catalog },
     ...terms === void 0 ? {} : { terms },
     ...counts === void 0 ? {} : { counts }
   };
-  check3(utf8Size(JSON.stringify(result)) <= 4096);
+  check3(utf8Size(JSON.stringify(result)) <= MAX_SCHEDULE_REPLY_BYTES);
   return result;
 }
 var scheduleService = {
@@ -710,8 +723,8 @@ function reply3(value, query) {
       for (const row of counts) {
         if (row === null) continue;
         check4(Array.isArray(row) && row.length === 7);
-        for (const day of row) integer4(day, 20, 0);
-        check4(row.reduce((x, y) => x + y, 0) <= 20);
+        for (const day of row) integer4(day, MAX_WEEKLY_COURSES, 0);
+        check4(row.reduce((x, y) => x + y, 0) <= MAX_WEEKLY_COURSES);
       }
     } else {
       check4(data?.op === "rules");
@@ -816,9 +829,17 @@ function cells({ data, custom }) {
     };
   }));
 }
+function freshness({ data, cache }) {
+  if (data.updatedAt === void 0) return cache ? "正在显示本地缓存" : "";
+  const updated = new Date(data.updatedAt);
+  const two = (n) => String(n).padStart(2, "0");
+  const date2 = two(updated.getMonth() + 1) + "-" + two(updated.getDate());
+  const time = two(updated.getHours()) + ":" + two(updated.getMinutes());
+  return (cache ? "本地缓存 · " : "") + "更新于 " + date2 + " " + time;
+}
 function weekly(reply4, notice = "") {
   const { term, start, week, weeks, courses } = reply4.data;
-  const feedback = notice || (reply4.cache ? "正在显示本地缓存" : "");
+  const feedback = notice || freshness(reply4);
   const first = monday(start, week);
   const currentDay = (today() - first) / dayMs;
   const rows = Array.from({ length: Math.max(times.length, ...courses.map((c) => c.last)) }, (_, i) => times[i] ?? "");
@@ -850,30 +871,39 @@ function weekly(reply4, notice = "") {
     actions: ["refresh", "rules"]
   };
 }
-function occupied(reply4, row, col, selected) {
+var conflictPageSize = 20;
+function occupied(reply4, row, col, selected, offset = 0) {
   const list2 = groups(reply4.data, col).find((block) => block.first <= row + 1 && block.last >= row + 1)?.courses ?? [];
   const state = weekState(reply4);
   if (selected === void 0 && list2.length > 1) {
+    check5(Number.isInteger(offset) && offset >= 0 && offset < list2.length && offset % conflictPageSize === 0);
+    const end = offset + conflictPageSize;
     return frame(
-      { ...state, screen: "conflicts", row, col },
+      { ...state, screen: "conflicts", row, col, offset },
       section(
         "conflict_view",
         "课程详情",
         { id: "clashes", type: "text", label: `${days[col]}第 ${row + 1} 节 · 共 ${list2.length} 门课` },
         button("back", "返回周课表")
       ),
-      ...list2.map((entry, i) => section(
-        "option_" + i,
+      ...list2.slice(offset, end).map((entry, i) => section(
+        "option_" + (i + offset),
         "",
-        button("pick_" + i, entry.name, [period(entry), entry.room, entry.teacher].filter(Boolean).join(" · "))
-      ))
+        button("pick_" + (i + offset), entry.name, [period(entry), entry.room, entry.teacher].filter(Boolean).join(" · "))
+      )),
+      ...list2.length > conflictPageSize ? [section(
+        "paging",
+        "",
+        ...offset ? [button("previous_conflicts", "上一页")] : [],
+        ...end < list2.length ? [button("next_conflicts", "下一页")] : []
+      )] : []
     );
   }
   if (selected !== void 0) check5(Number.isInteger(selected) && selected >= 0 && selected < list2.length);
   const lesson = list2[selected ?? 0];
   if (!lesson) return;
   const custom = Object.prototype.hasOwnProperty.call(reply4.custom, lesson.id) ? reply4.custom[lesson.id] : void 0;
-  return detail({ ...state, screen: "detail", lesson, custom, conflict: selected === void 0 ? void 0 : { row, col } });
+  return detail({ ...state, screen: "detail", lesson, custom, conflict: selected === void 0 ? void 0 : { row, col, offset } });
 }
 function detail(view) {
   const { lesson, custom, week, start } = view;
@@ -1246,10 +1276,21 @@ async function render(ctx, event) {
     }
     if (screen === "week" && target === "grid" || screen === "conflicts" && !back) {
       const [row, col] = screen === "conflicts" ? [view.row, view.col] : coordinates(value);
-      if (screen === "conflicts") check5(/^pick_\d+$/.test(target));
+      let offset = 0;
+      let selected;
+      if (screen === "conflicts") {
+        offset = view.offset;
+        if (target === "previous_conflicts") offset -= conflictPageSize;
+        else if (target === "next_conflicts") offset += conflictPageSize;
+        else {
+          check5(/^pick_\d+$/.test(target));
+          selected = Number(target.slice(5));
+          check5(selected >= offset && selected < offset + conflictPageSize);
+        }
+      }
       const reply4 = await load(week);
       if (reply4.version !== version) return weekly(reply4, "课表已变化，请重新选择。");
-      return occupied(reply4, row, col, screen === "conflicts" ? Number(target.slice(5)) : void 0) ?? add(view, col + 1, row + 1);
+      return occupied(reply4, row, col, selected, offset) ?? add(view, col + 1, row + 1);
     }
     if (screen === "editor" && target === "save") {
       const fields4 = JSON.parse(value);
@@ -1297,7 +1338,7 @@ async function render(ctx, event) {
       if (screen === "detail" && view.conflict) {
         const reply4 = await load(week);
         if (reply4.version !== version) return weekly(reply4, "课表已变化，请重新选择。");
-        return occupied(reply4, view.conflict.row, view.conflict.col) ?? weekly(reply4);
+        return occupied(reply4, view.conflict.row, view.conflict.col, void 0, view.conflict.offset) ?? weekly(reply4);
       }
       return weekly(await load(week));
     }

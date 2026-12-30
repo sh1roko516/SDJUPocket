@@ -34,6 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.sh1roko.sdjupocket.ui.component.*
 import com.sh1roko.sdjupocket.ui.theme.PocketTheme
 import top.yukonga.miuix.kmp.basic.Text
@@ -83,6 +86,13 @@ private fun openChaoxing(context: Context) {
 @Composable
 private fun PluginHome(model: ShellModel) {
     val state by model.ui.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val active = state.display
+    if (active?.frame != null && !state.busy) {
+        LaunchedEffect(lifecycle, active) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.preload(active) }
+        }
+    }
     val picker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) model.importFile(uri)
     }
@@ -118,6 +128,7 @@ private fun PluginHome(model: ShellModel) {
             val context = LocalContext.current
             val bundled = page.examples.any { it.entry.digest == entry.digest }
             PluginPage(
+                neighbours = display.neighbours,
                 entry = entry, page = display.frame?.content, busy = page.running || (page.busy && !page.syncing), error = display.error,
                 onEvent = model::sendEvent, onRetry = { model.retryPage(display) },
                 onBack = {

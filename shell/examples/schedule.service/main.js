@@ -8,12 +8,12 @@ function fields(value, keys) {
   record(value);
   check(Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key)));
 }
-function integer(value, limit = 1e3) {
-  check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= limit);
+function integer(value, limit2 = 1e3) {
+  check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= limit2);
   return value;
 }
-function text(value, optional = false, limit = 256) {
-  check(typeof value === "string" && (optional || value.length > 0) && value.length <= limit && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
+function text(value, optional = false, limit2 = 256) {
+  check(typeof value === "string" && (optional || value.length > 0) && value.length <= limit2 && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
   return value;
 }
 function count(value) {
@@ -242,6 +242,14 @@ async function serve(service, request4, handler) {
 }
 function definePlugin(plugin) {
   return async function invoke2(input, exchange) {
+    if (input.kind === "backup" || input.capability === "local.backup@1") {
+      if (input.kind !== "backup" || input.capability !== "local.backup@1" || typeof input.payload !== "string" || !plugin.backup) throw new ServiceError("unsupported_service");
+      const { storage } = connect({}, exchange);
+      const deny = async () => {
+        throw new ServiceError("read_only");
+      };
+      return plugin.backup({ storage: input.payload ? storage : { get: storage.get, set: deny, remove: deny } }, input.payload);
+    }
     const trial2 = input.kind === "trial" ? { capability: input.capability, called: false } : void 0;
     if (trial2 && (input.payload !== "" || typeof trial2.capability !== "string" || trial2.capability.indexOf("@") > 80 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+@[1-9][0-9]{0,3}$/.test(trial2.capability))) {
       throw new ServiceError("invalid_trial");
@@ -263,6 +271,8 @@ function definePlugin(plugin) {
     }
   };
 }
+var MAX_WEEKLY_COURSES = 35;
+var MAX_SCHEDULE_REPLY_BYTES = 12 * 1024;
 function check2(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
 }
@@ -312,6 +322,7 @@ function course2(value) {
 function reply2(value, query) {
   const metadata = value;
   const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.updatedAt !== void 0) keys.push("updatedAt");
   if (metadata?.terms !== void 0) keys.push("terms");
   if (metadata?.counts !== void 0) keys.push("counts");
   if (metadata?.catalog !== void 0) keys.push("catalog");
@@ -324,11 +335,12 @@ function reply2(value, query) {
   const weeks = integer2(value.weeks, 30);
   const week = integer2(value.week, weeks);
   if (query) check2(week === query.week);
-  check2(Array.isArray(value.courses) && value.courses.length <= 20);
+  check2(Array.isArray(value.courses) && value.courses.length <= MAX_WEEKLY_COURSES);
   const courses = Array.from(value.courses, course2);
   check2(new Set(courses.map((item) => item.id)).size === courses.length);
   if (query?.term !== void 0) check2(query.term === term);
-  const { terms, counts, catalog } = metadata;
+  const { terms, counts, catalog, updatedAt } = metadata;
+  if (updatedAt !== void 0) integer2(updatedAt, 253402300799999);
   if (catalog !== void 0) {
     check2(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
   }
@@ -348,11 +360,12 @@ function reply2(value, query) {
     weeks,
     week,
     courses,
+    ...updatedAt === void 0 ? {} : { updatedAt },
     ...catalog === void 0 ? {} : { catalog },
     ...terms === void 0 ? {} : { terms },
     ...counts === void 0 ? {} : { counts }
   };
-  check2(utf8Size(JSON.stringify(result)) <= 4096);
+  check2(utf8Size(JSON.stringify(result)) <= MAX_SCHEDULE_REPLY_BYTES);
   return result;
 }
 var scheduleSource = {
@@ -404,7 +417,24 @@ function summary({ term, week, courses }) {
     const { id, name, room, teacher } = course3;
     return [period(course3), name, room, teacher, clashes.has(id) ? "时间冲突" : ""].filter(Boolean).join(" · ");
   });
-  return [heading + ` · 共 ${courses.length} 次课`, ...rows].join("\n");
+  const title = heading + ` · 共 ${courses.length} 次课`;
+  const output = [title];
+  let remaining = 4096 - 120;
+  for (const line of [title, ...rows]) {
+    let bytes = 1;
+    for (const char of line) {
+      const point = char.codePointAt(0);
+      bytes += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+    }
+    remaining -= bytes;
+    if (line === title) continue;
+    if (remaining < 0 || output.length >= 31) {
+      output.push(`另有 ${rows.length - output.length + 1} 次课，请打开课表查看`);
+      break;
+    }
+    output.push(line);
+  }
+  return output.join("\n");
 }
 function trial(service) {
   return async (ctx, capability) => {
@@ -420,8 +450,8 @@ function trial(service) {
 function check3(value) {
   if (!value) throw new TypeError("Invalid schedule workspace data");
 }
-function label(value, limit, optional = false) {
-  check3(typeof value === "string" && (optional || value.length > 0) && value.length <= limit && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
+function label(value, limit2, optional = false) {
+  check3(typeof value === "string" && (optional || value.length > 0) && value.length <= limit2 && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
 }
 function fields3(value, names) {
   check3(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => names.includes(key)));
@@ -546,8 +576,8 @@ function reply3(value, query) {
       for (const row of counts) {
         if (row === null) continue;
         check3(Array.isArray(row) && row.length === 7);
-        for (const day of row) integer3(day, 20, 0);
-        check3(row.reduce((x, y) => x + y, 0) <= 20);
+        for (const day of row) integer3(day, MAX_WEEKLY_COURSES, 0);
+        check3(row.reduce((x, y) => x + y, 0) <= MAX_WEEKLY_COURSES);
       }
     } else {
       check3(data?.op === "rules");
@@ -572,7 +602,7 @@ function width(char) {
   const point = char.codePointAt(0);
   return point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
 }
-function fits(value, bytes = 4096) {
+function fits(value, bytes = MAX_SCHEDULE_REPLY_BYTES) {
   for (const char of JSON.stringify(value)) {
     bytes -= width(char);
     if (bytes < 0) return false;
@@ -597,11 +627,11 @@ function chunks(value) {
   parts[0] = parts.length + parts[0];
   return parts;
 }
-async function load(ctx, key, limit) {
+async function load(ctx, key, limit2) {
   const first = await ctx.storage.get(key + 0);
   if (first === null) return null;
   const count2 = Number(first[0]);
-  if (!Number.isInteger(count2) || count2 < 1 || count2 > limit) throw new TypeError("Invalid chunk count");
+  if (!Number.isInteger(count2) || count2 < 1 || count2 > limit2) throw new TypeError("Invalid chunk count");
   let text2 = first.slice(1);
   for (let i = 1; i < count2; i++) {
     const part = await ctx.storage.get(key + i);
@@ -647,26 +677,42 @@ function pack(archive) {
     }
     return indices.get(key);
   })]);
-  return { source: archive.source, version: archive.version, catalog: archive.catalog, term, start, weeks, terms, counts, pool, rows };
+  const updates = archive.rows.map((row) => row.updatedAt ?? null);
+  return {
+    source: archive.source,
+    version: archive.version,
+    catalog: archive.catalog,
+    term,
+    start,
+    weeks,
+    terms,
+    counts,
+    pool,
+    rows,
+    ...updates.some((stamp) => stamp !== null) && { updates }
+  };
 }
 async function loadCache(ctx, source) {
   try {
     const data = await load(ctx, "cache", CACHE_KEYS);
     if (data?.source !== source) return;
-    const { term, start, weeks, terms, counts, version, pool, rows } = data;
+    const { term, start, weeks, terms, counts, version, pool, rows, updates } = data;
     if (typeof version !== "string" || !/^[a-z0-9-]{1,32}$/.test(version) || !Array.isArray(pool) || !Array.isArray(rows) || rows.length < 1 || rows.length > 30) return;
+    if (updates !== void 0 && (!Array.isArray(updates) || updates.length !== rows.length)) return;
     const raw = [];
     for (const row of rows) {
-      if (!Array.isArray(row) || row.length < 1 || row.length > 21) return;
+      if (!Array.isArray(row) || row.length < 1 || row.length > 1 + MAX_WEEKLY_COURSES) return;
       const [week, ...indices] = row;
       if (raw.some((item) => item.week === week)) return;
       const courses = indices.map((i) => Number.isInteger(i) ? pool[i] : null);
+      const updatedAt = updates?.[raw.length];
       raw.push(scheduleService.reply({
         term,
         start,
         weeks,
         week,
         courses,
+        ...updatedAt != null && { updatedAt },
         ...terms && { terms },
         ...counts && { counts }
       }));
@@ -687,6 +733,10 @@ async function cacheWeek(ctx, source, previous, row, catalog) {
   let parts = chunks(pack(archive));
   while (parts.length > CACHE_KEYS && archive.rows.length > 1) {
     archive.rows.pop();
+    parts = chunks(pack(archive));
+  }
+  if (parts.length > CACHE_KEYS && archive.catalog) {
+    archive.catalog = void 0;
     parts = chunks(pack(archive));
   }
   if (parts.length > CACHE_KEYS) throw new ScheduleError("本周课表超出可用缓存空间。");
@@ -767,6 +817,81 @@ function editRules(book, raw, action) {
   else delete terms[raw.start];
   return { revision, terms };
 }
+var limit = 11e3;
+function check4(value) {
+  if (!value) throw new TypeError("Invalid schedule backup");
+}
+function record2(value) {
+  check4(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+function validate(terms) {
+  record2(terms);
+  let count2 = 0;
+  for (const [start, rules] of Object.entries(terms)) {
+    check4(/^\d{4}-\d\d-\d\d$/.test(start) && !start.startsWith("0000"));
+    const date = /* @__PURE__ */ new Date(start + "T00:00:00Z");
+    check4(date.getUTCDay() === 1 && date.toISOString().slice(0, 10) === start);
+    checkRules(rules);
+    check4(rules.length && fits(rules, 3900));
+    count2 += rules.length;
+  }
+  return count2;
+}
+function conflicts2(a, b) {
+  if (a.kind === "add" || b.kind === "add") {
+    const x = a.course, y = b.course;
+    return a.kind === b.kind && x && y && x.name === y.name && x.day === y.day && x.first === y.first && x.last === y.last;
+  }
+  return a.target === b.target && (a.day === void 0 || b.day === void 0 || a.day === b.day && a.first === b.first && a.last === b.last && a.targetTeacher === b.targetTeacher && a.targetRoom === b.targetRoom && a.targetStartTime === b.targetStartTime && a.targetEndTime === b.targetEndTime);
+}
+async function backupRules(ctx, payload) {
+  const book = await loadRules(ctx);
+  const total = validate(book.terms);
+  if (!payload) {
+    const backup2 = { total, data: { version: 1, terms: book.terms } };
+    check4(fits(backup2, limit));
+    return JSON.stringify(backup2);
+  }
+  check4(payload.length <= limit);
+  const backup = JSON.parse(payload);
+  record2(backup);
+  record2(backup.data);
+  check4(JSON.stringify(backup) === payload && fits(backup, limit));
+  check4(Object.keys(backup).length === 2 && Object.keys(backup.data).length === 2 && backup.data.version === 1);
+  const terms = backup.data.terms;
+  const requested = validate(terms);
+  check4(backup.total === requested);
+  let added = 0;
+  for (const [start, incoming] of Object.entries(terms)) {
+    const local = book.terms[start] ?? [];
+    const appended = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const rule of incoming) {
+      const existing = local.filter((item) => conflicts2(item, rule));
+      const weeks = rule.weeks.filter((week) => !existing.some((item) => !item.weeks.length || item.weeks.includes(week))).sort((a, b) => a - b);
+      if (rule.weeks.length ? !weeks.length : existing.length) continue;
+      const keys = [...Object.keys(rule), ...Object.keys(rule.course ?? {})].filter((key) => key !== "id").sort();
+      const signature = JSON.stringify({ ...rule, weeks }, keys);
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      let id;
+      do {
+        check4(Number.isSafeInteger(++book.revision));
+        id = "r" + book.revision.toString(36);
+      } while (local.some((item) => item.id === id));
+      appended.push({ ...rule, id, weeks });
+    }
+    if (appended.length) {
+      book.terms[start] = local.concat(appended);
+      added += appended.length;
+    }
+  }
+  if (added) {
+    validate(book.terms);
+    await saveRules(ctx, book);
+  }
+  return JSON.stringify({ total: requested, added, skipped: requested - added });
+}
 function combine(replies) {
   const [term] = replies;
   if (!term) throw new ServiceError("missing_reply");
@@ -798,6 +923,8 @@ function combine(replies) {
   });
   if (replies.length === 1) return { ...term, courses: courses.sort(chronological) };
   const catalog = [...new Set(replies.flatMap((item) => item.catalog ?? []))];
+  const dates = replies.map((item) => item.updatedAt ?? 0);
+  const updatedAt = Math.min(...dates);
   const terms = term.terms?.filter((name) => replies.every((item) => item.terms?.includes(name)));
   return {
     term: term.term,
@@ -806,7 +933,8 @@ function combine(replies) {
     week: term.week,
     courses: courses.sort(chronological),
     ...terms?.length && { terms },
-    ...catalog.length && { catalog }
+    ...catalog.length && { catalog },
+    ...updatedAt && { updatedAt }
   };
 }
 async function read(ctx, query) {
@@ -863,9 +991,9 @@ async function workspace(ctx, query, activation) {
     const updated = editRules(book, row, query);
     for (const item of archive.rows) {
       const result2 = applyRules(item, updated.terms[start] ?? []);
-      if (result2.data.courses.length > 20 || !fits({ op: "week", version, cache: false, ...result2 })) {
+      if (result2.data.courses.length > MAX_WEEKLY_COURSES || !fits({ op: "week", version, cache: false, ...result2 })) {
         const before = applyRules(item, rules);
-        if (before.data.courses.length > 20 || !fits({ op: "week", version, cache: false, ...before })) {
+        if (before.data.courses.length > MAX_WEEKLY_COURSES || !fits({ op: "week", version, cache: false, ...before })) {
           if (query.op === "delete" || query.op === "toggle" && rules.some((r) => r.id === query.id && r.enabled)) continue;
         }
         throw new ScheduleError("修改后第 " + item.week + " 周将超出课表容量，请减少课次或缩短课程信息。");
@@ -889,11 +1017,11 @@ async function workspace(ctx, query, activation) {
       if (effective.some((rule) => rule.kind === "hideAll" || rule.kind === "hide")) return;
       const days = [...raw];
       for (const rule of effective) if (rule.kind === "add" && rule.course) days[rule.course.day - 1]++;
-      if (days.reduce((sum, day) => sum + day, 0) <= 20) counts[index] = days;
+      if (days.reduce((sum, day) => sum + day, 0) <= MAX_WEEKLY_COURSES) counts[index] = days;
     });
     for (const item of archive.rows) {
       const { courses } = applyRules(item, rules).data;
-      if (courses.length > 20) continue;
+      if (courses.length > MAX_WEEKLY_COURSES) continue;
       const days = Array(7).fill(0);
       for (const course3 of courses) days[course3.day - 1]++;
       counts[item.week - 1] = days;
@@ -901,13 +1029,13 @@ async function workspace(ctx, query, activation) {
     return { op: "calendar", term, start, weeks, counts, ...terms && { terms } };
   }
   const result = applyRules(row, rules);
-  if (result.data.courses.length > 20) throw new ScheduleError("本周超过 20 次课，请减少课程来源或调整规则。");
+  if (result.data.courses.length > MAX_WEEKLY_COURSES) throw new ScheduleError("本周超过 35 次课，请减少课程来源或调整规则。");
   return { op: "week", version, cache, ...result };
 }
 async function weekly(ctx, query) {
   const activation = await ctx.activation();
   if (activation === "trial") {
-    const { counts, terms, catalog, ...data2 } = await read(ctx, query);
+    const { counts, terms, catalog, updatedAt, ...data2 } = await read(ctx, query);
     return data2;
   }
   if (query.term) {
@@ -917,10 +1045,11 @@ async function weekly(ctx, query) {
   }
   const result = await workspace(ctx, { op: "week", ...query }, activation);
   if (result.op !== "week") throw new TypeError("Invalid weekly reply");
-  const { terms: _choices, ...data } = result.data;
+  const { terms: _choices, updatedAt: _stamp, ...data } = result.data;
   return data;
 }
 var invoke = definePlugin({
+  backup: backupRules,
   trial: trial(scheduleSource),
   async run(ctx) {
     try {

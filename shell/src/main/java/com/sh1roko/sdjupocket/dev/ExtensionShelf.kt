@@ -69,6 +69,12 @@ internal class Preview private constructor(val entry: Entry, private val bytes: 
         return Computation(script(), input.encodeToByteArray())
     }
 
+    fun backupInput(payload: String): Computation {
+        require(entry.supportsBackup)
+        val input = """{"settings":{},"kind":"backup","capability":"$BACKUP_CAPABILITY","payload":${quoteJson(payload)}}"""
+        return Computation(script(), input.encodeToByteArray(), extendedResult = true)
+    }
+
     private fun script(): ByteArray {
         val archive = if (entry.signer == null) bytes else SignedPages.archive(bytes)
         return PluginArchive(archive).files(extension = true).getValue("main.js").encodeToByteArray()
@@ -156,7 +162,7 @@ internal class Inventory(
 
     /** Browsing a source never executes its code. */
     fun sample(owner: Entry, capability: String, provider: Entry): String? {
-        if (capability !in owner.spec.inputs || !owner.enabled || config(owner).damaged) return null
+        if (capability == BACKUP_CAPABILITY || capability !in owner.spec.inputs || !owner.enabled || config(owner).damaged) return null
         if (owner.isService && !provider.isService) return null
         val eligible = resolution.getValue(owner.spec.id).providers[capability].orEmpty()
         return provider.spec.samples[capability]?.takeIf { provider.spec.id in eligible }
@@ -379,6 +385,19 @@ internal class ExtensionShelf(
         ServiceSnapshot(inventory, generation, store.begin(), account, records)
     }
 
+    // A plugin backup only reads its own partition. It needs neither school access
+    // nor a configured upstream service. Login/grant changes still invalidate it.
+    fun backupSession(entry: Entry, reviewed: Long, student: String): ServiceSnapshot = synchronized(lock) {
+        val inventory = load()
+        check(generation == reviewed && inventory.byId[entry.spec.id] == entry)
+        require(entry.enabled && entry.supportsBackup && !inventory.config(entry).damaged)
+        val account = inventory.school.account.takeIf { inventory.usesProfile(entry) }
+        if (account?.isCampusProfile() == true) {
+            if (student.isBlank() || revisionsByInput.campusProfile(student) != account) throw AccountMismatch()
+        }
+        ServiceSnapshot(inventory, generation, store.begin(), account)
+    }
+
     fun isCurrent(session: ServiceSnapshot) = synchronized(lock) {
         if (session.account != null) {
             if (session.generation != generation) throw SchoolFailure(SchoolError.DENIED)
@@ -396,7 +415,11 @@ internal class ExtensionShelf(
         owner: Entry,
         request: SessionRequest,
         params: Map<String, String>,
+        cacheOnly: Boolean = false,
     ): String {
+        if (cacheOnly && request != jwglRead && (request != scheduleRead || transport !== DemoSchoolTransport)) {
+            throw SchoolFailure(SchoolError.UNAVAILABLE)
+        }
         val account = session.account ?: throw SchoolFailure(SchoolError.DENIED)
         val state = session.inventory.school
         if (request.mode != "query" || !state.granted(owner, request)) throw SchoolFailure(SchoolError.DENIED)
@@ -415,7 +438,7 @@ internal class ExtensionShelf(
                 try {
                     currentCoroutineContext().ensureActive()
                     val response = if (request == jwglRead) {
-                        queryCampus(session, account, params, job)
+                        queryCampus(session, account, params, job, cacheOnly)
                     } else transport.query(account, request.operation, params)
                     currentCoroutineContext().ensureActive()
                     if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
@@ -441,14 +464,15 @@ internal class ExtensionShelf(
         profile: String,
         params: Map<String, String>,
         job: Job,
+        cacheOnly: Boolean,
     ): String {
         val connection = campus ?: throw SchoolFailure(SchoolError.UNAVAILABLE)
         try {
-            return connection.week(profile, requireNotNull(session.inventory.school.sessionId), params) { persist ->
+            return connection.week(profile, requireNotNull(session.inventory.school.sessionId), params, cacheOnly) { persist ->
                 synchronized(lock) {
                     job.ensureActive()
                     if (!isCurrent(session)) throw SchoolFailure(SchoolError.DENIED)
-                    if (session.inventory.trialInput == null) persist()
+                    if (!cacheOnly && session.inventory.trialInput == null) persist()
                 }
             }
         } catch (cancel: CancellationException) {
@@ -510,7 +534,10 @@ internal class ExtensionShelf(
         revisionsByInput.forInput(session.inventory, owner, key)
     }
 
-    fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String, trial: Boolean = false) =
+    fun serviceInput(
+        session: ServiceSnapshot, entry: Entry, capability: String, payload: String,
+        trial: Boolean = false, backup: Boolean = false,
+    ) =
         synchronized(lock) {
             check(isCurrent(session))
             require(entry.enabled && session.inventory.byId[entry.spec.id] == entry)
@@ -518,7 +545,8 @@ internal class ExtensionShelf(
             val preview = if (entry.signer != null) PageSlot.read(file, entry, backups[entry.spec.id]).current
                 else file.inputStream().use { Preview.readInstalled(it, entry) }
             require(preview.entry == entry)
-            preview.serviceInput(session.inventory.config(entry), capability, payload, trial)
+            if (backup) preview.backupInput(payload)
+            else preview.serviceInput(session.inventory.config(entry), capability, payload, trial)
         }
 
     fun commit(session: ServiceSnapshot, active: () -> Boolean) = synchronized(lock) {
@@ -545,6 +573,10 @@ internal class ExtensionShelf(
     // Bindings and action consent belong to a version, only validated preferences may cross over.
     fun migrateScheduleExamples(asset: (String) -> Preview) = synchronized(lock) {
         val examples = listOf(
+            "schedule.local" to "5935c5e44277f117194a60b44d3ad1536bde106d61490d5e5304befc29fdc788",
+            "schedule.jwgl" to "05917bc54957eb9aabb04e871da5cbf51c9ece9039489d1049efe642e2c217b4",
+            "schedule.service" to "fdf976b3d1904bb5337437e5c7479dcba74116da54255ce683675d913f6a1401",
+            "page.schedule" to "e504731dac68ee25d392fbb9f0f26826cec2928e94ad738d2fbc9d3bab53bb0e",
             "schedule.service" to "deddc2d1dbaffa01eb09c8b17460c7690a81d752cd381c7948d628226884b13e",
             "page.schedule" to "b718da30aeac3b179968e3a0e925f8213cb1fd2f0678ef0127febf99230f9688",
             "schedule.local" to "7efbb8a8fd81a056f18ddc14d3d7fbef8376e05f1421db9f5fb900f820e53709",

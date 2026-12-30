@@ -71,7 +71,7 @@
 
 `release/v1.0.x` 分支的 CI 提供 **口袋电机 Dev**。Release 测试包使用 `com.sh1roko.sdjupocket.dev`，可与原应用并存。开发版使用独立数据目录，暂时只展示重构中的插件平台。上面的校园服务说明适用于原应用。
 
-**试用课表**　Dev 46 可读取[上海电机学院教务课表](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/bb27f929aa926c07daaaed537cf46e6d46fde992/platform-preview/jwgl)，也可用虚构课程离线体验[周课表、教学日历和课程规则](https://github.com/sh1roko516/SDJUPocket-Components/tree/09610e82999263e32a0a354d8bad2c05cf1b2e65/platform-preview/schedule)。
+**试用课表**　Dev 47 可读取[上海电机学院教务课表](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/56999baa50cd943780dfd31739967419f32b872f/platform-preview/jwgl)，也可用虚构课程离线体验[周课表、教学日历和课程规则](https://github.com/sh1roko516/SDJUPocket-Components/tree/273e6d3fb1c436264fe0400bea89d7775b547219/platform-preview/schedule)。
 
 1. 进入「插件管理」，安装「课表」，点「配置课表服务 → 安装课表服务 → 配置课程来源」。已经安装的插件可以跳过安装步骤。
 2. 选择课程来源，试读后授权选用。
@@ -81,7 +81,11 @@
 4. 左右滑动或点「上周」「下周」翻周，点周数进入教学日历，在右上角选择可用学期，点日期跳周。「未读」表示还没有该周的统计。课表右上角可刷新、管理规则。
 5. 点课程查看详情，修改或隐藏单次课、整门课。点空格添加自定义课程，可填「本周」「单周」「双周」「全学期」或 `1,3,5-8`。规则可以修改、停用或删除，原始课表保持不变。
 
-> 从 Dev 45 升级时，仅自动替换内容匹配的旧内置课表插件。保留匹配的本地规则，需重新试读和授权。规则按账号和学期隔离。
+6. 备份规则时，打开「插件管理 → 设置 → 课表服务 → 备份与恢复」，选择「导出加密备份」，设置至少 8 位的密码，选择文件保存位置。恢复时在相同账号或本地模式下选「导入备份」，预览新增和跳过的条数后确认。校园账号需要在本机核对当前学号。请妥善保存密码，忘记后无法恢复。
+
+周课表会从本地预读前后各一周，预读不会联网。可用时显示教务数据的采集时间。备份包含各学期的课程规则和自定义课程，保留启用状态。教务缓存、登录信息和授权不随文件导出。导入冲突时保留本地记录。
+
+> 从 Dev 44–46 升级时，仅自动替换内容匹配的旧内置课表插件。保留匹配的本地规则，需重新试读和授权。规则按账号和学期隔离。
 
 **试用模拟选课**　Dev 43 的[选课插件](https://github.com/sh1roko516/SDJUPocket-Components/tree/6e264019af4b61c0283ec8e3036b3ce208ee4b5d/platform-preview/selection)只使用本机的模拟账号和虚构课程，不会向教务系统提交。
 
