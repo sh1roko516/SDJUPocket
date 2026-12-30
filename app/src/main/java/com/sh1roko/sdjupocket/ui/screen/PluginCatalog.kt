@@ -45,7 +45,7 @@ internal fun channelName(channel: String) = if (channel == "stable") "稳定版"
 
 internal val CatalogKind.title get() = when (this) {
     CatalogKind.Official -> "官方组件"
-    CatalogKind.Community -> "社区插件"
+    else -> "社区插件"
 }
 
 internal val CatalogKind.itemName get() = if (this == CatalogKind.Official) "组件" else "插件"
@@ -137,7 +137,7 @@ internal fun CatalogSummary(
                     ) {
                         if (interactive) onOnline(document, CatalogRemote.OFFICIAL_INDEX)
                     }
-                    CatalogKind.Community -> CommunityCatalogAddress(interactive) { onOnline(document, it) }
+                    else -> CommunityCatalogAddress(interactive) { onOnline(document, it) }
                 }
                 SettingsRowDivider()
                 val hint = if (kind == CatalogKind.Official) "选择带官方签名的索引文件。"
@@ -147,7 +147,7 @@ internal fun CatalogSummary(
                 }
             }
         }
-        if (kind == CatalogKind.Community && (snapshot != null || directory.catalogDamaged)) {
+        if (kind.isCommunity && (snapshot != null || directory.catalogDamaged)) {
             SettingsRowDivider()
             val clearable = state.quarantined.isEmpty() && state.plugins.none { it.installKind == kind }
             if (!clearable) {

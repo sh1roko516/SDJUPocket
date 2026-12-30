@@ -42,8 +42,8 @@ class PluginCatalogStoreTest {
     private fun open() = PluginStore(folder.root, nowMillis = { now })
     private fun PluginStore.state(owner: String = ACCOUNT) = observe(owner).value
     private fun PluginStore.plugin(id: String = ID) = state().plugins.single { it.pkg.id == id }
-    private fun PluginStore.entry(id: String = ID) =
-        state().catalog!!.entries.single { it.id == id && it.channel == state().channel }
+    private fun PluginStore.entry(id: String = ID, kind: CatalogKind = CatalogKind.Community) =
+        state().directory(kind).run { catalog!!.entries.single { it.id == id && it.channel == channel } }
     private fun PluginStore.apply(action: PluginChange, owner: String = ACCOUNT) = change(owner, state(owner), action)
     private fun PluginStore.reject(action: PluginChange) {
         val before = state()
@@ -261,7 +261,7 @@ class PluginCatalogStoreTest {
         assertEquals("1.0.0", open().plugin().pkg.version)
     }
 
-    @Test fun pinsOneSourcePerAccountAndRetainsRotationAndSequenceAfterRestart() {
+    @Test fun pinsOnePublisherPerDirectoryAndRetainsRotationAndSequenceAfterRestart() {
         val store = open()
         val draft = index(1)
         store.reject(draft.copy(fingerprint = "0".repeat(64)))
@@ -287,6 +287,154 @@ class PluginCatalogStoreTest {
         cache.copyTo(foreign, overwrite = true)
         assertTrue(open().state("another").catalogDamaged)
         assertFalse(open().state().catalogDamaged)
+    }
+
+    @Test fun legacyDirectoryAndNewCommunityHaveIndependentChannelsSkipsAndWithdrawals() {
+        val other = CatalogKind.communities[1]
+        val peer = key()
+        val otherId = "test.other"
+        val original = archive(1, otherId)
+        val update = archive(2, otherId)
+        val rows = row(original, peer) + "," + row(update, peer, channel = "preview")
+        fun catalog(n: Int, status: String) =
+            index(n, rows + "," + row(first, peer, status = status), publisher = peer)
+                .copy(kind = other, indexUrl = "https://other.example.org/index.json")
+
+        val store = open()
+        store.installEnabled()
+        store.apply(index(10, row(second)).copy(indexUrl = "https://primary.example.org/index.json"))
+        store.apply(SkipVersion(store.entry(), true))
+        val bytes = cache.readBytes()
+        store.apply(catalog(1, "active"))
+        store.apply(InstallFromCatalog(original, store.entry(otherId, other), kind = other))
+        store.apply(SelectChannel("preview", other))
+        store.apply(SkipVersion(store.entry(otherId, other), true, other))
+        store.apply(catalog(2, "revoked"))
+        store.reject(catalog(1, "active"))
+
+        val restored = open()
+        val state = restored.state()
+        val secondary = state.directory(other)
+        assertEquals(10, state.catalog!!.sequence)
+        assertEquals("stable", state.channel)
+        assertTrue(state.isSkipped(restored.entry()))
+        assertEquals(2, secondary.catalog!!.sequence)
+        assertEquals("preview", secondary.channel)
+        assertTrue(secondary.isSkipped(restored.entry(otherId, other)))
+        assertTrue(secondary.catalog.blocks(ID, "1.0.0"))
+        assertTrue(state.allows(restored.plugin().pkg, READ))
+        assertEquals(other, restored.plugin(otherId).installKind)
+        assertNull(restored.state("other-account").directory(other).catalog)
+        restored.reject(PluginChange.ForgetDirectory(other))
+        restored.apply(Remove(otherId))
+        restored.apply(PluginChange.ForgetDirectory(other))
+        assertEquals(PluginDirectory(), open().state().directory(other))
+        assertTrue(bytes.contentEquals(cache.readBytes()))
+        assertTrue(open().plugin().enabled)
+    }
+
+    @Test fun duplicateBindingChecksAddressAndPublisherOrOfflineIdentityWithinTheAccount() {
+        val store = open()
+        val other = CatalogKind.communities[1]
+        val url = "https://one.example.org/index.json"
+        val otherUrl = "https://two.example.org/index.json"
+        val peer = key()
+        val initial = index(1).copy(indexUrl = url)
+        store.apply(initial)
+        store.reject(index(2).copy(kind = other, indexUrl = otherUrl))
+        store.reject(index(1, row(first, peer), publisher = peer).copy(kind = other, indexUrl = url))
+        store.apply(initial.copy(kind = other), "another")
+        store.apply(PluginChange.ForgetCatalog)
+        store.apply(plainIndex(1, first))
+        store.reject(plainIndex(2, second).copy(kind = other))
+        store.apply(PluginChange.ForgetCatalog)
+        store.apply(plainIndex(1, first, url))
+        store.reject(plainIndex(2, second, "https://ONE.example.org:443/index.json").copy(kind = other))
+        store.apply(plainIndex(1, second, otherUrl).copy(kind = other))
+        assertEquals(otherUrl, open().state().directory(other).indexUrl)
+    }
+
+    @Test fun reusingAMiddleSlotDoesNotRenumberLaterSourcesOrTheirRollbackRecords() {
+        val kinds = CatalogKind.communities
+        val last = kinds.last()
+        val store = open()
+        fun catalog(n: Int, bytes: ByteArray, kind: CatalogKind, host: String) =
+            plainIndex(n, bytes, "https://$host.example.org/index.json").copy(kind = kind)
+        kinds.forEachIndexed { i, kind -> store.apply(catalog(i + 1, first, kind, "source$i")) }
+        store.apply(InstallFromCatalog(first, store.entry(kind = last), kind = last))
+        store.apply(catalog(kinds.size + 1, second, last, "source${kinds.lastIndex}"))
+        store.apply(InstallFromCatalog(second, store.entry(kind = last), hash(first), last))
+        store.apply(PluginChange.ForgetDirectory(kinds[1]))
+        store.apply(catalog(1, third, kinds[1], "replacement"))
+
+        val restored = open()
+        assertEquals(last, restored.plugin().installKind)
+        assertEquals("https://replacement.example.org/index.json", restored.state().directory(kinds[1]).indexUrl)
+        restored.apply(Rollback(ID))
+        val original = open().plugin()
+        assertEquals(last, original.installKind)
+        assertEquals(hash(first), original.pkg.sha256)
+        assertFalse(original.blocked)
+    }
+
+    @Test fun sameArchiveSwitchRequiresExactConsentAndCancellationPreservesTheInstalledAndPreviousBytes() {
+        val other = CatalogKind.communities[1]
+        val peer = key()
+        val store = open()
+        store.installEnabled()
+        store.apply(index(2, row(second)).copy(indexUrl = "https://one.example.org/index.json"))
+        store.apply(InstallFromCatalog(second, store.entry(), hash(first)))
+        store.apply(Grant(ID, READ, true))
+        store.apply(Enable(ID, true))
+        store.apply(index(1, row(second, peer), publisher = peer)
+            .copy(kind = other, indexUrl = "https://two.example.org/index.json"))
+        val old = store.plugin()
+        assertTrue(old.enabled && old.canRollback)
+        val change = InstallFromCatalog(second, store.entry(kind = other), hash(second), other,
+            switchFrom = CatalogKind.Community)
+        store.reject(change.copy(switchFrom = null))
+        store.reject(change.copy(switchFrom = other))
+        store.reject(change.copy(switchFrom = CatalogKind.communities[2]))
+        store.reject(change.copy(replaceDigest = hash(first)))
+        val before = store.state()
+        assertThrows(IllegalStateException::class.java) {
+            store.change(ACCOUNT, before, change) { error("account changed") }
+        }
+        assertSame(before, store.state())
+        assertEquals(old, open().plugin())
+        store.apply(change)
+        val restored = open()
+        val switched = restored.plugin()
+        assertEquals(other, switched.installKind)
+        assertEquals(old.pkg, switched.pkg)
+        assertFalse(switched.enabled || switched.canRollback || switched.grants.isNotEmpty())
+        assertFalse(switched.settingsOrigin.accepts(old.settingsOrigin))
+        assertFalse(restored.state().allows(old.pkg, READ, before.revision))
+        restored.reject(Rollback(ID))
+        restored.reject(Enable(ID, true))
+        assertEquals(2, restored.state().catalog!!.sequence)
+        restored.apply(PluginChange.ForgetCatalog)
+        assertEquals(switched, open().plugin())
+        assertEquals(1, accountDir.listFiles()!!.count { it.extension == "sdplugin" })
+    }
+
+    @Test fun switchingCannotTakeOverAnOfficialOrManualInstallation() {
+        fun resource(path: String) =
+            requireNotNull(javaClass.getResourceAsStream("/" + path.substringAfterLast('/'))).use { it.readBytes() }
+        val bundle = BundledOfficial.verify(resource(BundledOfficial.INDEX_PATH), resource(BundledOfficial.PACKAGE_PATH))
+        val other = CatalogKind.communities[1]
+        val store = open()
+        store.apply(PluginChange.InstallBundled(bundle))
+        store.apply(index(1, row(bundle.bytes, minimum = "0.1.0"), COMPONENTS).copy(kind = other))
+        val change = InstallFromCatalog(bundle.bytes, store.entry(bundle.pkg.id, other), bundle.pkg.sha256,
+            other, switchFrom = CatalogKind.Official)
+        store.reject(change)
+        store.reject(change.copy(switchFrom = CatalogKind.Community))
+        store.apply(Remove(bundle.pkg.id))
+        store.reject(change.copy(replaceDigest = null, switchFrom = CatalogKind.Community))
+        store.apply(Install(bundle.bytes))
+        store.reject(change.copy(switchFrom = CatalogKind.Community))
+        assertNull(open().plugin(bundle.pkg.id).installKind)
     }
 
     @Test fun rechecksArchiveMetadataPermissionsAndProvenanceWithoutDisturbingCurrentGrants() {

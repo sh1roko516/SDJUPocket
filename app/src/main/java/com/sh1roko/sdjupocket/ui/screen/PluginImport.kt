@@ -21,6 +21,7 @@ import com.sh1roko.sdjupocket.extensions.catalog.CatalogRemote
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogSnapshot
 import com.sh1roko.sdjupocket.extensions.catalog.CatalogVerifier
 import com.sh1roko.sdjupocket.extensions.checkCatalogKind
+import com.sh1roko.sdjupocket.extensions.checkDirectoryBinding
 import com.sh1roko.sdjupocket.ui.component.SettingsRow
 import com.sh1roko.sdjupocket.ui.component.SettingsRowDivider
 import com.sh1roko.sdjupocket.ui.component.SettingsSection
@@ -139,7 +140,7 @@ private suspend fun PluginRead.Online.fetch(state: PluginState): PluginCandidate
         }
         PluginDocument.Local -> error("Unexpected local file")
     }
-    return previewDocument(document, state, bytes, url.takeIf { kind == CatalogKind.Community })
+    return previewDocument(document, state, bytes, url.takeIf { kind.isCommunity })
 }
 
 private fun readPluginDocument(
@@ -175,10 +176,11 @@ internal fun previewDocument(
             require(!directory.catalogDamaged) { "保存的${document.kind.title}目录无法验证，不能重新绑定来源。" }
             val unchanged = directory.matchesIndex(bytes)
             val catalog = CatalogVerifier.verify(
-                bytes, directory.catalog.takeUnless { unchanged }, allowUnsigned = document.kind == CatalogKind.Community,
+                bytes, directory.catalog.takeUnless { unchanged }, allowUnsigned = document.kind.isCommunity,
             )
             checkCatalogKind(document.kind, catalog)
             val source = directory.checkIndexUrl(document.kind, catalog, indexUrl)
+            state.checkDirectoryBinding(document.kind, catalog, source)
             if (unchanged) return null
             PluginPage.Import(catalog, document.kind, source)
         }

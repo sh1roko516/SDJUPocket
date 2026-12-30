@@ -92,6 +92,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     private fun catalog(kind: CatalogKind) = when (kind) {
         CatalogKind.Community -> File(dir, "catalog-v1.bin")
         CatalogKind.Official -> File(dir, "catalog-official-v1.bin")
+        else -> File(dir, "catalog-${kind.slot}-v1.bin")
     }
 
     val paused: Boolean get() = pauseMarker.exists()
@@ -130,7 +131,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             val length = input.readInt()
             require(length in 1..CatalogVerifier.MAX_INDEX_BYTES)
             val bytes = ByteArray(length).also { input.readFully(it) }
-            val index = CatalogVerifier.restore(bytes, fingerprint, sequence, allowUnsigned = kind == CatalogKind.Community)
+            val index = CatalogVerifier.restore(bytes, fingerprint, sequence, allowUnsigned = kind.isCommunity)
             checkCatalogKind(kind, index)
             require(index.isFresh(importedAt) || kind == CatalogKind.Official && BundledOfficial.isEmbeddedIndex(index))
             val skipped = index.entries.filter { input.readBoolean() }.map { it.skipKey }.toSet()
@@ -139,7 +140,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
             }
             // Pre-URL records end after the last preference. They must continue to encode byte-for-byte.
             val url = if (input.available() == 0) null else {
-                require(kind == CatalogKind.Community)
+                require(kind.isCommunity)
                 val address = input.readUTF()
                 require(CatalogRemote.validateIndexUrl(address) == address && input.read() == -1)
                 address
@@ -148,8 +149,9 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         }
     }
 
-    fun forgetCommunityCatalog(publish: PluginCommit) {
-        publish { Files.deleteIfExists(catalog(CatalogKind.Community).toPath()) }
+    fun forgetCommunityCatalog(kind: CatalogKind, publish: PluginCommit) {
+        require(kind.isCommunity)
+        publish { Files.deleteIfExists(catalog(kind).toPath()) }
     }
 
     fun checkCatalog(kind: CatalogKind, expected: CatalogRecord?) {
@@ -162,7 +164,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
     fun saveCatalog(kind: CatalogKind, old: CatalogRecord?, next: CatalogRecord, publish: PluginCommit) {
         checkCatalog(kind, old)
         val bytes = encodeCatalog(kind, next)
-        if (kind == CatalogKind.Community) return write(catalog(kind), bytes, publish = publish)
+        if (kind.isCommunity) return write(catalog(kind), bytes, publish = publish)
         write(catalog(kind), bytes, temp = catalogStaging) { commit ->
             publish {
                 // A crash can leave at most one good copy, never a fallback to an older revocation list.
@@ -246,9 +248,9 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
                 }
             }
         }
-        // An explicit restore may target the very archive already retained for rollback.
-        // Reuse those verified bytes. On cancellation we must not delete the old rollback slot.
-        val retained = bytes != null && next.pkg.sha256 == old?.previousDigest &&
+        // Two independently verified sources can publish identical bytes. Never stage over,
+        // or clean up on cancellation, an archive referenced by the currently committed pointer.
+        val retained = bytes != null && old?.retains(next.pkg.sha256) == true &&
             readOrNull { archive(id, next.pkg.sha256) } == next.pkg
         val added = if (bytes != null && !retained) archiveFile(id, next.pkg.sha256) else null
         if (added != null && bytes != null) {
@@ -309,11 +311,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         val raw = metadata(id)
         val fields = raw.split(' ')
         // Provenance comes from the verified host record, never the manifest's ID or source.
-        val kind = when (fields[0]) {
-            COMMUNITY -> CatalogKind.Community
-            OFFICIAL -> CatalogKind.Official
-            else -> null
-        }
+        val kind = CatalogKind.entries.firstOrNull { it.pointerTag == fields[0] }
         val anchored = fields[0] == LOCAL_SETTINGS
         require((fields.size == 5 && fields[0] == LOCAL) || (fields.size == 7 && kind != null) ||
             (fields.size == 6 && anchored && DIGEST.matches(fields[4])))
@@ -346,13 +344,20 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         require(sequence > 0)
         when (kind) {
             CatalogKind.Official -> require(fields[2] == OfficialCatalog.FINGERPRINT)
-            CatalogKind.Community -> require(
+            else -> require(
                 fields[2] != OfficialCatalog.FINGERPRINT &&
                     (UNSIGNED_PUBLISHER.matches(fields[2]) || DIGEST.matches(fields[2])),
             )
         }
         return CatalogOrigin(kind, fields[0], sequence, fields[2])
     }
+
+    private val CatalogKind.pointerTag: String
+        get() = when (this) {
+            CatalogKind.Official -> OFFICIAL
+            CatalogKind.Community -> COMMUNITY
+            else -> "catalog-$slot-v1"
+        }
 
     private fun CatalogOrigin.encode() = "$channel:$sequence:$publisher"
 
@@ -370,7 +375,7 @@ internal class PluginFiles(private val dir: File, private val quotaBytes: Long) 
         val common = "${record.pkg.sha256} ${record.previousDigest ?: "-"} $flags"
         val payload = when {
             record.origin != null -> {
-                val type = if (record.origin.kind == CatalogKind.Official) OFFICIAL else COMMUNITY
+                val type = record.origin.kind.pointerTag
                 "$type $common ${record.origin.encode()} ${record.previousOrigin?.encode() ?: "-"}"
             }
             record.settingsAnchor != null -> "$LOCAL_SETTINGS $common ${record.settingsAnchor}"
