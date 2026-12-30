@@ -194,6 +194,7 @@ internal class ExtensionShelf(
     private val grants = LearningGrants(root)
     private val files = ConfigFiles(root)
     private val store = ServiceStore(root)
+    private val revisionsByInput = SourceRevision(root)
     private val selection = SimulatedSelection(root)
     private val school = SchoolSessions(root, adapterDigest, clock)
     private var parsed = emptyMap<String, Entry>()
@@ -327,7 +328,7 @@ internal class ExtensionShelf(
                 else -> throw SchoolFailure(SchoolError.DENIED)
             }
         }
-        val account = inventory.school.account.takeIf { participants.isNotEmpty() }
+        val account = inventory.school.account.takeIf { inventory.usesProfile(entry) }
         val records = if (entry.learningReader || (entry.learningAdapter && inventory.learning.session != null)) {
             if (!inventory.canReadLearning(entry)) throw LearningDenied()
             learning?.current()?.takeIf { it.key == inventory.learning.session } ?: throw LearningDenied()
@@ -431,6 +432,11 @@ internal class ExtensionShelf(
         load()
     }
 
+    fun sourceRevision(session: ServiceSnapshot, owner: Entry, key: String) = synchronized(lock) {
+        require(isCurrent(session))
+        revisionsByInput.forInput(session.inventory, owner, key)
+    }
+
     fun serviceInput(session: ServiceSnapshot, entry: Entry, capability: String, payload: String, trial: Boolean = false) =
         synchronized(lock) {
             check(isCurrent(session))
@@ -460,6 +466,47 @@ internal class ExtensionShelf(
         store.clearVersions(setOfNotNull(entry.digest, previous?.digest))
         invalidate()
         load()
+    }
+
+    // Only migrate the exact examples packaged in Dev 44. Never replace another same-id import.
+    // Bindings and action consent belong to a version, only validated preferences may cross over.
+    fun migrateScheduleExamples(asset: (String) -> Preview) = synchronized(lock) {
+        val examples = mapOf(
+            "schedule.local" to "0b489dfd6b0b4527925a2d8f285b71ead22301c1462664d07a6397cb5707e239",
+            "schedule.service" to "a2533f5d27c736dd14fdd586406cba495e92add900041c774552f23046d5c2f5",
+            "page.schedule" to "be0a7dc482cf5b405860d793a4e75a64d525d03b2bee341437858d190a3ea843",
+        )
+        for ((id, digest) in examples) {
+            val file = listOf("on", "off").map { File(root, "$digest.$it") }.singleOrNull { it.isFile } ?: continue
+            val old = file.inputStream().use(Preview::read).entry
+            if (old.digest != digest || old.spec.id != id) continue
+            val replacement = asset(id)
+            val next = replacement.entry.copy(enabled = file.extension == "on")
+            require(next.spec.id == id && next.signer == null && next.digest != digest)
+            val target = File(root, next.fileName)
+            val entries = load().entries
+            if (entries.any { it.spec.id == id && it.digest != old.digest && it.digest != next.digest }) continue
+            if (!target.exists()) {
+                if (File(root, next.copy(enabled = !next.enabled).fileName).exists()) continue
+                val config = files.read(old, strict = true)
+                if (config.damaged || old.spec.settings != next.spec.settings) continue
+                invalidate()
+                retire(next.digest, entries)
+                files.write(next, config.copy(bindings = emptyMap()))
+                val pending = File(root, "upgrade.pending")
+                try {
+                    replacement.write(pending)
+                    Files.move(pending.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                } finally {
+                    pending.delete()
+                }
+            } else if (target.inputStream().use(Preview::read).entry != replacement.entry) continue
+            // If interrupted after publishing the replacement, finish revocation on next launch.
+            invalidate()
+            files.revokeSource(digest, entries)
+            Files.delete(file.toPath())
+            files.clear(digest)
+        }
     }
 
     // Dev 41 shipped one unsigned preview. Only this exact local package may be retired.
@@ -700,21 +747,32 @@ internal class ExtensionShelf(
         if (current.damaged) PluginConfig() else current.copy(overrides = emptyMap())
     }
 
-    fun acceptTrial(receipt: TrialReceipt, append: Boolean) = edit(receipt.trial.owner) { inventory, config ->
+    fun acceptTrial(receipt: TrialReceipt, append: Boolean, actions: Boolean = false) = edit(receipt.trial.owner) { inventory, config ->
         val trial = receipt.trial
         inventory.checkTrial(trial)
         val key = trial.capability
+        require(!actions || trial.owner.canSendActionsTo(trial.provider))
+        val ref = trial.provider.ref().copy(actions = actions)
         val refs = if (append) {
             require(trial.owner.spec.sourceModes[key] == "multiple")
             val previous = config.bindings[key].orEmpty()
             require(previous.size < SOURCE_LIMIT && previous.none { it.id == trial.provider.spec.id })
-            previous + trial.provider.ref()
-        } else listOf(trial.provider.ref())
+            previous + ref
+        } else listOf(ref)
         val updated = config.bind(key, refs)
         val projected = inventory.update(trial.owner, updated)
         require(projected.serviceProviders(trial.owner, key).size == refs.size) { "请先处理已失效的来源" }
         updated
     }
+
+    fun allowActions(owner: Entry, key: String, provider: Entry, grant: Boolean, reviewed: Long) =
+        edit(owner) { inventory, config ->
+            require(inventory.revision == reviewed && inventory.byId[provider.spec.id] == provider &&
+                key in owner.spec.sourceModes && owner.canSendActionsTo(provider))
+            val active = config.bindings.getValue(key)
+            require(active.any { it.matches(provider) })
+            config.bind(key, active.map { if (it.matches(provider)) it.copy(actions = grant) else it })
+        }
 
     /** A reorder or a revocation can never introduce a new grant. */
     fun reviseSources(owner: Entry, key: String, refs: List<SourceRef>, reviewed: Long) =

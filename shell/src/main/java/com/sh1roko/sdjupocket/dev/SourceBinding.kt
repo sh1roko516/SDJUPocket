@@ -12,6 +12,8 @@ internal data class SourceTrial(
 
 internal class TrialReceipt(val trial: SourceTrial, val summary: String)
 
+internal fun Entry.canSendActionsTo(provider: Entry) = isPage && "local.storage" in provider.spec.permissions
+
 internal fun Entry.ref() = SourceRef(spec.id, digest)
 
 /** Dependency discovery is distinct from user authorization. Look through intact bindings

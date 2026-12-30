@@ -40,6 +40,11 @@ internal fun TrialSources(owner: Entry, capability: String, state: ShellState, m
             val label = item?.spec?.name ?: ref.id
             SettingsRow(if (multiple) "${index + 1} · $label" else label,
                 subtitle = if (active) "已授权 · ${ref.id}" else "来源不可用，已保留选择。请检查下方设置。")
+            if (item != null && owner.canSendActionsTo(item)) {
+                SettingSwitchRow("允许本地编辑", ref.actions, {
+                    model.allowActions(state, owner, capability, item, it)
+                }, subtitle = "点击或提交表单时，页面可以请求此来源修改本地数据。")
+            }
             if (index > 0) SettingActionRow("将「$label」置顶", {
                 model.reviseSources(state, owner, capability, listOf(ref) + (choices - ref))
             })
@@ -131,6 +136,7 @@ internal fun SourceTrialDialog(trial: SourceTrial, state: ShellState, model: She
     val receipt = state.receipt
     val current = requireNotNull(state.inventory).config(owner).bindings[key].orEmpty()
     val linked = current.any { it.matches(provider) }
+    var actions by remember(trial) { mutableStateOf(false) }
     val dismiss = { if (model.ui.value.trial === trial) model.stopComputation() }
     Dialog(onDismissRequest = dismiss) {
         AppCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(vertical = 6.dp)) {
@@ -146,11 +152,15 @@ internal fun SourceTrialDialog(trial: SourceTrial, state: ShellState, model: She
                         SettingsRowDivider()
                         SettingsRow("允许后续调用？", subtitle =
                             "「${owner.spec.name}」将与此来源交换请求和结果，可随时撤销授权。")
+                        if (owner.canSendActionsTo(provider)) {
+                            SettingSwitchRow("允许本地编辑", actions, { actions = it },
+                                subtitle = "开启后，页面可在点击按钮或提交表单时请求修改来源的本地数据。")
+                        }
                         if (current.isNotEmpty() && current.size < SOURCE_LIMIT && owner.spec.sourceModes[key] == "multiple") {
-                            SettingActionRow("授权并追加", { model.acceptTrial(state, receipt, true) })
+                            SettingActionRow("授权并追加", { model.acceptTrial(state, receipt, true, actions) })
                         }
                         val title = if (current.isEmpty()) "授权并选用" else "替换已选来源"
-                        SettingActionRow(title, { model.acceptTrial(state, receipt, false) })
+                        SettingActionRow(title, { model.acceptTrial(state, receipt, false, actions) })
                     }
                 }
                 SettingActionRow(if (linked && !state.running) "关闭" else "取消", dismiss)

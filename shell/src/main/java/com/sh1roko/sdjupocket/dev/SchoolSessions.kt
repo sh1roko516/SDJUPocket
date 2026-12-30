@@ -62,12 +62,22 @@ internal fun Inventory.schoolStatus(entry: Entry): SchoolStatus {
 }
 
 /** An account-dependent call chain shares one storage partition, including its consumers. */
-internal fun Inventory.schoolParticipants(root: Entry): List<Entry> {
+internal fun Inventory.schoolParticipants(root: Entry): List<Entry> =
+    serviceChain(root).filter { it.spec.requests.isNotEmpty() }
+
+// Composite services keep their local rules in the same signed-in profile even when all
+// selected sources happen to be offline. Guests and each school account stay separate.
+internal fun Inventory.usesProfile(root: Entry): Boolean = serviceChain(root).any {
+    it.spec.requests.isNotEmpty() ||
+        (it.spec.sourceModes.isNotEmpty() && "local.storage" in it.spec.permissions)
+}
+
+private fun Inventory.serviceChain(root: Entry): List<Entry> {
     val visited = mutableSetOf<String>()
     val participants = mutableListOf<Entry>()
     fun visit(entry: Entry) {
         if (!visited.add(entry.digest)) return
-        if (entry.spec.requests.isNotEmpty()) participants.add(entry)
+        participants.add(entry)
         entry.spec.inputs.keys.forEach { serviceProviders(entry, it).forEach(::visit) }
     }
     visit(root)

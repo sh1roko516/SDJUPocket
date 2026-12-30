@@ -24,7 +24,7 @@ private suspend fun TrialBridge.send(request: String) = invoke(request.encodeToB
 class SourceTrialTest {
     @get:Rule val dir = TemporaryFolder()
     private val source = "schedule.source@1"
-    private val merged = "schedule.service@1"
+    private val merged = "schedule.workspace@1"
     private lateinit var shelf: ExtensionShelf
     private lateinit var local: Entry
     private lateinit var school: Entry
@@ -97,6 +97,46 @@ class SourceTrialTest {
     }
 
     private suspend fun bind(provider: Entry, append: Boolean = false) = shelf.acceptTrial(preview(provider), append)
+
+    @Test fun revisionFollowsProviderSettingsAndOrderWithoutChangingTheProfile() = runBlocking {
+        bind(local)
+        bind(service)
+        fun key(s: ExtensionShelf = shelf): String = s.sourceRevision(s.snapshot(page), service, source)
+        val first = key()
+        assertTrue(first.matches(Regex("[0-9a-f]{64}")))
+        assertEquals(first, key(ExtensionShelf(dir.root)))
+        shelf.setValue(local, "room", "A101")
+        assertNotEquals(first, key())
+        assertNull(shelf.snapshot(page).account)
+        authorizeSchool()
+        assertEquals("a", shelf.snapshot(page).account)
+        bind(school, append = true)
+        assertEquals("a", shelf.snapshot(page).account)
+        val pair = key()
+        val given = shelf.load()
+        shelf.reviseSources(service, source, listOf(school.ref(), local.ref()), given.revision)
+        assertNotEquals(pair, key())
+        shelf.reviseSources(service, source, listOf(local.ref()), shelf.load().revision)
+        assertEquals("a", shelf.snapshot(page).account)
+        shelf.useAccount("b")
+        assertEquals("b", shelf.snapshot(page).account)
+        shelf.useAccount(null)
+        assertNull(shelf.snapshot(page).account)
+    }
+
+    @Test fun editConsentIsExplicitAndCannotBeGrantedByAReorder() = runBlocking {
+        bind(local)
+        val readOnly = bind(service)
+        val edit = service.ref().copy(actions = true)
+        reject { shelf.reviseSources(page, merged, listOf(edit), readOnly.revision) }
+        val after = shelf.allowActions(page, merged, service, true, readOnly.revision)
+        assertEquals(edit, ExtensionShelf(dir.root).load().config(page).sources[merged])
+        reject { shelf.allowActions(service, source, local, true, after.revision) }
+        val revoked = shelf.allowActions(page, merged, service, false, after.revision)
+        assertEquals(service.ref(), revoked.config(page).sources[merged])
+        reject { shelf.allowActions(page, merged, service, true, readOnly.revision) }
+        assertEquals(service, revoked.serviceProvider(page, merged))
+    }
 
     @Test fun discoveryAndSuccessfulTrialNeverReplaceConfirmation() = runBlocking {
         val initial = shelf.load()
