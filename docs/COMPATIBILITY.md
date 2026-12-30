@@ -8,6 +8,7 @@
 
 | 对象 | 级别和行为 | 维护职责与回退 | 主要自动用例 |
 | --- | --- | --- | --- |
+| 首次使用与本地模式 | 有效会话跳过欢迎页。独立设备课表和无权限扩展不随校园备份迁移 | 宿主维护者核对旧工作区、跨窗口登录及不覆盖损坏文件。需要退出本地模式时返回欢迎页 | StartFlowTest、StarterLayoutTest、LocalScheduleTest、LocalPluginStoreTest |
 | 校园账号、独立服务和受保护页面 | 宿主专有。锁屏和登录仍受系统与设备密钥约束。切号或重新登录使此前操作失效 | 账号与安全维护者检查会话代次和离线退出。异常时停止相关操作，要求重新验证 | AccountLifetimeTest、ModuleRecoveryTest |
 | 学习通页面与数据 | `official.study.view` 可单独停用。沿用 `official.study/home`、`official.study/homework` 和 `homework.due` | 学习模块维护者验证隐藏底栏后作业摘要、提醒与绑定切换。停用数据后隐藏依赖入口 | StudyRegistrationTest、StudyHostTest |
 | 驿站页面与数据 | `official.station.view` 管理页面，沿用 `official.station/` 下的 `parcels`、`entry.parcels`、`open` 和 `summary` | 驿站维护者验证停用、恢复、快捷方式与跨窗口查询。旧布局无需迁移，异常页面不能覆盖新关联 | StationRegistrationTest、PendingSummaryTest、StationPageTest |

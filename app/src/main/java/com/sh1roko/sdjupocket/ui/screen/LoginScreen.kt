@@ -1,7 +1,7 @@
 package com.sh1roko.sdjupocket.ui.screen
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -22,16 +22,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sh1roko.sdjupocket.ui.component.BusyButtonText
+import com.sh1roko.sdjupocket.ui.component.InkScaffold
 import com.sh1roko.sdjupocket.ui.component.PageContent
 import com.sh1roko.sdjupocket.ui.component.SettingsReveal
-import com.sh1roko.sdjupocket.ui.theme.pageBackgroundColor
 import com.sh1roko.sdjupocket.ui.viewmodel.LoginViewModel
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -41,8 +41,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 失败（密码错误 / 网络异常）会显示错误文案。
  */
 @Composable
-fun LoginScreen(
-    onLoggedIn: (Long) -> Unit,
+internal fun LoginScreen(
+    onLoggedIn: (generation: Long, freshLogin: Boolean) -> Unit,
+    publish: (Long) -> Unit,
+    onBack: () -> Unit,
+    restoring: Boolean,
     modifier: Modifier = Modifier,
     viewModel: LoginViewModel = viewModel(),
 ) {
@@ -51,11 +54,26 @@ fun LoginScreen(
     val generation = viewModel.generations.collectAsState().value
     val signedIn = remember(generation) { viewModel.signedIn() }
     val focus = LocalFocusManager.current
-    val canLogin = !state.loading && state.username.isNotBlank() && state.password.isNotBlank()
+    val canLogin = !state.loading && state.completedGeneration == null && !signedIn &&
+        state.username.isNotBlank() && state.password.isNotBlank()
 
     // 注意：TextFieldValue 必须保留 selection，否则每次输入后光标回到 0，字符会逆序插入
     var usernameField by remember { mutableStateOf(TextFieldValue(state.username)) }
     var passwordField by remember { mutableStateOf(TextFieldValue(state.password)) }
+
+    // The login request belongs to the ViewModel. Never leave the form with an active
+    // request that could admit a different account after returning to local mode.
+    val back = {
+        val latest = viewModel.uiState.value
+        if (!latest.loading && latest.completedGeneration == null) {
+            focus.clearFocus()
+            usernameField = TextFieldValue()
+            passwordField = TextFieldValue()
+            viewModel.resetInputs(viewModel.generations.value, null)
+            onBack()
+        }
+    }
+    BackHandler(onBack = back)
 
     LaunchedEffect(generation, state.completedGeneration) {
         val completed = state.completedGeneration
@@ -64,13 +82,13 @@ fun LoginScreen(
             passwordField = TextFieldValue()
             viewModel.resetInputs(generation, completed)
         }
-        if (completed != null) onLoggedIn(completed)
+        if (completed != null) onLoggedIn(completed, true)
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize().imePadding(),
-        containerColor = pageBackgroundColor(),
-        topBar = { SmallTopAppBar(title = "口袋电机", color = pageBackgroundColor()) },
+    InkScaffold(
+        title = if (restoring) "从备份恢复" else "校园账号登录",
+        onBack = back,
+        modifier = modifier.imePadding(),
     ) { innerPadding ->
         PageContent(
             insets = innerPadding,
@@ -81,7 +99,7 @@ fun LoginScreen(
             if (signedIn && !state.loading && state.completedGeneration == null) {
                 Text("校园账号已在其他窗口登录", style = MiuixTheme.textStyles.title3)
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(onClick = { onLoggedIn(generation) }, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { onLoggedIn(generation, false) }, modifier = Modifier.fillMaxWidth()) {
                     Text("继续使用当前账号")
                 }
                 return@PageContent
@@ -93,9 +111,11 @@ fun LoginScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "使用学校统一身份认证账号登录",
+                text = if (restoring) "请登录创建备份的校园账号，再选择文件并确认导入"
+                    else "使用学校统一身份认证账号登录",
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(28.dp))
 
@@ -130,7 +150,7 @@ fun LoginScreen(
                 keyboardActions = KeyboardActions(onDone = {
                     if (canLogin) {
                         focus.clearFocus()
-                        viewModel.login(generation)
+                        viewModel.login(generation, publish)
                     }
                 }),
             )
@@ -148,16 +168,17 @@ fun LoginScreen(
             Button(
                 onClick = {
                     focus.clearFocus()
-                    viewModel.login(generation)
+                    viewModel.login(generation, publish)
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = canLogin,
+                colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
                 BusyButtonText(state.loading, "登录", "登录中…")
             }
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "账号密码仅加密保存在本机（Android Keystore），用于会话过期时自动续期；退出登录即清除",
+                text = "账号密码仅在本机加密保存，用于会话到期后自动续期。退出登录时清除。",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

@@ -174,6 +174,12 @@
 3. [淘宝适配器](../adapters/taobao/src/main/kotlin/com/sh1roko/sdjupocket/adapters/taobao/PendingSummary.kt) 约束可发布的摘要。[驿站服务](../features/station/src/main/kotlin/com/sh1roko/sdjupocket/features/station/StationModule.kt) 在内存中保留成功结果 3 分钟、错误提示 30 秒。过期由可见页面处理，空闲时不轮询。
 4. 添加包裹成功或结果未确认时，宿主清除件数并递增列表变更序号。其他窗口重新读取待取详情，身份码维持自己的刷新周期。件数到期和普通读取不递增序号。换号或停用数据后旧任务失效。
 
+## 无校园账号时的边界
+
+登录前由宿主提供首次使用和本地模式。`LocalSchedule` 复用课表模型、规则编辑器、日历解析与课程索引，使用设备时区和独立存储。`LocalPluginStore` 复用插件格式和一套独立的安装目录，本地扩展不能申请任何校园读取能力。两条路径都不需要注册学校或登录身份。
+
+只有通过校园认证才能打开账号工作区。起始布局只是首次创建时的界面偏好，不能更改服务开关或授权。恢复备份、考试与成绩、校园卡和宿舍用电由宿主白名单决定登录后的去向，扩展不能借此自动打开付款码。
+
 ## 账号服务的装配
 
 [AccountServices](../app/src/main/java/com/sh1roko/sdjupocket/di/AccountServices.kt) 按校园登录代次和模块启用周期惰性创建服务。同一作用域内的页面共享实例。学习通额外跟踪绑定版本，同一校园账号下切换学习通账号或恢复凭据也会淘汰旧实例。停用后再启用会重新装配。入口名称、模块 ID 和接口版本是不同的标识，下面的内部接口均为 `1.0.0`，依赖方接受 `1.x`。
