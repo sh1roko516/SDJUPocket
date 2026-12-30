@@ -32,6 +32,8 @@ private val scheduleTimestamp = DateTimeFormatter.ofPattern("MM-dd HH:mm", Local
 internal fun formatScheduleTime(millis: Long, zone: ZoneId = campusTimeZone): String = if (millis <= 0L) ""
     else Instant.ofEpochMilli(millis).atZone(zone).format(scheduleTimestamp)
 
+internal fun List<ScheduleOrigin>.sourceLabel() = joinToString(" + ") { it.title }
+
 private fun String.lessonTime(): LocalTime? = try {
     LocalTime.parse(trim().take(5))
 } catch (_: DateTimeParseException) {
@@ -82,13 +84,15 @@ internal fun TodayScheduleCard(
             return@OverviewCard
         }
         val now = if (tomorrow) LocalTime.MIDNIGHT else clock.value.atZone(zone).toLocalTime()
-        val status = lessonStatus(day.entries, now, tomorrow)
+        val status = if (day.missingSchool != null) {
+            // A partial projection cannot tell us the user has no more classes today.
+            LessonStatus(if (day.entries.isEmpty()) "本地暂无课程" else "本地共 ${day.entries.size} 节课", day.missingSchool)
+        } else lessonStatus(day.entries, now, tomorrow)
         MetricText(status.title, style = MiuixTheme.textStyles.title3)
         if (status.detail.isNotBlank()) OverviewDetail(status.detail)
-        if (day.origin != null && day.origin != ScheduleOrigin.SCHOOL) {
-            OverviewDetail(day.origin.title)
-        } else if (day.cachedAt != null && day.cachedAt > 0L) {
-            OverviewDetail("离线数据 · 更新于 ${formatScheduleTime(day.cachedAt, zone)}")
+        if (day.origins.any { it != ScheduleOrigin.SCHOOL }) OverviewDetail(day.origins.sourceLabel())
+        if (day.cachedAt != null && day.cachedAt > 0L) {
+            OverviewDetail("教务缓存 · 更新于 ${formatScheduleTime(day.cachedAt, zone)}")
         }
         if (options[OverviewOption.Courses] && day.entries.isNotEmpty()) {
             val courses = if (!tomorrow && options[OverviewOption.Remaining]) {

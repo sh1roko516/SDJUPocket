@@ -67,6 +67,7 @@ class ScheduleRules(
     rules: List<ScheduleRule>,
     private val semester: Semester = Semester.Legacy,
     private val calendar: SchoolCalendar = SchoolCalendar.Legacy,
+    val merged: MergedSchedule? = null,
 ) {
     private class Day {
         val additions = mutableListOf<ScheduleRule>()
@@ -100,7 +101,7 @@ class ScheduleRules(
                 } else day.changes.getOrPut(rule.slot) { mutableMapOf() }.record(rule)
             }
         }
-        lastWeek = last
+        lastWeek = merged?.lastWeek ?: last
     }
 
     // The first edit wins within each scope, but a hide always takes precedence.
@@ -110,6 +111,7 @@ class ScheduleRules(
 
     /** The calendar only needs membership. Edits never change a lesson's slot or week. */
     fun lessonCount(index: ScheduleIndex, date: LocalDate): Int {
+        merged?.let { return it.mergedOn(date).size }
         val week = index.semester.weekOf(date)
         val key = date.toString()
         if (index.semester.firstMonday != semester.firstMonday || week !in 1..maxOf(index.totalWeeks, lastWeek)) {
@@ -124,6 +126,7 @@ class ScheduleRules(
     }
 
     fun entriesOn(index: ScheduleIndex, date: LocalDate): List<ScheduleEntry> {
+        merged?.let { return it.mergedOn(date).map(MergedLesson::entry) }
         val key = date.toString()
         val raw = index.entriesOn(key)
         val day = days[date]

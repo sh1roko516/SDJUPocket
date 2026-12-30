@@ -1,6 +1,14 @@
 package com.sh1roko.sdjupocket.ui.viewmodel
 
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
+import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
+import com.sh1roko.sdjupocket.data.model.ScheduleProjection
+import com.sh1roko.sdjupocket.data.model.ScheduleRule
+import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
+import com.sh1roko.sdjupocket.data.repository.SourceEdit
+import com.sh1roko.sdjupocket.platform.api.overlapFlags
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.sh1roko.sdjupocket.data.model.RuleKind
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
@@ -11,6 +19,51 @@ import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
+
+internal data class ScheduleMergePreview(
+    val total: Int,
+    val duplicates: Int,
+    val conflicts: Int,
+    val missing: List<ScheduleOrigin>,
+    val publication: ScheduleRevisions.Change?,
+    val rulesVersion: Long?,
+)
+
+/** Read exactly one inventory and one rule snapshot. Never query an online provider during preview. */
+internal suspend fun ScheduleInventory.preview(
+    selection: List<ScheduleOrigin>,
+    calendar: SchoolCalendar,
+    rows: List<ScheduleRule>,
+    publication: ScheduleRevisions.Change?,
+    rulesVersion: Long?,
+): ScheduleMergePreview {
+    val data = providers.apply(this.data, SourceEdit.Arrange(selection))
+    val snapshot = LocalSnapshot(revision, data, calendar, providers)
+    val missing = if (snapshot.includesSchool && school == null) listOf(ScheduleOrigin.SCHOOL)
+        else emptyList()
+    val loaded = snapshot.compose(school?.let { ScheduleLoadResult(it, 0L, true) })
+        ?: return ScheduleMergePreview(0, 0, 0, missing, publication, rulesVersion)
+    val view = ScheduleProjection(loaded, rows)
+    var total = 0
+    var duplicates = 0
+    var conflicts = 0
+    for (week in 1..view.calendar.teachingWeeks) {
+        currentCoroutineContext().ensureActive()
+        for (date in view.calendar.datesOf(week)) {
+            val lessons = view.rules.merged?.mergedOn(date)
+            if (lessons == null) {
+                val entries = view.entriesOn(date)
+                total += entries.size
+                conflicts += entries.overlapFlags({ it.startTime }, { it.endTime }).count { it }
+            } else for (lesson in lessons) {
+                total++
+                duplicates += lesson.originals.size - 1
+                if (lesson.conflict) conflicts++
+            }
+        }
+    }
+    return ScheduleMergePreview(total, duplicates, conflicts, missing, publication, rulesVersion)
+}
 
 internal data class ScheduleChoice(
     val origin: ScheduleOrigin,
@@ -33,6 +86,7 @@ internal data class ScheduleSources(
     val schoolName: String,
     val choices: List<ScheduleChoice>,
     val change: ScheduleRevisions.Change?,
+    val order: List<ScheduleOrigin> = listOf(active),
 ) {
     private fun choice(origin: ScheduleOrigin) = choices.firstOrNull { it.origin == origin }
     val ics get() = choice(ScheduleOrigin.ICS)?.semester
@@ -67,13 +121,13 @@ internal fun ScheduleInventory.describe(
         }
         prepared.copy(
             unavailable = entry.unavailable,
-            canRemove = local != null && data.active != origin,
+            canRemove = local != null && origin !in data.order,
             canReplace = entry.unavailable == null && local != null && origin == ScheduleOrigin.ICS,
         )
     }.toMutableList()
     // A restored choice can outlive its registration. Keep it visible until explicitly replaced.
-    if (choices.none { it.origin == data.active }) {
-        choices += ScheduleChoice(data.active, "", unavailable = "当前学校未提供此来源")
+    for (selected in data.order) if (choices.none { it.origin == selected }) {
+        choices += ScheduleChoice(selected, "", unavailable = "当前学校未提供此来源")
     }
     val available = choices.filter { it.unavailable == null }
     val suggestion = available.firstOrNull { it.origin == data.active }?.semester
@@ -82,7 +136,7 @@ internal fun ScheduleInventory.describe(
         term, revision, data.active,
         suggestion?.takeIf { calendar.containsStart(term, it.firstMonday) && it.teachingWeeks <= 30 }
             ?: calendar.suggested(term).let { it.copy(teachingWeeks = minOf(it.teachingWeeks, 30)) },
-        calendar.schoolName, choices, change,
+        calendar.schoolName, choices, change, data.order,
     )
 }
 

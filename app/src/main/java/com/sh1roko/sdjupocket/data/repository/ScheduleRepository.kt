@@ -132,9 +132,17 @@ internal class ScheduleRepository(
 
         suspend fun changeSources(
             view: ModuleStore.Admission, term: AcademicTerm, expected: Long, edit: SourceEdit,
+            validatePreview: () -> Unit = {},
         ) {
             val current = forEdit(term, expected)
-            storeSources(view, term, expected, providers.apply(current, edit))
+            val next = providers.apply(current, edit)
+            if (next.overlays.isNotEmpty()) {
+                // A new import can change the span just as a change to the ordered selection can.
+                val local = LocalSnapshot(expected, next, calendar, providers)
+                val combined = local.compose(if (local.includesSchool) offline(term) else null)!!
+                combined.composition!!.project(if (combined.hasSchoolData) rules() else emptyList())
+            }
+            storeSources(view, term, expected, next, validatePreview)
         }
 
         private suspend fun forEdit(term: AcademicTerm, expected: Long): LocalSchedules {
@@ -156,9 +164,11 @@ internal class ScheduleRepository(
 
         private suspend fun storeSources(
             view: ModuleStore.Admission, term: AcademicTerm, expected: Long, data: LocalSchedules,
+            validatePreview: () -> Unit = {},
         ) {
             val payload = LocalSchedulesCodec.encode(term, data, calendar)
             publish(currentCoroutineContext(), view) {
+                validatePreview()
                 val account = checkNotNull(resolveOwner())
                 db.replaceCalendar(account, LocalSchedulesCodec.key(term), expected, payload)
                 invalidate(setOf(term.key), restored = false)
@@ -173,7 +183,7 @@ internal class ScheduleRepository(
             edit.validate(calendar)
             providers.requireProvider(origin)
             if (origin == ScheduleOrigin.SCHOOL) {
-                require(forEdit(term, revision).active == origin) { "请重新打开所选课表后编辑" }
+                require(origin in forEdit(term, revision).order) { "请重新打开所选课表后编辑" }
                 // A restored school document can move the first Monday without a local-source edit.
                 // Decode outside the commit gate. A newer publication inside the gate wins.
                 val before = changes.value[term]
@@ -206,8 +216,8 @@ internal class ScheduleRepository(
                 checkAccess(currentCoroutineContext())
                 try {
                     val local = snapshot(term)
-                    local.result ?: (if (readOnly) offline(term) else loadSchool(term))
-                        ?.copy(sourceRevision = local.revision)
+                    if (!local.includesSchool) local.result
+                    else local.compose(if (readOnly) offline(term) else loadSchool(term))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -230,7 +240,7 @@ internal class ScheduleRepository(
                 } ?: return@ScheduleRefresh reloaded(term)
                 val local = sourceChanges.readTerm(term) {
                     checkAccess(context)
-                    snapshot(term).result
+                    snapshot(term).let { if (it.includesSchool) null else it.result }
                 }
                 // A manual or ICS index may have taken longer to build than a concurrent restore.
                 if (!entry.current) return@ScheduleRefresh reloaded(term)
@@ -271,12 +281,14 @@ internal class ScheduleRepository(
                 throw cancelled
             } catch (error: Exception) {
                 val fallback = cached(term, readOnly = false) ?: throw error
-                if (fallback.origin != ScheduleOrigin.SCHOOL || !entry.current) return fallback
-                return fallback.copy(error = ErrorMessages.friendly(error, cached = true))
+                if (!fallback.includesSchool || !entry.current) return fallback
+                return fallback.copy(error = if (fallback.hasSchoolData) ErrorMessages.friendly(error, cached = true)
+                    else "教务课表暂不可用，仅显示本地课程")
             }
             if (fresh != null && entry.current) {
                 val local = sourceChanges.readTerm(term) { snapshot(term) }
-                if (entry.current) return fresh.copy(sourceRevision = local.revision)
+                val combined = local.compose(fresh)
+                if (entry.current && combined != null) return combined
             }
             return reloaded(term)
         }

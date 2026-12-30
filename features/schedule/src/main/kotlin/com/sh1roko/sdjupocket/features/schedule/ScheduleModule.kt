@@ -1,7 +1,6 @@
 package com.sh1roko.sdjupocket.features.schedule
 
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
-import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleLoadResult
 import com.sh1roko.sdjupocket.data.model.ScheduleProjection
@@ -82,23 +81,25 @@ private suspend fun readDays(source: ScheduleSource, days: List<LocalDate>): Sch
     val loaded = mutableMapOf<AcademicTerm, ScheduleLoadResult>()
     for (term in terms) source.cached(term, readOnly = true)?.let { loaded[term] = it }
     for (day in days) {
-        val index = loaded[calendar.current(day)]?.schedule
-        if (index != null && index.semester.weekOf(day) in 1..index.totalWeeks) continue
+        if (loaded[calendar.current(day)]?.coversBeforeRules(day) == true) continue
         for (adjacent in calendar.adjacent(day)) {
             if (terms.add(adjacent)) source.cached(adjacent, readOnly = true)?.let { loaded[adjacent] = it }
-            val other = loaded[adjacent]?.schedule ?: continue
-            if (other.semester.weekOf(day) in 1..other.totalWeeks) break
+            if (loaded[adjacent]?.coversBeforeRules(day) == true) break
         }
     }
-    val school = loaded.filterValues { it.origin == ScheduleOrigin.SCHOOL }.keys
+    val school = loaded.filterValues { it.hasSchoolData }.keys
     val rows = try {
         if (school.isEmpty()) emptyList() else source.rules()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        if (school.size == loaded.size) throw error
-        // Keep coverage for term selection, but never reveal a school day without its hide rules.
-        return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, emptyList()) }, unavailable = school, schoolCalendar = calendar)
+        val blocked = school.filterTo(mutableSetOf()) { loaded.getValue(it).composition == null }
+        if (blocked.size == loaded.size) throw error
+        // Preserve local layers. A school-only term stays unavailable and can only participate in date lookup.
+        val safe = loaded.mapValues { (term, result) ->
+            ScheduleProjection(result, if (term in blocked) emptyList() else null)
+        }
+        return ScheduleWindow(safe, unavailable = blocked, schoolCalendar = calendar)
     }
     return ScheduleWindow(loaded.mapValues { ScheduleProjection(it.value, rows) }, schoolCalendar = calendar)
 }

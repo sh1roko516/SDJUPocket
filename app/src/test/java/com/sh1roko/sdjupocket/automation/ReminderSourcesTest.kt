@@ -17,6 +17,9 @@ import com.sh1roko.sdjupocket.data.model.ScheduleSource
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.repository.LocalSchedules
+import com.sh1roko.sdjupocket.data.repository.LocalSnapshot
+import com.sh1roko.sdjupocket.data.repository.LocalTimetable
 import com.sh1roko.sdjupocket.data.repository.ScheduleResponses
 import com.sh1roko.sdjupocket.data.repository.asSchedule
 import com.sh1roko.sdjupocket.features.schedule.readScheduleWindow
@@ -67,6 +70,31 @@ class ReminderSourcesTest {
         assertNull(read(ScheduleOrigin.SCHOOL, now - day * 7))
         assertNull(read(ScheduleOrigin.ICS, now + 1))
         assertEquals(1, read(ScheduleOrigin.ICS, now - day * 90)!!.size)
+    }
+
+    @Test fun mergedRemindersUseTheFirstValidOriginalForEachLesson() {
+        val school = ScheduleIndex.Builder().apply {
+            add("2026-09-21", 2, "实验", "", "08:10", "09:40")
+            add("2026-09-21", 2, "讲座", "", "10:00", "11:30")
+        }.build()
+        val shared = ScheduleRule(RuleKind.Add, name = "实验", weekday = 1, slot = 1, weeks = setOf(2))
+        val extra = ScheduleRule(RuleKind.Add, name = "自习", weekday = 1, slot = 3, weeks = setOf(2))
+        val local = LocalSchedules(
+            manual = LocalTimetable(Semester.Legacy, rules = listOf(shared, extra)),
+            overlays = listOf(ScheduleOrigin.MANUAL),
+        )
+        fun ids(schoolAt: Long, localAt: Long = now - 90 * day): List<String>? {
+            val result = LocalSnapshot(localAt, local).compose(ScheduleLoadResult(school, schoolAt, true))!!
+            val window = ScheduleWindow(mapOf(AcademicTerm(2026, 1) to ScheduleProjection(result, emptyList())))
+            return courseReminders(now, window)?.map { it.id }
+        }
+        val schoolIds = listOf(reminderDigest("lesson", "实验"), reminderDigest("lesson", "讲座"))
+        val extraId = reminderDigest("custom", extra.customId)
+        val expired = now - 7 * day
+        assertEquals(schoolIds + extraId, ids(expired + 1))
+        assertEquals(listOf(reminderDigest("custom", shared.customId), extraId), ids(expired))
+        assertEquals(schoolIds, ids(now, localAt = now + 1))
+        assertNull(ids(expired, localAt = now + 1))
     }
 
     @Test fun aMatchingLessonAtAnotherSchoolDoesNotReuseTheSentToken() {

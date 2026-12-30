@@ -214,11 +214,12 @@ internal class ScheduleHost(
             view()
         }
 
-        suspend fun changeSources(term: AcademicTerm, revision: Long, edit: SourceEdit) =
-            withContext(Dispatchers.IO) {
-                source.changeSources(view(), term, revision, edit)
-                view()
-            }
+        suspend fun changeSources(
+            term: AcademicTerm, revision: Long, edit: SourceEdit, validatePreview: () -> Unit = {},
+        ) = withContext(Dispatchers.IO) {
+            source.changeSources(view(), term, revision, edit, validatePreview)
+            view()
+        }
 
         suspend fun save(term: AcademicTerm, origin: ScheduleOrigin, revision: Long, edit: ScheduleRuleEdit) =
             withContext(Dispatchers.IO) {

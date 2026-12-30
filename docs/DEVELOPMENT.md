@@ -578,9 +578,30 @@ python -B tools/sdk/sdju.py --check
 4. 选择学校时向 `SchoolDirectory.select` 传入原访问对象和目标 ID。它与开关写入共用串行队列，先更换学校访问对象和组件准入，再通知观察者并停止旧订阅，最后发布新组件快照。账号、组件、学校按此顺序获取提交锁，锁内不得发请求或通知观察者。主窗口只消费相匹配的访问对象与组件快照，避免刷新过程中销毁无关编辑状态。
 5. 即使再次选中同一学校，离开前的请求也必须失效。服务在调度前捕获访问对象，提交时核对登录代次、组件激活和学校访问对象。校方同步 HTTP 请求用 `SchoolCookieScope` 传递这次访问，迟到的令牌和 Cookie 不得写回。新增异步客户端时须单独传递并检查访问对象。参见 [SchoolDirectoryTest](../app/src/test/java/com/sh1roko/sdjupocket/di/SchoolDirectoryTest.kt) 与 [SchoolSessionTest](../app/src/test/java/com/sh1roko/sdjupocket/data/session/SchoolSessionTest.kt)。
 
-#### 注册课表提供器
+#### 注册与组合数据提供器
 
 同一种服务可有多个显式候选项。[ProviderCatalog](../platform/runtime/src/main/kotlin/com/sh1roko/sdjupocket/platform/runtime/ProviderCatalog.kt) 保留登记顺序并拒绝重复 ID、空目录和空白的停用原因。它不改动模块的 `Offer` 唯一性规则，也不持有账号、选中项或缓存。宿主按 ID 解析，禁止以列表首项替代旧选择。
+
+组合策略放在 [ProviderPlan](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/ProviderPlan.kt)。`K` 是稳定的来源标识，`V` 是调用方的数据类型。平台不依赖学校、账号、Android 或业务模型。选择顺序由当前作用域提供，计划复制顺序并拒绝空列表或重复 ID。需要全部来源时，用 `catalog.resolve(plan)` 先完成准入检查，再读取。业务在提交结果前仍须检查权限、账号与请求版本。
+
+| 目标 | 调用方负责 | 平台行为 |
+| --- | --- | --- |
+| 单源 | 指定 ID | `requireAvailable` 只解析指定来源 |
+| 首个有效结果 | 仅在允许尝试下一项时返回 `null` | `firstAvailable` 惰性读取，首个非空结果连同 ID 返回。零值与空集合均有效，异常和取消向外传播 |
+| 多源合并 | 提供一个有限窗口内的记录及业务相等键 | `merge` 按优先级匹配不同来源的第 n 次出现，保留同一来源内的重复，`originals` 存放各来源原值 |
+| 区间冲突 | 给出可比较的起止点，先处理无效值 | `overlapFlags` 按原顺序标记相交的非空半开区间，首尾相接不冲突，时间复杂度为 O(n log n) |
+
+例如，若要把两个目录的书目放在一起，可先按书目编号合并，再从 `preferred` 读取展示值。若某一次读取失败不允许换源，应由调用方抛出异常。
+
+```kotlin
+val plan = ProviderPlan(listOf("library", "import"))
+val rows = plan.merge(read = { id -> booksBySource[id].orEmpty() }, identity = { book -> book.isbn })
+val first = plan.firstAvailable { id -> booksBySource[id]?.firstOrNull() }
+```
+
+[宿舍用电](../features/electricity/src/main/kotlin/com/sh1roko/sdjupocket/features/electricity/ElectricityModule.kt)保留原有查询政策。小程序已经成功保存时，既不探测本地余额也不请求 epay。只有需要继续时才判断缓存和强制刷新条件。两个服务各自保留失败原因。离线读者不执行在线计划。
+
+#### 接入课表来源
 
 [SchoolAdapters](../app/src/main/java/com/sh1roko/sdjupocket/di/SchoolAdapters.kt) 接收 `scheduleProviders`。该学校必须先具备 `SchoolService.Schedule` 并注册课表适配器。仅注册候选项不能越过组件开关。沿用默认值时教务、手动和 ICS 均可选。以下登记演示调整顺序并明确停用原因。
 
@@ -595,7 +616,9 @@ val providers = ScheduleProviders(
 - **读写路径**　[ScheduleProviders](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleProviders.kt) 使用 `ScheduleOrigin` 作为持久 ID。只有教务提供器可走教务缓存和刷新。手动空课表是有效内容，尚未创建的手动课表或未导入的 ICS 则必须先准备。读取声明、列出来源和预览导入不调用教务登录。
 - **选择和恢复**　继续使用 `SchoolAccountId` 与 `local.v1:<学期键>`，未写入过的学期默认选教务。来源暂时不可用时保持记录，显示原因并允许用户主动选择其他来源。未知的存储格式按损坏处理，不把任意插件 ID 解析成内置来源。没有引入第二份偏好、数据库迁移或新备份格式。
 - **并发保护**　使用 `SourceEdit` 表达选择、创建、导入和删除。编辑器同时携带学期修订和数据库行版本，保存时复核学校、账号、组件和旧版本，跨窗口更新后要求重新读取。刷新在成功与失败路径均校验签发时的来源修订。
-- **入口与范围**　`official.schedule.view/open-sources` 跟随周视图开关，独立于 `open-calendar`。只给已有原生来源提供选择，暂不合并课表或接受外部插件写入。增加新的持久化种类须同时设计存储、恢复、去重和权限边界。参见 [ScheduleProvidersTest](../app/src/test/java/com/sh1roko/sdjupocket/data/repository/ScheduleProvidersTest.kt)。
+- **入口与范围**　`official.schedule.view/open-sources` 跟随周视图开关，独立于 `open-calendar`。当前只有已注册的原生来源可参与合并，外部插件不能写入。增加新的持久化种类须同时设计存储、恢复、去重和权限边界。参见 [ScheduleProvidersTest](../app/src/test/java/com/sh1roko/sdjupocket/data/repository/ScheduleProvidersTest.kt)。
+- **合并与归属**　[CombinedTimetable](../app/src/main/java/com/sh1roko/sdjupocket/data/repository/ScheduleComposition.kt) 保留各来源首周和规则，按日期读取。合并周序只用于显示。详情和规则编辑必须从 `originals` 回到原记录，不能使用合并周序写回。`active` 是优先来源，`overlays` 仅在多选时写入有序的逗号分隔 ID，不写顶层数组。旧单选记录可直接读取。旧版严格检查字段，不能保证读取新多选记录。
+- **预览与异常**　[SourceOrderPicker](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/SourceOrderPicker.kt) 只处理选择和排序。课表在后台用本地快照计算预览，教务发布或规则变化后重新计算，提交时再核对版本。教务未缓存或规则读取失败时保留本地层，不能显示未应用隐藏规则的教务课程。使用 [合并测试](../app/src/test/java/com/sh1roko/sdjupocket/data/repository/ScheduleCompositionTest.kt) 和 [用电测试](../app/src/test/java/com/sh1roko/sdjupocket/di/ElectricityProvidersTest.kt) 检查两种接入方式。
 
 #### 声明校区校历
 

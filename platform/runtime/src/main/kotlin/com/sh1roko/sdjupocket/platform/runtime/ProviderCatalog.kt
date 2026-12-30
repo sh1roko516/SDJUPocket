@@ -1,5 +1,7 @@
 package com.sh1roko.sdjupocket.platform.runtime
 
+import com.sh1roko.sdjupocket.platform.api.ProviderPlan
+import com.sh1roko.sdjupocket.platform.api.ProviderValue
 import java.util.Collections
 
 /** Explicit alternatives for one capability. Display order never determines the selected provider. */
@@ -16,6 +18,10 @@ class ProviderCatalog<K : Any, P : Any>(registrations: List<Entry<K, P>>) {
     }
 
     operator fun get(id: K): Entry<K, P>? = byId[id]
+
+    /** Resolve the entire selection before the caller starts reading any provider. */
+    fun resolve(plan: ProviderPlan<K>): List<ProviderValue<K, P>> =
+        plan.order.map { ProviderValue(it, requireAvailable(it)) }
 
     fun requireAvailable(id: K): P {
         val entry = requireNotNull(byId[id]) { "找不到所选数据源，请重新选择" }

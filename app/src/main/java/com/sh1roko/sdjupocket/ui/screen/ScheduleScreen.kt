@@ -129,8 +129,9 @@ fun ScheduleScreen(
     val bottomInset = contentPadding.calculateBottomPadding()
     val fixedHeaderHeight = with(density) { headerHeight.toDp() }
     val term = state.term
+    val origins = state.origins
     val weekRequest = state.weekRequest?.takeIf { showGrid }
-    val pagerState = key(term, state.loaded) {
+    val pagerState = key(term, origins, state.loaded) {
         val initialWeek = remember { weekRequest?.week ?: viewModel.visibleWeek }
         rememberPagerState(initialPage = initialWeek.coerceIn(1, totalWeeks) - 1) { totalWeeks }
     }
@@ -201,7 +202,7 @@ fun ScheduleScreen(
                     }
                 }
             }
-            state.rulesError == null && (!state.rulesReady || state.refreshing) -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            !state.needsSource && state.rulesError == null && (!state.rulesReady || state.refreshing) -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 LoadingHint("正在读取课表")
             }
             else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -226,12 +227,19 @@ fun ScheduleScreen(
             }
 
             // 离线/刷新中的轻量提示（有缓存时不弹错误、不空白）
+            val schoolCache = state.fromCache && state.hasSchoolData && state.updatedAt > 0L
             val cacheHint = when {
-                state.loaded && state.refreshing -> "正在刷新…"
+                !state.loaded -> null
+                origins.size > 1 -> origins.sourceLabel() + when {
+                    state.refreshing -> " · 正在刷新…"
+                    state.includesSchool && !state.hasSchoolData && state.error == null -> " · 教务暂无缓存"
+                    schoolCache -> " · 教务缓存 " + formatScheduleTime(state.updatedAt, school.zone)
+                    else -> ""
+                }
+                state.refreshing -> "正在刷新…"
                 state.origin == ScheduleOrigin.MANUAL -> "手动课表 · 点击空白格添加课程"
                 state.origin == ScheduleOrigin.ICS -> "ICS 课表 · 课程详情中可查看实际时间"
-                state.fromCache && state.updatedAt > 0L ->
-                    "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt, school.zone)
+                schoolCache -> "离线数据 · 更新于 " + formatScheduleTime(state.updatedAt, school.zone)
                 else -> null
             }
             cacheHint?.let { hint ->
@@ -243,7 +251,9 @@ fun ScheduleScreen(
                 )
             }
 
-            (state.rulesError ?: state.error)?.let { error ->
+            // Initial cache reads can have only the local layers. Wait for the school request before offering a retry.
+            val loadError = state.error?.takeUnless { state.loaded && state.refreshing }
+            (state.rulesError ?: loadError)?.let { error ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

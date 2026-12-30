@@ -17,6 +17,7 @@ import com.sh1roko.sdjupocket.data.repository.LocalTimetable
 import com.sh1roko.sdjupocket.features.schedule.ImportedLesson
 import com.sh1roko.sdjupocket.school.SchoolId
 import java.time.LocalTime
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -110,6 +111,51 @@ class ScheduleArchiveTest {
             ics = LocalTimetable(Semester.Legacy, listOf(lesson)),
         )
         return CourseBackup(LocalSchedulesCodec.key(fall), 2L, LocalSchedulesCodec.encode(fall, data))
+    }
+
+    @Test fun orderedSourcesAndTheirRulesSurviveLocalStorageAndEncryptedRestore() {
+        val fall = AcademicTerm(2026, 1)
+        val old = localCourse()
+        val original = LocalSchedulesCodec.decode(fall, old.payload)
+        // Previously stored, inactive local tables must not silently become overlays on upgrade.
+        assertEquals(listOf(ScheduleOrigin.ICS), original.order)
+        val selection = original.copy(overlays = listOf(ScheduleOrigin.MANUAL, ScheduleOrigin.SCHOOL))
+        val row = old.copy(payload = LocalSchedulesCodec.encode(fall, selection))
+        assertEquals(selection, LocalSchedulesCodec.decode(fall, row.payload))
+
+        val backup = AccountBackup(
+            "student", "", emptyList(), emptyList(), emptyList(), listOf(archive.forExport(row)), school = archive.school,
+        )
+        val password = "sample-password".toCharArray()
+        val bytes = BackupCodec.encode(backup, password)
+        val restored = BackupCodec.decodeForSchool(bytes.inputStream(), password, backup.owner, archive.school)
+        val course = BackupMerge(backup.owner, restored, archive).courses.single()
+        assertEquals(row.term, course.term)
+        assertEquals(selection, LocalSchedulesCodec.decode(fall, course.payload))
+    }
+
+    @Test fun duplicateAndMissingLocalSourcesCannotReplaceAnOlderValidSelection() {
+        val fall = AcademicTerm(2026, 1)
+        val old = localCourse()
+        val base = LocalSchedulesCodec.decode(fall, old.payload)
+        val invalid = listOf(
+            base.copy(overlays = listOf(ScheduleOrigin.ICS)),
+            base.copy(overlays = listOf(ScheduleOrigin.MANUAL, ScheduleOrigin.MANUAL)),
+            base.copy(manual = null, overlays = listOf(ScheduleOrigin.MANUAL)),
+            base.copy(active = ScheduleOrigin.SCHOOL, ics = null, overlays = listOf(ScheduleOrigin.ICS)),
+        )
+        val newer = invalid.mapIndexed { index, data ->
+            assertThrows(IllegalArgumentException::class.java) { LocalSchedulesCodec.encode(fall, data) }
+            val raw = JSONObject(old.payload).apply {
+                put("active", data.active.name)
+                put("overlays", data.overlays.joinToString(",") { it.name })
+                if (data.manual == null) remove("manual")
+                if (data.ics == null) remove("ics")
+            }.toString()
+            assertThrows(IllegalArgumentException::class.java) { LocalSchedulesCodec.decode(fall, raw) }
+            old.copy(fetchedAt = old.fetchedAt + index + 1, payload = raw)
+        }
+        assertEquals(listOf(old), archive.preflight(newer + old))
     }
 
     @Test fun normalizesLocalRecordsAndSkipsOnlyMalformedCopiesBeforeMerge() {

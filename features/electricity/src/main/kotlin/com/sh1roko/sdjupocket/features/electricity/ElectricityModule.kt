@@ -45,6 +45,8 @@ class ElectricityModule : PocketModule {
     }
 }
 
+private val onlineProviders = ProviderPlan(listOf(ElectricityOrigin.METER, ElectricityOrigin.FALLBACK))
+
 internal class ElectricityReader(
     private val source: ElectricitySource,
     private val local: ElectricityLocal,
@@ -66,25 +68,27 @@ internal class ElectricityReader(
 
     override suspend fun load(room: String, forceRefresh: Boolean, localOnly: Boolean): ElectricityReport? {
         val query = source.open(room, localOnly) ?: return null
-        var origin = ElectricityOrigin.LOCAL
         var meterError: String? = null
         var fallbackError: String? = null
-        if (!localOnly && room.isNotBlank()) {
-            if (query.meterAvailable) {
-                when (val update = query.updateMeter()) {
-                    ElectricityUpdate.Saved -> origin = ElectricityOrigin.METER
-                    is ElectricityUpdate.Failed -> meterError = update.message
+        val online = if (localOnly || room.isBlank()) null else onlineProviders.firstAvailable { id ->
+            val update = when (id) {
+                ElectricityOrigin.METER -> if (query.meterAvailable) query.updateMeter() else null
+                ElectricityOrigin.FALLBACK -> {
+                    // Consult the cache only if the meter did not commit a reading.
+                    currentCoroutineContext().ensureActive()
+                    val cached = latest(room, date()) != null
+                    if (forceRefresh || query.preferLive || query.meterAvailable || !cached) {
+                        query.updateFallback(cached)
+                    } else null
                 }
+                ElectricityOrigin.LOCAL -> null
             }
-            // A successful meter read never needs a second request or a separate cache lookup.
-            if (origin == ElectricityOrigin.LOCAL) {
-                currentCoroutineContext().ensureActive()
-                val cached = latest(room, date()) != null
-                if (forceRefresh || query.preferLive || query.meterAvailable || !cached) {
-                    when (val update = query.updateFallback(cached)) {
-                        ElectricityUpdate.Saved -> origin = ElectricityOrigin.FALLBACK
-                        is ElectricityUpdate.Failed -> fallbackError = update.message
-                    }
+            when (update) {
+                null -> null
+                ElectricityUpdate.Saved -> update
+                is ElectricityUpdate.Failed -> {
+                    if (id == ElectricityOrigin.METER) meterError = update.message else fallbackError = update.message
+                    null
                 }
             }
         }
@@ -99,7 +103,7 @@ internal class ElectricityReader(
         return ElectricityReport(
             revision = revision,
             asOf = today,
-            origin = origin,
+            origin = online?.id ?: ElectricityOrigin.LOCAL,
             latest = latest,
             rows = rows,
             usageByDate = usage,

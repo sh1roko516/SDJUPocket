@@ -2,7 +2,6 @@ package com.sh1roko.sdjupocket.features.schedule
 
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.AcademicTerm
-import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import java.time.LocalDate
 
@@ -40,7 +39,7 @@ class ScheduleDays(
         for (date in cards) {
             if (window.rulesUnavailable(date)) continue
             val day = window[date]
-            if (day == null || day.origin == ScheduleOrigin.SCHOOL) add(window.termFor(date))
+            if (day == null || day.includesSchool) add(window.termFor(date))
         }
     }
 }
