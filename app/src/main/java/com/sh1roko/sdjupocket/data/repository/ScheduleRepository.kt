@@ -40,6 +40,7 @@ internal class ScheduleRepository(
     private val db: AppDatabase,
     private val modules: ModuleStore,
     val visit: SchoolVisit<ScheduleAdapter>,
+    private val providers: ScheduleProviders,
 ) {
     val generation = sessionStore.generation
     val owner = sessionStore.loginName
@@ -117,22 +118,30 @@ internal class ScheduleRepository(
                 } catch (_: IllegalArgumentException) {
                     throw UnreadableCalendar(row.fetchedAt)
                 }
-                LocalSnapshot(row?.fetchedAt ?: 0L, data, calendar)
+                LocalSnapshot(row?.fetchedAt ?: 0L, data, calendar, providers)
             }
         }
 
         suspend fun inventory(term: AcademicTerm) = sourceChanges.readTerm(term) {
             checkAccess(currentCoroutineContext())
             val local = snapshot(term)
-            ScheduleInventory(local.revision, local.data, offline(term)?.schedule)
+            // A disabled provider remains explainable without reading its cache or opening its client.
+            val index = if (providers.available(ScheduleOrigin.SCHOOL)) offline(term)?.schedule else null
+            ScheduleInventory(local.revision, local.data, index, providers, changes.value[term])
         }
 
         suspend fun changeSources(
-            view: ModuleStore.Admission, term: AcademicTerm, expected: Long, update: (LocalSchedules) -> LocalSchedules,
+            view: ModuleStore.Admission, term: AcademicTerm, expected: Long, edit: SourceEdit,
         ) {
+            val current = forEdit(term, expected)
+            storeSources(view, term, expected, providers.apply(current, edit))
+        }
+
+        private suspend fun forEdit(term: AcademicTerm, expected: Long): LocalSchedules {
+            checkAccess(currentCoroutineContext())
             val current = snapshot(term)
             require(current.revision == expected) { "课表来源已变更，请重新读取后再操作" }
-            storeSources(view, term, expected, update(current.data))
+            return current.data
         }
 
         suspend fun resetUnreadable(view: ModuleStore.Admission, term: AcademicTerm, expected: Long) {
@@ -162,7 +171,9 @@ internal class ScheduleRepository(
         ) {
             require(calendar.supports(term))
             edit.validate(calendar)
+            providers.requireProvider(origin)
             if (origin == ScheduleOrigin.SCHOOL) {
+                require(forEdit(term, revision).active == origin) { "请重新打开所选课表后编辑" }
                 // A restored school document can move the first Monday without a local-source edit.
                 // Decode outside the commit gate. A newer publication inside the gate wins.
                 val before = changes.value[term]
@@ -177,7 +188,8 @@ internal class ScheduleRepository(
                     }
                 }
             } else {
-                changeSources(view, term, revision) { it.withRule(origin, edit) }
+                val data = forEdit(term, revision).withRule(origin, edit, providers)
+                storeSources(view, term, revision, data)
             }
         }
 

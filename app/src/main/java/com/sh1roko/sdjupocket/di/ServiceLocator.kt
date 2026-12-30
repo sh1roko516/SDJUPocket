@@ -48,6 +48,7 @@ import com.sh1roko.sdjupocket.modules.ModuleStore
 import com.sh1roko.sdjupocket.school.ScheduleAdapter
 import com.sh1roko.sdjupocket.school.SchoolServices
 import com.sh1roko.sdjupocket.school.SchoolSources
+import com.sh1roko.sdjupocket.school.SchoolVisit
 import kotlinx.coroutines.flow.StateFlow
 import com.sh1roko.sdjupocket.contracts.card.CardService
 import com.sh1roko.sdjupocket.contracts.electricity.ElectricityService
@@ -169,9 +170,14 @@ object ServiceLocator {
     internal val academic get() = academics.current()
 
     private val schedules by lazy {
-        val adapters = schools.project { it.schedule }
         ScheduleSessions(sessionStore, modules) {
-            ScheduleRepository(jwglCacheStore, sessionStore, appDatabase, modules, adapters.capture())
+            // Capture the source, provider policy and school lifetime together, including A → B → A.
+            val visit = schools.state.value
+            val family = visit.source.adapter
+            ScheduleRepository(
+                jwglCacheStore, sessionStore, appDatabase, modules,
+                SchoolVisit(visit, family.schedule), family.scheduleProviders,
+            )
         }
     }
     internal val schedule get() = schedules.current()

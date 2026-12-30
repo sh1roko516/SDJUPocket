@@ -1,6 +1,5 @@
 package com.sh1roko.sdjupocket.ui.screen
 
-import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -15,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -22,6 +22,7 @@ import com.sh1roko.sdjupocket.data.model.AcademicTerm
 import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
+import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
 import com.sh1roko.sdjupocket.features.schedule.IcsPreview
 import com.sh1roko.sdjupocket.ui.component.*
 import com.sh1roko.sdjupocket.ui.viewmodel.ScheduleSources
@@ -59,6 +60,7 @@ private fun TermSources(
     var readError by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var committed by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf<ScheduleOrigin?>(null) }
     var reload by remember { mutableIntStateOf(0) }
 
@@ -73,6 +75,7 @@ private fun TermSources(
         // A quick second visit can reuse a screen that hasn't finished its exit animation.
         sources = null
         editor = null
+        committed = false
         readError = null
         broken = null
         confirmReset = false
@@ -91,7 +94,7 @@ private fun TermSources(
             else SettingsSection(term.fullLabel) {
                 SettingsRow("重新读取", subtitle = readError, onClick = if (active && !saving) ::refresh else null)
                 if (broken != null) SettingsRow(
-                    "重置为教务系统", onClick = if (active && !saving) ({ confirmReset = true }) else null,
+                    "重置本地课表", onClick = if (active && !saving) ({ confirmReset = true }) else null,
                 )
             }
         }
@@ -116,13 +119,19 @@ private fun TermSources(
         }
         return
     }
-    fun canChange() = stillActive && !saving && sources === before && model.uiState.value.term == term
+    // A successful local write can publish before its saving coroutine resumes. Do not show
+    // that publication as a conflict or silently replace an editor opened in another window.
+    val changes by model.sourceChanges.collectAsState()
+    val stale = !saving && !committed && changes[term] !== before.change
+    fun canChange() = stillActive && !saving && !committed && sources === before &&
+        model.uiState.value.term == term && model.sourceChanges.value[term] === before.change
     fun save(removing: Boolean = false, change: suspend () -> Unit) {
         if (!canChange()) return
         saving = true
         scope.launch {
             try {
                 change()
+                committed = true
                 if (stillActive && model.uiState.value.term == term) {
                     if (removing) refresh() else onBack()
                 }
@@ -144,12 +153,13 @@ private fun TermSources(
         target = editor, isDetail = { it != null }, previousPage = { null }, label = "schedule source setup",
         retainBase = true, active = active && !saving, onBack = back,
     ) { page ->
-        val interactive = active && page == editor && !saving
+        val interactive = active && page == editor && !saving && !committed && !stale
         if (page == null) {
             SubPageScaffold("课表来源", back) {
                 if (saving) QueryPlaceholder("正在保存课表来源…", Modifier.padding(16.dp))
+                SourceChangedNotice(stale, editing = false, reload = ::refresh)
                 SourceChoices(
-                    before, interactive,
+                    before, interactive, stale,
                     select = { save { model.selectSource(before, it) } },
                     edit = { if (canChange()) editor = it },
                     remove = { save(removing = true) { model.removeSource(before, it) } },
@@ -157,7 +167,7 @@ private fun TermSources(
             }
         } else {
             val manual = page == ScheduleOrigin.MANUAL
-            val initial = if (manual) before.suggested else before.ics ?: before.suggested
+            val initial = before.choices.firstOrNull { it.origin == page }?.semester ?: before.suggested
             var draft by remember { mutableStateOf(initial) }
             val semester = draft
             val settings: @Composable () -> Unit = {
@@ -165,6 +175,7 @@ private fun TermSources(
             }
             if (manual) {
                 SubPageScaffold("新建手动课表", back) {
+                    SourceChangedNotice(stale, editing = true, reload = ::refresh)
                     settings()
                     SettingsSection("手动课表") {
                         SettingsRow(
@@ -177,6 +188,7 @@ private fun TermSources(
             } else {
                 IcsImport(
                     before, semester, interactive, saving, back, settings,
+                    notice = { SourceChangedNotice(stale, editing = true, reload = ::refresh) },
                     read = { model.previewIcs(term, it, semester) },
                     submit = { save { model.importIcs(before, semester, it) } },
                 )
@@ -185,58 +197,90 @@ private fun TermSources(
     }
     BackHandler(enabled = active && saving, onBack = back)
     if (active) saveError?.let {
-        ActionDialog("操作未完成", it, "重新读取", onDismiss = { saveError = null }, onConfirm = ::refresh)
+        val message = if (editor == null) it else "$it\n重新读取会丢弃未保存的编辑和导入预览。"
+        ActionDialog("操作未完成", message, "重新读取", onDismiss = { saveError = null }, onConfirm = ::refresh)
     }
 }
 
 @Composable
+private fun SourceChangedNotice(visible: Boolean, editing: Boolean, reload: () -> Unit) {
+    SettingsReveal(visible) {
+        val onReload = if (editing) {
+            confirmAction("重新读取课表来源？", "未保存的编辑和导入预览将被丢弃。", "重新读取", reload)
+        } else reload
+        AppCard(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            insideMargin = PaddingValues(0.dp),
+        ) {
+            SettingNavRow(
+                "本学期课表来源已更新",
+                if (editing) "当前草稿已保留，重新读取后才能继续编辑。" else "请先读取最新的课表来源。",
+                "重新读取", onClick = onReload,
+            )
+        }
+    }
+}
+
+private fun Semester.rangeLabel(): String {
+    val last = mondayOf(teachingWeeks).plusDays(6)
+    return "$firstMonday 至 $last · $teachingWeeks 周"
+}
+
+@Composable
 private fun SourceChoices(
-    sources: ScheduleSources, enabled: Boolean,
+    sources: ScheduleSources, enabled: Boolean, stale: Boolean,
     select: (ScheduleOrigin) -> Unit, edit: (ScheduleOrigin) -> Unit, remove: (ScheduleOrigin) -> Unit,
 ) {
-    SettingsSection(sources.term.fullLabel, Modifier.pageInteraction(enabled)) {
+    // A stale snapshot stays readable and scrollable until the user reloads it.
+    SettingsSection("${sources.schoolName} · ${sources.term.fullLabel}", Modifier.pageInteraction(enabled || stale)) {
         Column(Modifier.selectableGroup()) {
-            for (origin in ScheduleOrigin.entries) {
-                if (origin != ScheduleOrigin.SCHOOL) SettingsRowDivider()
+            sources.choices.forEachIndexed { index, choice ->
+                if (index > 0) SettingsRowDivider()
+                val origin = choice.origin
                 val selected = sources.active == origin
-                val summary = when (origin) {
-                    ScheduleOrigin.SCHOOL -> sources.schoolCount?.let { "已缓存 $it 次课" } ?: "暂无缓存，可在课表中刷新"
-                    ScheduleOrigin.MANUAL -> sources.manual?.let { "已启用 ${sources.manualCount} 条加课规则" }
-                    ScheduleOrigin.ICS -> sources.ics?.let { "已导入 ${sources.icsCount} 次课" }
+                val reason = choice.unavailable
+                val subtitle = buildString {
+                    if (selected) append(if (reason == null) "当前使用 · " else "已选择 · ")
+                    append(if (reason == null) choice.summary else "暂不可用，$reason")
+                    choice.semester?.let { append("\n").append(it.rangeLabel()) }
                 }
-                if (summary != null) {
-                    SettingChoiceRow(
-                        origin.title, selected, { if (enabled && !selected) select(origin) },
-                        subtitle = if (selected) "当前使用 · $summary" else summary,
-                    )
-                } else if (origin == ScheduleOrigin.MANUAL) {
-                    SettingNavRow(origin.title, "新建空课表，用规则手动加课", "新建") { if (enabled) edit(origin) }
-                } else {
-                    SettingNavRow(origin.title, "从 .ics 日历文件导入课程", "导入") { if (enabled) edit(origin) }
+                when {
+                    reason != null || stale ->
+                        SettingsRow(choice.title, Modifier.semantics { disabled() }, subtitle = subtitle)
+                    choice.setup != null ->
+                        SettingNavRow(choice.title, subtitle, choice.setup) { if (enabled) edit(origin) }
+                    else -> SettingChoiceRow(choice.title, selected, { if (enabled && !selected) select(origin) }, subtitle)
                 }
             }
         }
     }
-    RuleHint("仅对当前账号的本学期生效。切换时保留各来源的课程和规则。课表为空或读取失败时，不会自动切换来源。")
-    if (sources.active == ScheduleOrigin.MANUAL) RuleHint("点课表空格或进入「规则」即可添加自定义课程。")
-    val removable = listOfNotNull(
-        sources.manual?.let { ScheduleOrigin.MANUAL }, sources.ics?.let { ScheduleOrigin.ICS },
-    ).filter { it != sources.active }
-    if (sources.ics != null || removable.isNotEmpty()) {
+    if (stale) return
+    RuleHint("选择仅对当前账号、学校和学期生效。切换会保留原有课程和规则，读取失败时不会自动换源。")
+    val selected = sources.choices.firstOrNull { it.origin == sources.active }
+    if (selected?.unavailable != null) {
+        RuleHint("已保留你的选择。可切换到其他可用来源，或等待原来源恢复。")
+    } else if (sources.active == ScheduleOrigin.MANUAL) {
+        RuleHint("点课表空格或进入「规则」即可添加自定义课程。")
+    }
+    val replaceable = sources.choices.filter { it.canReplace && it.unavailable == null }
+    val removable = sources.choices.filter { it.canRemove && it.origin != sources.active }
+    if (replaceable.isNotEmpty() || removable.isNotEmpty()) {
         SettingsSection("管理本地课表", Modifier.pageInteraction(enabled)) {
-            if (sources.ics != null) {
-                SettingNavRow("重新导入 ICS", "确认后会替换本学期的 ICS 课表，清空原有 ICS 规则。") {
-                    if (enabled) edit(ScheduleOrigin.ICS)
+            replaceable.forEachIndexed { index, choice ->
+                if (index > 0) SettingsRowDivider()
+                SettingNavRow("重新导入 ${choice.title}", "确认后会替换本学期的课程，并清空该来源的规则。") {
+                    if (enabled) edit(choice.origin)
                 }
             }
-            removable.forEachIndexed { index, origin ->
-                if (sources.ics != null || index > 0) SettingsRowDivider()
+            removable.forEachIndexed { index, choice ->
+                if (replaceable.isNotEmpty() || index > 0) SettingsRowDivider()
                 val ask = if (enabled) confirmAction(
-                    "删除${origin.title}？",
-                    "将永久删除${sources.term.fullLabel}的${origin.title}和对应的全部规则。其他来源的课程、规则和教务缓存不受影响。",
+                    "删除${choice.title}？",
+                    "将永久删除${sources.term.fullLabel}的${choice.title}和对应的全部规则。其他来源不受影响。",
                     "删除",
-                ) { remove(origin) } else ({})
-                SettingActionRow(origin.title, ask, danger = true, trailingText = "删除")
+                ) { remove(choice.origin) } else ({})
+                SettingActionRow(choice.title, ask, danger = true, trailingText = "删除")
             }
         }
     }
@@ -287,7 +331,8 @@ private class IcsDocument(val uri: Uri)
 @Composable
 private fun IcsImport(
     sources: ScheduleSources, semester: Semester, enabled: Boolean, saving: Boolean, back: () -> Unit,
-    settings: @Composable () -> Unit, read: suspend (Uri) -> IcsPreview, submit: (IcsPreview) -> Unit,
+    settings: @Composable () -> Unit, notice: @Composable () -> Unit,
+    read: suspend (Uri) -> IcsPreview, submit: (IcsPreview) -> Unit,
 ) {
     val context = LocalContext.current
     var picking by remember(enabled) { mutableStateOf(false) }
@@ -315,7 +360,7 @@ private fun IcsImport(
     InkScaffold("导入 ICS", back, actions = {
         TopBarAction(if (saving) "导入中" else "导入", enabled = ready, busy = saving) { confirming = true }
     }) { insets ->
-        InkScrollPane(insets, Modifier.pageWidth()) { padding ->
+        InkScrollPane(insets, Modifier.pageWidth(), header = notice) { padding ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
@@ -339,7 +384,7 @@ private fun IcsImport(
                         }
                     }
                     if (error != null) RuleHint(error.orEmpty())
-                    else if (document != null && result == null) QueryPlaceholder("正在读取课程…", Modifier.padding(16.dp))
+                    else if (enabled && document != null && result == null) QueryPlaceholder("正在读取课程…", Modifier.padding(16.dp))
                     if (result != null) {
                         SettingsSection("导入预览") {
                             SettingsRow(

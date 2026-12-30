@@ -9,7 +9,7 @@ import com.sh1roko.sdjupocket.data.model.ScheduleWindow
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.ErrorMessages
 import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
-import com.sh1roko.sdjupocket.data.repository.UnreadableCalendar
+import com.sh1roko.sdjupocket.data.repository.ScheduleSourceProblem
 import com.sh1roko.sdjupocket.di.ScheduleHost
 import com.sh1roko.sdjupocket.di.ServiceLocator
 import com.sh1roko.sdjupocket.features.schedule.ScheduleDays
@@ -116,7 +116,7 @@ internal class ScheduleOverviewViewModel internal constructor(private val host: 
                 throw cancelled
             } catch (error: Exception) {
                 if (host.current() && !host.sourceChanges.value.changedSince(issued, term)) {
-                    val message = if (error is UnreadableCalendar) error.message else ErrorMessages.friendly(error)
+                    val message = if (error is ScheduleSourceProblem) error.message else ErrorMessages.friendly(error)
                     attempts[term] = Attempt(issued[term], host.schoolWrites.value[term],
                         error = message ?: "课表加载失败，请刷新重试")
                 }

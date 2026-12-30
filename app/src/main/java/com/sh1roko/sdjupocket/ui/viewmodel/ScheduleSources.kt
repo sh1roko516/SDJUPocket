@@ -6,38 +6,83 @@ import com.sh1roko.sdjupocket.data.model.ScheduleOrigin
 import com.sh1roko.sdjupocket.data.model.SchoolCalendar
 import com.sh1roko.sdjupocket.data.model.Semester
 import com.sh1roko.sdjupocket.data.repository.ScheduleInventory
+import com.sh1roko.sdjupocket.data.repository.ScheduleProvider
+import com.sh1roko.sdjupocket.data.repository.ScheduleRevisions
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
+
+internal data class ScheduleChoice(
+    val origin: ScheduleOrigin,
+    val summary: String,
+    val semester: Semester? = null,
+    val count: Int? = null,
+    val setup: String? = null,
+    val unavailable: String? = null,
+    val canRemove: Boolean = false,
+    val canReplace: Boolean = false,
+) {
+    val title get() = origin.title
+}
 
 internal data class ScheduleSources(
     val term: AcademicTerm,
     val revision: Long,
     val active: ScheduleOrigin,
-    val manual: Semester?,
-    val manualCount: Int,
-    val ics: Semester?,
-    val icsCount: Int,
     val suggested: Semester,
-    val schoolCount: Int?,
-)
+    val schoolName: String,
+    val choices: List<ScheduleChoice>,
+    val change: ScheduleRevisions.Change?,
+) {
+    private fun choice(origin: ScheduleOrigin) = choices.firstOrNull { it.origin == origin }
+    val ics get() = choice(ScheduleOrigin.ICS)?.semester
+    val icsCount get() = choice(ScheduleOrigin.ICS)?.count ?: 0
+    val manualCount get() = choice(ScheduleOrigin.MANUAL)?.count ?: 0
+    val schoolCount get() = choice(ScheduleOrigin.SCHOOL)?.count
+}
 
 internal fun ScheduleInventory.describe(
     term: AcademicTerm,
     calendar: SchoolCalendar = SchoolCalendar.Legacy,
 ): ScheduleSources {
-    val suggestion = when (data.active) {
-        ScheduleOrigin.SCHOOL -> school?.semester
-        ScheduleOrigin.MANUAL -> data.manual?.semester
-        ScheduleOrigin.ICS -> data.ics?.semester
-    } ?: school?.semester ?: data.manual?.semester ?: data.ics?.semester
+    val choices = providers.entries.map { entry ->
+        val origin = entry.id
+        val local = (entry.provider as? ScheduleProvider.Local)?.read(data)
+        val prepared = when (entry.provider) {
+            ScheduleProvider.School -> ScheduleChoice(
+                origin, school?.let { "已缓存 ${it.size} 次课" } ?: "暂无缓存，选用后可联网刷新",
+                school?.let { it.semester.copy(teachingWeeks = it.totalWeeks) }, school?.size,
+            )
+            ScheduleProvider.Manual -> if (local == null) {
+                ScheduleChoice(origin, "创建空课表，按周手动加课", setup = "新建")
+            } else {
+                val count = local.rules.count { it.enabled && it.kind == RuleKind.Add }
+                ScheduleChoice(origin, "已启用 $count 条加课规则", local.semester, count)
+            }
+            ScheduleProvider.Ics -> if (local == null) {
+                ScheduleChoice(origin, "从 .ics 日历文件导入课程", setup = "导入")
+            } else {
+                ScheduleChoice(origin, "已导入 ${local.lessons.size} 次课", local.semester, local.lessons.size)
+            }
+        }
+        prepared.copy(
+            unavailable = entry.unavailable,
+            canRemove = local != null && data.active != origin,
+            canReplace = entry.unavailable == null && local != null && origin == ScheduleOrigin.ICS,
+        )
+    }.toMutableList()
+    // A restored choice can outlive its registration. Keep it visible until explicitly replaced.
+    if (choices.none { it.origin == data.active }) {
+        choices += ScheduleChoice(data.active, "", unavailable = "当前学校未提供此来源")
+    }
+    val available = choices.filter { it.unavailable == null }
+    val suggestion = available.firstOrNull { it.origin == data.active }?.semester
+        ?: available.firstNotNullOfOrNull { it.semester }
     return ScheduleSources(
-        term, revision, data.active, data.manual?.semester,
-        data.manual?.rules.orEmpty().count { it.enabled && it.kind == RuleKind.Add },
-        data.ics?.semester, data.ics?.lessons?.size ?: 0,
+        term, revision, data.active,
         suggestion?.takeIf { calendar.containsStart(term, it.firstMonday) && it.teachingWeeks <= 30 }
             ?: calendar.suggested(term).let { it.copy(teachingWeeks = minOf(it.teachingWeeks, 30)) },
-        school?.size,
+        calendar.schoolName, choices, change,
     )
 }
 
