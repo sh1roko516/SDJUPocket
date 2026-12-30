@@ -76,6 +76,7 @@ internal fun PluginPage(
     bundled: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onAccount: (() -> Unit)? = null,
+    accountLabel: String = "账号",
     syncing: Boolean = false,
     syncError: String? = null,
     onExternal: (() -> Unit)? = null,
@@ -112,7 +113,7 @@ internal fun PluginPage(
                 PluginOrigin(bundled, busy && page != null)
                 Spacer(Modifier.weight(1f))
             }
-            if (onAccount != null) TopBarAction("账号", !busy && !syncing, onClick = onAccount)
+            if (onAccount != null) TopBarAction(accountLabel, !busy && !syncing, onClick = onAccount)
             if (onRefresh != null) TopBarAction(if (syncing) "同步中" else "同步", !busy && !syncing, syncing, onRefresh)
         }
         InkScaffold(

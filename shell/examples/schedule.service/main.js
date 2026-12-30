@@ -1,0 +1,399 @@
+function check(ok) {
+  if (!ok) throw new TypeError("Invalid chaoxing record");
+}
+function record(value) {
+  check(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+function fields(value, keys) {
+  record(value);
+  check(Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key)));
+}
+function integer(value, limit = 1e3) {
+  check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= limit);
+  return value;
+}
+function text(value, optional = false, limit = 256) {
+  check(typeof value === "string" && (optional || value.length > 0) && value.length <= limit && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
+  return value;
+}
+function count(value) {
+  fields(value, ["status", "count"]);
+  const { status } = value;
+  if (status === "ok") return { status, count: integer(value.count) };
+  check((status === "changed" || status === "unavailable") && value.count === null);
+  return { status, count: null };
+}
+function course(value) {
+  fields(value, ["id", "name"]);
+  return { id: text(value.id, false, 96), name: text(value.name) };
+}
+function assignment(value) {
+  fields(value, ["title", "course", "courseId", "deadline", "approximateDeadline"]);
+  check(typeof value.approximateDeadline === "boolean");
+  return {
+    title: text(value.title),
+    course: text(value.course, true),
+    courseId: value.courseId === null ? null : text(value.courseId, false, 96),
+    deadline: integer(value.deadline, Number.MAX_SAFE_INTEGER),
+    approximateDeadline: value.approximateDeadline
+  };
+}
+function exam(value) {
+  fields(value, ["title", "course", "time", "status"]);
+  return {
+    title: text(value.title),
+    course: text(value.course, true),
+    time: text(value.time, true),
+    status: text(value.status, true)
+  };
+}
+function request(value) {
+  record(value);
+  const { section, offset } = value;
+  if (section === "assignments") {
+    const keys = ["section", "offset"];
+    const options = {};
+    if ("order" in value) {
+      check(value.order === "deadline" || value.order === "course");
+      options.order = value.order;
+      keys.push("order");
+    }
+    if ("filter" in value) {
+      check(value.filter === "all" || value.filter === "urgent");
+      options.filter = value.filter;
+      keys.push("filter");
+    }
+    fields(value, keys);
+    return { section, offset: integer(offset), ...options };
+  }
+  fields(value, ["section", "offset"]);
+  if (section === "summary") {
+    check(offset === 0);
+    return { section, offset };
+  }
+  check(section === "courses" || section === "exams");
+  return { section, offset: integer(offset) };
+}
+function reply(value, query) {
+  record(value);
+  const { section, offset } = request({ section: value.section, offset: value.offset });
+  if (query) check(section === query.section && offset === query.offset);
+  if (section === "summary") {
+    fields(value, ["section", "offset", "fetchedAt", "courses", "assignments", "exams"]);
+    return {
+      section,
+      offset,
+      fetchedAt: integer(value.fetchedAt, Number.MAX_SAFE_INTEGER),
+      courses: count(value.courses),
+      assignments: count(value.assignments),
+      exams: count(value.exams)
+    };
+  }
+  fields(value, ["section", "offset", "status", "count", "items", "next"]);
+  const total = count({ status: value.status, count: value.count });
+  const { items } = value;
+  check(Array.isArray(items) && items.length <= 20);
+  const remaining = Math.max(0, (total.count ?? 0) - offset);
+  check(remaining === 0 ? items.length === 0 : items.length > 0 && items.length <= remaining);
+  const next = items.length < remaining ? offset + items.length : null;
+  check(value.next === next);
+  const page = { ...total, offset, next };
+  switch (section) {
+    case "courses":
+      return { ...page, section, items: items.map(course) };
+    case "assignments":
+      return { ...page, section, items: items.map(assignment) };
+    case "exams":
+      return { ...page, section, items: items.map(exam) };
+  }
+}
+function decodeSnapshot(query, raw) {
+  const value = JSON.parse(raw);
+  record(value);
+  check(!("section" in value || "offset" in value));
+  return reply({ section: query.section, offset: query.offset, ...value }, query);
+}
+var chaoxingRecords = {
+  capability: "chaoxing.records.read@1",
+  request,
+  reply
+};
+var hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+function isLabel(value, max, optional = false) {
+  return typeof value === "string" && (optional || value.length > 0) && value.length <= max && value.trim() === value && !hidden.test(value);
+}
+function utf8Size(value) {
+  let bytes = 0;
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+  }
+  return bytes;
+}
+var ServiceError = class extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+};
+function encode(value) {
+  const text2 = JSON.stringify(value);
+  if (typeof text2 !== "string") throw new ServiceError("invalid_value");
+  return text2;
+}
+function isSource(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+function connect(settings, exchange, trial2) {
+  async function send(request3) {
+    if (trial2 && (request3.capability !== trial2.capability || request3.op !== "sources" && request3.op !== "call")) {
+      throw new ServiceError("trial_denied");
+    }
+    const result = JSON.parse(exchange(encode(request3)));
+    if (result && typeof result === "object" && "ok" in result) {
+      if (result.ok === false && "error" in result && typeof result.error === "string") {
+        throw new ServiceError(result.error);
+      }
+      if (result.ok === true && "value" in result && (typeof result.value === "string" || result.value === null)) {
+        return result.value;
+      }
+    }
+    throw new ServiceError("invalid_reply");
+  }
+  async function call(service, request3, source) {
+    const query = service.request(request3);
+    const message = { op: "call", capability: service.capability, payload: encode(query) };
+    const text2 = await send(source === void 0 ? message : { ...message, source });
+    if (text2 === null) throw new ServiceError("missing_reply");
+    const result = service.reply(JSON.parse(text2), query);
+    if (trial2) trial2.called = true;
+    return result;
+  }
+  return {
+    settings: Object.freeze(settings),
+    storage: {
+      get: (key) => send({ op: "get", key }),
+      async set(key, value) {
+        await send({ op: "set", key, value });
+      },
+      async remove(key) {
+        await send({ op: "remove", key });
+      }
+    },
+    events: {
+      async emit(topic, value) {
+        await send({ op: "emit", topic, value });
+      },
+      poll: (capability, topic) => send({ op: "poll", capability, topic })
+    },
+    session: {
+      async query(session, operation, params) {
+        const text2 = await send({ op: "query", session, operation, params: encode(params) });
+        if (text2 === null) throw new ServiceError("missing_reply");
+        return text2;
+      },
+      async propose(session, operation, params) {
+        const ack = await send({ op: "propose", session, operation, params: encode(params) });
+        if (ack !== null) throw new ServiceError("invalid_reply");
+      }
+    },
+    chaoxing: {
+      async read(request3) {
+        const query = chaoxingRecords.request(request3);
+        const text2 = await send({ op: "chaoxing", ...query, offset: String(query.offset) });
+        return text2 === null ? null : decodeSnapshot(query, text2);
+      }
+    },
+    call: (service, request3) => call(service, request3),
+    async sources(service) {
+      const text2 = await send({ op: "sources", capability: service.capability });
+      if (text2 === null) throw new ServiceError("missing_reply");
+      let ids;
+      try {
+        ids = JSON.parse(text2);
+      } catch {
+        throw new ServiceError("invalid_reply");
+      }
+      if (!Array.isArray(ids) || ids.length > 3 || trial2 && ids.length !== 1 || !ids.every(isSource) || new Set(ids).size !== ids.length) throw new ServiceError("invalid_reply");
+      return Object.freeze(ids);
+    },
+    async callSource(service, source, request3) {
+      if (!isSource(source)) throw new ServiceError("invalid_source");
+      return call(service, request3, source);
+    }
+  };
+}
+async function serve(service, request3, handler) {
+  if (service.capability !== request3.capability) throw new ServiceError("unsupported_service");
+  const query = service.request(JSON.parse(request3.payload));
+  return encode(service.reply(await handler(query), query));
+}
+function definePlugin(plugin) {
+  return async function invoke2(input, exchange) {
+    const trial2 = input.kind === "trial" ? { capability: input.capability, called: false } : void 0;
+    if (trial2 && (input.payload !== "" || typeof trial2.capability !== "string" || trial2.capability.indexOf("@") > 80 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+@[1-9][0-9]{0,3}$/.test(trial2.capability))) {
+      throw new ServiceError("invalid_trial");
+    }
+    const context = connect(input.settings, exchange, trial2);
+    try {
+      await plugin.activate?.(context);
+      if (trial2) {
+        if (!plugin.trial) throw new ServiceError("unsupported_service");
+        const summary2 = await plugin.trial(context, trial2.capability);
+        if (!trial2.called || !isLabel(summary2, 120)) throw new ServiceError("invalid_trial");
+        return summary2;
+      }
+      if (input.kind === "run") return await plugin.run(context);
+      if (input.kind !== "call" || !plugin.call) throw new ServiceError("unsupported_service");
+      return await plugin.call(context, { capability: input.capability, payload: input.payload });
+    } finally {
+      await plugin.deactivate?.(context);
+    }
+  };
+}
+function check2(ok) {
+  if (!ok) throw new TypeError("Invalid weekly schedule");
+}
+function fields2(value, keys) {
+  check2(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key)));
+}
+function integer2(value, max) {
+  check2(typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max);
+  return value;
+}
+function request2(value) {
+  fields2(value, ["week"]);
+  return { week: integer2(value.week, 30) };
+}
+function course2(value) {
+  fields2(value, ["id", "name", "teacher", "room", "day", "first", "last"]);
+  const { id, name, teacher, room } = value;
+  check2(isLabel(id, 48) && isLabel(name, 80) && isLabel(teacher, 48, true) && isLabel(room, 48, true));
+  const first = integer2(value.first, 16);
+  const last = integer2(value.last, 16);
+  check2(first <= last);
+  return { id, name, teacher, room, day: integer2(value.day, 7), first, last };
+}
+function reply2(value, query) {
+  fields2(value, ["term", "start", "weeks", "week", "courses"]);
+  const { term, start } = value;
+  check2(isLabel(term, 48));
+  check2(typeof start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(start) && !start.startsWith("0000"));
+  const monday = /* @__PURE__ */ new Date(start + "T00:00:00Z");
+  check2(monday.getUTCDay() === 1 && monday.toISOString().slice(0, 10) === start);
+  const weeks = integer2(value.weeks, 30);
+  const week = integer2(value.week, weeks);
+  if (query) check2(week === query.week);
+  check2(Array.isArray(value.courses) && value.courses.length <= 20);
+  const courses = Array.from(value.courses, course2);
+  check2(new Set(courses.map((item) => item.id)).size === courses.length);
+  const result = { term, start, weeks, week, courses };
+  check2(utf8Size(JSON.stringify(result)) <= 4096);
+  return result;
+}
+var scheduleSource = {
+  capability: "schedule.source@1",
+  request: request2,
+  reply: reply2
+};
+var scheduleService = {
+  capability: "schedule.service@1",
+  request: request2,
+  reply: reply2
+};
+function chronological(a, b) {
+  return a.day - b.day || a.first - b.first || a.last - b.last;
+}
+function period({ day, first, last }) {
+  const range = first === last ? String(first) : `${first}–${last}`;
+  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节`;
+}
+function conflicts(courses) {
+  const ids = /* @__PURE__ */ new Set();
+  for (const a of courses) {
+    if (courses.some((b) => a.id !== b.id && a.day === b.day && a.first <= b.last && b.first <= a.last)) {
+      ids.add(a.id);
+    }
+  }
+  return ids;
+}
+function summary({ term, week, courses }) {
+  const heading = `${term} · 第 ${week} 周`;
+  if (!courses.length) return heading + " · 本周无课";
+  const clashes = conflicts(courses);
+  const rows = courses.map((course3) => {
+    const { id, name, room, teacher } = course3;
+    return [period(course3), name, room, teacher, clashes.has(id) ? "时间冲突" : ""].filter(Boolean).join(" · ");
+  });
+  return [heading + ` · 共 ${courses.length} 次课`, ...rows].join("\n");
+}
+function trial(service) {
+  return async (ctx, capability) => {
+    if (capability !== service.capability) throw new ServiceError("unsupported_service");
+    const { term, week, courses } = await ctx.call(service, { week: 1 });
+    const heading = `${term} · 第 ${week} 周`;
+    if (!courses.length) return heading + " · 本周无课";
+    const first = [...courses].sort(chronological)[0];
+    const text2 = `${heading}共 ${courses.length} 次课，首课为${period(first)} · ${first.name}`;
+    return text2.length <= 120 ? text2 : text2.slice(0, 119).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
+  };
+}
+function combine(replies) {
+  const [term] = replies;
+  if (!term) throw new ServiceError("missing_reply");
+  const unique = /* @__PURE__ */ new Map();
+  for (const reply3 of replies) {
+    if (reply3.start !== term.start || reply3.weeks !== term.weeks || reply3.term !== term.term) {
+      throw new TypeError("Inconsistent academic terms");
+    }
+    for (const course3 of reply3.courses) {
+      const { name, teacher, room, day, first, last } = course3;
+      const key = JSON.stringify([day, first, last, name, teacher, room]);
+      if (!unique.has(key)) unique.set(key, course3);
+    }
+  }
+  const rows = [...unique.values()];
+  const reserved = new Set(rows.map((row) => row.id));
+  const used = /* @__PURE__ */ new Set();
+  let serial = 0;
+  const courses = rows.map((course3) => {
+    if (!used.has(course3.id)) {
+      used.add(course3.id);
+      return course3;
+    }
+    let id;
+    do {
+      id = "merged_" + ++serial;
+    } while (reserved.has(id));
+    return { ...course3, id };
+  });
+  return { ...term, courses: courses.sort(chronological) };
+}
+async function read(ctx, query) {
+  if (ctx.settings.merge === "false") return combine([await ctx.call(scheduleSource, query)]);
+  const replies = [];
+  for (const source of await ctx.sources(scheduleSource)) {
+    replies.push(await ctx.callSource(scheduleSource, source, query));
+  }
+  return combine(replies);
+}
+var invoke = definePlugin({
+  trial: trial(scheduleSource),
+  async run(ctx) {
+    try {
+      return summary(scheduleService.reply(await read(ctx, { week: 1 })));
+    } catch (error) {
+      if (error instanceof ServiceError) return "无法读取课程，请检查已选择的课程来源和授权。";
+      if (error instanceof TypeError || error instanceof SyntaxError) {
+        return "无法汇总课表，请逐一试读来源，核对学期、开学日期和总周数，或减少合并的来源。";
+      }
+      throw error;
+    }
+  },
+  call(ctx, request3) {
+    return serve(scheduleService, request3, (query) => read(ctx, query));
+  }
+});
+export {
+  invoke
+};

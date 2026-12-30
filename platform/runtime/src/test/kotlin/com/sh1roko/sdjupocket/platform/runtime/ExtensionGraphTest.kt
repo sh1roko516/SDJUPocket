@@ -18,6 +18,44 @@ class ExtensionGraphTest {
     private val selectable = service.copy(inputs = mapOf(source to "学习数据"))
     private val input = ServiceInput(service.id, source)
 
+    @Test fun allGroupMembersMustBeReadyEvenWithIndependentAlternatives() {
+        val merged = selectable.copy(sourceModes = mapOf(source to "multiple"))
+        val second = adapter.copy(id = "demo.second")
+        val spare = adapter.copy(id = "demo.spare")
+        val installed = listOf(page, merged, spare, second, adapter)
+        val groups = mapOf(input to listOf(adapter.id, second.id))
+        assertTrue(ExtensionGraph.resolve(installed, groups = groups).values.all { it.ready })
+        for (inactive in listOf(adapter, second)) {
+            val off = ExtensionGraph.resolve(installed, setOf(inactive.id), groups = groups)
+            assertFalse(off.getValue(page.id).ready)
+            val blocked = off.getValue(merged.id)
+            assertFalse(blocked.ready)
+            assertTrue(blocked.issues.single().contains("已停用"))
+            assertTrue(spare.id in blocked.providers.getValue(source))
+        }
+        val missing = ExtensionGraph.resolve(installed - second, groups = groups)
+        assertFalse(missing.getValue(page.id).ready)
+        assertTrue(missing.getValue(merged.id).issues.single().contains("已移除"))
+        val repaired = mapOf(input to listOf(adapter.id, spare.id))
+        assertTrue(ExtensionGraph.resolve(installed - second, groups = repaired).getValue(page.id).ready)
+    }
+
+    @Test fun oneRootedMemberCannotMaskACyclicIncompatibleOrReplacedMember() {
+        val merged = selectable.copy(sourceModes = mapOf(source to "multiple"))
+        val loop = adapter.copy(id = "demo.loop", requires = listOf(read))
+        val newer = adapter.copy(id = "demo.newer", provides = listOf("campus.study.source@2"))
+        val installed = listOf(page, loop, adapter, newer, merged)
+        for (member in listOf(loop.id, newer.id, "")) {
+            val groups = mapOf(input to listOf(adapter.id, member))
+            val result = ExtensionGraph.resolve(installed, groups = groups)
+            assertFalse(result.getValue(page.id).ready)
+            val blocked = result.getValue(merged.id)
+            assertFalse(blocked.ready)
+            assertTrue(blocked.issues.single().contains("学习数据"))
+            assertEquals(listOf(adapter.id), blocked.providers[source])
+        }
+    }
+
     @Test fun queriesRequireTheSelectedAdapterToAdvertiseTheExactSessionVersion() {
         val consumer = page.copy(
             requires = emptyList(), dependencies = mapOf(adapter.id to "1.0.0"),

@@ -94,6 +94,13 @@ private fun Inventory.versionChanges(current: Entry, target: Entry) = buildList<
         row("新增$label", (after - before).map(describe))
         row("移除$label", (before - after).map(describe))
     }
+    row("来源模式变化", (from.sourceModes.keys + to.sourceModes.keys).mapNotNull { key ->
+        if (from.sourceModes[key] == to.sourceModes[key]) null else when (to.sourceModes[key]) {
+            "multiple" -> "$key · 多选，需试读"
+            "single" -> "$key · 单选，需试读"
+            else -> "$key · 不再要求试读"
+        }
+    })
     compare("权限", from.permissions, to.permissions, ::permissionName)
     compare("学校请求", from.requests, to.requests) { "${it.title()}\n${it.description()}" }
     row("插件依赖变化", (from.dependencies.keys + to.dependencies.keys).mapNotNull { id ->
@@ -116,12 +123,11 @@ private fun Inventory.versionChanges(current: Entry, target: Entry) = buildList<
     // incorrectly flag plugins whose version requirements are still satisfied.
     val projected = entries.map { if (it == current) target.copy(enabled = current.enabled) else it }
     val consumers = entries.filter { owner ->
-        owner != current && config(owner).sources.values.any { it.matches(current) }
+        owner != current && config(owner).bindings.values.any { group -> group.any { it.matches(current) } }
     }
     val configs = projected.associate { owner ->
         val saved = config(owner)
-        val sources = if (owner.spec.id == to.id) emptyMap() else saved.sources.filterValues { !it.matches(current) }
-        owner.digest to saved.copy(sources = sources)
+        owner.digest to if (owner.spec.id == to.id) saved.copy(bindings = emptyMap()) else saved.without(current.digest)
     }
     val after = Inventory(projected, emptyList(), configs).resolution
     if (current.enabled) row("目标版本缺少依赖", after.getValue(to.id).issues)

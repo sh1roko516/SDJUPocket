@@ -92,6 +92,33 @@ class ExtensionCodecTest {
         .replace("official.study", "school.sdju")
         .replace("\"local.storage\"", "\"school.query\",\"local.storage\"")
 
+    @Test fun sourceModesAreExplicitPerInputAndNeverInferredForLegacyConsumers() {
+        val single = input.replace("}", ""","mode":"single"}""")
+        val second = single.replace("read@", "notes@").replace("single", "multiple")
+        val local = service.replace(",\"local.events\"", "").replace(input, single)
+        val both = local.replace(single, "$single,$second").replace(
+            """["campus.study.read@1"]""", """["campus.study.read@1","campus.study.notes@1"]""",
+        )
+        val page = local.replace("\"format\":4", """"format":6,"requests":[]""")
+            .replace("service@1", "page@1").replace("\"local.storage\"", "")
+        assertEquals(mapOf("campus.study.read@1" to "single"), ExtensionCodec.decode(pack(page)).sourceModes)
+        val modes = mapOf("campus.study.read@1" to "single", "campus.study.notes@1" to "multiple")
+        assertEquals(modes, ExtensionCodec.decode(pack(both)).sourceModes)
+        for (legacy in listOf(format2(inputs = input), service, query())) {
+            assertTrue(ExtensionCodec.decode(pack(legacy)).sourceModes.isEmpty())
+        }
+        for (invalid in listOf(
+            format2(inputs = single).replace("\"study.read\"", ""),
+            service.replace(input, single),
+            query().replace(input, single).replace(",\"local.events\"", ""),
+            both.replace(single, input),
+            local.replace("single", "fallback"),
+            local.replace("\"single\"", "1"),
+            local.replace(single, "$single,$single"),
+            local.replace(sample, sample.replace("}", ""","mode":"single"}""")),
+        )) reject(pack(invalid))
+    }
+
     @Test fun schoolActionsNeedAnIndependentPageAndAQueryForTheSameSession() {
         val read = sessionRequest.replace("enrolments", "selection")
         val add = read.replace(".read", ".add").replace("}", ""","mode":"action"}""")

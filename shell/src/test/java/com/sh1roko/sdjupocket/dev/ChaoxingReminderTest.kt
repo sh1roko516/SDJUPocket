@@ -113,7 +113,7 @@ class ChaoxingReminderTest {
             grants: Set<String> = setOf(page.digest, adapter.digest), paused: Boolean = false,
         ) = Inventory(
             listOf(page, adapter), emptyList(), mapOf(page.digest to PluginConfig(
-                sources = mapOf(CHAOXING_RECORDS to SourceRef(adapter.spec.id, adapter.digest)))),
+                bindings = mapOf(CHAOXING_RECORDS to listOf(SourceRef(adapter.spec.id, adapter.digest))))),
             learning = LearningAccess(session, approvals = grants, paused = paused),
         )
         val authorized = inventory()

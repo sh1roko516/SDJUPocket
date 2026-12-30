@@ -2,6 +2,10 @@
     <string name="app_name">口袋电机 Dev</string>
     <color name="ic_launcher_background">#124D67</color>
     <string-array name="example_guide">
+        <item>page.schedule|选择课表服务，按周查看课程和冲突</item>
+        <item>schedule.service|试读、组合课程来源，供页面调用</item>
+        <item>schedule.local|在插件设置修改课程、地点和时段</item>
+        <item>schedule.sdju|将模拟教务周课表转换为通用课程</item>
         <item>page.selection|使用模拟账号体验选课与退课</item>
         <item>page.chaoxing|查看待交作业和考试，设置截止提醒</item>
         <item>adapter.chaoxing|登录学习通，同步课程、作业与考试</item>

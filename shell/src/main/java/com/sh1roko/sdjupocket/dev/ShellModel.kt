@@ -58,6 +58,8 @@ internal data class ShellState(
     val syncing: Boolean = false,
     val outcome: ComputeResult? = null,
     val display: OpenPage? = null,
+    val trial: SourceTrial? = null,
+    val receipt: TrialReceipt? = null,
     val error: String? = null,
 )
 
@@ -213,6 +215,14 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         previous.copy(inventory = shelf.allowQuery(owner, request, allow, expected, requireNotNull(previous.inventory).revision))
     }
 
+    fun sourcesFromPage(shown: ShellState) {
+        val owner = shown.selected ?: return
+        if (state.value !== shown || shown.busy || shown.display == null || owner.spec.sourceModes.isEmpty()) return
+        val target = owner.spec.sourceModes.keys.singleOrNull()?.let { SettingsPage.Service(owner.spec.id, it) }
+            ?: SettingsPage.Plugin(owner.spec.id)
+        state.value = shown.copy(display = null, error = null, pages = listOf(target))
+    }
+
     fun schoolFromPage(shown: ShellState) {
         val owner = shown.selected ?: return
         if (state.value !== shown || shown.busy || shown.display == null || owner.spec.requests.isEmpty()) return
@@ -339,7 +349,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         val school = inventory.school
         if (school.sessionId == null || school.activeAt(System.currentTimeMillis())) return
         val selected = current.selected
-        val scoped = selected != null && inventory.schoolParticipants(selected).isNotEmpty()
+        val scoped = current.trial != null || (selected != null && inventory.schoolParticipants(selected).isNotEmpty())
         if (current.running && !scoped) return
         if (current.running) stopComputation()
         if (state.value.busy) return // Recheck after the pending edit.
@@ -458,7 +468,13 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
                     current.copy(display = OpenPage(lastFrame, proposal = result.proposal))
                 result is ComputeResult.Page -> current.copy(display = OpenPage(result), error = syncError)
                 entry.isPage && result is ComputeResult.Failure -> current.copy(
-                    display = OpenPage(lastFrame, failedEvent = interaction?.event, error = result.hint),
+                    display = OpenPage(lastFrame, failedEvent = interaction?.event, error =
+                        if (entry.spec.sourceModes.isNotEmpty() && result in setOf(
+                                ComputeResult.Failure.SCRIPT, ComputeResult.Failure.SERVICE, ComputeResult.Failure.SOURCE,
+                            )) {
+                            val retained = if (lastFrame == null) "" else "仍显示上次结果。"
+                            "来源读取失败。${retained}请在「来源」中重新试读或检查配置。"
+                        } else result.hint),
                     damagedStore = current.damagedStore || result == ComputeResult.Failure.DAMAGED,
                 )
                 else -> current.copy(outcome = result, error = null,
@@ -475,6 +491,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
 
     fun stopComputation() {
         state.value.display?.proposal?.let { cancelProposal(it) }
+        if (state.value.trial != null) state.value = state.value.copy(trial = null, receipt = null)
         if (state.value.running) {
             computation?.cancel()
             val display = state.value.display?.let { OpenPage(it.frame, error = "页面更新已中断，请重新加载") }
@@ -498,8 +515,47 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         previous.copy(inventory = shelf.reset(entry))
     }
 
-    fun select(owner: Entry, capability: String, provider: Entry?) = runIo { previous ->
-        previous.copy(inventory = shelf.select(owner, capability, provider))
+    fun select(owner: Entry, capability: String, provider: Entry?, shown: ShellState) {
+        if (state.value !== shown) return
+        runIo { previous ->
+            previous.copy(inventory = shelf.select(owner, capability, provider, requireNotNull(shown.inventory).revision))
+        }
+    }
+
+    fun installSource(candidate: Preview, shown: ShellState) {
+        val page = shown.pages.lastOrNull() as? SettingsPage.Service ?: return
+        if (state.value !== shown || candidate !in shown.examples || page.capability !in candidate.entry.spec.provides) return
+        runIo { it.copy(inventory = shelf.install(candidate)) }
+    }
+
+    fun trial(shown: ShellState, request: SourceTrial) {
+        if (state.value !== shown || shown.busy ||
+            shown.pages.lastOrNull() != SettingsPage.Service(request.owner.spec.id, request.capability)) return
+        val pending = shown.copy(trial = request, receipt = null, error = null, outcome = null)
+        state.value = pending.copy(busy = true, running = true)
+        computation = viewModelScope.launch {
+            val result = try {
+                pending.copy(receipt = services.trial(request))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                pending.copy(error = "试读失败，原选择未变。请检查提供者设置与授权。")
+            }
+            ensureActive()
+            if (state.value.trial !== request) return@launch
+            state.value = result
+            checkExpiry()
+        }
+    }
+
+    fun acceptTrial(shown: ShellState, receipt: TrialReceipt, append: Boolean) {
+        if (state.value !== shown || shown.receipt !== receipt) return
+        runIo { it.copy(inventory = shelf.acceptTrial(receipt, append)) }
+    }
+
+    fun reviseSources(shown: ShellState, owner: Entry, key: String, refs: List<SourceRef>) {
+        if (state.value !== shown || shown.pages.lastOrNull() != SettingsPage.Service(owner.spec.id, key)) return
+        runIo { it.copy(inventory = shelf.reviseSources(owner, key, refs, requireNotNull(shown.inventory).revision)) }
     }
 
     fun toggleSource(provider: Entry) = runIo { previous ->
@@ -561,7 +617,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runIo(operation: (ShellState) -> ShellState) {
-        val previous = state.value.copy(error = null, outcome = null)
+        val previous = state.value.copy(error = null, outcome = null, trial = null, receipt = null)
         if (previous.busy) return
         state.value = previous.copy(busy = true)
         viewModelScope.launch {

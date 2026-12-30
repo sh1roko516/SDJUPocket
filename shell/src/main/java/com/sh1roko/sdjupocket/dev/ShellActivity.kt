@@ -88,6 +88,7 @@ private fun PluginHome(model: ShellModel) {
     }
     val listScroll = rememberScrollState()
     BackHandler(state.selected != null || state.pages.isNotEmpty()) { model.close() }
+    state.trial?.let { SourceTrialDialog(it, state, model) }
     state.display?.proposal?.let { proposal ->
         SchoolActionDialog(proposal, state, model)
     }
@@ -123,7 +124,9 @@ private fun PluginHome(model: ShellModel) {
                 onRefresh = if (page.inventory?.canReadLearning(entry) == true) {
                     { model.syncLearning(page) }
                 } else null,
+                accountLabel = if (entry.spec.sourceModes.isEmpty()) "账号" else "来源",
                 onAccount = when {
+                    entry.spec.sourceModes.isNotEmpty() -> { { model.sourcesFromPage(page) } }
                     entry.usesLearning -> { { model.learningFromPage(page) } }
                     entry.spec.requests.isNotEmpty() -> { { model.schoolFromPage(page) } }
                     else -> null
@@ -187,7 +190,7 @@ private fun PluginHome(model: ShellModel) {
                             pending != null -> inventory.schoolStatus(pending).label()
                             item.usesLearning && (!inventory.canReadLearning(item) || inventory.learning.paused) -> inventory.learning.label(item)
                             inventory.resolution[item.spec.id]?.ready != true -> "缺少依赖"
-                            inventory.missingSource(item) != null -> "待授权"
+                            inventory.sourceGap(item) != null -> "待授权"
                             else -> "查看详情"
                         }
                         val bundled = page.examples.any { it.entry.digest == item.digest }
@@ -221,7 +224,7 @@ private fun PluginHome(model: ShellModel) {
                                 inventory.config(item).damaged -> "设置损坏"
                                 !item.enabled -> "已停用"
                                 pending != null -> inventory.schoolStatus(pending).label()
-                                result.ready && inventory.missingSource(item) != null -> "待授权"
+                                result.ready && inventory.sourceGap(item) != null -> "待授权"
                                 result.ready -> "依赖就绪"
                                 else -> "缺少依赖"
                             }
@@ -260,7 +263,7 @@ private fun Summary(inventory: Inventory) {
     val colors = MiuixTheme.colorScheme
     val total = inventory.entries.size
     val resolved = inventory.entries.filter { inventory.resolution.getValue(it.spec.id).ready }
-    val pending = resolved.count { inventory.missingSource(it) != null || inventory.pendingSchoolPlugin(it) != null ||
+    val pending = resolved.count { inventory.sourceGap(it) != null || inventory.pendingSchoolPlugin(it) != null ||
         it.usesLearning && !inventory.canReadLearning(it) }
     val ready = resolved.size - pending
     val damaged = inventory.entries.count { inventory.config(it).damaged }
@@ -412,7 +415,7 @@ private fun PluginDetail(state: ShellState, entry: Entry, model: ShellModel) {
                     SettingsRow(when {
                         inventory.config(entry).damaged -> "设置损坏，请在插件设置中恢复默认"
                         !entry.enabled -> "已停用"
-                        !installing && resolution.ready && inventory.missingSource(entry) != null -> "服务来源待授权"
+                        !installing && resolution.ready && inventory.sourceGap(entry) != null -> "服务来源待授权"
                         resolution.ready -> "依赖已满足"
                         else -> "等待补齐依赖"
                     }, subtitle = resolution.issues.takeIf { entry.enabled && !inventory.config(entry).damaged && it.isNotEmpty() }?.joinToString("\n"))
@@ -474,7 +477,7 @@ private fun ComputePanel(
     state: ShellState, model: ShellModel, entry: Entry, installing: Boolean, enabled: Boolean, bundled: Boolean,
 ) {
     val inventory = requireNotNull(state.inventory)
-    val missing = if (installing) null else inventory.missingSource(entry)
+    val missing = if (installing) null else inventory.sourceGap(entry)
     val pending = if (installing) null else inventory.pendingSchoolPlugin(entry)
     val section = when {
         entry.isPage -> "插件页面"
@@ -506,10 +509,13 @@ private fun ComputePanel(
                 entry.isService && inventory.resolution[entry.spec.id]?.ready != true && missing == null ->
                     SettingsRow("暂不可运行", subtitle = "请先补齐下方列出的依赖。")
                 missing != null -> {
-                    val available = inventory.entries.any { inventory.sample(entry, missing, it) != null }
-                    SettingNavRow("配置${entry.spec.inputs.getValue(missing)}", subtitle =
-                        if (available) "选择并授权一个来源后即可运行" else "暂无可用来源，请先安装或启用提供者") {
-                        model.settings(SettingsPage.Service(entry.spec.id, missing))
+                    val owner = missing.owner
+                    val key = missing.capability
+                    val label = owner.spec.inputs.getValue(key)
+                    SettingNavRow("配置$label", subtitle =
+                        if (key in owner.spec.sourceModes) "为「${owner.spec.name}」选择并试读来源"
+                        else "安装或启用提供者，并明确授权使用") {
+                        model.settings(SettingsPage.Service(owner.spec.id, key))
                     }
                 }
                 entry.usesLearning && !inventory.canReadLearning(entry) &&
