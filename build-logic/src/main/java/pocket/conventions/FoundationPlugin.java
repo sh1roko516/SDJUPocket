@@ -47,11 +47,15 @@ public final class FoundationPlugin implements Plugin<Project> {
         if (from.equals(to)) return false;
         if (from.equals(":app")) return true;
         if (from.equals(":shell")) {
-            return to.equals(":bridges:chaoxing") ||
+            return to.equals(":bridges:chaoxing") || to.equals(":bridges:sdju") ||
                 to.equals(":core:designsystem") || to.equals(":core:network") ||
                 to.equals(":platform:runtime") || to.equals(":platform:api");
         }
         if (to.equals(":core:common")) return true;
+        if (from.equals(":bridges:sdju")) {
+            return to.equals(":adapters:sdju-schedule") || to.equals(":contracts:schedule") ||
+                to.equals(":core:storage") || to.equals(":core:network");
+        }
         if (from.equals(":bridges:chaoxing")) {
             return to.equals(":adapters:chaoxing") || to.equals(":contracts:study") ||
                 to.equals(":core:network") || to.equals(":core:designsystem") || to.equals(":core:storage");

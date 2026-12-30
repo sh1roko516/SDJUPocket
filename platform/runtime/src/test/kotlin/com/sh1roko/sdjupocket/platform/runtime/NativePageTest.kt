@@ -5,6 +5,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativePageTest {
+    @Test fun calendarAndToolbarUseOnlyCurrentFrameTargets() {
+        val calendar = """{"type":"calendar","id":"dates","label":"学年","start":"2026-12-28","selected":1,"counts":["","1,2,0,0,0,0,0"]}"""
+        val menu = choice.replace("choice", "menu")
+        val frame = """{"op":"render","state":"","title":"教学日历","actions":["filter"],"sections":[{"id":"s","title":"","nodes":[$menu,$calendar]}]}"""
+        val initial = page(frame)
+        assertTrue(initial.accepts(PageEvent("dates", "2")))
+        for (value in listOf("0", "3", "02", "1,1")) assertFalse(initial.accepts(PageEvent("dates", value)))
+        assertTrue(initial.accepts(PageEvent("filter", "1")))
+        assertFalse(initial.accepts(PageEvent("filter", "0")))
+        val changed = page(patch(calendar.replace("2026-12-28", "2027-01-04")), initial)
+        assertEquals("教学日历", changed.title)
+        assertEquals(listOf("filter"), changed.actions)
+        reject(frame.replace("2026-12-28", "2026-12-29"))
+        reject(frame.replace("2026-12-28", "2026-02-29"))
+        reject(frame.replace("1,2,", "1,,"))
+        reject(frame.replace("1,2,", "1,100,"))
+        reject(frame.replace("1,2,", "1,"))
+        reject(frame.replace("[\"filter\"]", "[\"dates\"]"))
+        reject(frame.replace("[\"filter\"]", "[\"filter\",\"filter\"]"))
+        reject(patch(menu.replace("筛选", "x".repeat(13))), initial)
+    }
+
     private val text = """{"id":"name","type":"text","label":"今日计划"}"""
     private val progress = """{"id":"bar","type":"progress","label":"进度","value":20}"""
     private val toggle = """{"id":"read","type":"toggle","label":"阅读","checked":0}"""

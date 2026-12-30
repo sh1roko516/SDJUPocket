@@ -15,8 +15,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-internal enum class SchoolError { DENIED, EXPIRED, UNAVAILABLE, SELECTION_DAMAGED }
+internal enum class SchoolError { DENIED, EXPIRED, UNAVAILABLE, SELECTION_DAMAGED, REAUTH, TERM }
 internal class SchoolFailure(val reason: SchoolError) : Exception()
+internal class SchoolTrialFailure(val failure: ComputeResult.Failure) : IllegalArgumentException()
 
 internal fun interface SchoolTransport {
     suspend fun query(account: String, operation: String, params: Map<String, String>): String

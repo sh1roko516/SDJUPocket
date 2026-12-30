@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 口袋电机 Dev 46 · 教务课表与学期切换
+
+- 新增 [教务课表 · 上海电机学院](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/bb27f929aa926c07daaaed537cf46e6d46fde992/platform-preview/jwgl) 1.0.0。宿主负责校园统一认证、加密会话和学期缓存。`schedule.jwgl` 须单独获得 `jwgl.schedule.read` 权限，仅读取课表、学期、目录和课次。账号密码不写入插件，切换账号和撤销授权后旧请求失效。校园来源与固定学期的示例来源可以替换，不可混合追加。
+- [课表和课表服务](https://github.com/sh1roko516/SDJUPocket-Components/tree/09610e82999263e32a0a354d8bad2c05cf1b2e65/platform-preview/schedule) 升至 1.2.0，本地课程升至 1.1.0。周课表采用稳定版的标题操作、周选择器、周一至周日列和节次时间轴。保留空格添加、跨节课程、冲突分组和非标准时间。教学日历纵向浏览月份，支持按学期切换、查看每日课次和点日期跳周。规则可从整个学期的原始课名中选择，编辑仅影响本地显示。
+- [插件 SDK](https://github.com/sh1roko516/SDJUPocket-SDK/tree/e6dbf042d34c8286219aeb8770fb72dbf356ad5a/platform-preview) 与宿主同步支持标题栏动作、下拉菜单、原生日历和周网格，验证动作绑定、日期及数量边界。嵌套服务可在同一次打开中定位当前教学周，外部等待上限调整至 24 秒。来源授权在插件详情管理。周选择器下方显示缓存和刷新状态。若刷新返回错误，重新请求核对缓存，仅在版本匹配且仍可读取时保留该周。
+- 升级时仅替换匹配旧版内容的内置样例，迁移规则并重新确认授权。校园账号启用时将旧服务快照迁入加密存储，避免课表另留明文副本。本批仅面向独立 Dev 应用。
+
 ### 口袋电机 Dev 45 · 周课表、教学日历与本地规则
 
 - [课表页面和课表服务](https://github.com/sh1roko516/SDJUPocket-Components/tree/70e5379c73c36d9eaaa67dbb0e3b7fb154e0475e/platform-preview/schedule) 升至 1.1.0。七列周网格支持合并连续节次、冲突选课查看、滑动和按钮翻周。点周数进入教学日历，按月查看每日课次并跳周。未缓存或已移出缓存的周标为「未读」。本批继续使用本地和模拟教务来源。

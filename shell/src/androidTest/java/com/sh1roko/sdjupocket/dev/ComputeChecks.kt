@@ -137,7 +137,7 @@ class ComputeChecks : Instrumentation() {
                         override suspend fun prepare(submission: LearningSubmission?): () -> Unit = error("offline")
                         override fun clear() { signedIn = false }
                     }
-                    val shelf = ExtensionShelf(root, pin, learning = local)
+                    val shelf = ExtensionShelf(root, pin, learning = local, campus = FixtureCampus(root))
                     fun install(name: String) = targetContext.assets.open("examples/$name.sdplugin")
                         .use(Preview::read).also { shelf.install(it) }.entry
                     val owner = install("demo.planner")
@@ -271,13 +271,18 @@ class ComputeChecks : Instrumentation() {
                         suspend fun weekly(click: PageInteraction? = null): ComputeResult.Page {
                             val result = runtime.run(preview, click)
                             check(result is ComputeResult.Page) { result.toString() }
+                            if (click == null && (result.nodes()["week"] as? PageNode.Pager)?.index != 1) {
+                                val calendar = weekly(PageInteraction(result, PageEvent("week", "open")))
+                                return weekly(PageInteraction(calendar, PageEvent("calendar", "1")))
+                            }
                             return result
                         }
+                        fun ComputeResult.Page.grid() = nodes().getValue("grid") as PageNode.Grid
                         val trial = tryInput(schedule, sourceKey, personal)
                         check("程序设计" in trial.summary && shelf.load().serviceProvider(schedule, sourceKey) == null)
                         shelf.acceptTrial(trial, false)
                         shelf.acceptTrial(tryInput(preview, serviceKey, schedule), false, actions = true)
-                        check(weekly().totals() == listOf("第 1 周", "1", "0"))
+                        check(weekly().grid().cells.size == 1)
                         checks.add(current)
                         current = "schedule merged weekly service"
                         val sid = shelf.useAccount("a").school.sessionId
@@ -286,20 +291,23 @@ class ComputeChecks : Instrumentation() {
                         check("高等数学" in extra.summary)
                         shelf.acceptTrial(extra, true)
                         val week = weekly()
-                        check(week.totals() == listOf("第 1 周", "3", "0"))
+                        check(week.content.actions == listOf("refresh", "rules"))
+                        check(week.grid().cells.size == 3 && week.grid().presentation == "timetable")
+                        check(week.grid().rows.size == 5 && week.grid().columns.size == 7)
                         fun ComputeResult.Page.hasCourse(name: String) =
                             (nodes().getValue("grid") as PageNode.Grid).cells.any { it.label == name }
                         suspend fun ComputeResult.Page.tap(id: String, value: String = "") =
                             weekly(PageInteraction(this, PageEvent(id, value)))
                         check(week.hasCourse("高等数学"))
                         val next = week.tap("week", "next")
-                        check(next.totals() == listOf("第 2 周", "2", "0"))
+                        check(next.grid().cells.size == 2 && (next.nodes()["week"] as PageNode.Pager).index == 2)
                         check(next.hasCourse("大学物理"))
                         checks.add(current)
                         current = "calendar and nested back"
                         val month = week.tap("week", "open")
                         check(month.content.back)
-                        check(month.tap("month", "next").tap("calendar", "0,0").hasCourse("大学物理"))
+                        check(month.content.title == "教学日历" && month.nodes()["calendar"] is PageNode.Calendar)
+                        check(month.tap("calendar", "2").hasCourse("大学物理"))
                         val detail = weekly().tap("grid", "0,0")
                         check(detail.content.back && detail.nodes().getValue("lesson").label == "高等数学")
                         check(detail.tap("@back").hasCourse("高等数学"))
@@ -337,10 +345,10 @@ class ComputeChecks : Instrumentation() {
                         checks.add(current)
                         current = "schedule priority and revocation"
                         shelf.setValue(schedule, "merge", "false")
-                        check(weekly().totals()[1] == "1")
+                        check(weekly().grid().cells.size == 1)
                         val order = shelf.load()
                         shelf.reviseSources(schedule, sourceKey, order.config(schedule).bindings.getValue(sourceKey).reversed(), order.revision)
-                        check(weekly().totals()[1] == "2")
+                        check(weekly().grid().cells.size == 2)
                         shelf.allowQuery(campus, scheduleRead, false, sid)
                         check(runtime.run(preview) == ComputeResult.Failure.SCHOOL_DENIED)
                         val other = shelf.useAccount("b").school.sessionId
@@ -350,6 +358,9 @@ class ComputeChecks : Instrumentation() {
                         checks.add(current)
                     }
                     verifyScheduleWorkspace()
+                    current = "campus term selection and revocation"
+                    verifyCampusSchedule(shelf, runtime, install("schedule.jwgl"))
+                    checks.add(current)
                     current = "chaoxing guest and grant"
                     val chaoxing = install("adapter.chaoxing")
                     suspend fun chaoxingFrame(event: PageInteraction? = null): ComputeResult.Page {

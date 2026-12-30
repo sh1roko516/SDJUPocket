@@ -17,8 +17,8 @@ android {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
         testInstrumentationRunner = "com.sh1roko.sdjupocket.dev.ComputeChecks"
-        versionCode = 45
-        versionName = "1.0.0-dev.45"
+        versionCode = 46
+        versionName = "1.0.0-dev.46"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -32,7 +32,7 @@ android {
 
 // Only the two reviewed sources per example are used. No script runs at build time.
 val examples = listOf(
-    "page.schedule", "schedule.service", "schedule.local", "schedule.sdju",
+    "page.schedule", "schedule.service", "schedule.local", "schedule.jwgl", "schedule.sdju",
     "page.selection", "page.chaoxing", "adapter.chaoxing", "demo.chaoxing-source", "demo.chaoxing-page", "demo.course-selection", "school.sdju",
     "demo.checklist", "demo.enrolments", "demo.planner", "demo.library", "demo.focus", "demo.tasks", "demo.campus", "demo.personal",
 )
@@ -63,6 +63,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     implementation(libs.miuix.icons)
     implementation(project(":bridges:chaoxing"))
+    implementation(project(":bridges:sdju"))
     implementation(project(":platform:runtime"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:network"))

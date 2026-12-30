@@ -21,7 +21,7 @@ import androidx.compose.ui.window.PopupProperties
 
 /** Keep the popup window until its exit transition completes, including outside taps and Back. */
 @Composable
-internal fun TopBarMenu(
+fun TopBarMenu(
     expanded: Boolean,
     anchorHeight: Int,
     onDismiss: () -> Unit,

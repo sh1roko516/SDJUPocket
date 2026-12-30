@@ -30,6 +30,9 @@ internal const val INVOKE = EXECUTE + 2
 internal const val REQUEST = EXECUTE + 3
 internal const val RESPONSE = EXECUTE + 4
 internal const val MESSAGE_LIMIT = 16 * 1024
+// The outer limit includes waiting for a nested, authenticated school request and process startup.
+// The native JS execution budget is unchanged. Keep its wall deadline inside the worker watchdog.
+internal const val SERVICE_TIMEOUT_MS = 27_000L
 
 // Separate component names also support nested isolated calls before bindIsolatedService (API 29).
 class ProviderService : ComputeService()
@@ -51,7 +54,7 @@ internal class ServiceBridge(private val host: IBinder) {
             message.writeInterfaceToken(PROTOCOL)
             message.writeByteArray(request)
             if (!host.transact(REQUEST, message, null, IBinder.FLAG_ONEWAY)) byteArrayOf()
-            else response.get(8, TimeUnit.SECONDS)
+            else response.get(24, TimeUnit.SECONDS)
         } catch (_: Exception) {
             byteArrayOf()
         } finally {
@@ -88,7 +91,7 @@ open class ComputeService : Service() {
                 return false
             }
             // A hard stop also covers native code paths which do not poll the JS interrupt hook.
-            main.postDelayed(::terminateWorker, if (code == INVOKE) 9_000L else 2_000L)
+            main.postDelayed(::terminateWorker, if (code == INVOKE) 25_000L else 2_000L)
             val callback = data.readStrongBinder() ?: return false
             val source = data.createByteArray() ?: return false
             val preferences = data.createByteArray() ?: return false

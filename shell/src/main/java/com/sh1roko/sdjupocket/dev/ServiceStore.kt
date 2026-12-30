@@ -1,9 +1,12 @@
 package com.sh1roko.sdjupocket.dev
 
+import com.sh1roko.sdjupocket.dev.sdju.ProtectedRecords
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -14,7 +17,7 @@ import java.util.zip.CheckedOutputStream
 /** A scoped key is never accepted from JS. Keep the original addresses for local-only services. */
 internal fun storageAddress(digest: String, account: String?): String {
     if (account == null) return digest
-    require(account in demoAccounts)
+    require(account in demoAccounts || account.isCampusProfile())
     val bytes = "demo-school/$account/$digest".encodeToByteArray()
     return MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
@@ -25,7 +28,7 @@ internal fun storageAddress(digest: String, account: String?): String {
  * One top-level invocation and its nested calls share one transaction, including FIFO reads.
  * Dropping that transaction discards every staged change.
  */
-internal class ServiceStore(private val root: File) {
+internal class ServiceStore(private val root: File, private val records: ProtectedRecords? = null) {
     private val file = File(root, "services-v1.bin")
 
     class Damaged(cause: Exception) : IllegalStateException("插件存储损坏，已保留原文件", cause)
@@ -45,7 +48,7 @@ internal class ServiceStore(private val root: File) {
 
     private data class Event(val channel: Channel, val value: String)
 
-    private class Snapshot(val revision: Long = 0) {
+    private class Snapshot(val revision: Long = 0, val encrypted: Boolean = false) {
         val entries = mutableMapOf<Key, String>()
         val events = mutableListOf<Event>()
 
@@ -80,19 +83,47 @@ internal class ServiceStore(private val root: File) {
     /** Only after user confirmation. An intact snapshot or a transient I/O failure must not be erased. */
     fun resetDamaged() = synchronized(lock) {
         check(isDamaged()) { "插件存储正常，未清空数据" }
-        write(Snapshot()) { true }
+        write(Snapshot(), { true })
         // A corrupted revision cannot safely be incremented. Invalidate all in-flight sessions
         // in this process, including those held by a different ServiceStore for this directory.
         resetEpoch = Any()
     }
 
+    /** Before the first campus login, upgrade any existing guest or demo data in one atomic write. */
+    fun protectExisting() = synchronized(lock) {
+        checkNotNull(records)
+        val state = read()
+        if (!state.encrypted) write(state, { true }, protect = true)
+    }
+
+    private fun profiles(): List<String> = demoAccounts + (root.list()?.filter { it.isCampusProfile() }
+        ?: if (root.exists()) throw java.io.IOException("Cannot inspect school profiles") else emptyList())
+
     // An uninstall or a source change applies to every partition, in one atomic publication.
+    fun transferRules(previous: String, current: String) = synchronized(lock) {
+        // The two supported preview releases had only guest and demo accounts.
+        begin().apply {
+            for (user in listOf(null) + demoAccounts) {
+                val from = storageAddress(previous, user)
+                val to = storageAddress(current, user)
+                if (get(to, "rules0") != null) continue
+                for (index in 0..3) {
+                    val key = "rules$index"
+                    val value = get(from, key) ?: break
+                    remove(from, key)
+                    set(to, key, value)
+                }
+            }
+        }.commit()
+    }
+
     fun clearPlugin(digest: String) = clearVersions(setOf(digest))
 
     fun clearVersions(digests: Set<String>, eventsOnly: Boolean = false) = synchronized(lock) {
         begin().apply {
+            val profiles = profiles()
             for (digest in digests) {
-                for (address in listOf(digest) + demoAccounts.map { storageAddress(digest, it) }) {
+                for (address in listOf(digest) + profiles.map { storageAddress(digest, it) }) {
                     if (eventsOnly) clearEvents(address) else clear(address)
                 }
             }
@@ -103,7 +134,7 @@ internal class ServiceStore(private val root: File) {
         synchronized(lock) {
             begin().apply {
                 pruneUnbound(consumer, sources, invalidate)
-                for (account in demoAccounts) {
+                for (account in profiles()) {
                     pruneUnbound(storageAddress(consumer, account), sources.mapValues { (_, ref) ->
                         ref.copy(digest = storageAddress(ref.digest, account))
                     }, invalidate)
@@ -184,11 +215,30 @@ internal class ServiceStore(private val root: File) {
     private fun read(): Snapshot {
         if (Files.notExists(file.toPath())) return Snapshot()
         try {
-            require(Files.size(file.toPath()) in 1L..MAX_BYTES)
+            val length = Files.size(file.toPath())
+            require(length in 4L..MAX_ENVELOPE_BYTES)
+            val raw = file.readBytes()
+            val header = DataInputStream(raw.inputStream()).readInt()
+            val body = when (header) {
+                VERSION -> raw
+                ENCRYPTED -> {
+                    val cipher = records ?: throw IOException("Protected service storage unavailable")
+                    try {
+                        cipher.restore(raw.copyOfRange(4, raw.size))
+                    } catch (invalid: javax.crypto.BadPaddingException) {
+                        throw Damaged(invalid)
+                    } catch (unavailable: java.security.GeneralSecurityException) {
+                        // A temporarily locked Android Keystore is not evidence of a corrupt file.
+                        throw IOException("Protected service storage unavailable", unavailable)
+                    }
+                }
+                else -> throw IllegalArgumentException()
+            }
+            require(body.size.toLong() in 1L..MAX_BYTES)
             val crc = CRC32()
-            DataInputStream(CheckedInputStream(file.inputStream().buffered(), crc)).use { data ->
+            DataInputStream(CheckedInputStream(body.inputStream(), crc)).use { data ->
                 require(data.readInt() == VERSION)
-                val state = Snapshot(data.readLong().also { require(it > 0) })
+                val state = Snapshot(data.readLong().also { require(it > 0) }, header == ENCRYPTED)
                 repeat(data.readUnsignedShort().also { require(it <= MAX_KEYS) }) {
                     val key = Key(data.field(), data.field())
                     require(key !in state.entries)
@@ -211,13 +261,18 @@ internal class ServiceStore(private val root: File) {
         }
     }
 
-    private fun write(state: Snapshot, active: () -> Boolean) {
+    private fun write(
+        state: Snapshot,
+        active: () -> Boolean,
+        protect: Boolean = state.encrypted || profiles().any { it.isCampusProfile() },
+    ) {
         check(root.isDirectory || root.mkdirs())
         val pending = File(root, "services-v1.pending")
         try {
-            pending.outputStream().use { output ->
+            // Never write the plaintext to a temporary file, even if sealing or fsync fails.
+            val body = ByteArrayOutputStream().use { buffer ->
                 val crc = CRC32()
-                val data = DataOutputStream(CheckedOutputStream(output.buffered(), crc))
+                val data = DataOutputStream(CheckedOutputStream(buffer, crc))
                 data.writeInt(VERSION)
                 data.writeLong(Math.addExact(state.revision, 1L))
                 data.writeShort(state.entries.size)
@@ -236,6 +291,16 @@ internal class ServiceStore(private val root: File) {
                 }
                 data.writeInt(crc.value.toInt())
                 data.flush()
+                buffer.toByteArray()
+            }
+            require(body.size.toLong() <= MAX_BYTES)
+            val encoded = if (protect) {
+                val cipher = records ?: throw IOException("Protected service storage unavailable")
+                cipher.protect(body).also { require(it.size.toLong() in 1L..MAX_ENVELOPE_BYTES - 4) }
+            } else body
+            pending.outputStream().use { output ->
+                if (protect) DataOutputStream(output).writeInt(ENCRYPTED)
+                output.write(encoded)
                 output.fd.sync()
             }
             // Flushing can take far longer than the final atomic rename.
@@ -266,6 +331,8 @@ internal class ServiceStore(private val root: File) {
         val NAME = Regex("[a-z][a-z0-9_-]{0,31}")
         val CAPABILITY = Regex("[a-z][a-z0-9-]*(?:[.][a-z][a-z0-9-]*)+@[1-9][0-9]{0,3}")
         const val VERSION = 1
+        const val ENCRYPTED = 2
+        const val MAX_ENVELOPE_BYTES = 4L * 1024 * 1024
         const val VALUE_BYTES = 2048
         const val MAX_KEYS = 32 * 16
         const val MAX_EVENTS = 128

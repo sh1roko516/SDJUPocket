@@ -16,18 +16,22 @@ internal enum class SchoolStatus { NONE, UNSUPPORTED, PROVIDER, SIGN_IN, GRANT, 
 internal const val DEMO_ADAPTER = "school.sdju"
 private const val DEMO_SESSION = "sdju.jwgl.session@1"
 internal val enrolments = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.enrolments.read")
+internal val jwglRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "jwgl.schedule.read")
 internal val scheduleRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.schedule.read")
 internal val selectionRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.read")
 internal val selectionAdd = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.add", mode = "action")
 internal val selectionDrop = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.drop", mode = "action")
-internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop, scheduleRead)
+internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop, scheduleRead, jwglRead)
 internal val demoAccounts = listOf("a", "b")
 internal const val SESSION_DURATION = 24 * 60 * 60 * 1000L
 
+private val privateProfile = Regex("campus-[a-f0-9]{64}")
+internal fun String.isCampusProfile() = privateProfile.matches(this)
 private fun Collection<SessionRequest>.supported() = all { it in supportedSchoolRequests } &&
+    (jwglRead !in this || size == 1) &&
     (none { it.mode == "action" } || selectionRead in this)
 
-/** Only mock identities are persisted. No password, cookie, header or response is stored here. */
+/** The school profile is an opaque per-installation identifier. Credentials never enter this store. */
 internal data class SchoolState(
     val adapterDigest: String? = null,
     val account: String? = null,
@@ -37,15 +41,19 @@ internal data class SchoolState(
     val expired: Boolean = false,
     val damaged: Boolean = false,
 ) {
-    val expiresAt get() = issuedAt + SESSION_DURATION
+    val campus get() = account?.isCampusProfile() == true
+    // The local profile and the online JWT are independent. A server challenge does
+    // not remove the local schedule or switch its rules to the guest partition.
+    val expiresAt get() = if (campus) Long.MAX_VALUE else issuedAt + SESSION_DURATION
 
-    fun activeAt(now: Long) = account != null && now >= issuedAt && now < expiresAt
+    fun activeAt(now: Long) = campus || (account != null && now >= issuedAt && now < expiresAt)
 
     // Compare the package bytes against the asset from this APK, never a claimed publisher or id.
     fun trusted(entry: Entry?) = entry != null && entry.spec.id == DEMO_ADAPTER && entry.digest == adapterDigest
 
     fun granted(entry: Entry, request: SessionRequest): Boolean =
         adapterDigest != null && account != null && sessionId != null && entry.enabled &&
+            (campus == (request == jwglRead)) &&
             request in supportedSchoolRequests && request in entry.spec.requests &&
             request in approvals[entry.digest].orEmpty()
 
@@ -57,13 +65,22 @@ internal fun Inventory.schoolStatus(entry: Entry): SchoolStatus {
     if (!entry.spec.requests.supported()) return SchoolStatus.UNSUPPORTED
     val adapter = byId[DEMO_ADAPTER]
     if (!school.trusted(adapter) || resolution[DEMO_ADAPTER]?.ready != true) return SchoolStatus.PROVIDER
-    if (school.account == null) return SchoolStatus.SIGN_IN
+    if (school.account == null || school.campus != (jwglRead in entry.spec.requests)) return SchoolStatus.SIGN_IN
     return if (school.queriesGranted(entry)) SchoolStatus.READY else SchoolStatus.GRANT
 }
 
 /** An account-dependent call chain shares one storage partition, including its consumers. */
 internal fun Inventory.schoolParticipants(root: Entry): List<Entry> =
     serviceChain(root).filter { it.spec.requests.isNotEmpty() }
+
+// A real and a demo query can never both be authorized under the same account.
+internal fun Inventory.conflictingSchoolSources(owner: Entry, key: String, addition: Entry): Boolean {
+    val candidates = serviceProviders(owner, key) + addition
+    val readers = candidates.flatMap(::schoolParticipants)
+    // The bundled local example also uses the fixed demo semester, not a live calendar.
+    return readers.any { jwglRead in it.spec.requests } &&
+        (readers.any { jwglRead !in it.spec.requests } || candidates.any { it.spec.id == "schedule.local" })
+}
 
 // Composite services keep their local rules in the same signed-in profile even when all
 // selected sources happen to be offline. Guests and each school account stay separate.
@@ -108,12 +125,15 @@ internal class SchoolSessions(
                     require(data.readInt() == checksum && data.read() == -1)
                     return empty.copy(expired = true)
                 }
-                require(version == LEGACY || version == SCOPED)
-                val user = data.readUTF().also { require(it in demoAccounts) }
+                require(version == LEGACY || version == SCOPED || version == CAMPUS)
+                val user = data.readUTF().also {
+                    require(if (version == CAMPUS) it.isCampusProfile() else it in demoAccounts)
+                }
                 val session = UUID(data.readLong(), data.readLong()).toString()
                 val started = data.readLong().also { require(it in 1..Long.MAX_VALUE - SESSION_DURATION) }
                 val pin = data.readUTF()
                 val approvals = readApprovals(data, version)
+                require(approvals.values.all { (jwglRead in it) == user.isCampusProfile() })
                 require(data.readInt() == checksum && data.read() == -1)
                 val current = empty.copy(account = user, sessionId = session, issuedAt = started)
                 when {
@@ -166,8 +186,14 @@ internal class SchoolSessions(
         write(SchoolState(adapterDigest, account, UUID.randomUUID().toString(), clock()))
     }
 
+    fun useCampus(profile: String, session: String) {
+        require(profile.isCampusProfile())
+        write(SchoolState(adapterDigest, profile, session, clock()))
+    }
+
     fun allow(state: SchoolState, owner: Entry, request: SessionRequest, allowed: Boolean) {
-        require(state == read(strict = true) && state.activeAt(clock())) { "会话已变化，请重新选择模拟账号" }
+        require(state == read(strict = true) && state.activeAt(clock())) { "会话已变化，请重新检查学校账号" }
+        require(state.campus == (request == jwglRead)) { "请切换为对应的学校账号" }
         require(hash.matches(owner.digest) && request in owner.spec.requests && request in supportedSchoolRequests) {
             "插件或请求已变化，请重新检查"
         }
@@ -197,7 +223,7 @@ internal class SchoolSessions(
     private fun write(state: SchoolState) {
         val session = UUID.fromString(state.sessionId)
         persist { data ->
-            data.writeInt(SCOPED)
+            data.writeInt(if (state.campus) CAMPUS else SCOPED)
             data.writeUTF(requireNotNull(state.account))
             data.writeLong(session.mostSignificantBits)
             data.writeLong(session.leastSignificantBits)
@@ -241,6 +267,7 @@ internal class SchoolSessions(
         const val LEGACY = 1
         const val EXPIRED = 2
         const val SCOPED = 3
+        const val CAMPUS = 4
         const val MAX_OWNERS = 32
         const val MAX_BYTES = 16_384L
         val hash = Regex("[0-9a-f]{64}")

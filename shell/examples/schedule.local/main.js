@@ -274,20 +274,48 @@ function integer2(value, max) {
   return value;
 }
 function request2(value) {
-  fields2(value, ["week"]);
-  return { week: integer2(value.week, 30) };
+  const query = value;
+  const keys = ["week"];
+  if (query?.term !== void 0) {
+    keys.push("term");
+    check2(isLabel(query.term, 48));
+  }
+  if (query?.refresh !== void 0) {
+    keys.push("refresh");
+    check2(typeof query.refresh === "boolean");
+  }
+  fields2(value, keys);
+  integer2(query.week, 30);
+  return query;
+}
+function validCourseTime(value) {
+  return typeof value === "string" && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
 }
 function course2(value) {
-  fields2(value, ["id", "name", "teacher", "room", "day", "first", "last"]);
+  const keys = ["id", "name", "teacher", "room", "day", "first", "last"];
+  const row = value;
+  if (row?.startTime !== void 0 || row?.endTime !== void 0) keys.push("startTime", "endTime");
+  fields2(value, keys);
   const { id, name, teacher, room } = value;
   check2(isLabel(id, 48) && isLabel(name, 80) && isLabel(teacher, 48, true) && isLabel(room, 48, true));
   const first = integer2(value.first, 16);
   const last = integer2(value.last, 16);
   check2(first <= last);
-  return { id, name, teacher, room, day: integer2(value.day, 7), first, last };
+  const base = { id, name, teacher, room, day: integer2(value.day, 7), first, last };
+  if ("startTime" in value) {
+    const { startTime, endTime } = value;
+    check2(validCourseTime(startTime) && validCourseTime(endTime) && startTime < endTime);
+    return { ...base, startTime, endTime };
+  }
+  return base;
 }
 function reply2(value, query) {
-  fields2(value, ["term", "start", "weeks", "week", "courses"]);
+  const metadata = value;
+  const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.terms !== void 0) keys.push("terms");
+  if (metadata?.counts !== void 0) keys.push("counts");
+  if (metadata?.catalog !== void 0) keys.push("catalog");
+  fields2(value, keys);
   const { term, start } = value;
   check2(isLabel(term, 48));
   check2(typeof start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(start) && !start.startsWith("0000"));
@@ -299,7 +327,31 @@ function reply2(value, query) {
   check2(Array.isArray(value.courses) && value.courses.length <= 20);
   const courses = Array.from(value.courses, course2);
   check2(new Set(courses.map((item) => item.id)).size === courses.length);
-  const result = { term, start, weeks, week, courses };
+  if (query?.term !== void 0) check2(query.term === term);
+  const { terms, counts, catalog } = metadata;
+  if (catalog !== void 0) {
+    check2(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
+  }
+  if (terms !== void 0) {
+    check2(Array.isArray(terms) && terms.length >= 1 && terms.length <= 20 && terms.includes(term) && terms.every((name) => isLabel(name, 48)) && new Set(terms).size === terms.length);
+  }
+  if (counts !== void 0) {
+    check2(Array.isArray(counts) && counts.length === weeks);
+    for (const row of counts) {
+      check2(Array.isArray(row) && row.length === 7);
+      for (const count2 of row) check2(Number.isInteger(count2) && count2 >= 0 && count2 <= 99);
+    }
+  }
+  const result = {
+    term,
+    start,
+    weeks,
+    week,
+    courses,
+    ...catalog === void 0 ? {} : { catalog },
+    ...terms === void 0 ? {} : { terms },
+    ...counts === void 0 ? {} : { counts }
+  };
   check2(utf8Size(JSON.stringify(result)) <= 4096);
   return result;
 }
@@ -308,9 +360,20 @@ var scheduleSource = {
   request: request2,
   reply: reply2
 };
-function period({ day, first, last }) {
+var times = ["08:10-09:40", "10:00-11:30", "12:30-14:00", "14:20-15:50", "17:30-19:05"];
+function timeRange({ first, last, startTime, endTime }) {
+  if (startTime && endTime) return startTime + "-" + endTime;
+  return times[last - 1] ? times[first - 1].slice(0, 5) + "-" + times[last - 1].slice(-5) : "";
+}
+function unusualTime(slot) {
+  const value = timeRange(slot);
+  return value === timeRange({ first: slot.first, last: slot.last }) ? "" : value;
+}
+function period(course3) {
+  const { day, first, last } = course3;
   const range = first === last ? String(first) : `${first}–${last}`;
-  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节`;
+  const time = unusualTime(course3);
+  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time ? " · " + time : "");
 }
 function conflicts(courses) {
   const ids = /* @__PURE__ */ new Set();

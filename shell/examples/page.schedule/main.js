@@ -289,7 +289,7 @@ function readEvent(payload) {
         throw new TypeError("Invalid form event");
       }
       check2(Array.isArray(values2) && values2.length > 0 && values2.length <= 8 && values2.every((value) => isLabel(value, 96, true)), "form event");
-    } else check2(/^(?:[0-3]|previous|next|open|(?:[0-9]|1[0-5]),[0-6])?$/.test(event.value), "event");
+    } else check2(/^(?:[0-9]|[12][0-9]|30|previous|next|open|(?:[0-9]|1[0-5]),[0-6])?$/.test(event.value), "event");
   }
   return Object.freeze(event);
 }
@@ -324,8 +324,21 @@ function checkFrame(raw, requireRender) {
     if ("enabled" in item) check2(item.enabled === 0 || item.enabled === 1, "enabled");
     switch (item.type) {
       case "pager":
-        only(item, ["id", "type", "label", "index", "count"]);
+        only(item, [...fields4, "index", "count"]);
         return check2(integer2(item.count, 1, 30) && integer2(item.index, 1, item.count), "pager");
+      case "calendar": {
+        only(item, ["id", "type", "label", "start", "selected", "counts"]);
+        check2(typeof item.start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.start) && !item.start.startsWith("0000"), "calendar start");
+        const start = /* @__PURE__ */ new Date(item.start + "T00:00:00Z");
+        check2(start.getUTCDay() === 1 && start.toISOString().slice(0, 10) === item.start, "calendar monday");
+        for (const row of list(item.counts, 30)) {
+          check2(
+            typeof row === "string" && (row === "" || /^(?:0|[1-9]\d?)(?:,(?:0|[1-9]\d?)){6}$/.test(row)),
+            "daily counts"
+          );
+        }
+        return check2(integer2(item.selected, 1, item.counts.length), "calendar selection");
+      }
       case "form":
         only(item, ["id", "type", "label", "fields", "submit"]);
         label(item.submit, 24);
@@ -337,7 +350,8 @@ function checkFrame(raw, requireRender) {
         }
         return;
       case "grid": {
-        only(item, ["id", "type", "label", "columns", "rows", "cells", "activeColumn", "empty"]);
+        only(item, ["id", "type", "label", "columns", "rows", "cells", "activeColumn", "empty", "presentation"]);
+        if ("presentation" in item) check2(item.presentation === "timetable", "presentation");
         for (const name of list(item.columns, 7)) label(name, 16, true);
         for (const name of list(item.rows, 16)) label(name, 16, true);
         const width = item.columns.length;
@@ -348,7 +362,8 @@ function checkFrame(raw, requireRender) {
         if ("activeColumn" in item) check2(integer2(item.activeColumn, 0, width - 1), "column");
         const used = /* @__PURE__ */ new Set();
         for (const cell of item.cells) {
-          only(cell, ["row", "col", "span", "label", "hint", "tone", "enabled"]);
+          only(cell, ["row", "col", "span", "label", "hint", "tone", "enabled", "badge"]);
+          if ("badge" in cell) label(cell.badge, 16, true);
           const span = "span" in cell ? cell.span : 1;
           check2(integer2(cell.row, 0, height - 1) && integer2(cell.col, 0, width - 1) && integer2(span, 1, height - cell.row), "grid position");
           label(cell.label, 80, true);
@@ -384,11 +399,12 @@ function checkFrame(raw, requireRender) {
       case "toggle":
         only(item, [...interactive, "checked"]);
         return check2(item.checked === 0 || item.checked === 1, "checked");
+      case "menu":
       case "choice":
       case "tabs":
         only(item, [...interactive, "options", "selected"]);
-        for (const option of list(item.options, 4)) label(option, 16);
-        check2(item.options.length >= 2 && new Set(item.options).size === item.options.length, "options");
+        for (const option of list(item.options, item.type === "menu" ? 20 : 4)) label(option, item.type === "menu" ? 48 : 16);
+        check2(item.options.length >= (item.type === "menu" ? 1 : 2) && new Set(item.options).size === item.options.length, "options");
         return check2(
           Number.isInteger(item.selected) && item.selected >= 0 && item.selected < item.options.length,
           "selected option"
@@ -398,13 +414,23 @@ function checkFrame(raw, requireRender) {
     }
   }
   if (frame2.op === "render") {
-    only(frame2, ["op", "sections", "state", "back"]);
+    only(frame2, ["op", "sections", "state", "back", "title", "actions"]);
+    if ("title" in frame2) label(frame2.title, 24);
     if ("back" in frame2) check2(frame2.back === 1, "back");
     for (const section2 of list(frame2.sections, 32)) {
       only(section2, ["id", "title", "nodes"]);
       unique(section2.id);
       label(section2.title, 40, true);
       list(section2.nodes, 16).forEach(node);
+    }
+    if ("actions" in frame2) {
+      const actions = list(frame2.actions, 2);
+      check2(new Set(actions).size === actions.length, "unique actions");
+      const nodes = frame2.sections.flatMap((section2) => section2.nodes);
+      for (const id2 of actions) {
+        const item = nodes.find((candidate) => candidate.id === id2);
+        check2(item !== void 0 && (item.type === "button" && item.label.length <= 6 || actions.length === 1 && item.type === "menu" && item.label.length <= 12), "action");
+      }
     }
   } else {
     check2(frame2.op === "patch" && !requireRender, "patch");
@@ -436,21 +462,27 @@ function definePage(page) {
     return "rendered";
   };
 }
+var times = ["08:10-09:40", "10:00-11:30", "12:30-14:00", "14:20-15:50", "17:30-19:05"];
+function timeRange({ first, last, startTime, endTime }) {
+  if (startTime && endTime) return startTime + "-" + endTime;
+  return times[last - 1] ? times[first - 1].slice(0, 5) + "-" + times[last - 1].slice(-5) : "";
+}
+function unusualTime(slot2) {
+  const value = timeRange(slot2);
+  return value === timeRange({ first: slot2.first, last: slot2.last }) ? "" : value;
+}
 function chronological(a, b) {
-  return a.day - b.day || a.first - b.first || a.last - b.last;
+  const order = a.day - b.day || a.first - b.first;
+  if (order) return order;
+  const left = timeRange(a);
+  const right = timeRange(b);
+  return left < right ? -1 : left > right ? 1 : a.last - b.last;
 }
-function period({ day, first, last }) {
+function period(course3) {
+  const { day, first, last } = course3;
   const range = first === last ? String(first) : `${first}–${last}`;
-  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节`;
-}
-function conflicts(courses) {
-  const ids = /* @__PURE__ */ new Set();
-  for (const a of courses) {
-    if (courses.some((b) => a.id !== b.id && a.day === b.day && a.first <= b.last && b.first <= a.last)) {
-      ids.add(a.id);
-    }
-  }
-  return ids;
+  const time = unusualTime(course3);
+  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time ? " · " + time : "");
 }
 function check3(ok) {
   if (!ok) throw new TypeError("Invalid weekly schedule");
@@ -463,20 +495,48 @@ function integer3(value, max) {
   return value;
 }
 function request2(value) {
-  fields2(value, ["week"]);
-  return { week: integer3(value.week, 30) };
+  const query = value;
+  const keys = ["week"];
+  if (query?.term !== void 0) {
+    keys.push("term");
+    check3(isLabel(query.term, 48));
+  }
+  if (query?.refresh !== void 0) {
+    keys.push("refresh");
+    check3(typeof query.refresh === "boolean");
+  }
+  fields2(value, keys);
+  integer3(query.week, 30);
+  return query;
+}
+function validCourseTime(value) {
+  return typeof value === "string" && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
 }
 function course2(value) {
-  fields2(value, ["id", "name", "teacher", "room", "day", "first", "last"]);
+  const keys = ["id", "name", "teacher", "room", "day", "first", "last"];
+  const row = value;
+  if (row?.startTime !== void 0 || row?.endTime !== void 0) keys.push("startTime", "endTime");
+  fields2(value, keys);
   const { id: id2, name, teacher, room } = value;
   check3(isLabel(id2, 48) && isLabel(name, 80) && isLabel(teacher, 48, true) && isLabel(room, 48, true));
   const first = integer3(value.first, 16);
   const last = integer3(value.last, 16);
   check3(first <= last);
-  return { id: id2, name, teacher, room, day: integer3(value.day, 7), first, last };
+  const base = { id: id2, name, teacher, room, day: integer3(value.day, 7), first, last };
+  if ("startTime" in value) {
+    const { startTime, endTime } = value;
+    check3(validCourseTime(startTime) && validCourseTime(endTime) && startTime < endTime);
+    return { ...base, startTime, endTime };
+  }
+  return base;
 }
 function reply2(value, query) {
-  fields2(value, ["term", "start", "weeks", "week", "courses"]);
+  const metadata = value;
+  const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.terms !== void 0) keys.push("terms");
+  if (metadata?.counts !== void 0) keys.push("counts");
+  if (metadata?.catalog !== void 0) keys.push("catalog");
+  fields2(value, keys);
   const { term, start } = value;
   check3(isLabel(term, 48));
   check3(typeof start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(start) && !start.startsWith("0000"));
@@ -488,7 +548,31 @@ function reply2(value, query) {
   check3(Array.isArray(value.courses) && value.courses.length <= 20);
   const courses = Array.from(value.courses, course2);
   check3(new Set(courses.map((item) => item.id)).size === courses.length);
-  const result = { term, start, weeks, week, courses };
+  if (query?.term !== void 0) check3(query.term === term);
+  const { terms, counts, catalog } = metadata;
+  if (catalog !== void 0) {
+    check3(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
+  }
+  if (terms !== void 0) {
+    check3(Array.isArray(terms) && terms.length >= 1 && terms.length <= 20 && terms.includes(term) && terms.every((name) => isLabel(name, 48)) && new Set(terms).size === terms.length);
+  }
+  if (counts !== void 0) {
+    check3(Array.isArray(counts) && counts.length === weeks);
+    for (const row of counts) {
+      check3(Array.isArray(row) && row.length === 7);
+      for (const count2 of row) check3(Number.isInteger(count2) && count2 >= 0 && count2 <= 99);
+    }
+  }
+  const result = {
+    term,
+    start,
+    weeks,
+    week,
+    courses,
+    ...catalog === void 0 ? {} : { catalog },
+    ...terms === void 0 ? {} : { terms },
+    ...counts === void 0 ? {} : { counts }
+  };
   check3(utf8Size(JSON.stringify(result)) <= 4096);
   return result;
 }
@@ -516,7 +600,8 @@ function slot(value) {
 }
 function checkRule(rule, stored) {
   const keys = ["kind", "weeks", "id", "target", "course"];
-  if (stored) keys.push("enabled", "day", "first", "last", "targetRoom", "targetTeacher");
+  if (stored) keys.push("enabled", "day", "first", "last", "targetRoom", "targetTeacher", "targetStartTime", "targetEndTime");
+  else keys.push("targetName");
   fields3(rule, keys);
   const { kind, weeks, id: id2, course: course3, target } = rule;
   check4(["add", "edit", "editAll", "hide", "hideAll"].includes(kind));
@@ -525,7 +610,10 @@ function checkRule(rule, stored) {
   for (const week of weeks) integer4(week, 30);
   check4(new Set(weeks).size === weeks.length);
   if (stored || id2 !== void 0) label2(id2, 32);
-  if (kind === "add" || !stored && id2 !== void 0) check4(target === void 0);
+  if (!stored && "targetName" in rule) {
+    check4(all && id2 === void 0 && target === void 0);
+    label2(rule.targetName, 80);
+  } else if (kind === "add" || !stored && id2 !== void 0) check4(target === void 0);
   else label2(target, stored ? 80 : 48);
   if (stored) {
     check4("enabled" in rule && typeof rule.enabled === "boolean");
@@ -533,9 +621,13 @@ function checkRule(rule, stored) {
       slot(rule);
       label2(rule.targetRoom, 48, true);
       label2(rule.targetTeacher, 48, true);
+      if (rule.targetStartTime !== void 0 || rule.targetEndTime !== void 0) {
+        check4(validCourseTime(rule.targetStartTime) && validCourseTime(rule.targetEndTime) && rule.targetStartTime < rule.targetEndTime);
+      }
     } else {
       check4(rule.day === void 0 && rule.first === void 0 && rule.last === void 0);
       check4(rule.targetRoom === void 0 && rule.targetTeacher === void 0);
+      check4(rule.targetStartTime === void 0 && rule.targetEndTime === void 0);
     }
   }
   if (kind === "hide" || kind === "hideAll") check4(course3 === void 0);
@@ -551,9 +643,16 @@ function checkRule(rule, stored) {
 function request3(value) {
   const query = value;
   const keys = ["op", "week"];
+  if (query?.term !== void 0) {
+    label2(query.term, 48);
+    keys.push("term");
+  }
   if (query?.op === "week") {
     keys.push("refresh");
     check4(query.refresh === void 0 || typeof query.refresh === "boolean");
+  } else if (query?.op === "catalog") {
+    keys.push("offset");
+    integer4(query.offset, 300, 0);
   } else if (query?.op === "save" || query?.op === "delete" || query?.op === "toggle") {
     keys.push("version", query.op === "save" ? "rule" : "id");
     label2(query.version, 64);
@@ -587,10 +686,26 @@ function reply3(value, query) {
       check4(typeof data.cache === "boolean");
       fields3(data.custom, row.courses.map((c) => c.id));
       for (const key of Object.values(data.custom)) label2(key, 32);
+    } else if (data?.op === "catalog") {
+      fields3(data, ["op", "version", "names", "offset", "total"]);
+      label2(data.version, 64);
+      integer4(data.total, 300, 0);
+      integer4(data.offset, data.total, 0);
+      if (query?.op === "catalog") check4(data.offset === query.offset);
+      check4(Array.isArray(data.names) && data.names.length <= 12 && data.offset + data.names.length <= data.total && (data.names.length || data.offset === data.total));
+      check4(new Set(data.names).size === data.names.length);
+      for (const name of data.names) label2(name, 80);
     } else if (data?.op === "calendar") {
-      fields3(data, ["op", "term", "start", "weeks", "counts"]);
+      fields3(data, ["op", "term", "terms", "start", "weeks", "counts"]);
       const { term, start, weeks, counts } = data;
-      scheduleService.reply({ term, start, weeks, week: query?.week ?? 1, courses: [] });
+      scheduleService.reply({
+        term,
+        start,
+        weeks,
+        week: query?.week ?? 1,
+        courses: [],
+        ...data.terms === void 0 ? {} : { terms: data.terms }
+      }, query);
       check4(Array.isArray(counts) && counts.length === weeks);
       for (const row of counts) {
         if (row === null) continue;
@@ -613,8 +728,8 @@ var scheduleWorkspace = {
   request: request3,
   reply: reply3
 };
-function current({ week, weeks, version }) {
-  return { week, weeks, version };
+function current({ week, weeks, version, start, term }) {
+  return { week, weeks, version, start, term };
 }
 var NavigationError = class extends TypeError {
 };
@@ -632,92 +747,118 @@ function button(id2, label3, hint = "") {
 }
 function frame(view, ...sections) {
   const nested = view.screen !== "week" && view.screen !== "failure";
-  return { op: "render", state: JSON.stringify(view), sections, ...nested ? { back: 1 } : {} };
+  const [first, ...others] = sections;
+  const title = nested ? first.title : "课表";
+  return {
+    op: "render",
+    title,
+    state: JSON.stringify(view),
+    sections: [{ ...first, title: "" }, ...others],
+    ...nested ? { back: 1 } : {}
+  };
 }
 var days = Array.from("一二三四五六日", (day) => "周" + day);
 var dayMs = 864e5;
 var midnight = (date2) => Date.parse(date2 + "T00:00:00Z");
 var monday = (start, week) => midnight(start) + (week - 1) * 7 * dayMs;
-var date = (value) => new Date(value).toISOString().slice(0, 10);
+function date(value) {
+  const d = new Date(value);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+}
+function semester(term) {
+  const match = /^(\d{4})-(\d{4})学年第([12])学期$/.exec(term);
+  if (!match) return { short: term, long: term, year: term };
+  const [, first, last, n] = match;
+  const now = /* @__PURE__ */ new Date();
+  const currentYear = now.getFullYear() - (now.getMonth() < 8 ? 1 : 0);
+  const short = n === "1" ? "第一学期" : "第二学期";
+  const years = `${first}–${last}`;
+  return { short, year: years + " 学年", long: currentYear === Number(first) ? short : years + " " + short };
+}
 function coordinates(value) {
   check5(/^(?:[0-9]|1[0-5]),[0-6]$/.test(value));
   return [Number(value.split(",")[0]), Number(value.slice(-1))];
 }
-function weekState({ data: { week, weeks }, version }) {
-  return { week, weeks, version };
+function weekState({ data: { week, weeks, start, term, terms }, version }) {
+  return { week, weeks, version, start, ...terms && { term } };
 }
 function today() {
   const now = /* @__PURE__ */ new Date();
   return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
 }
-function at({ courses }, row, col) {
-  return courses.filter((item) => item.day === col + 1 && item.first <= row + 1 && item.last >= row + 1).sort(chronological);
+function currentWeek(start, weeks) {
+  const week = Math.floor((today() - midnight(start)) / (7 * dayMs)) + 1;
+  return week >= 1 && week <= weeks ? week : 1;
 }
-function cells(data, clashes) {
-  const result = [];
-  for (let col = 0; col < 7; col++) {
-    const inDay = data.courses.filter((course3) => course3.day === col + 1);
-    const bounds = [...new Set(inDay.flatMap((item) => [item.first - 1, item.last]))].sort((a, b) => a - b);
-    for (let i = 0; i + 1 < bounds.length; i++) {
-      const row = bounds[i];
-      const items = at(data, row, col);
-      if (!items.length) continue;
-      const first = items[0];
-      const overlap = items.length > 1;
-      result.push({
-        row,
-        col,
-        span: bounds[i + 1] - row,
-        label: overlap ? `${items.length} 门课` : first.name,
-        hint: overlap ? "时间冲突" : first.room,
-        tone: clashes.has(first.id) ? "urgent" : "accent"
-      });
-    }
+function groups(data, col) {
+  const blocks = [];
+  for (const item of data.courses.filter((course3) => course3.day === col + 1).sort(chronological)) {
+    const prior = blocks[blocks.length - 1];
+    if (prior && item.first <= prior.last) {
+      prior.last = Math.max(prior.last, item.last);
+      prior.courses.push(item);
+    } else blocks.push({ first: item.first, last: item.last, courses: [item] });
   }
-  return result;
+  return blocks;
+}
+function cells({ data, custom }) {
+  return days.flatMap((_, col) => groups(data, col).map(({ first, last, courses }) => {
+    const [{ name, room, id: id2 }] = courses;
+    const badge = courses.length > 1 ? `共${courses.length}门` : Object.prototype.hasOwnProperty.call(custom, id2) ? "自定义" : unusualTime(courses[0]) ? courses[0].startTime : "";
+    return {
+      row: first - 1,
+      col,
+      span: last - first + 1,
+      label: name,
+      hint: room.slice(room.lastIndexOf(" ") + 1),
+      ...badge && { badge },
+      tone: "accent"
+    };
+  }));
 }
 function weekly(reply4, notice = "") {
-  const { data, cache } = reply4;
-  const { term, start, week, weeks, courses } = data;
+  const { term, start, week, weeks, courses } = reply4.data;
+  const feedback = notice || (reply4.cache ? "正在显示本地缓存" : "");
   const first = monday(start, week);
   const currentDay = (today() - first) / dayMs;
-  const clashes = conflicts(courses);
-  const nodes = [
-    { id: "week", type: "pager", index: week, count: weeks, label: `第 ${week} 周` },
-    button("rules", "课表规则", `${term} · 共 ${weeks} 周`)
-  ];
-  if (notice) nodes.push({ id: "notice", type: "text", label: shorten(notice) });
-  if (!courses.length) nodes.push({ id: "message", type: "text", label: "本周无课", hint: "点按空格可添加自定义课程" });
-  return frame(
-    { ...weekState(reply4), screen: "week" },
-    section("week_view", "", ...nodes),
-    section("table", "", {
-      id: "grid",
-      type: "grid",
-      label: "周课表",
-      columns: days.map((day, col) => `${day} / ${new Date(first + col * dayMs).getUTCDate()}`),
-      rows: Array.from({ length: 16 }, (_, i) => String(i + 1)),
-      cells: cells(data, clashes),
-      ...currentDay >= 0 && currentDay < 7 ? { activeColumn: currentDay } : {}
-    }),
-    section("overview", "", {
-      id: "totals",
-      type: "metrics",
-      label: "本周概览",
-      labels: ["教学周", "上课次数", "冲突课次"],
-      values: [`第 ${week} 周`, String(courses.length), String(clashes.size)]
-    }, button("refresh", "刷新本周", `${cache ? "已读取缓存" : "已读取来源"} · ${date(first)} 至 ${date(first + 6 * dayMs)}`))
-  );
+  const rows = Array.from({ length: Math.max(times.length, ...courses.map((c) => c.last)) }, (_, i) => times[i] ?? "");
+  const pager = {
+    id: "week",
+    type: "pager",
+    index: week,
+    count: weeks,
+    label: `第 ${week} 周`,
+    hint: `${semester(term).long} · ${date(first)} - ${date(first + 6 * dayMs)}`
+  };
+  const grid = {
+    id: "grid",
+    type: "grid",
+    presentation: "timetable",
+    label: "周课表",
+    rows,
+    cells: cells(reply4),
+    columns: days.map((day, col) => `${currentDay === col ? "今天" : day} / ${date(first + col * dayMs)}`),
+    ...currentDay >= 0 && currentDay < 7 ? { activeColumn: currentDay } : {}
+  };
+  return {
+    ...frame(
+      { ...weekState(reply4), screen: "week" },
+      section("toolbar", "", button("refresh", "刷新", reply4.cache ? "已读取缓存" : "已读取来源"), button("rules", "规则")),
+      ...feedback ? [section("feedback", "", { id: "notice", type: "text", label: shorten(feedback) })] : [],
+      section("week_view", "", pager, grid)
+    ),
+    actions: ["refresh", "rules"]
+  };
 }
 function occupied(reply4, row, col, selected) {
-  const list2 = at(reply4.data, row, col);
+  const list2 = groups(reply4.data, col).find((block) => block.first <= row + 1 && block.last >= row + 1)?.courses ?? [];
   const state = weekState(reply4);
   if (selected === void 0 && list2.length > 1) {
     return frame(
       { ...state, screen: "conflicts", row, col },
       section(
         "conflict_view",
-        "时间冲突",
+        "课程详情",
         { id: "clashes", type: "text", label: `${days[col]}第 ${row + 1} 节 · 共 ${list2.length} 门课` },
         button("back", "返回周课表")
       ),
@@ -735,74 +876,63 @@ function occupied(reply4, row, col, selected) {
   return detail({ ...state, screen: "detail", lesson, custom, conflict: selected === void 0 ? void 0 : { row, col } });
 }
 function detail(view) {
-  const { lesson, custom, week } = view;
-  const actions = custom ? [button("manage_custom", "管理这条自定义课程", "修改课程和周次，或停用、删除规则")] : [
-    button("edit", "编辑本次课程"),
-    button("edit_all", "编辑整门课程", "调整本学期该课程的名称、教师和地点"),
-    button("hide", "隐藏本次课程"),
+  const { lesson, custom, week, start } = view;
+  const { day, first, last } = lesson;
+  const dateLabel = start ? new Date(monday(start, week) + (day - 1) * dayMs).toISOString().slice(0, 10) : "";
+  const slot2 = first === last ? `第${first}节` : `第${first}–${last}节`;
+  const time = timeRange(lesson).replace("-", " – ");
+  const actions = custom ? [button("manage_custom", "编辑自定义课程", "修改信息、时间或周次，或停用、删除这条规则")] : [
+    button("edit", "编辑本次课程", `第${week}周 · ${days[day - 1]} · ${slot2}`),
+    button("edit_all", "编辑整门课程", "本学期全部同名课程"),
+    button("hide", "仅隐藏这一次"),
     button("hide_all", "隐藏整门课程")
   ];
-  return frame(
-    view,
-    section("detail_view", "课程详情", {
+  const info = [
+    {
       id: "lesson",
       type: "record",
       label: lesson.name,
-      hint: `第 ${week} 周 · ${period(lesson)}`,
-      detail: `${lesson.room || "地点待定"} · ${lesson.teacher || "教师待定"}`,
-      badge: custom ? "自定义" : ""
-    }),
-    section("actions", "显示规则", ...actions, button("overlap", "在该时段添加课程")),
-    section("detail_footer", "", button("back", view.conflict ? "返回冲突列表" : "返回周课表"))
-  );
+      hint: [dateLabel, days[day - 1], `第${week}周`].filter(Boolean).join(" · ")
+    },
+    { id: "time", type: "text", label: "上课时间", hint: [slot2, time].filter(Boolean).join("   ") },
+    { id: "room", type: "text", label: "上课地点", hint: lesson.room || "未填写" }
+  ];
+  if (lesson.teacher) info.push({ id: "teacher", type: "text", label: "教师", hint: lesson.teacher });
+  return {
+    op: "render",
+    title: "课程详情",
+    back: 1,
+    state: JSON.stringify(view),
+    sections: [
+      section("detail_view", custom ? "自定义课程" : view.term ? "教务课程" : "课程信息", ...info),
+      section("actions", "快捷操作", ...actions, button("overlap", "在该时段添加课程"))
+    ]
+  };
 }
-var monthIndex = (timestamp) => {
-  const d = new Date(timestamp);
-  return d.getUTCFullYear() * 12 + d.getUTCMonth();
-};
-function calendar(view, data, month) {
-  const { term, start, weeks, counts } = data;
-  const origin2 = midnight(start);
-  const first = monthIndex(origin2);
-  const last = monthIndex(origin2 + (weeks * 7 - 1) * dayMs);
-  const shown = month ?? monthIndex(monday(start, view.week) + 3 * dayMs);
-  check5(shown >= first && shown <= last);
-  const rows = [];
-  const cells2 = [];
-  const currentDay = today();
-  let firstWeek = 0;
-  for (let week = 1; week <= weeks; week++) {
-    const startOfWeek = monday(start, week);
-    if (monthIndex(startOfWeek) > shown || monthIndex(startOfWeek + 6 * dayMs) < shown) continue;
-    if (!firstWeek) firstWeek = week;
-    const row = rows.length;
-    rows.push(String(week));
-    for (let col = 0; col < 7; col++) {
-      const stamp = startOfWeek + col * dayMs;
-      if (monthIndex(stamp) !== shown) continue;
-      const count2 = counts[week - 1]?.[col];
-      const label3 = currentDay === stamp ? "今天" : String(new Date(stamp).getUTCDate());
-      const hint = count2 === void 0 ? "未读" : count2 ? count2 + "次" : "无课";
-      cells2.push({ row, col, label: label3, hint, tone: count2 ? "accent" : "normal" });
-    }
-  }
-  return frame(
-    { ...current(view), screen: "calendar", month: shown, firstWeek },
-    section(
-      "calendar_view",
-      "教学日历",
-      {
-        id: "month",
-        type: "pager",
-        label: `${Math.floor(shown / 12)} 年 ${shown % 12 + 1} 月`,
-        index: shown - first + 1,
-        count: last - first + 1
-      },
-      { id: "term", type: "text", label: term, hint: "左侧为教学周。点按日期打开该周课表，未读周将在打开后统计课次。" }
+function calendar(view, data, notice = "") {
+  const { term, start, weeks, counts, terms } = data;
+  const { short, year } = semester(term);
+  const options = terms ?? [term];
+  const menu = { id: "term", type: "menu", label: shorten(short, 12), options, selected: options.indexOf(term) };
+  const selection = start === view.start && view.week <= weeks ? view.week : currentWeek(start, weeks);
+  const node = {
+    id: "calendar",
+    type: "calendar",
+    label: `${year} · 共 ${weeks} 周`,
+    selected: selection,
+    start,
+    counts: counts.map((row) => row ? row.join(",") : "")
+  };
+  const state = { ...current(view), week: selection, weeks, start, term: terms ? term : void 0 };
+  return {
+    ...frame(
+      { ...state, screen: "calendar" },
+      section("calendar_view", "教学日历", node),
+      ...notice ? [section("feedback", "", { id: "notice", type: "text", label: shorten(notice) })] : [],
+      section("toolbar", "", menu)
     ),
-    section("dates", "", { id: "calendar", type: "grid", label: "选择教学周", rows, columns: days, cells: cells2, empty: 0 }),
-    section("calendar_footer", "", button("back", `返回第 ${view.week} 周`))
-  );
+    actions: ["term"]
+  };
 }
 var titles = {
   add: "自定义课程",
@@ -817,26 +947,65 @@ function when(rule) {
   const position = rule.kind === "add" ? rule.course : rule;
   if (!position?.day) return scope(rule);
   const { day, first, last } = position;
-  return `${period({ day, first, last })} · ${scope(rule)}`;
+  return `${period({ day, first, last, startTime: rule.targetStartTime, endTime: rule.targetEndTime })} · ${scope(rule)}`;
 }
-function rules(view, reply4, notice = "") {
-  const nodes = [button("add", "添加自定义课程", "显示规则只作用于当前学期，原课表保持不变")];
-  if (notice) nodes.unshift({ id: "notice", type: "text", label: shorten(notice) });
-  if (!reply4.rules.length) nodes.push({
-    id: "empty",
-    type: "text",
-    label: "还没有规则",
-    hint: "也可以点按课程隐藏或修改，点按空格添加。"
-  });
-  return frame(
-    { week: view.week, weeks: reply4.weeks, version: reply4.version, screen: "rules" },
-    section("rules_view", "课表规则", ...nodes),
-    ...reply4.rules.map((item, index) => section(
+function rules(view, reply4, notice = "", choices) {
+  const title = view.term ? semester(view.term).short : "本学期";
+  const state = {
+    ...current(view),
+    weeks: reply4.weeks,
+    version: reply4.version,
+    screen: "rules",
+    ruleIds: reply4.rules.map((item) => item.id),
+    offset: choices?.offset
+  };
+  const create = [
+    button("add", "添加自定义课程", "也可以点击课表空格，自动带入时间"),
+    button("pick", "按课程设置", choices ? "收起课程列表" : "隐藏或修改本学期的同名课程")
+  ];
+  if (notice) create.unshift({ id: "notice", type: "text", label: shorten(notice) });
+  const enabled = reply4.rules.filter((item) => item.enabled).length;
+  const hint = `本学期 · 已启用 ${enabled} / ${reply4.rules.length}`;
+  const sections = [section("rules_view", shorten(title + " · 添加规则", 40), ...create)];
+  if (choices) {
+    const { names, total, offset } = choices;
+    const nodes = names.map((name, index) => button("course_" + index, name, name.length > 64 ? name : ""));
+    if (!nodes.length) nodes.push({ id: "no_courses", type: "text", label: "暂无课程", hint: "请先刷新课表" });
+    if (offset > 0) nodes.push(button("prev", "上一页"));
+    if (offset + names.length < total) nodes.push(button("more", "下一页"));
+    sections.push(section("choices", total > 12 ? `选择课程 · 第 ${offset / 12 + 1} 页` : "选择课程", ...nodes));
+  }
+  if (!reply4.rules.length) sections.push(section(
+    "empty_view",
+    hint,
+    { id: "empty", type: "text", label: "暂无规则", hint: "点按课程可隐藏或修改。规则只影响本机显示，刷新后仍然有效。" }
+  ));
+  for (const [index, item] of reply4.rules.entries()) {
+    sections.push(section(
       "entry_" + index,
-      "",
-      button("rule_" + index, (item.enabled ? "" : "已停用 · ") + description(item), `${titles[item.kind]} · ${when(item)}`)
-    )),
-    section("rules_footer", "", button("back", "返回周课表"))
+      index === 0 ? hint : "",
+      button("rule_" + index, titles[item.kind] + " · " + description(item), when(item)),
+      { id: "enabled_" + index, type: "toggle", label: "启用规则", checked: item.enabled ? 1 : 0 }
+    ));
+  }
+  return { op: "render", title: "课表规则", state: JSON.stringify(state), sections, back: 1 };
+}
+function courseInfo(view, name, offset, confirm = false) {
+  const actions = confirm ? [button("confirm", "确认隐藏", "可在课表右上角「规则」中恢复。"), button("back", "取消")] : [button("edit_all", "编辑整门课程"), button("hide_all", "隐藏整门课程")];
+  return frame(
+    { ...current(view), screen: confirm ? "hideName" : "course", name, offset },
+    section(
+      "scope",
+      confirm ? "隐藏整门课程" : "按课程设置",
+      { id: "name", type: "record", label: name, hint: "本学期全部同名课程" },
+      ...actions
+    )
+  );
+}
+function editNamed(view, name, offset) {
+  return editor(
+    { ...current(view), screen: "editor", kind: "editAll", targetName: name, offset },
+    [name, "", ""]
   );
 }
 function ruleInfo(view) {
@@ -929,7 +1098,7 @@ function schema({ kind }) {
 }
 function editor(view, values2, error = "") {
   const fields4 = schema(view).map(([label3, max], i) => ({ label: label3, max, value: values2[i] }));
-  const note = view.kind === "editAll" ? { id: "hint", type: "text", label: "应用到全学期", hint: "原课程名称相同的所有课次都会更新，时间保持不变。" } : {
+  const note = view.kind === "editAll" ? { id: "hint", type: "text", label: "应用到全学期", hint: "本学期同名课程都会更新。时间保持不变，地点和教师留空则沿用原值。" } : {
     id: "hint",
     type: "text",
     label: `教学周可选 1–${view.weeks}`,
@@ -964,12 +1133,16 @@ function weeksFor(view, input) {
 function submission(view, values2) {
   const limits = schema(view);
   check5(values2.length === limits.length && limits.every(([, max], i) => values2[i].length <= max));
-  const { id: id2, kind, target } = view;
+  const { id: id2, kind, target, targetName } = view;
   const weeks = kind === "editAll" ? [] : weeksFor(view, values2[values2.length - 1]);
   if (kind !== "editAll" && !weeks.length) return "请检查教学周，周次须在本学期范围内。";
   if (kind === "hide") return { id: id2, kind, weeks };
   const [name, room, teacher] = values2;
   if (!name) return "请填写课程名称。";
+  if (targetName) {
+    check5(kind === "editAll");
+    return { kind, targetName, weeks, course: { name, room, teacher, day: 1, first: 1, last: 1 } };
+  }
   let { day, first, last } = view;
   if (kind === "add") {
     if (!/^[1-7]$/.test(values2[3])) return "请用 1 至 7 表示周一至周日。";
@@ -986,7 +1159,7 @@ function submission(view, values2) {
 var ReadError = class extends Error {
 };
 function failure(view, reason) {
-  return frame({ ...current(view), screen: "failure" }, section("failure_view", "", {
+  return frame({ ...current(view), term: void 0, screen: "failure" }, section("failure_view", "", {
     id: "message",
     type: "text",
     label: `无法读取第 ${view.week} 周课表`,
@@ -1001,15 +1174,17 @@ async function render(ctx, event) {
   const back = target === "@back" || target === "back";
   const original = current(view);
   let reading = week;
-  async function read(request4) {
-    const reply4 = await ctx.call(scheduleWorkspace, request4);
+  let readingWeeks = weeks;
+  async function read(request4, useTerm = true) {
+    const reply4 = await ctx.call(scheduleWorkspace, { ...useTerm && view.term && { term: view.term }, ...request4 });
     if (reply4.op === "error") throw new ReadError(reply4.message);
     return reply4;
   }
-  async function load(number, refresh = false) {
+  async function load(number, refresh = false, term = screen === "failure" ? void 0 : view.term) {
     reading = number;
-    const reply4 = await read(refresh ? { op: "week", week: number, refresh } : { op: "week", week: number });
+    const reply4 = await read({ op: "week", week: number, ...term && { term }, ...refresh && { refresh } }, false);
     check5(reply4.op === "week");
+    readingWeeks = reply4.data.weeks;
     return reply4;
   }
   async function list2() {
@@ -1017,31 +1192,57 @@ async function render(ctx, event) {
     check5(reply4.op === "rules");
     return reply4;
   }
+  async function showChoices(offset, index) {
+    const reply4 = await list2();
+    if (reply4.version !== version) return rules(view, reply4, "规则已变化，请重新选择。");
+    const choices = await read({ op: "catalog", week, offset });
+    check5(choices.op === "catalog");
+    if (choices.version !== version) return rules(view, reply4, "课程目录已变化，请重新选择。");
+    if (index === void 0) return rules(view, reply4, "", choices);
+    const name = choices.names[index];
+    check5(name);
+    return courseInfo(view, name, offset);
+  }
   async function mutate(request4) {
     check5((await read(request4)).op === "saved");
   }
   try {
     if (target === "" || target === "@refresh" || target === "@tick" || target === "retry" || target === "first") {
-      return weekly(await load(target === "first" ? 1 : week, target === "@refresh" || target === "retry"));
+      const reply4 = await load(target === "first" ? 1 : week, target === "@refresh" || target === "retry");
+      if (target === "") {
+        const selected = currentWeek(reply4.data.start, reply4.data.weeks);
+        if (selected !== reply4.data.week) return weekly(await load(selected, false, reply4.data.terms && reply4.data.term));
+      }
+      return weekly(reply4);
     }
     if (screen === "week" && target === "week" && value !== "open") {
       check5(value === "next" ? week < weeks : value === "previous" && week > 1);
       return weekly(await load(week + (value === "next" ? 1 : -1)));
     }
     if (screen === "week" && target === "week" || screen === "calendar") {
-      if (screen === "calendar") {
-        if (back || target === "month" && value === "open") return weekly(await load(week));
-        if (target === "calendar") {
-          const [row] = coordinates(value);
-          const number = view.firstWeek + row;
-          check5(number <= weeks);
-          return weekly(await load(number));
-        }
-        check5(target === "month" && (value === "next" || value === "previous"));
+      if (screen === "calendar" && back) return weekly(await load(week));
+      if (screen === "calendar" && target === "calendar") {
+        const number = Number(value);
+        check5(Number.isInteger(number) && number >= 1 && number <= weeks);
+        return weekly(await load(number));
       }
       const data = await read({ op: "calendar", week });
       check5(data.op === "calendar");
-      return calendar(view, data, screen === "calendar" ? view.month + (value === "next" ? 1 : -1) : void 0);
+      if (screen === "week") return calendar(view, data);
+      check5(target === "term" && value !== "" && data.terms);
+      const term = data.terms[Number(value)];
+      check5(term);
+      if (term === data.term) return calendar(view, data);
+      try {
+        const selected = await read({ op: "calendar", week: 1, term });
+        check5(selected.op === "calendar" && selected.term === term);
+        return calendar(view, selected);
+      } catch (error) {
+        if (error instanceof ReadError || error instanceof ServiceError || error instanceof TypeError) {
+          return calendar(view, data, error instanceof ReadError ? error.message : "暂时无法切换学期，请稍后重试。");
+        }
+        throw error;
+      }
     }
     if (screen === "week" && target === "grid" || screen === "conflicts" && !back) {
       const [row, col] = screen === "conflicts" ? [view.row, view.col] : coordinates(value);
@@ -1060,11 +1261,20 @@ async function render(ctx, event) {
         if (error instanceof ReadError) return editor(view, fields4, error.message);
         throw error;
       }
-      if (view.id) return rules(view, await list2(), "规则已更新");
+      if (view.id || view.targetName) return rules(view, await list2(), "规则已更新");
       return weekly(await load(week), "规则已保存");
+    }
+    if (screen === "rules" && /^enabled_\d+$/.test(target)) {
+      const id2 = view.ruleIds[Number(target.slice(8))];
+      check5(id2 && (value === "1" || value === "0"));
+      await mutate({ op: "toggle", id: id2, week, version });
+      return rules(view, await list2());
     }
     check5(value === "");
     if (back) {
+      if (screen === "course") return await showChoices(view.offset);
+      if (screen === "hideName") return courseInfo(view, view.name, view.offset);
+      if (screen === "editor" && view.targetName) return courseInfo(view, view.targetName, view.offset ?? 0);
       if (screen === "hide" || screen === "hideAll") return detail({ ...view, screen: "detail" });
       if (screen === "delete") return ruleInfo({ ...view, screen: "rule" });
       if (screen === "editor" && view.id) {
@@ -1118,11 +1328,30 @@ async function render(ctx, event) {
     }
     if (screen === "rules") {
       if (target === "add") return add(view, 1, 1, 1, "rules");
+      if (target === "pick") return view.offset !== void 0 ? rules(view, await list2()) : await showChoices(0);
+      if (view.offset !== void 0 && target === "more") return await showChoices(view.offset + 12);
+      if (view.offset !== void 0 && target === "prev") return await showChoices(view.offset - 12);
+      if (view.offset !== void 0 && /^course_\d+$/.test(target)) {
+        return await showChoices(view.offset, Number(target.slice(7)));
+      }
       check5(/^rule_\d+$/.test(target));
       const reply4 = await list2();
       const rule = reply4.rules[Number(target.slice(5))];
       if (!rule || reply4.version !== version) return rules(view, reply4, "规则已变化，请重新选择。");
       return ruleInfo({ ...original, screen: "rule", rule });
+    }
+    if (screen === "course") {
+      if (target === "hide_all") return courseInfo(view, view.name, view.offset, true);
+      if (target === "edit_all") {
+        const reply4 = await list2();
+        if (reply4.version !== version) return rules(view, reply4, "规则已变化，请重新选择。");
+        const rule = reply4.rules.find((item) => item.target === view.name && item.kind === "editAll");
+        return rule ? change({ ...original, screen: "rule", rule }) : editNamed(view, view.name, view.offset);
+      }
+    }
+    if (screen === "hideName" && target === "confirm") {
+      await mutate({ op: "save", week, version, rule: { kind: "hideAll", targetName: view.name, weeks: [] } });
+      return rules(view, await list2(), "已隐藏，可在规则中恢复");
     }
     if (screen === "rule") {
       if (target === "change") return change(view);
@@ -1137,9 +1366,17 @@ async function render(ctx, event) {
       return rules(view, await list2(), "规则已删除");
     }
   } catch (error) {
-    if (error instanceof ReadError) return failure({ ...original, week: reading }, error.message);
+    if (screen === "week" && target === "refresh" && (error instanceof ReadError || error instanceof ServiceError)) {
+      try {
+        const cached = await load(week);
+        if (cached.cache && cached.version === version) return weekly(cached, "刷新失败，正在显示本地缓存");
+      } catch (retry) {
+        if (!(retry instanceof ReadError || retry instanceof ServiceError)) throw retry;
+      }
+    }
+    if (error instanceof ReadError) return failure({ ...original, week: reading, weeks: readingWeeks }, error.message);
     if (error instanceof ServiceError || error instanceof SyntaxError || error instanceof TypeError && !(error instanceof NavigationError)) {
-      return failure({ ...original, week: reading }, "请在插件设置中检查课表服务和课程来源，试读成功后重试。");
+      return failure({ ...original, week: reading, weeks: readingWeeks }, "请在插件设置中检查课表服务和课程来源，试读成功后重试。");
     }
     throw error;
   }

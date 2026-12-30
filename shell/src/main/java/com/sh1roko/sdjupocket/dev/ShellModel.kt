@@ -100,7 +100,9 @@ internal fun devShelf(app: Context): ExtensionShelf {
     } catch (_: IllegalArgumentException) {
         null
     }
-    return ExtensionShelf(File(app.noBackupFilesDir, "extensions-v1"), digest, learning = learningConnection(app)).also {
+    val root = File(app.noBackupFilesDir, "extensions-v1")
+    return ExtensionShelf(root, digest, learning = learningConnection(app),
+        campus = com.sh1roko.sdjupocket.dev.sdju.campusConnection(root)).also {
         try {
             it.migrateChaoxing { app.assets.open("examples/adapter.chaoxing.sdplugin").use(Preview::read) }
         } catch (_: java.io.IOException) {
@@ -201,6 +203,33 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     fun useAccount(account: String?) = runIo { previous ->
         require(previous.pages.lastOrNull() is SettingsPage.Account)
         previous.copy(inventory = shelf.useAccount(account))
+    }
+
+    fun loginCampus(shown: ShellState, username: String, password: String) {
+        if (shown !== state.value || shown.busy || shown.pages.lastOrNull() !is SettingsPage.Account) return
+        val current = shown.inventory ?: return
+        state.value = shown.copy(busy = true, syncing = true, error = null)
+        refresh = viewModelScope.launch {
+            val next = try {
+                val updated = withContext(Dispatchers.IO) {
+                    shelf.loginCampus(current.revision, username, password)
+                }
+                shown.copy(inventory = updated, display = null, trial = null, receipt = null, outcome = null, error = null)
+            } catch (_: CancellationException) {
+                ensureActive()
+                shown.copy(error = "账号已变化，请重新检查")
+            } catch (problem: com.sh1roko.sdjupocket.dev.sdju.LoginProblem) {
+                shown.copy(error = problem.hint)
+            } catch (_: ServiceStore.Damaged) {
+                shown.copy(error = ComputeResult.Failure.DAMAGED.hint, damagedStore = true)
+            } catch (_: Exception) {
+                shown.copy(error = "未能保存教务会话，请检查设备存储")
+            }
+            ensureActive()
+            state.value = next
+            refresh = null
+            if (!discardStaleInventory()) watchExpiry()
+        }
     }
 
     fun resetSelection(shown: ShellState) {
@@ -332,7 +361,7 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
     private fun watchExpiry() {
         expiry?.cancel()
         val school = state.value.inventory?.school ?: return
-        if (school.sessionId == null) return
+        if (school.sessionId == null || school.campus) return
         // A failed disk read must not spin on an expired snapshot.
         if (!school.activeAt(System.currentTimeMillis()) && state.value.error != null) return
         expiry = viewModelScope.launch {
@@ -403,12 +432,12 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         state.value = current.copy(pages = current.pages + page, error = null)
     }
 
-    // Only system back is offered to a nested plugin view. The toolbar always provides an exit.
+    // A failed navigation must not trap the user. Other failures keep the previous frame navigable.
     fun navigateBack() {
         val shown = state.value
         val page = shown.display
         val frame = page?.frame?.content
-        if (!shown.busy && page?.error == null && page?.proposal == null && frame?.back == true) {
+        if (!shown.busy && page?.failedEvent?.target != "@back" && page?.proposal == null && frame?.back == true) {
             sendEvent(frame, PageEvent("@back", ""))
         } else close()
     }
@@ -566,6 +595,8 @@ internal class ShellModel(app: Application) : AndroidViewModel(app) {
         computation = viewModelScope.launch {
             val result = try {
                 pending.copy(receipt = services.trial(request))
+            } catch (failure: SchoolTrialFailure) {
+                pending.copy(error = failure.failure.hint)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

@@ -24,6 +24,12 @@ internal class SourceRevision(private val root: File) {
         }
     }
 
+    // Use a separate domain from source revisions. No student number is stored or exposed to JS.
+    fun campusProfile(username: String): String = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(seed, "HmacSHA256"))
+        "campus-" + doFinal("jwgl/profile/$username".encodeToByteArray()).toHexString()
+    }
+
     fun forInput(inventory: Inventory, owner: Entry, key: String): String {
         require(key in owner.spec.sourceModes && inventory.byId[owner.spec.id] == owner)
         val providers = inventory.serviceProviders(owner, key)

@@ -274,20 +274,48 @@ function integer2(value, max) {
   return value;
 }
 function request2(value) {
-  fields2(value, ["week"]);
-  return { week: integer2(value.week, 30) };
+  const query = value;
+  const keys = ["week"];
+  if (query?.term !== void 0) {
+    keys.push("term");
+    check2(isLabel(query.term, 48));
+  }
+  if (query?.refresh !== void 0) {
+    keys.push("refresh");
+    check2(typeof query.refresh === "boolean");
+  }
+  fields2(value, keys);
+  integer2(query.week, 30);
+  return query;
+}
+function validCourseTime(value) {
+  return typeof value === "string" && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
 }
 function course2(value) {
-  fields2(value, ["id", "name", "teacher", "room", "day", "first", "last"]);
+  const keys = ["id", "name", "teacher", "room", "day", "first", "last"];
+  const row = value;
+  if (row?.startTime !== void 0 || row?.endTime !== void 0) keys.push("startTime", "endTime");
+  fields2(value, keys);
   const { id, name, teacher, room } = value;
   check2(isLabel(id, 48) && isLabel(name, 80) && isLabel(teacher, 48, true) && isLabel(room, 48, true));
   const first = integer2(value.first, 16);
   const last = integer2(value.last, 16);
   check2(first <= last);
-  return { id, name, teacher, room, day: integer2(value.day, 7), first, last };
+  const base = { id, name, teacher, room, day: integer2(value.day, 7), first, last };
+  if ("startTime" in value) {
+    const { startTime, endTime } = value;
+    check2(validCourseTime(startTime) && validCourseTime(endTime) && startTime < endTime);
+    return { ...base, startTime, endTime };
+  }
+  return base;
 }
 function reply2(value, query) {
-  fields2(value, ["term", "start", "weeks", "week", "courses"]);
+  const metadata = value;
+  const keys = ["term", "start", "weeks", "week", "courses"];
+  if (metadata?.terms !== void 0) keys.push("terms");
+  if (metadata?.counts !== void 0) keys.push("counts");
+  if (metadata?.catalog !== void 0) keys.push("catalog");
+  fields2(value, keys);
   const { term, start } = value;
   check2(isLabel(term, 48));
   check2(typeof start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(start) && !start.startsWith("0000"));
@@ -299,7 +327,31 @@ function reply2(value, query) {
   check2(Array.isArray(value.courses) && value.courses.length <= 20);
   const courses = Array.from(value.courses, course2);
   check2(new Set(courses.map((item) => item.id)).size === courses.length);
-  const result = { term, start, weeks, week, courses };
+  if (query?.term !== void 0) check2(query.term === term);
+  const { terms, counts, catalog } = metadata;
+  if (catalog !== void 0) {
+    check2(Array.isArray(catalog) && catalog.length <= 100 && catalog.every((name) => isLabel(name, 80)) && new Set(catalog).size === catalog.length);
+  }
+  if (terms !== void 0) {
+    check2(Array.isArray(terms) && terms.length >= 1 && terms.length <= 20 && terms.includes(term) && terms.every((name) => isLabel(name, 48)) && new Set(terms).size === terms.length);
+  }
+  if (counts !== void 0) {
+    check2(Array.isArray(counts) && counts.length === weeks);
+    for (const row of counts) {
+      check2(Array.isArray(row) && row.length === 7);
+      for (const count2 of row) check2(Number.isInteger(count2) && count2 >= 0 && count2 <= 99);
+    }
+  }
+  const result = {
+    term,
+    start,
+    weeks,
+    week,
+    courses,
+    ...catalog === void 0 ? {} : { catalog },
+    ...terms === void 0 ? {} : { terms },
+    ...counts === void 0 ? {} : { counts }
+  };
   check2(utf8Size(JSON.stringify(result)) <= 4096);
   return result;
 }
@@ -313,12 +365,27 @@ var scheduleService = {
   request: request2,
   reply: reply2
 };
-function chronological(a, b) {
-  return a.day - b.day || a.first - b.first || a.last - b.last;
+var times = ["08:10-09:40", "10:00-11:30", "12:30-14:00", "14:20-15:50", "17:30-19:05"];
+function timeRange({ first, last, startTime, endTime }) {
+  if (startTime && endTime) return startTime + "-" + endTime;
+  return times[last - 1] ? times[first - 1].slice(0, 5) + "-" + times[last - 1].slice(-5) : "";
 }
-function period({ day, first, last }) {
+function unusualTime(slot2) {
+  const value = timeRange(slot2);
+  return value === timeRange({ first: slot2.first, last: slot2.last }) ? "" : value;
+}
+function chronological(a, b) {
+  const order = a.day - b.day || a.first - b.first;
+  if (order) return order;
+  const left = timeRange(a);
+  const right = timeRange(b);
+  return left < right ? -1 : left > right ? 1 : a.last - b.last;
+}
+function period(course3) {
+  const { day, first, last } = course3;
   const range = first === last ? String(first) : `${first}–${last}`;
-  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节`;
+  const time = unusualTime(course3);
+  return `周${"一二三四五六日"[day - 1]} · 第 ${range} 节` + (time ? " · " + time : "");
 }
 function conflicts(courses) {
   const ids = /* @__PURE__ */ new Set();
@@ -369,7 +436,8 @@ function slot(value) {
 }
 function checkRule(rule, stored) {
   const keys = ["kind", "weeks", "id", "target", "course"];
-  if (stored) keys.push("enabled", "day", "first", "last", "targetRoom", "targetTeacher");
+  if (stored) keys.push("enabled", "day", "first", "last", "targetRoom", "targetTeacher", "targetStartTime", "targetEndTime");
+  else keys.push("targetName");
   fields3(rule, keys);
   const { kind, weeks, id, course: course3, target } = rule;
   check3(["add", "edit", "editAll", "hide", "hideAll"].includes(kind));
@@ -378,7 +446,10 @@ function checkRule(rule, stored) {
   for (const week of weeks) integer3(week, 30);
   check3(new Set(weeks).size === weeks.length);
   if (stored || id !== void 0) label(id, 32);
-  if (kind === "add" || !stored && id !== void 0) check3(target === void 0);
+  if (!stored && "targetName" in rule) {
+    check3(all && id === void 0 && target === void 0);
+    label(rule.targetName, 80);
+  } else if (kind === "add" || !stored && id !== void 0) check3(target === void 0);
   else label(target, stored ? 80 : 48);
   if (stored) {
     check3("enabled" in rule && typeof rule.enabled === "boolean");
@@ -386,9 +457,13 @@ function checkRule(rule, stored) {
       slot(rule);
       label(rule.targetRoom, 48, true);
       label(rule.targetTeacher, 48, true);
+      if (rule.targetStartTime !== void 0 || rule.targetEndTime !== void 0) {
+        check3(validCourseTime(rule.targetStartTime) && validCourseTime(rule.targetEndTime) && rule.targetStartTime < rule.targetEndTime);
+      }
     } else {
       check3(rule.day === void 0 && rule.first === void 0 && rule.last === void 0);
       check3(rule.targetRoom === void 0 && rule.targetTeacher === void 0);
+      check3(rule.targetStartTime === void 0 && rule.targetEndTime === void 0);
     }
   }
   if (kind === "hide" || kind === "hideAll") check3(course3 === void 0);
@@ -404,9 +479,16 @@ function checkRule(rule, stored) {
 function request3(value) {
   const query = value;
   const keys = ["op", "week"];
+  if (query?.term !== void 0) {
+    label(query.term, 48);
+    keys.push("term");
+  }
   if (query?.op === "week") {
     keys.push("refresh");
     check3(query.refresh === void 0 || typeof query.refresh === "boolean");
+  } else if (query?.op === "catalog") {
+    keys.push("offset");
+    integer3(query.offset, 300, 0);
   } else if (query?.op === "save" || query?.op === "delete" || query?.op === "toggle") {
     keys.push("version", query.op === "save" ? "rule" : "id");
     label(query.version, 64);
@@ -440,10 +522,26 @@ function reply3(value, query) {
       check3(typeof data.cache === "boolean");
       fields3(data.custom, row.courses.map((c) => c.id));
       for (const key of Object.values(data.custom)) label(key, 32);
+    } else if (data?.op === "catalog") {
+      fields3(data, ["op", "version", "names", "offset", "total"]);
+      label(data.version, 64);
+      integer3(data.total, 300, 0);
+      integer3(data.offset, data.total, 0);
+      if (query?.op === "catalog") check3(data.offset === query.offset);
+      check3(Array.isArray(data.names) && data.names.length <= 12 && data.offset + data.names.length <= data.total && (data.names.length || data.offset === data.total));
+      check3(new Set(data.names).size === data.names.length);
+      for (const name of data.names) label(name, 80);
     } else if (data?.op === "calendar") {
-      fields3(data, ["op", "term", "start", "weeks", "counts"]);
+      fields3(data, ["op", "term", "terms", "start", "weeks", "counts"]);
       const { term, start, weeks, counts } = data;
-      scheduleService.reply({ term, start, weeks, week: query?.week ?? 1, courses: [] });
+      scheduleService.reply({
+        term,
+        start,
+        weeks,
+        week: query?.week ?? 1,
+        courses: [],
+        ...data.terms === void 0 ? {} : { terms: data.terms }
+      }, query);
       check3(Array.isArray(counts) && counts.length === weeks);
       for (const row of counts) {
         if (row === null) continue;
@@ -538,7 +636,7 @@ async function saveRules(ctx, book) {
   await store(ctx, "rules", parts);
 }
 function pack(archive) {
-  const { term, start, weeks } = archive.rows[0];
+  const { term, start, weeks, terms, counts } = archive.rows[0];
   const pool = [];
   const indices = /* @__PURE__ */ new Map();
   const rows = archive.rows.map(({ week, courses }) => [week, ...courses.map((item) => {
@@ -549,13 +647,13 @@ function pack(archive) {
     }
     return indices.get(key);
   })]);
-  return { source: archive.source, version: archive.version, term, start, weeks, pool, rows };
+  return { source: archive.source, version: archive.version, catalog: archive.catalog, term, start, weeks, terms, counts, pool, rows };
 }
 async function loadCache(ctx, source) {
   try {
     const data = await load(ctx, "cache", CACHE_KEYS);
     if (data?.source !== source) return;
-    const { term, start, weeks, version, pool, rows } = data;
+    const { term, start, weeks, terms, counts, version, pool, rows } = data;
     if (typeof version !== "string" || !/^[a-z0-9-]{1,32}$/.test(version) || !Array.isArray(pool) || !Array.isArray(rows) || rows.length < 1 || rows.length > 30) return;
     const raw = [];
     for (const row of rows) {
@@ -563,17 +661,29 @@ async function loadCache(ctx, source) {
       const [week, ...indices] = row;
       if (raw.some((item) => item.week === week)) return;
       const courses = indices.map((i) => Number.isInteger(i) ? pool[i] : null);
-      raw.push(scheduleService.reply({ term, start, weeks, week, courses }));
+      raw.push(scheduleService.reply({
+        term,
+        start,
+        weeks,
+        week,
+        courses,
+        ...terms && { terms },
+        ...counts && { counts }
+      }));
     }
-    return { source, version, rows: raw };
+    const { catalog } = data;
+    if (catalog !== void 0 && (!Array.isArray(catalog) || catalog.length > 300 || catalog.some((name) => typeof name !== "string" || name.length < 1 || name.length > 80 || name.trim() !== name || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)))) return;
+    return { source, version, rows: raw, catalog };
   } catch (error) {
     if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
   }
 }
-async function cacheWeek(ctx, source, previous, row) {
+async function cacheWeek(ctx, source, previous, row, catalog) {
   const prior = (previous?.rows ?? []).filter((item) => item.week !== row.week && item.term === row.term && item.start === row.start && item.weeks === row.weeks);
   const version = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
-  const archive = { source, version, rows: [row, ...prior] };
+  const cached = previous?.rows[0];
+  const keepCatalog = cached && cached.term === row.term && cached.start === row.start && cached.weeks === row.weeks;
+  const archive = { source, version, rows: [row, ...prior], catalog: catalog ?? (keepCatalog ? previous?.catalog : void 0) };
   let parts = chunks(pack(archive));
   while (parts.length > CACHE_KEYS && archive.rows.length > 1) {
     archive.rows.pop();
@@ -588,10 +698,16 @@ function applyRules(raw, rules) {
   const custom = /* @__PURE__ */ Object.create(null);
   const active = rules.filter((rule) => rule.enabled && (!rule.weeks.length || rule.weeks.includes(raw.week)));
   for (const original of raw.courses) {
-    const matches = active.filter((r) => r.target === original.name && (r.day === void 0 || r.day === original.day && r.first === original.first && r.last === original.last && r.targetTeacher === original.teacher && r.targetRoom === original.room));
+    const time = unusualTime(original);
+    const matches = active.filter((r) => r.target === original.name && (r.day === void 0 || r.day === original.day && r.first === original.first && r.last === original.last && r.targetTeacher === original.teacher && r.targetRoom === original.room && (r.targetStartTime ? r.targetStartTime + "-" + r.targetEndTime : "") === time));
     if (matches.some((r) => r.kind === "hide" || r.kind === "hideAll")) continue;
     const change = (matches.find((r) => r.kind === "edit") ?? matches.find((r) => r.kind === "editAll"))?.course;
-    courses.push(change ? { ...original, name: change.name, room: change.room, teacher: change.teacher } : original);
+    courses.push(change ? {
+      ...original,
+      name: change.name,
+      room: change.room || original.room,
+      teacher: change.teacher || original.teacher
+    } : original);
   }
   const reserved = new Set(raw.courses.map((c) => c.id));
   for (const rule of active) {
@@ -602,10 +718,11 @@ function applyRules(raw, rules) {
     custom[id] = rule.id;
     courses.push({ ...rule.course, id });
   }
-  return { data: { ...raw, courses: courses.sort(chronological) }, custom };
+  const { counts: _rawCounts, catalog: _catalog, ...metadata } = raw;
+  return { data: { ...metadata, courses: courses.sort(chronological) }, custom };
 }
 function matchingScope(entry, other) {
-  return entry.kind !== "add" && entry.kind === other.kind && entry.target === other.target && entry.day === other.day && entry.first === other.first && entry.last === other.last && entry.targetTeacher === other.targetTeacher && entry.targetRoom === other.targetRoom && entry.weeks.join() === other.weeks.join();
+  return entry.kind !== "add" && entry.kind === other.kind && entry.target === other.target && entry.day === other.day && entry.first === other.first && entry.last === other.last && entry.targetTeacher === other.targetTeacher && entry.targetRoom === other.targetRoom && entry.targetStartTime === other.targetStartTime && entry.targetEndTime === other.targetEndTime && entry.weeks.join() === other.weeks.join();
 }
 function materialize(raw, rules, draft, nextId) {
   const { kind, course: course3 } = draft;
@@ -616,9 +733,11 @@ function materialize(raw, rules, draft, nextId) {
   const base = { id: old?.id ?? nextId, enabled: old?.enabled ?? true, weeks, kind };
   if (kind === "add") return { ...base, course: course3 };
   const original = raw.courses.find((c) => c.id === draft.target);
-  if (!old && !original) throw new ScheduleError("课程已变化，请重新打开课程详情。");
-  const target = old?.target ?? original?.name;
+  if (!old && !original && !draft.targetName) throw new ScheduleError("课程已变化，请重新打开课程详情。");
+  const target = old?.target ?? original?.name ?? draft.targetName;
+  const timing = old ?? (original && unusualTime(original) ? { targetStartTime: original.startTime, targetEndTime: original.endTime } : void 0);
   const slot2 = kind === "hideAll" || kind === "editAll" ? {} : {
+    ...timing?.targetStartTime && { targetStartTime: timing.targetStartTime, targetEndTime: timing.targetEndTime },
     targetRoom: old?.targetRoom ?? original?.room,
     targetTeacher: old?.targetTeacher ?? original?.teacher,
     day: old?.day ?? original?.day,
@@ -658,7 +777,7 @@ function combine(replies) {
     }
     for (const course3 of reply4.courses) {
       const { name, teacher, room, day, first, last } = course3;
-      const key = JSON.stringify([day, first, last, name, teacher, room]);
+      const key = JSON.stringify([day, first, last, name, teacher, room, unusualTime(course3)]);
       if (!unique.has(key)) unique.set(key, course3);
     }
   }
@@ -677,7 +796,18 @@ function combine(replies) {
     } while (reserved.has(id));
     return { ...course3, id };
   });
-  return { ...term, courses: courses.sort(chronological) };
+  if (replies.length === 1) return { ...term, courses: courses.sort(chronological) };
+  const catalog = [...new Set(replies.flatMap((item) => item.catalog ?? []))];
+  const terms = term.terms?.filter((name) => replies.every((item) => item.terms?.includes(name)));
+  return {
+    term: term.term,
+    start: term.start,
+    weeks: term.weeks,
+    week: term.week,
+    courses: courses.sort(chronological),
+    ...terms?.length && { terms },
+    ...catalog.length && { catalog }
+  };
 }
 async function read(ctx, query) {
   if (ctx.settings.merge === "false") return combine([await ctx.call(scheduleSource, query)]);
@@ -687,34 +817,49 @@ async function read(ctx, query) {
   }
   return combine(replies);
 }
+function courseNames(archive) {
+  const names = new Set(archive.catalog);
+  for (const row of archive.rows) for (const course3 of row.courses) names.add(course3.name);
+  return [...names].sort().slice(0, 300);
+}
 async function workspace(ctx, query, activation) {
   const { week } = query;
   const mutation = "version" in query;
   if (mutation) {
     const form = query.op === "save" && (query.rule.id || !query.rule.kind.startsWith("hide"));
-    if (activation !== (form ? "submit" : "button")) throw new ScheduleError("请在「来源」中开启「允许本地编辑」，再通过课程详情或规则页面确认修改。");
+    if (activation !== (form ? "submit" : "button")) throw new ScheduleError("请返回课表插件详情，在「配置课表服务」中开启「允许本地编辑」，再通过课程详情或规则页面确认修改。");
   }
   if (activation === "trial") {
     if (query.op !== "week") throw new ScheduleError("试读仅支持读取原始周课表。");
-    const data = await read(ctx, { week });
+    const { counts: _counts, terms: _terms, catalog: _catalog, ...data } = await read(ctx, { week });
     return { op: "week", data, version: "trial", cache: false, custom: {} };
   }
   const source = await ctx.sourceRevision(scheduleSource);
   const book = await loadRules(ctx);
   let archive = await loadCache(ctx, source);
-  let row = archive?.rows.find((item) => item.week === week);
+  const active = archive?.rows[0];
+  const switching = !!query.term && query.term !== active?.term;
+  let row = switching ? void 0 : archive?.rows.find((item) => item.week === week);
   const stale = "课表或规则已变化，请重新打开后再修改。";
+  if (switching && !active?.terms?.includes(query.term)) throw new ScheduleError("来源或学期已变化，请重新读取课表。");
   const cache = !!row && !(query.op === "week" && query.refresh);
   if (!archive || !row || !cache) {
     if (mutation) throw new ScheduleError(stale);
-    row = scheduleService.reply(await read(ctx, { week }), { week });
-    archive = await cacheWeek(ctx, source, archive, row);
+    const term2 = query.term ?? (active?.terms ? active.term : void 0);
+    const refresh = query.op === "week" && query.refresh;
+    const request4 = term2 ? { week, term: term2, ...refresh && { refresh } } : { week };
+    const { catalog, ...raw } = await read(ctx, request4);
+    row = scheduleService.reply(raw, request4);
+    archive = await cacheWeek(ctx, source, refresh && row.terms ? void 0 : archive, row, catalog);
   }
   const { term, start, weeks } = row;
   const version = archive.version + "." + book.revision;
   const rules = book.terms[start] ?? [];
   if (mutation) {
     if (query.version !== version) throw new ScheduleError(stale);
+    if (query.op === "save" && query.rule.targetName && !courseNames(archive).includes(query.rule.targetName)) {
+      throw new ScheduleError("课程目录已变化，请重新选择。");
+    }
     const updated = editRules(book, row, query);
     for (const item of archive.rows) {
       const result2 = applyRules(item, updated.terms[start] ?? []);
@@ -729,9 +874,23 @@ async function workspace(ctx, query, activation) {
     await saveRules(ctx, updated);
     return { op: "saved" };
   }
+  if (query.op === "catalog") {
+    const names = courseNames(archive);
+    const offset = query.offset;
+    if (offset > names.length) throw new ScheduleError("课程目录已变化，请重新选择。");
+    return { op: "catalog", version, names: names.slice(offset, offset + 12), offset, total: names.length };
+  }
   if (query.op === "rules") return { op: "rules", version, weeks, rules };
   if (query.op === "calendar") {
+    const { terms, counts: rawCounts } = archive.rows[0];
     const counts = Array(weeks).fill(null);
+    rawCounts?.forEach((raw, index) => {
+      const effective = rules.filter((rule) => rule.enabled && (!rule.weeks.length || rule.weeks.includes(index + 1)));
+      if (effective.some((rule) => rule.kind === "hideAll" || rule.kind === "hide")) return;
+      const days = [...raw];
+      for (const rule of effective) if (rule.kind === "add" && rule.course) days[rule.course.day - 1]++;
+      if (days.reduce((sum, day) => sum + day, 0) <= 20) counts[index] = days;
+    });
     for (const item of archive.rows) {
       const { courses } = applyRules(item, rules).data;
       if (courses.length > 20) continue;
@@ -739,7 +898,7 @@ async function workspace(ctx, query, activation) {
       for (const course3 of courses) days[course3.day - 1]++;
       counts[item.week - 1] = days;
     }
-    return { op: "calendar", term, start, weeks, counts };
+    return { op: "calendar", term, start, weeks, counts, ...terms && { terms } };
   }
   const result = applyRules(row, rules);
   if (result.data.courses.length > 20) throw new ScheduleError("本周超过 20 次课，请减少课程来源或调整规则。");
@@ -747,10 +906,19 @@ async function workspace(ctx, query, activation) {
 }
 async function weekly(ctx, query) {
   const activation = await ctx.activation();
-  if (activation === "trial") return read(ctx, query);
-  const result = await workspace(ctx, { op: "week", week: query.week }, activation);
+  if (activation === "trial") {
+    const { counts, terms, catalog, ...data2 } = await read(ctx, query);
+    return data2;
+  }
+  if (query.term) {
+    const raw = await read(ctx, query);
+    const book = await loadRules(ctx);
+    return applyRules(raw, book.terms[raw.start] ?? []).data;
+  }
+  const result = await workspace(ctx, { op: "week", ...query }, activation);
   if (result.op !== "week") throw new TypeError("Invalid weekly reply");
-  return result.data;
+  const { terms: _choices, ...data } = result.data;
+  return data;
 }
 var invoke = definePlugin({
   trial: trial(scheduleSource),
