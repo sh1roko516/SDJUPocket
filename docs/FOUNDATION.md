@@ -98,7 +98,7 @@
 | 用户选择 | 读者与入口 |
 | --- | --- |
 | 数据和页面都开启 | 提供 `official.schedule/day`、`official.schedule.view/week`、教学日历、规则、课表来源，以及打开教学日历和来源的快捷操作。工作区隐藏的入口可临时打开，返回后不改写底栏设置 |
-| 仅开启数据 | 今日与明日课程、显示教学周的时钟、课表小组件、上课提醒和已获授权的下一节课按需读取。明确关闭的周视图不通过卡片或快捷方式重新启用 |
+| 仅开启数据 | 今日与明日课程、显示教学周的时钟、课表小组件、上课提醒和分别获授权的下一节课、本周课表按需读取。明确关闭的周视图不通过卡片或快捷方式重新启用 |
 | 关闭数据 | 周视图随依赖停用，课程读取和旧编辑器停止工作。普通时钟仍可显示时间。恢复开关后沿用原来的布局与模块偏好 |
 
 [ScheduleHost](../app/src/main/java/com/sh1roko/sdjupocket/di/ScheduleHost.kt) 在首次后台读取时组装服务。同一学校访问期、登录代次和课程数据模块启用周期内共享读者。切换学校、切换账号或停用后再启用时，旧调用无法发布结果，旧网络请求也不会占用新会话的刷新锁。写规则、记住学期和恢复备份由宿主负责。只关闭课表页面时，课程数据仍可用于概览、小组件、提醒和已授权的插件。
@@ -310,7 +310,7 @@ try {
 
 ## 声明式插件页面
 
-内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
+内置模块在构建时链接。外部 `.sdplugin` 文件只提供受限的界面声明。以[课前手册](https://github.com/sh1roko516/SDJUPocket-SDK/tree/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/examples/campus-agenda)为例，数据和跳转经过以下步骤。
 
 1. [PluginCodec](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCodec.kt) 验证 API、权限和引用。它把清单中的 `agenda` 解析成 `community.agenda/page.agenda`，再查找卡片树中的 `openPage`。跨包、嵌套入口和找不到的卡片会使整包校验失败。
 2. [PluginSurface](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginSurface.kt) 按当前账号和安装快照生成入口。首次需要插件时才打开目录，切换标签时保持订阅。安全启动不创建这些入口，仅允许显式管理。
@@ -319,8 +319,12 @@ try {
 5. [PluginSettings](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginSettings.kt) 先匹配每张卡片的配置版本、字段和类型，再根据开关或单选保留可见部分。读取、刷新和跳转依据同一份可见内容。宿主校验整个包的所有分支，插件不能动态请求权限或读取用户填入的文本。
 6. 工作区 v1 保存卡片和快捷动作的标识。含插件设置时，私有工作区使用 v2，在概览按实例编号、在页面按页面和卡片的完整标识分别保存。公开模板仍为 v1。停用、移除、撤权或隔离时保留配置，停止展示。切换账号会销毁对应界面。恢复备份不包含插件文件、权限或授权状态。
 
-[作业便签](../vendor/sdk/examples/assignment-focus)展示了需要登录的只读摘要如何接入。`PluginCodec` 在安装时验证 API 5、`study.assignments` 1.0.0 和 `study.assignments.read`，安装指针只对使用该权限的包追加第四位。`PluginProjections` 按可见实例和学习模块启用周期复核授权。卡片首次出现在前台且缺少数据时，宿主调用现有的学习服务。服务可沿用已保存的登录设置进行续期，插件不能指定地址、获取凭据或发起提交。
+[ReadAccess](../platform/api/src/main/kotlin/com/sh1roko/sdjupocket/platform/api/ReadAccess.kt) 只负责检查指定能力在读取前、返回后和消费时是否有效。用 `restrictedTo` 追加账号绑定、缓存修订或时间条件。平台不解释学校、课程或作业字段。宿主用 [PluginCapability](../app/src/main/java/com/sh1roko/sdjupocket/extensions/PluginCapability.kt) 关联依赖、权限、最低版本和持久化位置，由 `PluginSurface` 把读取限制在当前账号、学校访问期、授权目录和模块启用期内。授权按账号和插件保存。切换学校会让旧读取失效。
+
+[本周课表](../vendor/sdk/examples/week-schedule) 通过独立权限 `schedule.week.read` 显示校区当周的离线数据，和 `schedule.next.read` 互不包含。宿主先按来源和规则合并课次，按天区分无数据、部分可用和当天无课。每个可见页面共享一次周读取，卡片各自记录选中的星期。跨日、切换账号和撤权会让旧课程失效。只读节点不能触发网络请求或改写课表。
+
+[作业便签](../vendor/sdk/examples/assignment-focus)展示了需要登录的只读摘要如何接入。`PluginCodec` 在安装时验证 API 5、`study.assignments` 1.0.0 和 `study.assignments.read`，安装指针的第四位表示作业授权，第五位表示本周课表授权。未使用新能力的旧包保持原有长度和校验值。`PluginProjections` 按可见实例和学习模块启用周期复核授权。卡片首次出现在前台且缺少数据时，宿主调用现有的学习服务。服务可沿用已保存的登录设置进行续期，插件不能指定地址、获取凭据或发起提交。
 
 [PluginAssignment](../app/src/main/java/com/sh1roko/sdjupocket/ui/screen/PluginAssignment.kt)单次遍历当前会话的作业，生成最近一项的显示文字、剩余时间提示和总数。离开前台后停止订阅完整列表，只在转场中保留显示所需的信息。学习通绑定变化会废弃旧摘要，即使校园账号没有变化。进程重启后重新读取，提醒数据没有作业名且仅包含部分截止时间，不能用于恢复作业列表。
 
-外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/0ce92d18e3534617ed5ab83dfd7c90738b6801ae/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
+外部能力和版本边界以 [SDK 兼容政策](https://github.com/sh1roko516/SDJUPocket-SDK/blob/6a8afcddd1c9ac8b4be8b5c897fcaea139e36dae/sdk/COMPATIBILITY.md) 为准。插件无法替换内置服务，也不能直接解析 `ModuleSnapshot`。
