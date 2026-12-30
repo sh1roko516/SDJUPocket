@@ -17,6 +17,7 @@ internal sealed interface ComputeResult {
         val ownerDigest: String,
         val generation: Long,
         val schoolSession: String?,
+        val proposal: SchoolProposal? = null,
     ) : ComputeResult
     enum class Failure(val hint: String) : ComputeResult {
         SCRIPT("脚本有语法错误或执行时遇到异常"),
@@ -29,9 +30,10 @@ internal sealed interface ComputeResult {
         PAGE("插件返回的页面无效，本次更改已放弃"),
         STALE("插件或授权已变化，请重新打开页面"),
         LEARNING_DENIED("请在学习通账号页授权适配器和使用记录的页面"),
-        SCHOOL_DENIED("未获得学校查询权限，请检查适配器与账号授权"),
+        SCHOOL_DENIED("学校请求未获许可，请检查适配器与账号授权"),
         SCHOOL_EXPIRED("学校会话未登录或已过期，请重新选择模拟账号并授权"),
         SCHOOL_UNAVAILABLE("学校查询暂时不可用，请稍后重试"),
+        SELECTION_DAMAGED("模拟选课记录损坏，请到「设置 → 学校账号」重置该账号的模拟选课记录"),
         STORAGE("插件数据未能保存，请检查存储空间或重新运行"),
         DAMAGED("本地服务记录损坏，请在插件管理中重置损坏的记录"),
     }

@@ -20,7 +20,12 @@ data class ExtensionSpec(
 )
 
 /** A request is a declaration, never a session handle, endpoint or authorization. */
-data class SessionRequest(val provider: String, val session: String, val operation: String)
+data class SessionRequest(
+    val provider: String,
+    val session: String,
+    val operation: String,
+    val mode: String = "query",
+)
 
 /** A choice belongs to one consumer and one versioned capability, never to the whole app. */
 data class ServiceInput(val consumer: String, val capability: String)

@@ -92,6 +92,39 @@ class ExtensionCodecTest {
         .replace("official.study", "school.sdju")
         .replace("\"local.storage\"", "\"school.query\",\"local.storage\"")
 
+    @Test fun schoolActionsNeedAnIndependentPageAndAQueryForTheSameSession() {
+        val read = sessionRequest.replace("enrolments", "selection")
+        val add = read.replace(".read", ".add").replace("}", ""","mode":"action"}""")
+        val page = """
+            {"format":6,"kind":"extension","id":"page.selection","name":"模拟选课","version":"1.0.0",
+            "entry":"main.js","execution":"page@1","dependencies":{"school.sdju":"1.0.0"},
+            "permissions":["school.query","school.action"],"requests":[$read,$add],
+            "provides":[],"requires":[],"settings":[],"inputs":[],"samples":[]}
+        """.trimIndent()
+        val preview = SessionRequest("school.sdju", "sdju.jwgl.session@1", "demo.selection.read")
+        val expected = listOf(preview, preview.copy(operation = "demo.selection.add", mode = "action"))
+        assertEquals(expected, ExtensionCodec.decode(pack(page)).requests)
+        val explicit = read.replace("}", ""","mode":"query"}""")
+        assertEquals(expected, ExtensionCodec.decode(pack(page.replace(read, explicit))).requests)
+        for (bad in listOf(
+            page.replace(",\"school.action\"", ""),
+            page.replace("\"school.query\",", ""),
+            page.replace(",$add", ""),
+            page.replace("$read,", "").replace("\"school.query\",", ""),
+            page.replace(add, add.replace("session@1", "session@2")),
+            page.replace(".add", ".read"),
+            page.replace("\"action\"", "\"submit\""),
+            page.replace("\"action\"", "1"),
+            page.replace("\"school.action\"", "\"school.action\",\"local.storage\""),
+            page.replace("\"school.action\"", "\"school.action\",\"local.events\""),
+            page.replace("\"format\":6", "\"format\":5").replace("page@1", "service@1"),
+            page.replace("\"provides\":[]", """"provides":["demo.study.page@1"]""")
+                .replace("\"samples\":[]", """"samples":[$sample]"""),
+            page.replace("\"requires\":[]", """"requires":["campus.study.read@1"]""")
+                .replace("\"inputs\":[]", """"inputs":[$input]"""),
+        )) reject(pack(bad))
+    }
+
     @Test fun nativePageIsExplicitAndRetainsTheGrantRulesForServices() {
         fun asPage(value: String) = value.replace("\"format\":5", "\"format\":6").replace("service@1", "page@1")
         val linked = asPage(query())

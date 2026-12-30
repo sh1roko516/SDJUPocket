@@ -14,9 +14,17 @@ import java.util.zip.CRC32
 internal enum class SchoolStatus { NONE, UNSUPPORTED, PROVIDER, SIGN_IN, GRANT, READY }
 
 internal const val DEMO_ADAPTER = "school.sdju"
-internal val enrolments = SessionRequest(DEMO_ADAPTER, "sdju.jwgl.session@1", "demo.enrolments.read")
+private const val DEMO_SESSION = "sdju.jwgl.session@1"
+internal val enrolments = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.enrolments.read")
+internal val selectionRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.read")
+internal val selectionAdd = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.add", mode = "action")
+internal val selectionDrop = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.drop", mode = "action")
+internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop)
 internal val demoAccounts = listOf("a", "b")
 internal const val SESSION_DURATION = 24 * 60 * 60 * 1000L
+
+private fun Collection<SessionRequest>.supported() = all { it in supportedSchoolRequests } &&
+    (none { it.mode == "action" } || selectionRead in this)
 
 /** Only mock identities are persisted. No password, cookie, header or response is stored here. */
 internal data class SchoolState(
@@ -24,7 +32,7 @@ internal data class SchoolState(
     val account: String? = null,
     val sessionId: String? = null,
     val issuedAt: Long = 0,
-    val approvals: Set<String> = emptySet(),
+    val approvals: Map<String, Set<SessionRequest>> = emptyMap(),
     val expired: Boolean = false,
     val damaged: Boolean = false,
 ) {
@@ -36,16 +44,20 @@ internal data class SchoolState(
     fun trusted(entry: Entry?) = entry != null && entry.spec.id == DEMO_ADAPTER && entry.digest == adapterDigest
 
     fun granted(entry: Entry, request: SessionRequest): Boolean =
-        account != null && request == enrolments && request in entry.spec.requests && entry.digest in approvals
+        adapterDigest != null && account != null && sessionId != null && entry.enabled &&
+            request in supportedSchoolRequests && request in entry.spec.requests &&
+            request in approvals[entry.digest].orEmpty()
+
+    fun queriesGranted(entry: Entry) = entry.spec.requests.all { it.mode != "query" || granted(entry, it) }
 }
 
 internal fun Inventory.schoolStatus(entry: Entry): SchoolStatus {
     if (entry.spec.requests.isEmpty()) return SchoolStatus.NONE
-    if (entry.spec.requests.any { it != enrolments }) return SchoolStatus.UNSUPPORTED
+    if (!entry.spec.requests.supported()) return SchoolStatus.UNSUPPORTED
     val adapter = byId[DEMO_ADAPTER]
     if (!school.trusted(adapter) || resolution[DEMO_ADAPTER]?.ready != true) return SchoolStatus.PROVIDER
     if (school.account == null) return SchoolStatus.SIGN_IN
-    return if (school.granted(entry, enrolments)) SchoolStatus.READY else SchoolStatus.GRANT
+    return if (school.queriesGranted(entry)) SchoolStatus.READY else SchoolStatus.GRANT
 }
 
 /** An account-dependent call chain shares one storage partition, including its consumers. */
@@ -74,7 +86,7 @@ internal class SchoolSessions(
         if (Files.notExists(file.toPath())) return empty
         val damaged = empty.copy(damaged = true)
         return try {
-            if (Files.size(file.toPath()) !in 5L..8192L) return damaged
+            if (Files.size(file.toPath()) !in 5L..MAX_BYTES) return damaged
             val bytes = file.readBytes()
             val body = bytes.size - 4
             if (body < 1) return damaged
@@ -85,18 +97,12 @@ internal class SchoolSessions(
                     require(data.readInt() == checksum && data.read() == -1)
                     return empty.copy(expired = true)
                 }
-                require(version == 1)
+                require(version == LEGACY || version == SCOPED)
                 val user = data.readUTF().also { require(it in demoAccounts) }
                 val session = UUID(data.readLong(), data.readLong()).toString()
                 val started = data.readLong().also { require(it in 1..Long.MAX_VALUE - SESSION_DURATION) }
                 val pin = data.readUTF()
-                val operation = data.readUTF()
-                val capability = data.readUTF()
-                val approvals = mutableSetOf<String>()
-                repeat(data.readUnsignedByte().also { require(it <= 32) }) {
-                    val digest = data.readUTF()
-                    require(hash.matches(digest) && approvals.add(digest))
-                }
+                val approvals = readApprovals(data, version)
                 require(data.readInt() == checksum && data.read() == -1)
                 val current = empty.copy(account = user, sessionId = session, issuedAt = started)
                 when {
@@ -105,8 +111,9 @@ internal class SchoolSessions(
                         persist { it.writeInt(EXPIRED) }
                         empty.copy(expired = true)
                     }
-                    pin != adapterDigest || operation != enrolments.operation || capability != enrolments.session ->
+                    pin != adapterDigest.orEmpty() || (adapterDigest == null && approvals.isNotEmpty()) ->
                         current.also(::write)
+                    version == LEGACY -> current.copy(approvals = approvals).also(::write)
                     else -> current.copy(approvals = approvals)
                 }
             }
@@ -118,6 +125,27 @@ internal class SchoolSessions(
         }
     }
 
+    private fun readApprovals(data: DataInputStream, version: Int): Map<String, Set<SessionRequest>> {
+        // The old digest list authorized exactly one query. Never infer additional grants from a manifest.
+        val validLegacyQuery = if (version == LEGACY) {
+            val operation = data.readUTF()
+            val session = data.readUTF()
+            operation == enrolments.operation && session == enrolments.session
+        } else false
+        val approvals = mutableMapOf<String, Set<SessionRequest>>()
+        repeat(data.readUnsignedByte().also { require(it <= MAX_OWNERS) }) {
+            val digest = data.readUTF()
+            require(hash.matches(digest) && digest !in approvals)
+            approvals[digest] = if (version == LEGACY) setOf(enrolments) else buildSet {
+                repeat(data.readUnsignedByte().also { require(it in 1..supportedSchoolRequests.size) }) {
+                    require(add(SessionRequest(data.readUTF(), data.readUTF(), data.readUTF(), data.readUTF())))
+                }
+                require(supported())
+            }
+        }
+        return if (version == LEGACY && !validLegacyQuery) emptyMap() else approvals
+    }
+
     fun useAccount(account: String?) {
         if (account == null) {
             Files.deleteIfExists(file.toPath())
@@ -127,9 +155,23 @@ internal class SchoolSessions(
         write(SchoolState(adapterDigest, account, UUID.randomUUID().toString(), clock()))
     }
 
-    fun allow(state: SchoolState, owner: Entry, allowed: Boolean) {
-        require(state.activeAt(clock())) { "会话已变化，请重新选择模拟账号" }
-        val approvals = if (allowed) state.approvals + owner.digest else state.approvals - owner.digest
+    fun allow(state: SchoolState, owner: Entry, request: SessionRequest, allowed: Boolean) {
+        require(state == read(strict = true) && state.activeAt(clock())) { "会话已变化，请重新选择模拟账号" }
+        require(hash.matches(owner.digest) && request in owner.spec.requests && request in supportedSchoolRequests) {
+            "插件或请求已变化，请重新检查"
+        }
+        val previous = state.approvals[owner.digest].orEmpty()
+        val updated = when {
+            allowed -> {
+                require(adapterDigest != null && owner.enabled && owner.spec.requests.supported())
+                require(request.mode == "query" || state.queriesGranted(owner)) { "请先授权只读查询" }
+                previous + request
+            }
+            request.mode == "query" -> previous.filterTo(mutableSetOf()) { it != request && it.mode != "action" }
+            else -> previous - request
+        }
+        val approvals = if (updated.isEmpty()) state.approvals - owner.digest
+            else state.approvals + (owner.digest to updated)
         write(state.copy(approvals = approvals))
     }
 
@@ -137,23 +179,31 @@ internal class SchoolSessions(
     fun forget(digest: String, strict: Boolean = false) {
         val state = read(strict)
         if (state.account == null) return
-        val retained = if (digest == adapterDigest) emptySet() else state.approvals - digest
+        val retained = if (digest == adapterDigest) emptyMap() else state.approvals - digest
         if (retained != state.approvals) write(state.copy(approvals = retained))
     }
 
     private fun write(state: SchoolState) {
         val session = UUID.fromString(state.sessionId)
         persist { data ->
-            data.writeInt(1)
+            data.writeInt(SCOPED)
             data.writeUTF(requireNotNull(state.account))
             data.writeLong(session.mostSignificantBits)
             data.writeLong(session.leastSignificantBits)
             data.writeLong(state.issuedAt)
             data.writeUTF(adapterDigest.orEmpty())
-            data.writeUTF(enrolments.operation)
-            data.writeUTF(enrolments.session)
+            require(state.approvals.size <= MAX_OWNERS)
             data.writeByte(state.approvals.size)
-            state.approvals.sorted().forEach(data::writeUTF)
+            for ((digest, requests) in state.approvals.toSortedMap()) {
+                data.writeUTF(digest)
+                data.writeByte(requests.size)
+                for (request in requests.sortedBy { it.operation }) {
+                    data.writeUTF(request.provider)
+                    data.writeUTF(request.session)
+                    data.writeUTF(request.operation)
+                    data.writeUTF(request.mode)
+                }
+            }
         }
     }
 
@@ -163,6 +213,7 @@ internal class SchoolSessions(
             write(data)
             data.writeInt(CRC32().apply { update(bytes.toByteArray()) }.value.toInt())
         }
+        require(bytes.size() <= MAX_BYTES)
         val pending = File(root, "demo-school.pending")
         try {
             pending.outputStream().use {
@@ -176,7 +227,11 @@ internal class SchoolSessions(
     }
 
     private companion object {
+        const val LEGACY = 1
         const val EXPIRED = 2
+        const val SCOPED = 3
+        const val MAX_OWNERS = 32
+        const val MAX_BYTES = 16_384L
         val hash = Regex("[0-9a-f]{64}")
     }
 }

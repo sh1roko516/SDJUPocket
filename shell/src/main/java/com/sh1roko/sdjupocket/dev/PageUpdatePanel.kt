@@ -80,6 +80,7 @@ private fun permissionName(key: String) = when (key) {
     "chaoxing.account.read" -> "学习通适配器 · 读取课程、作业与考试"
     "chaoxing.records.read" -> "学习页面 · 读取学习记录"
     "school.query" -> "学校查询 · $key"
+    "school.action" -> "模拟学校操作 · 逐次确认"
     else -> key
 }
 

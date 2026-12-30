@@ -6,6 +6,7 @@ import com.sh1roko.sdjupocket.extensions.pluginUtf8
 import com.sh1roko.sdjupocket.platform.runtime.NativePage
 import com.sh1roko.sdjupocket.platform.runtime.NativePageCodec
 import com.sh1roko.sdjupocket.platform.runtime.PageEvent
+import com.sh1roko.sdjupocket.platform.runtime.PageNode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +43,7 @@ private fun SchoolFailure.result() = when (reason) {
     SchoolError.DENIED -> ComputeResult.Failure.SCHOOL_DENIED
     SchoolError.EXPIRED -> ComputeResult.Failure.SCHOOL_EXPIRED
     SchoolError.UNAVAILABLE -> ComputeResult.Failure.SCHOOL_UNAVAILABLE
+    SchoolError.SELECTION_DAMAGED -> ComputeResult.Failure.SELECTION_DAMAGED
 }
 
 private const val MAX_CALLS = 8
@@ -81,10 +83,13 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                 if (interaction != null) {
                     if (!entry.isPage || previous == null || previous.ownerDigest != entry.digest ||
                         previous.generation != snapshot.generation || previous.schoolSession != snapshot.schoolSession ||
-                        !previous.content.accepts(interaction.event)
+                        previous.proposal != null || !previous.content.accepts(interaction.event)
                     ) return@withTimeoutOrNull ComputeResult.Failure.STALE
                 }
-                val session = Session(snapshot, previous?.content)
+                val button = interaction != null && interaction.previous.content.sections.any { section ->
+                    section.nodes.any { it is PageNode.Button && it.id == interaction.event.target }
+                }
+                val session = Session(snapshot, previous?.content, button)
                 val payload = if (entry.isPage) interaction?.payload() ?: resume?.payload ?: pageInput() else ""
                 val output = session.invoke(entry, listOf(entry), payload = payload)
                 currentCoroutineContext().ensureActive()
@@ -94,7 +99,7 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                 val result = if (entry.isPage) {
                     val frame = session.frame
                     if (frame == null || output.value != "rendered") return@withTimeoutOrNull ComputeResult.Failure.PAGE
-                    ComputeResult.Page(frame, entry.digest, snapshot.generation, snapshot.schoolSession)
+                    ComputeResult.Page(frame, entry.digest, snapshot.generation, snapshot.schoolSession, session.proposal)
                 } else output
                 val context = currentCoroutineContext()
                 shelf.commit(snapshot) { context.isActive }
@@ -113,7 +118,13 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
         }
     }
 
-    private inner class Session(private val snapshot: ServiceSnapshot, private val previous: NativePage?) {
+    private inner class Session(
+        private val snapshot: ServiceSnapshot,
+        private val previous: NativePage?,
+        private val button: Boolean,
+    ) {
+        var proposal: SchoolProposal? = null
+            private set
         var frame: NativePage? = null
             private set
         private val inventory = snapshot.inventory
@@ -221,14 +232,18 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     require(filter == null || filter == "all" || filter == "urgent")
                     return snapshot.learning?.read?.invoke(section, offset.toInt(), order, filter, now)
                 }
-                "query" -> {
+                "query", "propose" -> {
+                    val writing = operation == "propose"
                     request.only("op", "session", "operation", "params")
                     val session = request.string("session")
                     val operation = request.string("operation")
                     val declaration = entry.spec.requests.singleOrNull {
                         it.session == session && it.operation == operation
                     }
-                    if ("school.query" !in grants || declaration == null) throw SchoolFailure(SchoolError.DENIED)
+                    val mode = if (writing) "action" else "query"
+                    if ("school.$mode" !in grants || declaration?.mode != mode ||
+                        writing && (!entry.isPage || path.size != 1 || !button || proposal != null)
+                    ) throw SchoolFailure(SchoolError.DENIED)
                     if (++queries > 4) {
                         failure = ComputeResult.Failure.LIMIT
                         return null
@@ -238,6 +253,10 @@ internal class ServiceRuntime(private val shelf: ExtensionShelf, private val eng
                     val values = params.keys.associateWith { key ->
                         require(parameterName.matches(key))
                         params.value(key).also { require(it.encodeToByteArray().size <= 128) }
+                    }
+                    if (writing) {
+                        proposal = shelf.propose(snapshot, entry, declaration, values)
+                        return null
                     }
                     return shelf.query(snapshot, entry, declaration, values)
                 }

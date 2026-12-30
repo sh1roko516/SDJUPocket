@@ -2,6 +2,7 @@
     <string name="app_name">口袋电机 Dev</string>
     <color name="ic_launcher_background">#124D67</color>
     <string-array name="example_guide">
+        <item>page.selection|使用模拟账号体验选课与退课</item>
         <item>page.chaoxing|查看待交作业和考试，设置截止提醒</item>
         <item>adapter.chaoxing|登录学习通，同步课程、作业与考试</item>
         <item>demo.checklist|勾选学习任务、筛选并查看完成进度</item>
@@ -15,7 +16,7 @@
         <item>demo.personal|提供个人任务样例，可设置清单名称</item>
         <item>demo.chaoxing-page|依赖任一学习数据提供者</item>
         <item>demo.chaoxing-source|旧版依赖示例 · 不提供真实数据</item>
-        <item>demo.course-selection|同时依赖学校适配器和教务会话</item>
+        <item>demo.course-selection|旧版依赖示例 · 仅展示学校依赖关系</item>
     </string-array>
     <string name="start_tip">安装「学习」查看作业与考试，按引导连接学习通适配器。</string>
 </resources>

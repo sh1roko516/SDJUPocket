@@ -21,6 +21,8 @@ import top.yukonga.miuix.kmp.basic.TextField
 
 internal fun Entry.localAccess(): String = listOfNotNull(
     "只读学习记录".takeIf { usesLearning },
+    "模拟学校查询".takeIf { "school.query" in spec.permissions },
+    "逐次确认的模拟操作".takeIf { "school.action" in spec.permissions },
     "私有存储".takeIf { "local.storage" in spec.permissions },
     "服务事件".takeIf { "local.events" in spec.permissions },
 ).joinToString("、").ifEmpty { "无额外权限" }

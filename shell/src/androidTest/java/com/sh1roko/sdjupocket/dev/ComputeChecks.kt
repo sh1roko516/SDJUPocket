@@ -216,6 +216,48 @@ class ComputeChecks : Instrumentation() {
                     render(PageInteraction(reopened, PageEvent("reset", "")))
                     check(!render().content.accepts(PageEvent("reset", "")))
                     checks.add(current)
+                    current = "selection read and missing grant"
+                    val selection = install("page.selection")
+                    val schoolSession = shelf.useAccount("a").school.sessionId
+                    fun grant(request: com.sh1roko.sdjupocket.platform.runtime.SessionRequest) {
+                        shelf.allowQuery(selection, request, true, schoolSession)
+                    }
+                    suspend fun courses(interaction: PageInteraction? = null): ComputeResult.Page {
+                        val result = runtime.run(selection, interaction)
+                        check(result is ComputeResult.Page) { result.toString() }
+                        return result
+                    }
+                    suspend fun ComputeResult.Page.click(id: String, value: String = "") =
+                        courses(PageInteraction(this, PageEvent(id, value)))
+                    fun ComputeResult.Page.totals() = (nodes().getValue("totals") as PageNode.Metrics).values
+                    check(runtime.run(selection) == ComputeResult.Failure.SCHOOL_DENIED)
+                    grant(selectionRead)
+                    val catalog = courses()
+                    check(catalog.totals() == listOf("0", "0", "6"))
+                    check(catalog.click("add_m101").proposal?.needsGrant == true)
+                    checks.add(current)
+                    current = "selection cancel, confirm and requery"
+                    grant(selectionAdd)
+                    val authorizedCatalog = courses()
+                    val cancelled = requireNotNull(authorizedCatalog.click("add_m101").proposal)
+                    cancelled.discard()
+                    check(runCatching { shelf.confirm(cancelled) }.isFailure)
+                    check(courses().totals().first() == "0")
+                    val adding = requireNotNull(authorizedCatalog.click("add_m101").proposal)
+                    check(adding.course.id == "M101" && adding.request == selectionAdd)
+                    shelf.confirm(adding)
+                    check(runCatching { shelf.confirm(adding) }.isFailure)
+                    check(courses().totals() == listOf("1", "3", "6"))
+                    checks.add(current)
+                    current = "selection separate drop grant"
+                    check(courses().click("tab", "1").click("drop_m101").proposal?.needsGrant == true)
+                    grant(selectionDrop)
+                    val dropping = requireNotNull(courses().click("tab", "1").click("drop_m101").proposal)
+                    check(dropping.request == selectionDrop)
+                    shelf.confirm(dropping)
+                    check(courses().totals() == listOf("0", "0", "6"))
+                    shelf.useAccount(null)
+                    checks.add(current)
                     current = "chaoxing guest and grant"
                     val chaoxing = install("adapter.chaoxing")
                     suspend fun chaoxingFrame(event: PageInteraction? = null): ComputeResult.Page {
