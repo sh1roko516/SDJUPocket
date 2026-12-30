@@ -28,24 +28,41 @@ internal class WorkspaceStore(
         }
     }
 
-    private fun session(owner: String): MutableStateFlow<WorkspaceState> {
+    private fun session(
+        owner: String,
+        starter: StarterLayout? = null,
+        onStart: (StarterResult) -> Unit = {},
+    ): MutableStateFlow<WorkspaceState> {
         val key = storageKey(owner)
         return sessions.getOrPut(key) {
             val raw = read(key)
             val previous = if (raw == null) read("$key.previous") else null
-            val state = decode(raw) ?: decode(previous ?: read("$key.previous"))
-                ?: if (raw == null && previous == null) WorkspaceState.migrate(legacy()) else WorkspaceState.migrate()
-            // A fallback is read-only until the user explicitly saves. A damaged or future file
-            // must never be replaced merely by opening the app.
+            val initial = if (raw == null && previous == null) legacy() else null
+            val customize = starter != null && initial == OverviewLayout()
+            val state = when {
+                customize -> checkNotNull(starter).create()
+                initial != null -> WorkspaceState.migrate(initial)
+                else -> decode(raw) ?: decode(previous ?: read("$key.previous")) ?: WorkspaceState.migrate()
+            }
+            // A fallback is read-only until the user explicitly saves. Never replace an
+            // unreadable or future snapshot with a first-use layout.
             if (raw == null) {
                 try {
                     write(key, WorkspaceCodec.encode(state))
+                    if (customize) onStart(StarterResult.Applied)
                 } catch (_: IOException) {
-                    // Keep the deterministic migration in memory. An explicit save can retry.
+                    if (customize) onStart(StarterResult.MemoryOnly)
                 }
             }
             MutableStateFlow(state)
         }
+    }
+
+    /** A choice from the sign-in window can only seed this owner's first session. */
+    @Synchronized fun open(owner: String, starter: StarterLayout?): WorkspaceOpening {
+        var result = if (starter == null) StarterResult.Standard else StarterResult.Existing
+        val flow = session(owner, starter) { result = it }
+        return WorkspaceOpening(flow.asStateFlow(), result)
     }
 
     @Synchronized fun observe(owner: String): StateFlow<WorkspaceState> = session(owner).asStateFlow()
