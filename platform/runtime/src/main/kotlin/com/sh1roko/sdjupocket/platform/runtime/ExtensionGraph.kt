@@ -14,6 +14,8 @@ data class ExtensionSpec(
     val settings: List<ExtensionSetting> = emptyList(),
     val inputs: Map<String, String> = emptyMap(),
     val samples: Map<String, String> = emptyMap(),
+    /** Requested entry contract only. Preview formats never participate in execution. */
+    val execution: String? = null,
 )
 
 /** A choice belongs to one consumer and one versioned capability, never to the whole app. */

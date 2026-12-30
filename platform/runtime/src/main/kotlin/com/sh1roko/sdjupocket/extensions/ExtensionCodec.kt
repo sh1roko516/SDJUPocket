@@ -19,12 +19,15 @@ object ExtensionCodec {
         }
         val manifest = PluginJson(files.getValue("manifest.json")).parse()
         val format = manifest.int("format")
-        require(format in 1..2 && manifest.string("kind") == "extension" &&
+        require(format in 1..3 && manifest.string("kind") == "extension" &&
             manifest.string("entry") == "main.js") { "不支持此扩展格式或入口" }
         val common = arrayOf("format", "kind", "id", "name", "version", "provides", "requires",
             "dependencies", "permissions", "entry")
-        if (format == 1) manifest.only(*common)
-        else manifest.only(*common, "settings", "inputs", "samples")
+        when (format) {
+            1 -> manifest.only(*common)
+            2 -> manifest.only(*common, "settings", "inputs", "samples")
+            3 -> manifest.only(*common, "settings", "inputs", "samples", "execution")
+        }
 
         val id = manifest.string("id")
         require(validId(id) && !id.startsWith("host.") && !id.startsWith("official.")) {
@@ -43,12 +46,23 @@ object ExtensionCodec {
             require(validId(dependency) && dependency != id) { "插件依赖标识无效或指向自身" }
             deps.string(dependency).also { require(release.matches(it)) { "依赖版本号无效" } }
         }
+        val permissions = manifest.items("permissions", ::validId)
+        val inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48)
+        val samples = if (format == 1) emptyMap() else manifest.labels("samples", provides, "preview", 120)
+        val execution = if (format == 3) manifest.string("execution") else null
+        if (format == 3) {
+            require('\u0000' !in script) { "格式 3 的 main.js 不能包含原始 U+0000 字符" }
+            require(execution == "compute@1") { "格式 3 仅支持 compute@1" }
+            require(permissions.isEmpty() && dependencies.isEmpty() && provides.isEmpty() &&
+                requires.isEmpty() && inputs.isEmpty() && samples.isEmpty()) {
+                "纯计算插件不能声明权限、依赖、服务或来源"
+            }
+        }
         return ExtensionSpec(
             id = id, name = name, version = version, provides = provides, requires = requires,
-            dependencies = dependencies, permissions = manifest.items("permissions", ::validId),
+            dependencies = dependencies, permissions = permissions,
             settings = if (format == 1) emptyList() else manifest.settings(),
-            inputs = if (format == 1) emptyMap() else manifest.labels("inputs", requires, "title", 48),
-            samples = if (format == 1) emptyMap() else manifest.labels("samples", provides, "preview", 120),
+            inputs = inputs, samples = samples, execution = execution,
         )
     }
 

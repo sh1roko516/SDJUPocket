@@ -56,6 +56,55 @@ class ExtensionCodecTest {
             """"format":2,"settings":[$settings],"inputs":[$inputs],"samples":[$samples]""",
         )
 
+    private val compute = """
+        {"format":3,"kind":"extension","id":"demo.focus","name":"专注计划","version":"1.0.0",
+        "entry":"main.js","execution":"compute@1","provides":[],"requires":[],"permissions":[],
+        "dependencies":{},"inputs":[],"samples":[],"settings":[$range]}
+    """.trimIndent()
+
+    @Test fun onlyExplicitFormatThreeDeclaresComputationWithoutEvaluatingSource() {
+        // pack() deliberately supplies a script that throws if executed.
+        val spec = ExtensionCodec.decode(pack(compute))
+        assertEquals("compute@1", spec.execution)
+        assertEquals("25", spec.settings.single().default)
+        assertEquals(null, ExtensionCodec.decode(pack()).execution)
+        assertEquals(null, ExtensionCodec.decode(pack(format2())).execution)
+        for (base in listOf(manifest, format2())) {
+            reject(pack(base.replaceFirst("{", """{"execution":"compute@1",""")))
+        }
+        for (field in listOf("execution", "inputs", "samples")) {
+            val value = if (field == "execution") "\"compute@1\"" else "[]"
+            reject(pack(compute.replace("\"$field\":$value,", "")))
+        }
+        for (invalid in listOf("null", "true", "1", "{}", "\"compute@2\"", "\"compute@1 \"")) {
+            reject(pack(compute.replace("\"compute@1\"", invalid)))
+        }
+        reject(pack(compute.replace("25", "27")))
+        reject(pack(compute.replaceFirst("3", "4")))
+    }
+
+    @Test fun rawNulIsRejectedOnlyInExecutableSource() {
+        val raw = "const value = '\u0000'".toByteArray()
+        reject(pack(compute, script = raw))
+        for (base in listOf(manifest, format2())) {
+            assertEquals(null, ExtensionCodec.decode(pack(base, script = raw)).execution)
+        }
+        val escaped = "const value = '\\u0000'".toByteArray()
+        assertEquals("compute@1", ExtensionCodec.decode(pack(compute, script = escaped)).execution)
+    }
+
+    @Test fun computeRejectsPermissionsDependenciesAndServiceRoles() {
+        for (invalid in listOf(
+            compute.replace("\"permissions\":[]", """"permissions":["study.read"]"""),
+            compute.replace("\"dependencies\":{}", """"dependencies":{"demo.source":"1.0.0"}"""),
+            compute.replace("\"requires\":[]", """"requires":["campus.study.read@1"]"""),
+            compute.replace("\"provides\":[]", """"provides":["demo.study.page@1"]"""),
+            compute.replace("\"inputs\":[]", """"inputs":[$input]"""),
+            compute.replace("\"samples\":[]", """"samples":[$sample]"""),
+            compute.replace("\"requires\":[]", "\"requires\":false"),
+        )) reject(pack(invalid))
+    }
+
     @Test fun preservesFormatOneAndRequiresAllThreeNewFieldsInFormatTwo() {
         assertEquals(ExtensionCodec.decode(pack()), ExtensionCodec.decode(pack(format2())))
         reject(pack(manifest.replaceFirst("1", "2")))
