@@ -8,6 +8,22 @@ import com.sh1roko.sdjupocket.platform.runtime.PageNode
 internal class FixtureCampus(root: java.io.File) : CampusConnection {
     var network = 0
     var offlineMiss = false
+    var academicLogins = 0
+    var academicWrites = 0
+    private var connected: Pair<String, String>? = null
+    override suspend fun connectAcademic(username: String, password: String): (String, String) -> Unit {
+        academicLogins++
+        return { profile, session -> connected = profile to session }
+    }
+
+    override suspend fun academic(
+        profile: String, session: String, params: Map<String, String>, cacheOnly: Boolean, publish: (() -> Unit) -> Unit,
+    ): String {
+        if (connected != (profile to session)) throw com.sh1roko.sdjupocket.dev.sdju.LoginRequired()
+        val data = com.sh1roko.sdjupocket.dev.sdju.demoAcademicRecords("a", params, 1_800_000_000_000L)
+        if (!cacheOnly) publish { academicWrites++ }
+        return data
+    }
     override val records = com.sh1roko.sdjupocket.dev.sdju.campusConnection(root).records
     override suspend fun login(username: String, password: String): (String, String) -> Unit = { _, _ -> }
     override fun forgetLogin(session: String) = Unit

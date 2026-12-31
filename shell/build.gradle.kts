@@ -17,8 +17,8 @@ android {
         applicationId = "com.sh1roko.sdjupocket.dev"
         targetSdk = 36
         testInstrumentationRunner = "com.sh1roko.sdjupocket.dev.ComputeChecks"
-        versionCode = 49
-        versionName = "1.0.0-dev.49"
+        versionCode = 50
+        versionName = "1.0.0-dev.50"
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -32,6 +32,7 @@ android {
 
 // Only the two reviewed sources per example are used. No script runs at build time.
 val examples = listOf(
+    "page.academic", "academic.service", "academic.jwgl", "academic.sdju",
     "page.schedule", "schedule.service", "schedule.local", "schedule.jwgl", "schedule.sdju",
     "page.selection", "page.chaoxing", "adapter.chaoxing", "demo.chaoxing-source", "demo.chaoxing-page", "demo.course-selection", "school.sdju",
     "demo.checklist", "demo.enrolments", "demo.planner", "demo.library", "demo.focus", "demo.tasks", "demo.campus", "demo.personal",

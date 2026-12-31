@@ -18,8 +18,11 @@ val collectClients = tasks.register<Sync>("collectJwglClients") {
 kotlin.sourceSets.named("main") { kotlin.srcDir(collectClients) }
 
 dependencies {
+    implementation(project(":core:common"))
     implementation(project(":core:network"))
     implementation(project(":core:storage"))
+    implementation(project(":contracts:academic"))
+    implementation(project(":adapters:sdju-academic"))
     implementation(project(":adapters:sdju-schedule"))
     implementation(libs.coroutines.core)
     testImplementation(libs.json.test)

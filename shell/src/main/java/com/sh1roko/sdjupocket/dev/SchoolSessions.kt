@@ -17,18 +17,24 @@ internal const val DEMO_ADAPTER = "school.sdju"
 private const val DEMO_SESSION = "sdju.jwgl.session@1"
 internal val enrolments = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.enrolments.read")
 internal val jwglRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "jwgl.schedule.read")
+internal val academicRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "jwgl.academic.read")
+internal val demoAcademicRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.academic.read")
+internal val SessionRequest.campusOnly get() = this == jwglRead || this == academicRead
+internal val Entry.campusReader get() = spec.requests.any { it.campusOnly }
+internal val Entry.campusScope get() = if (academicRead in spec.requests) "考试安排、成绩与绩点" else "教务课表"
 internal val scheduleRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.schedule.read")
 internal val selectionRead = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.read")
 internal val selectionAdd = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.add", mode = "action")
 internal val selectionDrop = SessionRequest(DEMO_ADAPTER, DEMO_SESSION, "demo.selection.drop", mode = "action")
-internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop, scheduleRead, jwglRead)
+internal val supportedSchoolRequests = setOf(enrolments, selectionRead, selectionAdd, selectionDrop,
+    scheduleRead, jwglRead, demoAcademicRead, academicRead)
 internal val demoAccounts = listOf("a", "b")
 internal const val SESSION_DURATION = 24 * 60 * 60 * 1000L
 
 private val privateProfile = Regex("campus-[a-f0-9]{64}")
 internal fun String.isCampusProfile() = privateProfile.matches(this)
 private fun Collection<SessionRequest>.supported() = all { it in supportedSchoolRequests } &&
-    (jwglRead !in this || size == 1) &&
+    (none { it.campusOnly } || size == 1) &&
     (none { it.mode == "action" } || selectionRead in this)
 
 /** The school profile is an opaque per-installation identifier. Credentials never enter this store. */
@@ -53,7 +59,7 @@ internal data class SchoolState(
 
     fun granted(entry: Entry, request: SessionRequest): Boolean =
         adapterDigest != null && account != null && sessionId != null && entry.enabled &&
-            (campus == (request == jwglRead)) &&
+            (campus == request.campusOnly) &&
             request in supportedSchoolRequests && request in entry.spec.requests &&
             request in approvals[entry.digest].orEmpty()
 
@@ -65,7 +71,7 @@ internal fun Inventory.schoolStatus(entry: Entry): SchoolStatus {
     if (!entry.spec.requests.supported()) return SchoolStatus.UNSUPPORTED
     val adapter = byId[DEMO_ADAPTER]
     if (!school.trusted(adapter) || resolution[DEMO_ADAPTER]?.ready != true) return SchoolStatus.PROVIDER
-    if (school.account == null || school.campus != (jwglRead in entry.spec.requests)) return SchoolStatus.SIGN_IN
+    if (school.account == null || school.campus != entry.campusReader) return SchoolStatus.SIGN_IN
     return if (school.queriesGranted(entry)) SchoolStatus.READY else SchoolStatus.GRANT
 }
 
@@ -78,8 +84,8 @@ internal fun Inventory.conflictingSchoolSources(owner: Entry, key: String, addit
     val candidates = serviceProviders(owner, key) + addition
     val readers = candidates.flatMap(::schoolParticipants)
     // The bundled local example also uses the fixed demo semester, not a live calendar.
-    return readers.any { jwglRead in it.spec.requests } &&
-        (readers.any { jwglRead !in it.spec.requests } || candidates.any { it.spec.id == "schedule.local" })
+    return readers.any { it.campusReader } &&
+        (readers.any { !it.campusReader } || candidates.any { it.spec.id == "schedule.local" })
 }
 
 // Composite services keep their local rules in the same signed-in profile even when all
@@ -133,7 +139,7 @@ internal class SchoolSessions(
                 val started = data.readLong().also { require(it in 1..Long.MAX_VALUE - SESSION_DURATION) }
                 val pin = data.readUTF()
                 val approvals = readApprovals(data, version)
-                require(approvals.values.all { (jwglRead in it) == user.isCampusProfile() })
+                require(approvals.values.all { it.any { request -> request.campusOnly } == user.isCampusProfile() })
                 require(data.readInt() == checksum && data.read() == -1)
                 val current = empty.copy(account = user, sessionId = session, issuedAt = started)
                 when {
@@ -193,7 +199,7 @@ internal class SchoolSessions(
 
     fun allow(state: SchoolState, owner: Entry, request: SessionRequest, allowed: Boolean) {
         require(state == read(strict = true) && state.activeAt(clock())) { "会话已变化，请重新检查学校账号" }
-        require(state.campus == (request == jwglRead)) { "请切换为对应的学校账号" }
+        require(state.campus == request.campusOnly) { "请切换为对应的学校账号" }
         require(hash.matches(owner.digest) && request in owner.spec.requests && request in supportedSchoolRequests) {
             "插件或请求已变化，请重新检查"
         }

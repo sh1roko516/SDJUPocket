@@ -34,11 +34,20 @@ interface ProtectedRecords {
     fun restore(envelope: ByteArray): ByteArray
 }
 
-/** The host receives only an opaque publisher and a bounded weekly projection. */
+/** The host receives only opaque credential publishers and bounded display projections. */
 interface CampusConnection {
     val records: ProtectedRecords
     suspend fun login(username: String, password: String): (profile: String, session: String) -> Unit
+    suspend fun connectAcademic(username: String, password: String): (profile: String, session: String) -> Unit =
+        throw LoginProblem("教务网页暂不可用")
     fun forgetLogin(session: String)
+    suspend fun academic(
+        profile: String,
+        session: String,
+        params: Map<String, String>,
+        cacheOnly: Boolean = false,
+        publish: (() -> Unit) -> Unit,
+    ): String = throw LoginRequired()
     suspend fun week(
         profile: String,
         session: String,
@@ -54,8 +63,8 @@ class SemesterUnavailable : Exception()
 
 fun campusConnection(root: File): CampusConnection {
     val cipher = DeviceCipher("sdjupocket.dev.sdju.v1")
-    val client by lazy {
-        val http = OkHttpClient.Builder()
+    val http by lazy {
+        OkHttpClient.Builder()
             .handleNetworkDenial()
             .cookieJar(CookieJar.NO_COOKIES)
             .followRedirects(false)
@@ -63,14 +72,15 @@ fun campusConnection(root: File): CampusConnection {
             .retryOnConnectionFailure(false)
             .callTimeout(18, TimeUnit.SECONDS)
             .build()
-        JwglClient(CasClient(http), http)
     }
+    val client by lazy { JwglClient(CasClient(http), http) }
     return SdjuConnection(
         root,
         authenticate = { name, password -> client.fetchIdToken(name, password) },
         fetch = { token, month -> client.fetchSchedulesRaw(token, month) },
         seal = cipher::seal,
         open = cipher::open,
+        academicHttp = { http },
     )
 }
 
@@ -82,7 +92,10 @@ internal class SdjuConnection(
     private val open: (String, String) -> String,
     private val now: () -> Long = System::currentTimeMillis,
     private val today: () -> LocalDate = { LocalDate.now(campusTimeZone) },
+    academicHttp: () -> OkHttpClient = { error("Missing academic transport") },
 ) : CampusConnection {
+    private val academics = AcademicBridge(root, academicHttp, seal, open, now)
+
     override val records = object : ProtectedRecords {
         private val scope = "services/snapshot/v2"
 
@@ -95,11 +108,29 @@ internal class SdjuConnection(
     }
 
     override suspend fun login(username: String, password: String): (String, String) -> Unit {
+        val token = authenticateSafely(username, password, authenticate)
+        // A failed or superseded login never replaces another account's credentials.
+        return { profile, session -> credential(session).replace(seal(token, "$profile/$session")) }
+    }
+
+    override suspend fun connectAcademic(username: String, password: String): (String, String) -> Unit {
+        val cookies = authenticateSafely(username, password, academics::connect)
+        return { profile, session -> academics.remember(profile, session, cookies) }
+    }
+
+    override suspend fun academic(
+        profile: String, session: String, params: Map<String, String>,
+        cacheOnly: Boolean, publish: (() -> Unit) -> Unit,
+    ): String = academics.query(profile, session, params, cacheOnly, publish)
+
+    private suspend fun authenticateSafely(
+        username: String, password: String, attempt: suspend (String, String) -> String,
+    ): String {
         if (username.isBlank() || username.length > 80 || password.isBlank() || password.length > 256) {
             throw LoginProblem("请检查学号和密码")
         }
-        val token = try {
-            authenticate(username, password)
+        return try {
+            attempt(username, password)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (invalid: CasException) {
@@ -107,14 +138,16 @@ internal class SdjuConnection(
         } catch (_: Exception) {
             throw LoginProblem("未能登录教务系统，请检查校园网络后重试")
         }
-        // A failed or superseded login never replaces another account's credentials.
-        return { profile, session -> credential(session).replace(seal(token, "$profile/$session")) }
     }
 
     private fun credential(session: String) = File(root, "jwgl-token-$session")
 
     override fun forgetLogin(session: String) {
-        Files.deleteIfExists(credential(session).toPath())
+        try {
+            Files.deleteIfExists(credential(session).toPath())
+        } finally {
+            academics.forget(session)
+        }
     }
 
     override suspend fun week(
@@ -227,7 +260,7 @@ private fun ScheduleIndex.project(
     return reply.toString()
 }
 
-private fun File.replace(value: String) {
+internal fun File.replace(value: String) {
     val folder = requireNotNull(parentFile)
     check(folder.isDirectory || folder.mkdirs())
     val pending = File(folder, "$name.pending")

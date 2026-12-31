@@ -376,6 +376,9 @@ class ComputeChecks : Instrumentation() {
                     current = "campus term, overview, widget, reminders across weeks, revocation"
                     verifyCampusSchedule(shelf, runtime, install("schedule.jwgl"), campusFixture)
                     checks.add(current)
+                    current = "academic grants, exam details, GPA across pages and identity checks"
+                    verifyAcademic(shelf, runtime, campusFixture, ::install)
+                    checks.add(current)
                     if (checkNotices) {
                         current = "local notifications and dismissal"
                         verifyLocalNotices(targetContext)

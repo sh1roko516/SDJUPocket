@@ -32,7 +32,7 @@ internal sealed interface ComputeResult {
         LEARNING_DENIED("请在学习通账号页授权适配器和使用记录的页面"),
         SCHOOL_DENIED("学校请求未获许可，请检查适配器与账号授权"),
         SCHOOL_EXPIRED("请先登录或选择学校账号，并授予相应查询权限"),
-        SCHOOL_REAUTH("教务登录已过期，请在学校账号中重新登录并授权。已缓存的课表仍可离线查看"),
+        SCHOOL_REAUTH("请前往学校账号。查询成绩或考试请点「连接考试与成绩」，查询课表请重新登录并授权"),
         SCHOOL_TERM("教务系统尚未返回可用的学期课表，请切回原学期或稍后重试"),
         SCHOOL_UNAVAILABLE("学校查询暂时不可用，请稍后重试"),
         SELECTION_DAMAGED("模拟选课记录损坏，请到「设置 → 学校账号」重置该账号的模拟选课记录"),

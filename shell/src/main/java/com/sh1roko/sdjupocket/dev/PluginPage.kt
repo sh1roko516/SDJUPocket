@@ -83,6 +83,7 @@ internal fun PluginPage(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     bundled: Boolean = false,
+    simulated: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onAccount: (() -> Unit)? = null,
     accountLabel: String = "账号",
@@ -109,7 +110,7 @@ internal fun PluginPage(
         }
     }
     if (page != null && (page.title.isNotEmpty() || page.actions.isNotEmpty())) {
-        PluginWorkspace(entry, page, neighbours, actions, bundled, busy, error, onRetry, onBack, onAccount, accountLabel)
+        PluginWorkspace(entry, page, neighbours, actions, bundled, simulated, busy, error, onRetry, onBack, onAccount, accountLabel)
     } else {
         val tabs = page?.sections?.firstOrNull()?.takeIf { it.title.isEmpty() }?.nodes?.singleOrNull() as? PageNode.Tabs
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -188,6 +189,7 @@ private fun PluginWorkspace(
     neighbours: PagerWindow,
     actions: PageActions,
     bundled: Boolean,
+    simulated: Boolean,
     busy: Boolean,
     error: String?,
     onRetry: () -> Unit,
@@ -210,7 +212,11 @@ private fun PluginWorkspace(
     InkScaffold(
         title = if (bundled) page.title.ifEmpty { entry.spec.name } else entry.spec.name,
         onBack = onBack,
-        navigationBadge = if (bundled) null else { { PluginOrigin(false, busy) } },
+        navigationBadge = when {
+            !bundled -> { { PluginOrigin(false, busy) } }
+            simulated -> { { PluginOrigin(true, busy, simulated = true) } }
+            else -> null
+        },
         actions = {
             Row(Modifier.guardPagePresses(actions), verticalAlignment = Alignment.CenterVertically) {
                 for (id in page.actions) key(id) {
@@ -272,8 +278,14 @@ private fun PluginWorkspace(
                 }
             }
         } else {
-            InkScrollPane(insets, Modifier.pageWidth()) { padding ->
-                PluginBody(page.copy(sections = body), null, actions, padding, busy, error, onRetry, null)
+            val tabs = body.firstOrNull()?.takeIf { it.title.isEmpty() }?.nodes?.singleOrNull() as? PageNode.Tabs
+            InkScrollPane(insets, Modifier.pageWidth(), header = {
+                if (tabs != null) PluginSelection(
+                    tabs, actions,
+                    Modifier.guardPagePresses(actions).padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }) { padding ->
+                PluginBody(page.copy(sections = body), tabs, actions, padding, busy, error, onRetry, null)
             }
         }
     }
@@ -451,7 +463,7 @@ private fun Modifier.guardPagePresses(actions: PageActions) = pointerInput(actio
 }
 
 @Composable
-private fun PluginOrigin(bundled: Boolean, busy: Boolean) {
+private fun PluginOrigin(bundled: Boolean, busy: Boolean, simulated: Boolean = false) {
     var shine by remember { mutableStateOf(false) }
     LaunchedEffect(busy) {
         if (busy) delay(160)
@@ -459,7 +471,7 @@ private fun PluginOrigin(bundled: Boolean, busy: Boolean) {
     }
     val accent = MiuixTheme.colorScheme.primary
     Text(
-        text = if (bundled) "内置插件" else "本地插件",
+        text = if (simulated) "模拟" else if (bundled) "内置插件" else "本地插件",
         style = MiuixTheme.textStyles.footnote2,
         color = accent,
         modifier = Modifier.padding(end = 12.dp)

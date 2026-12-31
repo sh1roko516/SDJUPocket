@@ -71,7 +71,16 @@
 
 `release/v1.0.x` 分支的 CI 提供 **口袋电机 Dev**。Release 测试包使用 `com.sh1roko.sdjupocket.dev`，可与原应用并存。开发版使用独立数据目录，暂时只展示重构中的插件平台。上面的校园服务说明适用于原应用。
 
-**试用课表**　Dev 49 可读取[上海电机学院教务课表](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/56999baa50cd943780dfd31739967419f32b872f/platform-preview/jwgl)，也可用虚构课程离线体验[周课表、教学日历和课程规则](https://github.com/sh1roko516/SDJUPocket-Components/tree/3f3147dbad9beda9701bae2e839fde447113b846/platform-preview/schedule)。
+**试用考试与成绩**　Dev 50 新增[考试页面与记录服务](https://github.com/sh1roko516/SDJUPocket-Components/tree/f55f2ff247dfc014a95616813dc974fe0c93168e/platform-preview/academic)，可选择[真实或模拟教务来源](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/6a413b1d29be88cd94c24ce0290064e278b56619/platform-preview/academic)。开发者可按[考试与成绩接口](https://github.com/sh1roko516/SDJUPocket-SDK/blob/95703ae6465b610766d722eb6eb49d615aa058e8/platform-preview/typescript/ACADEMIC.md)实现其他学校的来源。
+
+1. 在「插件管理」安装「考试与成绩」，点「配置考试与成绩服务 → 安装考试与成绩服务 → 配置教务来源」。
+2. 安装一种来源，按提示补齐学校适配器，并单独允许只读查询。
+   - **模拟考试与成绩**　模拟账号 A 有跨学期示例，B 可体验空列表。切换学校账号会清除原有学校授权。
+   - **教务考试与成绩 · 上海电机学院**　在「学校账号」登录校园账号，再点「连接考试与成绩」，用同一学号连接教务网页。课表和成绩独立授权，教务网页过期时仅需重新连接。真实网页连接尚待真机验证。
+3. 点「试读」并「授权并选用」，返回上一层，为页面试读并选用服务。到插件详情点「打开页面」。
+4. 按考试状态查看时间、地点、须知和座位等明细。切到「成绩」可展开各学期，GPA 按整个学期的有效学分加权。已有记录优先从本机读取，点右上角「刷新」更新当前栏。
+
+**试用课表**　Dev 50 可读取[上海电机学院教务课表](https://github.com/sh1roko516/SDJUPocket-Adapter-SDJU/tree/56999baa50cd943780dfd31739967419f32b872f/platform-preview/jwgl)，也可用虚构课程离线体验[周课表、教学日历和课程规则](https://github.com/sh1roko516/SDJUPocket-Components/tree/3f3147dbad9beda9701bae2e839fde447113b846/platform-preview/schedule)。
 
 1. 进入「插件管理」，安装「课表」，点「配置课表服务 → 安装课表服务 → 配置课程来源」。已经安装的插件可以跳过安装步骤。
 2. 选择课程来源，试读后授权选用。

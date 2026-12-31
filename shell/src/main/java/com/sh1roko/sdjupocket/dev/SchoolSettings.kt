@@ -37,6 +37,8 @@ private fun SchoolState.accountLabel() = when {
 // Permission names and descriptions must come from host policy, never from a plugin label.
 internal fun SessionRequest.title() = when (this) {
     enrolments -> "读取模拟课程与学分"
+    academicRead -> "读取真实考试安排、成绩与绩点"
+    demoAcademicRead -> "读取模拟考试安排与成绩"
     scheduleRead -> "读取模拟周课表"
     jwglRead -> "读取真实教务课表、学期和每日课次"
     selectionRead -> "读取模拟可选课程和已选课程"
@@ -61,7 +63,7 @@ private fun SchoolState.grantSummary(item: Entry): String {
 
 @Composable
 internal fun SchoolAccountLink(inventory: Inventory, model: ShellModel) {
-    SettingNavRow("学校账号", "教务课表与模拟账号 · 管理插件授权", inventory.school.accountLabel()) {
+    SettingNavRow("学校账号", "校园与模拟账号 · 管理插件授权", inventory.school.accountLabel()) {
         model.settings(SettingsPage.Account())
     }
 }
@@ -82,7 +84,7 @@ internal fun SchoolAccountPage(state: ShellState, model: ShellModel) {
     val active = school.account
     var pending by remember(school.sessionId) { mutableStateOf<String?>(null) }
     val note = when {
-        school.campus -> "切换到模拟账号将退出校园账号，清除原有授权。模拟账号不能访问真实课表。"
+        school.campus -> "切换到模拟账号将退出校园账号，清除原有授权。模拟账号不能访问真实教务数据。"
         school.damaged -> "学校账号记录已损坏。重新登录或选择账号后会重建记录，插件需重新授权。"
         school.expired -> "上次模拟会话已过期。请选择账号并重新授权。"
         active != null -> {
@@ -169,7 +171,7 @@ private fun SchoolAdapterRow(state: ShellState, model: ShellModel) {
             "无法读取内置适配器", subtitle = "请检查开发版安装包后重试。学校查询不接受其他同名插件。",
         )
         adapter == null -> {
-            SettingsRow("尚未安装学校适配器", subtitle = "真实课表和模拟教务共用内置适配器，查询需分别授权。")
+            SettingsRow("尚未安装学校适配器", subtitle = "真实和模拟教务共用内置适配器，查询需分别授权。")
             SettingsRowDivider()
             SettingActionRow("安装内置适配器", {
                 if (!state.busy && model.ui.value === state) model.installSchoolAdapter()
@@ -194,7 +196,8 @@ internal fun SchoolSetupRow(item: Entry, state: ShellState, model: ShellModel, s
     when (status) {
         SchoolStatus.PROVIDER -> SchoolAdapterRow(state, model)
         SchoolStatus.SIGN_IN -> SettingNavRow("选择学校账号",
-            if (jwglRead in item.spec.requests) "请先登录上海电机学院校园账号。"
+            if (academicRead in item.spec.requests) "请先登录校园账号，再点「连接考试与成绩」。"
+            else if (item.campusReader) "请先登录上海电机学院校园账号。"
             else "使用模拟账号体验查询，不会访问真实教务系统。") {
             model.settings(SettingsPage.Account())
         }
@@ -229,7 +232,7 @@ internal fun SchoolAccessPage(item: Entry, state: ShellState, model: ShellModel)
             !item.enabled -> SettingsRow("插件已停用", subtitle = "请在插件详情中启用后再授权。")
             !ready -> SettingsRow("依赖未就绪", subtitle = "请在插件详情中检查所需插件与能力。")
             status == SchoolStatus.SIGN_IN -> SettingsRow(
-                if (jwglRead in item.spec.requests) "请先登录校园账号" else "请先选择模拟账号",
+                if (item.campusReader) "请先登录校园账号" else "请先选择模拟账号",
             )
             status == SchoolStatus.UNSUPPORTED -> SettingsRow("此版本不支持插件申请的学校服务。")
             else -> Unit
@@ -250,7 +253,8 @@ internal fun SchoolAccessPage(item: Entry, state: ShellState, model: ShellModel)
         }
     }
     val sharing = if (item.spec.provides.isEmpty()) "" else "若将它设为其他插件的服务来源，调用方也可能收到查询结果。"
-    val scope = if (jwglRead in item.spec.requests) "此查询可读取真实教务课表和已缓存的学期，不会提交选课或退课。"
+    val scope = if (academicRead in item.spec.requests) "此查询可读取真实考试安排、历年成绩和绩点，包括缓存。"
+        else if (jwglRead in item.spec.requests) "此查询可读取真实教务课表和已缓存的学期，不会提交选课或退课。"
         else "仅使用本地模拟数据。"
     Hint("${scope}插件无法读取登录凭据。$sharing")
 }
@@ -283,6 +287,7 @@ private fun SchoolRequestRows(
             SettingsReveal(pending == request) {
                 val scope = "仅限当前插件包和${school.accountLabel()}的本次会话。"
                 val detail = if (action) "每次操作都需你在口袋电机中核对账号、课程并确认。"
+                    else if (request == academicRead) "可读取考试地点、历年成绩与绩点。请在学校账号中连接考试与成绩。"
                     else if (request == jwglRead) "可查询每周的课程、时间和教室，查看学期与每日课次。重新登录、切换账号或退出后需再次授权。"
                     else "切换账号、退出或会话到期后需要重新授权。"
                 SettingsRow("允许「${item.spec.name}」${request.title()}？", subtitle = scope + detail)

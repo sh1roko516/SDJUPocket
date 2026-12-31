@@ -3,6 +3,11 @@
     <color name="ic_launcher_background">#124D67</color>
     <string-array name="example_guide">
         <item>page.schedule|周课表、教学日历与自定义课程规则</item>
+        <item>page.academic|查看考试安排、已公布成绩与学期 GPA</item>
+        <item>academic.service|选择教务来源，向插件提供考试和学期成绩</item>
+        <item>academic.jwgl|在学校账号中连接考试与成绩，授权后只读查询</item>
+        <item>academic.sdju|用模拟账号离线体验考试与成绩</item>
+        <item>schedule.jwgl|连接校园账号后只读查询真实教务课表</item>
         <item>schedule.service|试读、组合课程来源，供页面调用</item>
         <item>schedule.local|在插件设置修改课程、地点和时段</item>
         <item>schedule.sdju|将模拟教务周课表转换为通用课程</item>
@@ -11,7 +16,7 @@
         <item>adapter.chaoxing|登录学习通，同步课程、作业与考试</item>
         <item>demo.checklist|勾选学习任务、筛选并查看完成进度</item>
         <item>demo.enrolments|模拟学期课程与学分查询</item>
-        <item>school.sdju|为教务查询提供模拟学校会话</item>
+        <item>school.sdju|为课表、考试与成绩提供真实或模拟学校会话</item>
         <item>demo.planner|从书目服务获取推荐，累计阅读页数</item>
         <item>demo.library|提供书目和阅读事件，可更换推荐书名</item>
         <item>demo.focus|设置专注时长和轮数，运行插件计算总时长</item>
@@ -22,5 +27,5 @@
         <item>demo.chaoxing-source|旧版依赖示例 · 不提供真实数据</item>
         <item>demo.course-selection|旧版依赖示例 · 仅展示学校依赖关系</item>
     </string-array>
-    <string name="start_tip">安装「学习」查看作业与考试，按引导连接学习通适配器。</string>
+    <string name="start_tip">安装课表、考试与成绩或学习页面，按引导选择来源。</string>
 </resources>

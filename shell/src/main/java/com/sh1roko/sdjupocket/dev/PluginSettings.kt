@@ -21,7 +21,7 @@ import top.yukonga.miuix.kmp.basic.TextField
 
 internal fun Entry.localAccess(): String = listOfNotNull(
     "只读学习记录".takeIf { usesLearning },
-    (if (jwglRead in spec.requests) "只读真实教务课表" else "模拟学校查询").takeIf { "school.query" in spec.permissions },
+    (if (campusReader) "只读真实$campusScope" else "模拟学校查询").takeIf { "school.query" in spec.permissions },
     "逐次确认的模拟操作".takeIf { "school.action" in spec.permissions },
     "私有存储".takeIf { "local.storage" in spec.permissions },
     "服务事件".takeIf { "local.events" in spec.permissions },
